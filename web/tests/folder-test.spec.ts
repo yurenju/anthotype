@@ -16,8 +16,20 @@ const shoot = (page: Page, names: string[]) =>
     }
   }, names);
 
-test('new photos are found without choosing the folder again', async ({ page, backend }) => {
+test('new photos are found without choosing the folder again', async ({
+  playwright,
+  launchOptions,
+  baseURL,
+  backend,
+}, testInfo) => {
   test.skip(backend !== 'webgpu', 'does not use the GPU');
+  // A normal profile, because Chromium 153 crashes when a page in a private
+  // window, which is what tests get, reads a saved folder back.
+  const context = await playwright.chromium.launchPersistentContext(
+    testInfo.outputPath('profile'),
+    { ...launchOptions, baseURL },
+  );
+  const page = await context.newPage();
   // The real picker is part of the browser, which a test cannot reach.
   await page.addInitScript(() => {
     window.showDirectoryPicker = async () =>
@@ -44,4 +56,5 @@ test('new photos are found without choosing the folder again', async ({ page, ba
   expect(report.visits).toMatchObject([{ reason: 'open', access: 'granted' }]);
   expect(report.scan).toMatchObject({ jpg: 2, dng: 1, paired: 1, read: { bytes: 5 } });
   expect(report.errors).toEqual([]);
+  await context.close();
 });
