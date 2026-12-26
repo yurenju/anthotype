@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anthotype-engine = { path = "crates/engine" }
+anthotype-frame = { path = "crates/frame" }
+anthotype-raw = { path = "crates/raw" }
+anthotype-samples = { path = "crates/samples" }
+bytemuck = { version = "1", features = ["derive"] }
+clap = { version = "4", features = ["derive"] }
+half = { version = "2", features = ["bytemuck"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+js-sys = "0.3"
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+[workspace.lints.clippy]
+all = "warn"
+
+# The decoder walks tens of millions of samples; unoptimized tests would crawl.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

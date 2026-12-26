@@ -1,0 +1,12 @@
+//! Types shared by the RAW decoder and the engine: the decoded frame, the
+//! color math that describes a camera, and errors.
+
+pub mod color;
+mod error;
+mod profile;
+mod raw;
+pub mod temperature;
+
+pub use error::{Error, ErrorCode, Result};
+pub use profile::{Calibration, ColorProfile, normalize_neutral};
+pub use raw::{AsShot, AsShotSource, GainMap, RawFrame, RawInfo, Rect};

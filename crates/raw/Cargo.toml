@@ -1,0 +1,22 @@
+[package]
+name = "anthotype-raw"
+description = "Decodes RAW files into frames, on top of rawler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anthotype-frame.workspace = true
+image = { workspace = true, features = ["jpeg"] }
+rawler = "0.8.0"
+
+# rawler creates random ids, which need the browser's random source there.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+anthotype-samples.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,9 @@
+/target
+/.tools
+/out
+/test-results
+/playwright-report
+node_modules
+/web/dist
+/web/src/wasm
+/web/public/licenses.txt

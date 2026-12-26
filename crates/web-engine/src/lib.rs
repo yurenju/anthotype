@@ -1,0 +1,147 @@
+//! JavaScript bindings for the engine. Errors are thrown as the JSON of
+//! `anthotype_frame::Error`; `web/src/errors.ts` turns them into objects.
+#![cfg(target_arch = "wasm32")]
+
+use anthotype_engine::{Backend, DeviceHandle, Engine, Params};
+use anthotype_frame::{Error, ErrorCode};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(start)]
+fn start() {
+    console_error_panic_hook::set_once();
+}
+
+fn throw(error: Error) -> JsValue {
+    JsValue::from_str(&error.to_json())
+}
+
+#[wasm_bindgen]
+pub struct WebEngine(Engine);
+
+/// JavaScript may not call an engine while one of its async methods runs. This
+/// can be called at any time.
+#[wasm_bindgen]
+pub struct WebDevice(DeviceHandle);
+
+#[wasm_bindgen]
+impl WebDevice {
+    /// Frees the GPU memory at once. Afterwards the device counts as lost.
+    pub fn destroy(&self) {
+        self.0.destroy();
+    }
+
+    #[wasm_bindgen(js_name = markLost)]
+    pub fn mark_lost(&self, reason: &str) {
+        self.0.mark_lost(reason);
+    }
+}
+
+#[wasm_bindgen]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    rgba8: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl Pixels {
+    #[wasm_bindgen(getter)]
+    pub fn rgba8(&self) -> Vec<u8> {
+        self.rgba8.clone()
+    }
+}
+
+#[wasm_bindgen]
+impl WebEngine {
+    /// `backend` is "webgpu" or "webgl2". Fails instead of using the other.
+    pub async fn create(
+        canvas: web_sys::HtmlCanvasElement,
+        backend: String,
+    ) -> Result<WebEngine, JsValue> {
+        let unavailable =
+            |message: String| throw(Error::new(ErrorCode::GpuUnavailable, "gpu-setup", message));
+        let (wanted, backends) = match backend.as_str() {
+            "webgpu" => (Backend::Webgpu, wgpu::Backends::BROWSER_WEBGPU),
+            "webgl2" => (Backend::Webgl2, wgpu::Backends::GL),
+            other => return Err(unavailable(format!("unknown backend {other}"))),
+        };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+            .map_err(|e| unavailable(e.to_string()))?;
+        let engine = Engine::for_surface(&instance, surface)
+            .await
+            .map_err(throw)?;
+        let actual = engine.info().backend;
+        if actual != wanted {
+            return Err(unavailable(format!("got {actual:?} instead of {backend}")));
+        }
+        Ok(WebEngine(engine))
+    }
+
+    /// Backend, device name and limits as JSON.
+    pub fn info(&self) -> String {
+        serde_json::to_string(self.0.info()).expect("info is plain data")
+    }
+
+    /// Throws when the device was lost or failed in the background.
+    pub fn check(&self) -> Result<(), JsValue> {
+        self.0.check().map_err(throw)
+    }
+
+    pub fn device(&self) -> WebDevice {
+        WebDevice(self.0.device())
+    }
+
+    /// `info` is the JSON from the decoder.
+    #[wasm_bindgen(js_name = loadRaw)]
+    pub async fn load_raw(
+        &mut self,
+        info: String,
+        samples: Vec<u16>,
+        long_edge: u32,
+    ) -> Result<(), JsValue> {
+        let info = serde_json::from_str(&info)
+            .map_err(|e| throw(Error::new(ErrorCode::RawCorrupt, "prepare", e.to_string())))?;
+        self.0
+            .load_raw(info, &samples, Some(long_edge))
+            .await
+            .map_err(throw)
+    }
+
+    /// `[temperature, tint]` of the shot, or nothing without a photo.
+    #[wasm_bindgen(js_name = asShotLight)]
+    pub fn as_shot_light(&self) -> Option<Vec<f64>> {
+        let (temperature, tint) = self.0.as_shot_light()?;
+        Some(vec![temperature, tint])
+    }
+
+    #[wasm_bindgen(js_name = loadChart)]
+    pub fn load_chart(&mut self) -> Result<(), JsValue> {
+        self.0.load_chart().map_err(throw)
+    }
+
+    #[wasm_bindgen(js_name = setParams)]
+    pub fn set_params(&mut self, json: &str) -> Result<(), JsValue> {
+        Params::from_json(json)
+            .and_then(|params| self.0.set_params(params))
+            .map_err(throw)
+    }
+
+    pub fn present(&mut self) -> Result<(), JsValue> {
+        self.0.present().map_err(throw)
+    }
+
+    #[wasm_bindgen(js_name = readPixels)]
+    pub async fn read_pixels(&mut self) -> Result<Pixels, JsValue> {
+        let image = self.0.read_pixels().await.map_err(throw)?;
+        Ok(Pixels {
+            width: image.width,
+            height: image.height,
+            rgba8: image.pixels,
+        })
+    }
+}

@@ -1,0 +1,41 @@
+name: Public samples
+
+# Not part of pull requests: it downloads several hundred megabytes.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: .tools
+      - uses: actions/cache@v6
+        with:
+          path: |
+            out/public-samples
+            !out/public-samples/report.*
+          key: public-samples-${{ hashFiles('public-samples.json') }}
+          restore-keys: public-samples-
+      - run: pnpm setup:dev
+      - run: pnpm samples:report
+      - run: cat out/public-samples/report.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report
+          path: out/public-samples/report.*

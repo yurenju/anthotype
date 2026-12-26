@@ -6,8 +6,62 @@
 
 - **Issue**：放在 GitHub Issues。開、讀、認領 issue 的做法見 `docs/agents/issue-tracker.md`。
 - **Label**：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，意思見 `docs/agents/issue-tracker.md`。
-- **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。兩者都等有內容時才建立。
-- **檢查**：還沒有程式碼，指令尚未建立。建立專案骨架時加上 `pnpm check`（型別、lint、單元測試，改完就跑）和 `pnpm verify`（再加 build 和瀏覽器測試，push 前要通過），並更新這一行。
+- **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
+- **檢查**：改完就跑 `pnpm check`，push 前要通過 `pnpm verify`。
 - **分支與 PR**：單一 issue 一個分支一個 PR，整份 spec 一個 PR。不直接推 `main`，由使用者合併。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
+
+## 開發環境
+
+全新的 Linux 容器先跑 `pnpm setup:dev`，可以重複執行。它需要 rustup、Node 22.18 以上和 pnpm，其他工具會自己裝。沒有顯示卡也能跑，圖由軟體算。
+
+| 指令                                    | 用途                                                   |
+| --------------------------------------- | ------------------------------------------------------ |
+| `pnpm check`                            | 型別、lint、格式、單元測試、Rust 測試                  |
+| `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑 |
+| `pnpm fix`                              | 自動修正格式                                           |
+| `pnpm dev`                              | 開發伺服器                                             |
+| `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`            |
+| `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
+
+## 程式碼位置
+
+- `crates/frame`：解碼器和引擎共用的型別、色彩計算、錯誤代碼。
+- `crates/engine`：引擎和 WGSL 著色器。不依賴瀏覽器，也不讀檔案。
+- `crates/raw`：把 RAW 檔變成引擎要的資料，用 rawler 解碼，再補上它沒讀的 DNG 欄位。
+- `crates/samples`：產生合成 RAW。
+- `crates/cli`：命令列工具 `anthotype`。
+- `crates/web-*`：給網頁用的 WebAssembly 介面。
+- `web`：測試頁和瀏覽器測試。
+
+## 除錯
+
+`anthotype` 是命令列工具，用 `cargo run -q -p anthotype -- <子指令>` 執行，參數看 `--help`。
+
+1. 先用命令列重現，不用開瀏覽器：`inspect <檔案>` 印出解碼結果，`render <檔案> --params <json> --out out/a.png` 算圖。
+2. 顏色不對時，加 `--dump-stages out/stages`，每個處理步驟會各存一份 `.npy` 和 `.png`。用 `compare-stage` 逐步比較兩次的結果，第一個不同的步驟就是出錯的地方。
+3. 用 `compare <圖A> <圖B>` 比較兩張圖。超過門檻時回傳非零代碼，並寫出差異圖的路徑。
+4. 只有瀏覽器會出錯時，用 `pnpm debug:browser --backend webgl2 --file <檔案>`，截圖、console 訊息和狀態 JSON 在 `out/debug-browser/`。
+5. 使用者貼來診斷資訊時，存成檔案，用 `pnpm debug:browser --diagnostics <json> --file <同款相機的檔案>` 套用同樣的後端和參數。
+6. 錯誤都有固定代碼和發生的步驟，清單在 `crates/frame/src/error.rs`。
+
+輸出檔放 `out/`，不會進 git。
+
+## 測試規則
+
+- 測試跟功能放在同一個 PR。先寫會失敗的測試，再寫功能。
+- 標準答案來自合成樣本產生時的數值或數學公式，不拿程式目前的輸出當答案。
+- 修 bug 先寫能重現問題的測試。
+- 解碼和算圖用 Rust 測試，介面以瀏覽器測試為主，只有較複雜的邏輯另外寫單元測試。
+- 瀏覽器測試用 `window.__anthotype` 等狀態，不等固定秒數。
+- 色差門檻寫在測試裡，並說明為什麼選這個值。
+
+## 測試樣本
+
+- 一般測試只用 `samples/` 裡的合成樣本，不用網路。改了 `crates/samples` 之後，跑 `cargo run -p anthotype -- make-samples samples` 更新。
+- 公開的真實照片只用 CC0。
+- 公開照片的清單在 `public-samples.json`，記錄網址、授權和雜湊值，照片不進 git。`pnpm samples:report` 會下載並逐張解碼，報告在 `out/public-samples/`。雲端環境連不到 raw.pixls.us 時，從 GitHub Actions 的「Public samples」取得報告。
+- 報告列出的失敗或色偏，每種相機開一個 `needs-triage` issue。
+- 私人照片放在 repo 外面，用環境變數 `ANTHOTYPE_PRIVATE_SAMPLES` 指到資料夾，測試會逐張解碼。沒設定就略過。
+- 私人照片和由它產生的圖片不放進 repo、issue、PR 或 CI。

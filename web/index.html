@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1b1b1b" />
+    <title>anthotype 測試頁</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <main id="view">
+      <p id="hint">選一張 RAW 開始</p>
+    </main>
+    <section id="panel" aria-label="調整">
+      <p id="message" role="status" hidden></p>
+      <div class="row">
+        <!-- No `accept`: Android hides RAW files when it is set. -->
+        <label class="button primary">
+          選擇 RAW
+          <input id="file" type="file" />
+        </label>
+        <button id="reset" type="button" disabled>重設</button>
+      </div>
+      <fieldset id="sliders" disabled>
+        <label class="slider">
+          <span>曝光</span>
+          <output id="exposure-value"></output>
+          <input id="exposure" type="range" min="-5" max="5" step="0.05" />
+        </label>
+        <label class="slider">
+          <span>色溫</span>
+          <output id="temperature-value"></output>
+          <input id="temperature" type="range" min="2000" max="12000" step="50" />
+        </label>
+        <label class="slider">
+          <span>色調</span>
+          <output id="tint-value"></output>
+          <input id="tint" type="range" min="-150" max="150" step="1" />
+        </label>
+      </fieldset>
+      <details id="details">
+        <summary><span id="summary"></span></summary>
+        <fieldset id="backends" class="row">
+          <legend>後端</legend>
+          <label><input type="radio" name="backend" value="webgpu" /> WebGPU</label>
+          <label><input type="radio" name="backend" value="webgl2" /> WebGL2</label>
+        </fieldset>
+        <dl id="facts"></dl>
+        <div class="row">
+          <button id="soak" type="button" disabled>開始 5 分鐘測試</button>
+          <button id="copy" type="button">複製診斷資訊</button>
+        </div>
+        <p id="soak-status" hidden></p>
+        <textarea id="diagnostics" readonly hidden aria-label="診斷資訊"></textarea>
+        <p class="links">
+          <a href="./licenses.txt">授權</a>
+          <a href="https://github.com/yurenju/anthotype">原始碼</a>
+        </p>
+      </details>
+    </section>
+  </body>
+</html>

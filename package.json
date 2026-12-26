@@ -1,0 +1,34 @@
+{
+  "name": "anthotype",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "setup:dev": "node scripts/setup.ts",
+    "check": "node scripts/check.ts",
+    "verify": "node scripts/check.ts --verify",
+    "fix": "cargo fmt --all && biome check --write .",
+    "dev": "node scripts/build-wasm.ts && vite web",
+    "build": "node scripts/build-wasm.ts --optimize && node scripts/licenses.ts && vite build web",
+    "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
+    "debug:browser": "node scripts/debug-browser.ts",
+    "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.8",
+    "binaryen": "134.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

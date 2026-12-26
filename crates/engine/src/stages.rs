@@ -1,0 +1,121 @@
+//! Results of single processing steps, to find out where a picture goes wrong.
+
+use crate::gpu::Gpu;
+use crate::prepare::to_floats;
+use anthotype_frame::{Rect, Result};
+use half::f16;
+
+/// The processing steps in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Normalize,
+    LensShading,
+    WhiteBalance,
+    Highlights,
+    Demosaic,
+    Resize,
+    Rec2020,
+    Exposure,
+    Display,
+}
+
+impl Stage {
+    /// Number and name, used as the file name of a dump.
+    pub fn file_stem(self) -> &'static str {
+        match self {
+            Self::Normalize => "01-normalize",
+            Self::LensShading => "02-lens-shading",
+            Self::WhiteBalance => "03-white-balance",
+            Self::Highlights => "04-highlights",
+            Self::Demosaic => "05-demosaic",
+            Self::Resize => "06-resize",
+            Self::Rec2020 => "07-rec2020",
+            Self::Exposure => "08-exposure",
+            Self::Display => "09-display",
+        }
+    }
+}
+
+/// The result of one step. Everything but `Display` is linear.
+pub struct StageImage {
+    pub stage: Stage,
+    pub width: u32,
+    pub height: u32,
+    /// 1 before demosaicing, 3 after.
+    pub channels: u32,
+    pub values: Vec<f32>,
+}
+
+/// Collects the stages of one photo.
+pub(crate) struct StageSink {
+    crop: Rect,
+    pub images: Vec<StageImage>,
+}
+
+impl StageSink {
+    pub fn new(crop: Rect) -> Self {
+        let images = Vec::new();
+        Self { crop, images }
+    }
+
+    /// Adds a tile, skipping `border` texels at the left and top. `area` is
+    /// its place on the sensor.
+    pub async fn add_tile(
+        &mut self,
+        gpu: &Gpu,
+        stage: Stage,
+        texture: &wgpu::Texture,
+        border: u32,
+        area: Rect,
+    ) -> Result<()> {
+        let channels = if stage == Stage::Demosaic { 3 } else { 1 };
+        let (width, height) = (self.crop.width, self.crop.height);
+        let index = self.images.iter().position(|i| i.stage == stage);
+        let index = index.unwrap_or_else(|| {
+            self.images.push(StageImage {
+                stage,
+                width,
+                height,
+                channels,
+                values: vec![0.0; width as usize * height as usize * channels as usize],
+            });
+            self.images.len() - 1
+        });
+        let read_width = area.width + border;
+        let texels: Vec<f16> = gpu
+            .read(texture, (read_width, area.height + border))
+            .await?;
+        let texel_channels = texels.len() / (read_width * (area.height + border)) as usize;
+        let values = to_floats(&texels, texel_channels, channels as usize);
+
+        let channels = channels as usize;
+        let row = read_width as usize * channels;
+        for y in 0..area.height {
+            let from = (y + border) as usize * row + border as usize * channels;
+            let to_row = (area.y - self.crop.y + y) as usize * width as usize;
+            let to = (to_row + (area.x - self.crop.x) as usize) * channels;
+            let len = area.width as usize * channels;
+            self.images[index].values[to..to + len].copy_from_slice(&values[from..from + len]);
+        }
+        Ok(())
+    }
+
+    /// Adds a finished RGBA image.
+    pub async fn add_whole(
+        &mut self,
+        gpu: &Gpu,
+        stage: Stage,
+        texture: &wgpu::Texture,
+    ) -> Result<()> {
+        let (width, height) = (texture.width(), texture.height());
+        let texels: Vec<f16> = gpu.read(texture, (width, height)).await?;
+        self.images.push(StageImage {
+            stage,
+            width,
+            height,
+            channels: 3,
+            values: to_floats(&texels, 4, 3),
+        });
+        Ok(())
+    }
+}
