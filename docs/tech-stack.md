@@ -25,7 +25,8 @@
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2 | 方向，做雲端與圖庫時確認 |
 | 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
-| 格式和 lint | rustfmt、Clippy、Biome | 使用中 |
+| Rust 的格式和 lint | rustfmt、Clippy | 使用中 |
+| TypeScript 的格式和 lint | Oxfmt、Oxlint | 單張修圖開始用，取代 Biome |
 | 測試 | `cargo test`、Node 內建測試、Playwright | 使用中 |
 | 後端測試 | Vitest 加上 `@cloudflare/vitest-plugin` | 方向，做雲端與圖庫時確認 |
 
@@ -66,6 +67,7 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 - 設定碼只用表單送出，不放在網址裡。
 - 新增裝置的連結很快過期，只能用一次，產生前要再驗證一次 passkey。
 - 只接受註冊時的網址。passkey 綁定網域，換網址就要重新註冊。
+- Android 同步 app（[#14](https://github.com/yurenju/anthotype/issues/14)）不沿用網頁的登入狀態，另外用可以撤銷的裝置金鑰。
 - 離線時不用登入也能修已下載的照片，同步時才需要登入。
 
 考慮過 Cloudflare Access。它不用自己寫登入，但架設時多一個步驟，也要定期重新登入。
@@ -84,8 +86,10 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 
 開始寫 React 時，加上這些檢查：
 
-- 呼叫 `try` 開頭的函式卻丟掉結果，就報錯（Biome 自訂規則）。
+- 呼叫 `try` 開頭的函式卻丟掉結果，就報錯（Oxlint 自訂規則）。
 - 錯誤代碼對應的顯示文字用完整的型別，漏一種就不能編譯。
-- Biome 的 `noFloatingPromises`、`useExhaustiveSwitchCases` 和 React 規則。前兩條還在試驗區，升級 Biome 時要留意。
+- 忘了 `await`、`switch` 漏掉情況、React Hook 用錯、檔案互相匯入（Oxlint 內建規則）。
 
-不用 ESLint，因為 typescript-eslint 還不支援我們用的 TypeScript 7（2026-12 查證）。
+選 Oxlint 是因為 agent 常犯的錯多半要有型別資訊才抓得到，而它直接用 TypeScript 7 的編譯器檢查，這部分在 2026 年 7 月[成為正式功能](https://oxc.rs/blog/2026-07-22-type-aware-linting-stable)。原本用的 Biome，同類規則還在試驗區。typescript-eslint 還不支援 TypeScript 7（2026-12 查證）。Oxfmt 跟 Oxlint 是同一套工具，排出來的格式和現在幾乎一樣。
+
+Oxlint 的自訂規則還是 alpha，Oxfmt 也還沒出 1.0，所以兩個都鎖定版本，升級時要重新確認。
