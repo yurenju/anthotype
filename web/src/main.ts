@@ -1,7 +1,7 @@
 import { createDiagnostics } from './diagnostics.ts';
 import { Editor, type State } from './editor.ts';
 import type { Backend } from './engine.ts';
-import { defaultParams, type Params } from './params.ts';
+import { customLight, defaultParams, type Params } from './params.ts';
 import { runSoak, SOAK_MS, type SoakResult, savedSoak } from './soak.ts';
 
 const element = <T extends HTMLElement>(id: string): T => {
@@ -28,6 +28,7 @@ const ERROR_TEXTS: Record<string, string> = {
   IMAGE_TOO_LARGE: '照片超過這台裝置能處理的大小。',
   GPU_UNAVAILABLE: '這台裝置不能用這個後端。',
   GPU_DEVICE_LOST: '顯示卡中斷，重建也沒有成功。請重新整理頁面。',
+  PARAMS_INVALID: '這台相機不能用這組色溫和色調，畫面停在上一組。',
   GPU_OUT_OF_MEMORY: '顯示卡記憶體不夠。',
 };
 
@@ -151,14 +152,10 @@ for (const slider of [temperature, tint]) {
   slider.addEventListener('input', () => {
     const { params, photo } = editor.state;
     // The slider that is not moved keeps its exact value.
-    const light =
-      params.whiteBalance.mode === 'custom'
-        ? params.whiteBalance
-        : { temperature: photo?.asShotTemperature ?? 5500, tint: photo?.asShotTint ?? 0 };
+    const asShot = { temperature: photo?.asShotTemperature ?? 5500, tint: photo?.asShotTint ?? 0 };
     const whiteBalance: Params['whiteBalance'] = {
       mode: 'custom',
-      temperature: light.temperature,
-      tint: light.tint,
+      ...customLight(params, asShot),
       [slider.id]: slider.valueAsNumber,
     };
     editor.setParams({ ...params, whiteBalance });

@@ -20,6 +20,7 @@ export function createDiagnostics(state: State, soak: SoakResult | null) {
       model: photo.model,
       width: photo.width,
       height: photo.height,
+      baselineExposure: photo.baselineExposure,
       whiteBalanceSource: photo.asShot.source,
       warnings: photo.warnings,
     },

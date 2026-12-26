@@ -14,6 +14,6 @@ mod stages;
 
 pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use engine::{Engine, Rgba8Image};
-pub use gpu::{Backend, GpuInfo};
+pub use gpu::{Backend, DeviceHandle, GpuInfo};
 pub use params::{Params, WhiteBalance};
 pub use stages::{Stage, StageImage};

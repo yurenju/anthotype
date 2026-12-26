@@ -131,6 +131,8 @@ export async function runSoak(
 
   function update() {
     const state = editor.state;
+    // Counts a pause that has not ended yet.
+    result.longestGapMs = Math.max(result.longestGapMs, Math.round(last - lastDraw));
     const measured = (result.elapsedMs - result.hiddenMs) / 1000;
     result.perSecond = measured > 0 ? Math.round((result.updates / measured) * 10) / 10 : 0;
     result.backend = state.gpu?.backend ?? result.backend;

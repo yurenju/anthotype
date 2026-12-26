@@ -113,6 +113,18 @@ fn gain_map_matches_its_formula() {
 }
 
 #[test]
+fn gain_maps_for_a_part_of_the_photo_are_left_out() {
+    let info = decode(&Sample {
+        gain_map: true,
+        gain_area: [HEIGHT / 2, WIDTH],
+        ..Default::default()
+    })
+    .info;
+    assert_eq!(info.gain_map, None);
+    assert_eq!(info.warnings.len(), 4, "{:?}", info.warnings);
+}
+
+#[test]
 fn bad_files_have_fixed_codes() {
     let mut damaged = Sample::default().to_dng();
     damaged.truncate(damaged.len() / 2);
@@ -139,12 +151,12 @@ fn damaged_headers_never_crash() {
     }
     .to_dng();
     let directory = 10..10 + usize::from(file[8]) * 12;
-    // Flips every byte of the header in turn. Any result is fine as long as
-    // it is a result.
+    // Flips every byte of the header in turn. Any result is fine: this fails
+    // only when the process ends or hangs.
     for i in 0..file.len().min(1200) {
         // rawler reserves memory for the value count of an entry without
         // checking it. That ends the process here; in the page it only ends
-        // the worker, which decoding.spec.ts covers.
+        // the worker, which editor.spec.ts covers.
         if directory.contains(&i) && matches!((i - directory.start) % 12, 4..8) {
             continue;
         }

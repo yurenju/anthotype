@@ -109,6 +109,20 @@ fn custom_white_balance_corrects_a_wrong_one() {
 }
 
 #[test]
+fn baseline_exposure_adds_to_the_exposure() {
+    let sample = Sample {
+        baseline_exposure: 1.0,
+        ..Default::default()
+    };
+    // Patch 20 is gray 160. One stop doubles its linear light, which is 218.
+    for (exposure, expected) in [(0.0, 218_i32), (-1.0, 160)] {
+        for value in pixel(&render(&sample, params(exposure), None), 40, 56) {
+            assert!((i32::from(value) - expected).abs() <= 1, "{value}");
+        }
+    }
+}
+
+#[test]
 fn lens_shading_is_removed() {
     for border in [[0, 0], [1, 1]] {
         let sample = Sample {

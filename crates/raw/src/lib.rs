@@ -207,7 +207,8 @@ fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Res
         .and_then(|entry| bytes(&entry.value))
         .and_then(|data| {
             let origin = [active_area.x, active_area.y];
-            opcodes::read_gain_map(data, origin, &mut warnings)
+            let size = [active_area.width, active_area.height];
+            opcodes::read_gain_map(data, origin, size, &mut warnings)
         });
     for tag in [DngTag::BlackLevelDeltaH, DngTag::BlackLevelDeltaV] {
         if raw.has_entry(tag) {

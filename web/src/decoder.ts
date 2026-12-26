@@ -8,6 +8,8 @@ export interface RawInfo {
   width: number;
   height: number;
   asShot: { source: string; neutral: number[]; whiteXy: number[] };
+  /** Stops the engine adds to the exposure. */
+  baselineExposure: number;
   warnings: string[];
 }
 

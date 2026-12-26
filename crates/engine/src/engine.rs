@@ -1,6 +1,6 @@
 use crate::chart::Chart;
 use crate::develop::{Develop, DevelopSettings, is_sideways};
-use crate::gpu::{Gpu, GpuInfo};
+use crate::gpu::{DeviceHandle, Gpu, GpuInfo};
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::Prepare;
 use crate::stages::{Stage, StageImage, StageSink};
@@ -115,9 +115,8 @@ impl Engine {
         self.gpu.check()
     }
 
-    /// Frees the GPU memory at once. Afterwards the device counts as lost.
-    pub fn destroy(&self) {
-        self.gpu.destroy();
+    pub fn device(&self) -> DeviceHandle {
+        self.gpu.handle()
     }
 
     pub fn load_chart(&mut self) -> Result<()> {

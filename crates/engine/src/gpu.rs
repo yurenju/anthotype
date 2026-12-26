@@ -37,6 +37,29 @@ pub struct Gpu {
     faults: Arc<Mutex<Faults>>,
 }
 
+/// Ends a device from outside, also while the engine is busy with it.
+#[derive(Clone)]
+pub struct DeviceHandle {
+    device: wgpu::Device,
+    faults: Arc<Mutex<Faults>>,
+}
+
+impl DeviceHandle {
+    /// Makes the device unusable, as a driver reset would.
+    pub fn destroy(&self) {
+        self.device.destroy();
+        self.mark_lost("destroyed on request");
+    }
+
+    /// Reports a loss that wgpu does not notice, such as a WebGL context that
+    /// the browser took away. Everything that waits for the GPU then fails.
+    pub fn mark_lost(&self, reason: &str) {
+        lock(&self.faults)
+            .lost
+            .get_or_insert_with(|| reason.to_owned());
+    }
+}
+
 fn lock(faults: &Mutex<Faults>) -> MutexGuard<'_, Faults> {
     faults
         .lock()
@@ -130,12 +153,11 @@ impl Gpu {
         faults.first_error.take().map_or(Ok(()), Err)
     }
 
-    /// Makes the device unusable, as a driver reset would.
-    pub fn destroy(&self) {
-        self.device.destroy();
-        lock(&self.faults)
-            .lost
-            .get_or_insert_with(|| "destroyed on request".into());
+    pub fn handle(&self) -> DeviceHandle {
+        DeviceHandle {
+            device: self.device.clone(),
+            faults: self.faults.clone(),
+        }
     }
 
     pub(crate) fn texture(
@@ -233,8 +255,15 @@ impl Gpu {
             *sink.lock().expect("no panic while held") = Some(result);
         });
         loop {
-            if let Some(result) = mapped.lock().expect("no panic while held").take() {
-                result.map_err(|e| failed(e.to_string()))?;
+            let result = mapped.lock().expect("no panic while held").take();
+            if let Some(result) = result {
+                if let Err(error) = result {
+                    // A lost device fails this first and reports the loss a
+                    // moment later. The loss is the error that matters.
+                    platform::yield_now().await;
+                    self.check()?;
+                    return Err(failed(error.to_string()));
+                }
                 break;
             }
             self.check()?;

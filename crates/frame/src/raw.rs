@@ -72,7 +72,8 @@ pub struct RawInfo {
     pub as_shot: AsShot,
     pub color: ColorProfile,
     pub gain_map: Option<GainMap>,
-    /// Stops the maker suggests to add. Reported, not applied.
+    /// Stops that belong to the normal look of the photo, from DNG
+    /// `BaselineExposure`. The engine adds them to the exposure parameter.
     pub baseline_exposure: f64,
     /// Things in the file that are not supported and were left out.
     pub warnings: Vec<String>,

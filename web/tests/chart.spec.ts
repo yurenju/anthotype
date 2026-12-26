@@ -45,6 +45,18 @@ test('the chart reaches the screen', async ({ page, backend }) => {
     .toBeGreaterThan(100);
 });
 
+test('uses WebGL2 by itself when WebGPU is missing', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined }),
+  );
+  await page.goto('./');
+  await waitUntilIdle(page);
+  const { gpu, error, recentErrors } = await getState(page);
+  expect(gpu?.backend).toBe('webgl2');
+  expect(error).toBeNull();
+  expect(recentErrors[0]?.code).toBe('GPU_UNAVAILABLE');
+});
+
 test('fails clearly when the requested backend is missing', async ({ page, backend }) => {
   await page.addInitScript((backend) => {
     if (backend === 'webgpu') {

@@ -76,7 +76,11 @@ pub struct Sample {
     pub white_xy: [f64; 2],
     pub white_balance: WhiteBalanceTag,
     pub gain_map: bool,
+    /// Bottom and right end of the gain maps, normally the whole active area.
+    pub gain_area: [u32; 2],
     pub orientation: u16,
+    /// DNG `BaselineExposure`, in stops. Left out when 0.
+    pub baseline_exposure: f64,
 }
 
 impl Default for Sample {
@@ -90,7 +94,9 @@ impl Default for Sample {
             white_xy: color::D65,
             white_balance: WhiteBalanceTag::Neutral,
             gain_map: false,
+            gain_area: [HEIGHT, WIDTH],
             orientation: 1,
+            baseline_exposure: 0.0,
         }
     }
 }
@@ -168,8 +174,8 @@ impl Sample {
             for v in [
                 position / 2,
                 position % 2,
-                HEIGHT,
-                WIDTH,
+                self.gain_area[0],
+                self.gain_area[1],
                 0,
                 1,
                 2,
@@ -239,6 +245,9 @@ impl Sample {
                 tags.push((50728, Value::Rational(self.neutral().to_vec())));
             }
             WhiteBalanceTag::Missing => {}
+        }
+        if self.baseline_exposure != 0.0 {
+            tags.push((50730, Value::SRational(vec![self.baseline_exposure])));
         }
         if self.gain_map {
             tags.push((51009, Value::Undefined(self.opcodes())));

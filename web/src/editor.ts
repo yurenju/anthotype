@@ -31,6 +31,9 @@ export interface State {
   recentErrors: (ErrorInfo & { at: string })[];
 }
 
+const isDeviceLost = (thrown: unknown): boolean =>
+  toAppError(thrown, 'gpu').code === 'GPU_DEVICE_LOST';
+
 /** Everything the page does, without its controls. */
 export class Editor {
   #state: State = {
@@ -45,8 +48,10 @@ export class Editor {
     recentErrors: [],
   };
   #screen: Screen | null = null;
-  /** Kept to load again after a lost device. */
+  /** Kept to load again on another device. */
   #source: Raw | 'chart' | null = null;
+  /** Whether the engine holds the source. */
+  #loaded = false;
   #meter = new UpdateMeter();
   #queue: Promise<unknown> = Promise.resolve();
   #frame: number | null = null;
@@ -60,7 +65,7 @@ export class Editor {
   constructor(host: HTMLElement, onChange: (state: State) => void) {
     this.#host = host;
     this.#onChange = onChange;
-    // WebGPU reports a loss only when asked.
+    // The engine reports a loss only when asked.
     setInterval(() => this.#checkDevice(), 500);
   }
 
@@ -89,24 +94,21 @@ export class Editor {
       const start = performance.now();
       const raw = await decodeRaw(file);
       const decoded = performance.now();
-      this.#source = raw;
       this.#state.params = defaultParams();
-      await this.#loadSource();
+      this.#state.timings = null;
+      this.#state.updateRate = null;
+      this.#meter = new UpdateMeter();
+      await this.#replaceSource(raw);
       this.#state.timings = {
         decodeMs: Math.round(decoded - start),
         prepareMs: Math.round(performance.now() - decoded),
       };
-      this.#state.updateRate = null;
-      this.#meter = new UpdateMeter();
     });
   }
 
   /** The built-in chart, to check the engine without a file. */
   loadChart(): Promise<void> {
-    return this.#run('load', async () => {
-      this.#source = 'chart';
-      await this.#loadSource();
-    });
+    return this.#run('load', () => this.#replaceSource('chart'));
   }
 
   /** Takes effect with the next frame. */
@@ -122,7 +124,7 @@ export class Editor {
       try {
         await this.#open(backend);
       } catch (thrown) {
-        if (previous) await this.#open(previous);
+        if (previous && !isDeviceLost(thrown)) await this.#open(previous);
         throw thrown;
       }
     });
@@ -152,7 +154,10 @@ export class Editor {
     return result;
   }
 
-  /** Runs one action after the other, and records how it ended. */
+  /**
+   * Runs one action after the other, and records how it ended. When the device
+   * is lost on the way, this builds a new one and brings the photo back.
+   */
   #run(stage: string, action: () => Promise<void>): Promise<void> {
     const result = this.#queue.then(async () => {
       this.#state.busy = true;
@@ -161,9 +166,11 @@ export class Editor {
         await action();
         this.#state.error = null;
       } catch (thrown) {
-        this.#fail(toAppError(thrown, stage));
+        await this.#handleFailure(toAppError(thrown, stage));
       } finally {
         this.#state.busy = false;
+        // The device may have been lost while the action did not use it.
+        this.#checkDevice();
         this.#onChange(this.#state);
         this.#requestDraw();
       }
@@ -172,40 +179,67 @@ export class Editor {
     return result;
   }
 
-  /** Replaces the engine and brings the photo back. */
-  async #open(backend: Backend): Promise<void> {
+  async #handleFailure(error: AppError): Promise<void> {
+    const screen = this.#screen;
+    if (error.code !== 'GPU_DEVICE_LOST' || !screen) {
+      this.#fail(error);
+      return;
+    }
+    try {
+      await this.#rebuild(screen, error);
+      this.#state.error = null;
+    } catch (thrown) {
+      this.#fail(toAppError(thrown, 'recover'));
+    }
+  }
+
+  #close(): void {
     this.#screen?.close();
     this.#screen = null;
+    this.#loaded = false;
     this.#state.gpu = null;
+  }
+
+  /** Replaces the engine and brings the photo back. */
+  async #open(backend: Backend): Promise<void> {
+    this.#close();
     const screen = await Screen.open(backend);
-    screen.canvas.addEventListener('webglcontextlost', () => {
-      if (this.#screen === screen) this.#recover('the browser took the WebGL context away');
-    });
     this.#screen = screen;
     this.#state.gpu = screen.gpu;
     this.#host.append(screen.canvas);
     if (this.#source) await this.#loadSource();
   }
 
+  async #replaceSource(source: Raw | 'chart'): Promise<void> {
+    this.#source = source;
+    try {
+      await this.#loadSource();
+    } catch (thrown) {
+      // After a lost device the photo is loaded again.
+      if (!isDeviceLost(thrown)) this.#source = null;
+      throw thrown;
+    }
+  }
+
   async #loadSource(): Promise<void> {
     const { engine } = this.#requireScreen();
     const source = this.#source;
+    this.#loaded = false;
     this.#state.photo = null;
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {
-      try {
-        await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
-      } catch (thrown) {
-        const error = toAppError(thrown, 'prepare');
-        // Another device can still show the photo, so only then keep it.
-        if (error.code !== 'GPU_DEVICE_LOST') this.#source = null;
-        throw error;
-      }
+      await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
       this.#state.photo = { ...source.info, asShotTemperature, asShotTint };
     }
-    this.#draw();
+    this.#loaded = true;
+    try {
+      this.#draw();
+    } catch (thrown) {
+      // The photo is fine. The next frame reports the parameters again.
+      if (toAppError(thrown, 'render').code !== 'PARAMS_INVALID') throw thrown;
+    }
   }
 
   #requireScreen(): Screen {
@@ -220,15 +254,14 @@ export class Editor {
     this.#frame ??= requestAnimationFrame((now) => {
       this.#frame = null;
       // The action that is running asks for a new frame when it ends.
-      if (this.#state.busy || !this.#screen || !this.#source) return;
+      if (this.#state.busy || !this.#loaded) return;
       try {
         this.#draw();
         this.#meter.record(now);
         this.#state.updateRate = this.#meter.rate;
+        if (this.#state.error?.code === 'PARAMS_INVALID') this.#state.error = null;
       } catch (thrown) {
-        const error = toAppError(thrown, 'render');
-        if (error.code === 'GPU_DEVICE_LOST') this.#recover(error.message);
-        else this.#fail(error);
+        this.#recoverOrFail(toAppError(thrown, 'render'));
       }
       this.#onChange(this.#state);
     });
@@ -242,43 +275,52 @@ export class Editor {
   }
 
   #checkDevice(): void {
-    if (this.#state.busy || !this.#screen || this.#screen.gpu.backend !== 'webgpu') return;
+    if (this.#state.busy || !this.#screen) return;
     try {
       this.#screen.engine.check();
     } catch (thrown) {
-      const error = toAppError(thrown, 'gpu');
-      if (error.code === 'GPU_DEVICE_LOST') this.#recover(error.message);
-      else this.#fail(error);
+      this.#recoverOrFail(toAppError(thrown, 'gpu'));
       this.#onChange(this.#state);
     }
   }
 
+  /** For errors outside of an action. */
+  #recoverOrFail(error: AppError): void {
+    const screen = this.#screen;
+    if (error.code === 'GPU_DEVICE_LOST' && screen) {
+      this.#run('recover', () => this.#rebuild(screen, error));
+    } else {
+      this.#fail(error);
+    }
+  }
+
   /** Builds a new engine, on WebGL2 when the old backend does not hold. */
-  #recover(message: string): void {
-    const lost = this.#screen;
-    if (!lost) return;
-    this.#screen = null;
-    const { backend } = lost.gpu;
+  async #rebuild(lost: Screen, error: AppError): Promise<void> {
+    // Two checks can notice the same loss.
+    if (this.#screen !== lost) return;
     const relapsed = performance.now() - this.#lastLoss < RELAPSE_MS;
     this.#lastLoss = performance.now();
     this.#state.deviceLosses++;
-    this.#remember(
-      toAppError(JSON.stringify({ code: 'GPU_DEVICE_LOST', stage: backend, message }), backend),
-    );
-    this.#run('recover', async () => {
-      lost.close();
+    this.#remember(error);
+    try {
       try {
-        await this.#open(relapsed ? 'webgl2' : backend);
+        await this.#open(relapsed ? 'webgl2' : lost.gpu.backend);
       } catch (thrown) {
         this.#remember(toAppError(thrown, 'recover'));
         await this.#open('webgl2');
       }
-    });
+    } catch (thrown) {
+      // Without an engine, nothing tries again until the user does.
+      this.#close();
+      throw thrown;
+    }
   }
 
   #fail(error: AppError): void {
+    const shown = this.#state.error;
     this.#state.error = error.toJSON();
-    this.#remember(error);
+    // Dragging a slider repeats the same error on every frame.
+    if (shown?.code !== error.code || shown.message !== error.message) this.#remember(error);
   }
 
   #remember(error: AppError): void {

@@ -30,6 +30,8 @@ impl<'a> Reader<'a> {
 struct Opcode {
     top: u32,
     left: u32,
+    bottom: u32,
+    right: u32,
     row_pitch: u32,
     column_pitch: u32,
     rows: u32,
@@ -42,7 +44,7 @@ struct Opcode {
 impl Opcode {
     fn read(data: &[u8]) -> Option<Self> {
         let mut r = Reader(data);
-        let [top, left, _bottom, _right, _plane, _planes] = array(|| r.u32())?;
+        let [top, left, bottom, right, _plane, _planes] = array(|| r.u32())?;
         let [row_pitch, column_pitch, rows, columns] = array(|| r.u32())?;
         let [spacing_y, spacing_x, origin_y, origin_x] = array(|| r.f64())?;
         let map_planes = r.u32()? as usize;
@@ -59,6 +61,8 @@ impl Opcode {
         Some(Self {
             top,
             left,
+            bottom,
+            right,
             row_pitch,
             column_pitch,
             rows,
@@ -67,6 +71,16 @@ impl Opcode {
             origin: [origin_x, origin_y],
             gains,
         })
+    }
+
+    /// Whether this is a map for all photosites of one or more positions in
+    /// the 2 x 2 block. Maps for a part of the photo are not supported.
+    fn is_whole(&self, [width, height]: [u32; 2]) -> bool {
+        let whole = |start: u32, end: u32, pitch: u32, size: u32| {
+            matches!(pitch, 1 | 2) && start < pitch && end.saturating_add(pitch) > size
+        };
+        whole(self.top, self.bottom, self.row_pitch, height)
+            && whole(self.left, self.right, self.column_pitch, width)
     }
 
     fn covers(&self, row: u32, column: u32) -> bool {
@@ -110,6 +124,7 @@ fn array<T: Copy + Default, const N: usize>(mut read: impl FnMut() -> Option<T>)
 pub fn read_gain_map(
     data: &[u8],
     active_origin: [u32; 2],
+    active_size: [u32; 2],
     warnings: &mut Vec<String>,
 ) -> Option<GainMap> {
     let mut opcodes = Vec::new();
@@ -124,7 +139,7 @@ pub fn read_gain_map(
         };
         let opcode = (id == GAIN_MAP).then(|| Opcode::read(data)).flatten();
         match opcode {
-            Some(o) if matches!((o.row_pitch, o.column_pitch), (1 | 2, 1 | 2)) => opcodes.push(o),
+            Some(o) if o.is_whole(active_size) => opcodes.push(o),
             _ => warnings.push(format!(
                 "OpcodeList2: opcode {id} ({size} bytes) not applied"
             )),

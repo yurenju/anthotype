@@ -42,6 +42,10 @@ if (diagnostics.photo && !values.file) {
   console.warn(`These diagnostics are about a ${diagnostics.photo.model} photo. Add --file.`);
 }
 
+if (diagnostics.gpu === null && !values.backend) {
+  console.warn('No backend worked where these diagnostics are from. Using webgpu.');
+}
+
 await runOrExit('node', ['scripts/build-wasm.ts']);
 const server = await createServer({
   root: path.join(root, 'web'),
@@ -66,12 +70,15 @@ if (values.file) {
   await page.evaluate(() => window.__anthotype.loadChart());
 }
 if (params) await page.evaluate((params) => window.__anthotype.setParams(params), params);
-// Reading back also waits until the last parameters are drawn.
+// Reading back also waits until the last parameters are drawn. Without a photo
+// it would only hide the error that explains why.
 const readError = await page.evaluate(() =>
-  window.__anthotype.readPixels().then(
-    () => null,
-    (error) => String(error),
-  ),
+  window.__anthotype.getState().error
+    ? null
+    : window.__anthotype.readPixels().then(
+        () => null,
+        (error) => String(error),
+      ),
 );
 if (readError) log.push(`[readPixels] ${readError}`);
 const state = await page.evaluate(() => window.__anthotype.getState());

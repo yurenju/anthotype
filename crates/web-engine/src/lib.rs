@@ -2,7 +2,7 @@
 //! `anthotype_frame::Error`; `web/src/errors.ts` turns them into objects.
 #![cfg(target_arch = "wasm32")]
 
-use anthotype_engine::{Backend, Engine, Params};
+use anthotype_engine::{Backend, DeviceHandle, Engine, Params};
 use anthotype_frame::{Error, ErrorCode};
 use wasm_bindgen::prelude::*;
 
@@ -17,6 +17,24 @@ fn throw(error: Error) -> JsValue {
 
 #[wasm_bindgen]
 pub struct WebEngine(Engine);
+
+/// JavaScript may not call an engine while one of its async methods runs. This
+/// can be called at any time.
+#[wasm_bindgen]
+pub struct WebDevice(DeviceHandle);
+
+#[wasm_bindgen]
+impl WebDevice {
+    /// Frees the GPU memory at once. Afterwards the device counts as lost.
+    pub fn destroy(&self) {
+        self.0.destroy();
+    }
+
+    #[wasm_bindgen(js_name = markLost)]
+    pub fn mark_lost(&self, reason: &str) {
+        self.0.mark_lost(reason);
+    }
+}
 
 #[wasm_bindgen]
 pub struct Pixels {
@@ -74,9 +92,8 @@ impl WebEngine {
         self.0.check().map_err(throw)
     }
 
-    /// Frees the GPU memory at once. Afterwards the device counts as lost.
-    pub fn destroy(&self) {
-        self.0.destroy();
+    pub fn device(&self) -> WebDevice {
+        WebDevice(self.0.device())
     }
 
     /// `info` is the JSON from the decoder.

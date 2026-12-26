@@ -74,7 +74,7 @@ async function fetchSample(sample: Sample): Promise<string> {
   if (sample.license !== 'CC0-1.0') throw ['LICENSE', `the license is ${sample.license}`];
   const extension = path.extname(new URL(sample.url).pathname);
   const file = path.join(values.out, sample.sha256 + extension);
-  if (existsSync(file)) return file;
+  if (existsSync(file) && sha256(readFileSync(file)) === sample.sha256) return file;
   const data = await download(sample.url);
   const actual = sha256(data);
   if (actual !== sample.sha256) {
