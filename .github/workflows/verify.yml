@@ -1,0 +1,40 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: .tools
+      - run: pnpm setup:dev
+      - run: pnpm verify
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-output
+          path: |
+            test-results
+            playwright-report
+            out
+            target/tmp
+          if-no-files-found: ignore
