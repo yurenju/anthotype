@@ -3,7 +3,7 @@
 mod npy;
 
 use anthotype_engine::chart::Chart;
-use anthotype_engine::{Engine, Params, Stage, StageImage, compare_rgba8};
+use anthotype_engine::{Engine, Params, Stage, StageImage, color_cast, compare_rgba8};
 use anthotype_frame::{Error, RawFrame};
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -23,6 +23,9 @@ struct Cli {
 enum Command {
     /// Print what the decoder read from a RAW file as JSON.
     Inspect { file: PathBuf },
+    /// Render a RAW and compare its overall color with the picture that the
+    /// camera stored in the file. For `pnpm samples:report`.
+    Survey { file: PathBuf },
     /// Draw a photo to a PNG.
     Render {
         #[arg(required_unless_present = "chart")]
@@ -114,6 +117,7 @@ fn run(command: Command) -> CliResult<ExitCode> {
             let json = serde_json::to_string_pretty(&info).expect("info is plain data");
             println!("{json}");
         }
+        Command::Survey { file } => pollster::block_on(survey(&file))?,
         Command::MakeSamples { folder } => {
             for (name, bytes) in anthotype_samples::files() {
                 write_file(&folder.join(name), &bytes)?;
@@ -190,6 +194,35 @@ async fn render(
     Ok(())
 }
 
+async fn survey(path: &Path) -> CliResult<()> {
+    let RawFrame { info, samples } = decode(path)?;
+    let mut report = json!({
+        "make": info.make,
+        "model": info.model,
+        "width": info.width,
+        "height": info.height,
+        "whiteBalance": info.as_shot,
+        "warnings": info.warnings,
+    });
+    let mut engine = Engine::headless().await?;
+    // Averaging needs no more detail.
+    engine.load_raw(info, &samples, Some(512)).await?;
+    let image = engine.read_pixels().await?;
+    let picture = anthotype_raw::embedded_picture(read_file(path)?);
+    // [green to red, blue to yellow], or null without a picture.
+    report["colorCast"] = json!(picture.and_then(|picture| {
+        let rendered = image
+            .pixels
+            .as_chunks()
+            .0
+            .iter()
+            .map(|[r, g, b, _]| [*r, *g, *b]);
+        color_cast(rendered, picture.pixels.as_chunks().0.iter().copied())
+    }));
+    println!("{report}");
+    Ok(())
+}
+
 /// Returns the path of the .npy file.
 fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
     let path = folder.join(format!("{}.npy", image.stage.file_stem()));
@@ -215,8 +248,11 @@ fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
 }
 
 fn decode(path: &Path) -> CliResult<RawFrame> {
-    let file = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(anthotype_raw::decode(file)?)
+    Ok(anthotype_raw::decode(read_file(path)?)?)
+}
+
+fn read_file(path: &Path) -> CliResult<Vec<u8>> {
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
 fn read_params(argument: Option<String>) -> CliResult<Params> {

@@ -61,5 +61,7 @@
 
 - 一般測試只用 `samples/` 裡的合成樣本，不用網路。改了 `crates/samples` 之後，跑 `cargo run -p anthotype -- make-samples samples` 更新。
 - 公開的真實照片只用 CC0。
+- 公開照片的清單在 `public-samples.json`，記錄網址、授權和雜湊值，照片不進 git。`pnpm samples:report` 會下載並逐張解碼，報告在 `out/public-samples/`。雲端環境連不到 raw.pixls.us 時，從 GitHub Actions 的「Public samples」取得報告。
+- 報告列出的失敗或色偏，每種相機開一個 `needs-triage` issue。
 - 私人照片放在 repo 外面，用環境變數 `ANTHOTYPE_PRIVATE_SAMPLES` 指到資料夾，測試會逐張解碼。沒設定就略過。
 - 私人照片和由它產生的圖片不放進 repo、issue、PR 或 CI。

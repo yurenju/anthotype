@@ -43,7 +43,7 @@ if (await check(['wasm', 'node', 'scripts/build-wasm.ts', ...(verify ? ['--optim
     ]),
     check(['types', 'node_modules/.bin/tsc']),
     check(['lint and format', 'node_modules/.bin/biome', 'check', '.']),
-    check(['unit tests', 'node', '--test', 'web/src/**/*.test.ts']),
+    check(['unit tests', 'node', '--test', '{web/src,scripts}/**/*.test.ts']),
   ]);
 }
 

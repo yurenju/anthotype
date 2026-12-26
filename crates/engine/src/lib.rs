@@ -12,7 +12,7 @@ mod platform;
 mod prepare;
 mod stages;
 
-pub use compare::{Comparison, compare_rgba8};
+pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use engine::{Engine, Rgba8Image};
 pub use gpu::{Backend, GpuInfo};
 pub use params::{Params, WhiteBalance};

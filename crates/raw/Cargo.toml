@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anthotype-frame.workspace = true
+image = { workspace = true, features = ["jpeg"] }
 rawler = "0.8.0"
 
 # rawler creates random ids, which need the browser's random source there.

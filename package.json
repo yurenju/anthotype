@@ -15,7 +15,8 @@
     "dev": "node scripts/build-wasm.ts && vite web",
     "build": "node scripts/build-wasm.ts --optimize && node scripts/licenses.ts && vite build web",
     "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
-    "debug:browser": "node scripts/debug-browser.ts"
+    "debug:browser": "node scripts/debug-browser.ts",
+    "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

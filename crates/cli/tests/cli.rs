@@ -120,3 +120,15 @@ fn dumped_stages_can_be_compared() {
     assert!(!same("08-exposure"));
     assert!(!same("09-display"));
 }
+
+#[test]
+fn survey_reports_a_file_without_a_stored_picture() {
+    let survey = anthotype(&["survey", &sample("gain-map.dng")]);
+    let report = json(&survey.stdout);
+    assert_eq!(
+        (&report["width"], &report["height"]),
+        (&96.into(), &64.into())
+    );
+    assert_eq!(report["whiteBalance"]["source"], "neutral");
+    assert!(report["colorCast"].is_null());
+}

@@ -8,6 +8,7 @@ use anthotype_frame::{
     AsShot, AsShotSource, Calibration, ColorProfile, Error, ErrorCode, RawFrame, RawInfo, Rect,
     Result, normalize_neutral,
 };
+use image::{DynamicImage, ImageFormat, ImageReader};
 use rawler::decoders::{Decoder, FormatHint, RawDecodeParams, WellKnownIFD};
 use rawler::formats::tiff::{IFD, Value};
 use rawler::imgop::xyz::Illuminant;
@@ -15,6 +16,7 @@ use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
 use rawler::rawsource::RawSource;
 use rawler::tags::{DngTag, TiffCommonTag, TiffTag};
 use rawler::{RawImage, RawlerError};
+use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -27,6 +29,13 @@ fn corrupt(message: impl Into<String>) -> Error {
 
 fn unsupported_sensor(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::RawSensorUnsupported, STAGE, message)
+}
+
+pub struct RgbPicture {
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed.
+    pub pixels: Vec<u8>,
 }
 
 /// Decodes a whole RAW file. On WebAssembly a panic inside rawler cannot be
@@ -77,6 +86,48 @@ fn check_size(decoder: &dyn Decoder) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The picture the camera stored next to the RAW data, as RGB. `None` when
+/// there is none or it cannot be read.
+pub fn embedded_picture(file: Vec<u8>) -> Option<RgbPicture> {
+    let read = || {
+        let source = RawSource::new_from_shared_vec(Arc::new(file));
+        let decoder = rawler::get_decoder(&source).ok()?;
+        let params = RawDecodeParams::default();
+        // rawler does not know where every maker puts it.
+        let known = [
+            Decoder::full_image,
+            Decoder::preview_image,
+            Decoder::thumbnail_image,
+        ]
+        .iter()
+        .find_map(|read| read(&*decoder, &source, &params).ok().flatten());
+        let picture = known.or_else(|| find_jpeg(source.buf()))?.into_rgb8();
+        Some(RgbPicture {
+            width: picture.width(),
+            height: picture.height(),
+            pixels: picture.into_raw(),
+        })
+    };
+    catch_unwind(AssertUnwindSafe(read)).ok().flatten()
+}
+
+/// The largest JPEG anywhere in the file.
+fn find_jpeg(file: &[u8]) -> Option<DynamicImage> {
+    let starts = file.windows(3).enumerate();
+    let jpegs = starts.filter(|(_, bytes)| *bytes == [0xff, 0xd8, 0xff]);
+    let sized = jpegs.filter_map(|(start, _)| {
+        let jpeg = &file[start..];
+        let reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
+        let (width, height) = reader.into_dimensions().ok()?;
+        Some((u64::from(width) * u64::from(height), jpeg))
+    });
+    let mut sized: Vec<_> = sized.collect();
+    sized.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
+    sized
+        .iter()
+        .find_map(|(_, jpeg)| image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok())
 }
 
 fn map_error(error: RawlerError) -> Error {

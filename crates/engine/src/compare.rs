@@ -49,9 +49,42 @@ pub fn compare_rgba8(a: &[u8], b: &[u8], width: u32) -> Comparison {
     result
 }
 
+/// Overall tint of one picture against another of the same scene, as the
+/// difference of the mean Lab a (green to red) and b (blue to yellow). Sizes
+/// may differ. Very dark and very bright pixels hold no reliable color and are
+/// left out. `None` when nothing is left.
+pub fn color_cast(
+    actual: impl Iterator<Item = [u8; 3]>,
+    reference: impl Iterator<Item = [u8; 3]>,
+) -> Option<[f64; 2]> {
+    fn mean(pixels: impl Iterator<Item = [u8; 3]>) -> Option<[f64; 2]> {
+        let (mut sum, mut count) = ([0.0; 2], 0.0);
+        for [l, a, b] in pixels.map(color::srgb8_to_lab) {
+            if (10.0..90.0).contains(&l) {
+                sum = [sum[0] + a, sum[1] + b];
+                count += 1.0;
+            }
+        }
+        (count > 0.0).then(|| sum.map(|v| v / count))
+    }
+    let (actual, reference) = (mean(actual)?, mean(reference)?);
+    Some([actual[0] - reference[0], actual[1] - reference[1]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_cast_has_the_direction_of_the_tint() {
+        let gray = || [[128; 3], [0; 3], [255; 3]].into_iter();
+        // Black and white pixels do not count, whatever is around them.
+        let tinted = [[140, 128, 128], [0, 0, 30]].into_iter();
+        let [a, b] = color_cast(tinted, gray()).unwrap();
+        assert!(a > 3.0 && b > 0.0, "{a} {b}");
+        assert_eq!(color_cast(gray(), gray()), Some([0.0, 0.0]));
+        assert_eq!(color_cast([[0; 3]].into_iter(), gray()), None);
+    }
 
     #[test]
     fn finds_the_one_different_pixel() {

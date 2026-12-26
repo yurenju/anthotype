@@ -1,0 +1,110 @@
+[
+  {
+    "camera": "Google Pixel 2 XL",
+    "url": "https://raw.pixls.us/getfile.php/2206/nice/Google%20-%20Pixel%202%20XL%20-%2016bit%20%284:3%29.dng",
+    "license": "CC0-1.0",
+    "sha256": "5541093a369f0487fef92bcd1f5fef1be6e4e3cec2aa4d52ad38d2211f3309d7"
+  },
+  {
+    "camera": "Google Pixel 4a",
+    "url": "https://raw.pixls.us/getfile.php/4176/nice/Google%20-%20Pixel%204a%20-%2016bit%20%284:3%29.dng",
+    "license": "CC0-1.0",
+    "sha256": "11b38186ee3455376291bcdb3049728a3f9dcd94b9e82ff76855d9f3430e44be"
+  },
+  {
+    "camera": "Google Pixel 8 Pro",
+    "url": "https://raw.pixls.us/getfile.php/7751/nice/Google%20-%20Pixel%208%20Pro%20-%2016bit%20%284:3%29.dng",
+    "license": "CC0-1.0",
+    "sha256": "45420c595401547cca950ae58d552bc82b32d31ce1d58c082df33004016197f5"
+  },
+  {
+    "camera": "Olympus E-1",
+    "url": "https://raw.pixls.us/getfile.php/1800/nice/Olympus%20-%20E-1%20-%2016bit%20%284:3%29.ORF",
+    "license": "CC0-1.0",
+    "sha256": "042286653fbae5b085bef4a4e626145385ea6e82e817f166b4904abcef64457c"
+  },
+  {
+    "camera": "Olympus E-420",
+    "url": "https://raw.pixls.us/getfile.php/2150/nice/Olympus%20-%20E-420%20-%2016bit%20%284:3%29.ORF",
+    "license": "CC0-1.0",
+    "sha256": "4b981b6e82357514b00183f3c676202625a61684373cc32decb361639ed2eec4"
+  },
+  {
+    "camera": "Olympus E-PL1",
+    "url": "https://raw.pixls.us/getfile.php/1754/nice/Olympus%20-%20E-PL1%20-%2016bit%20%284:3%29.ORF",
+    "license": "CC0-1.0",
+    "sha256": "d8895526c8215925468d503d1879b18c2e3e38140bffeba77351b9e55683aac9"
+  },
+  {
+    "camera": "Olympus E-M5 Mark II",
+    "url": "https://raw.pixls.us/getfile.php/2857/nice/Olympus%20-%20E-M5%20Mark%20II%20-%2016bit%2016bit%20%22normal%22%20%284:3%29.ORI",
+    "license": "CC0-1.0",
+    "sha256": "f2c7a1dfbfcc6093b28373a1616569b8bd9c2d91cb708480b8312d510c57fbd6"
+  },
+  {
+    "camera": "OM System OM-5",
+    "url": "https://raw.pixls.us/getfile.php/6343/nice/OM%20System%20-%20OM-5%20-%2016bit%20%284:3%29.ORF",
+    "license": "CC0-1.0",
+    "sha256": "ee0213ee4899d677d9bd538d8cfa4d0f69bdbacd462c1cf3ca3901036cf2fce7"
+  },
+  {
+    "camera": "Canon EOS 350D",
+    "url": "https://raw.pixls.us/getfile.php/758/nice/Canon%20-%20EOS%20350D%20-%20RAW%20%283:2%29.CR2",
+    "license": "CC0-1.0",
+    "sha256": "8cbb84e04d93b005fe082da9c954122a612b5281af00aa088d767850f343fd38"
+  },
+  {
+    "camera": "Canon EOS R6",
+    "url": "https://raw.pixls.us/getfile.php/4662/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3",
+    "license": "CC0-1.0",
+    "sha256": "81fab349ae9080fd0172583b7fd5ea36806e95ffa434909d2ccc6527dde34ee6"
+  },
+  {
+    "camera": "Nikon D70",
+    "url": "https://raw.pixls.us/getfile.php/2060/nice/Nikon%20-%20D70%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%201%29%29%20%283:2%29.NEF",
+    "license": "CC0-1.0",
+    "sha256": "dd6405aeb33b0cd5bf66c98ba98ccbb478a765450cfd130810e470dab8d1f4b4"
+  },
+  {
+    "camera": "Nikon Z 6",
+    "url": "https://raw.pixls.us/getfile.php/3582/nice/Nikon%20-%20Z%206%20-%2014bit%2014bit%20lossless%20compressed%20%283:2%29.NEF",
+    "license": "CC0-1.0",
+    "sha256": "c079345fc93f53a4f0d322f8ddaae505f920c36015f25b58befccaa61db1af31"
+  },
+  {
+    "camera": "Sony DSLR-A100",
+    "url": "https://raw.pixls.us/getfile.php/2346/nice/Sony%20-%20DSLR-A100%20-%20compressed%20%283:2%29.ARW",
+    "license": "CC0-1.0",
+    "sha256": "4df7981ac4baec9648b4f106751ea4b09a6e27bc70a15f8ef09bec051fec362d"
+  },
+  {
+    "camera": "Sony ILCE-7M3",
+    "url": "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW",
+    "license": "CC0-1.0",
+    "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f"
+  },
+  {
+    "camera": "Panasonic DMC-GF1",
+    "url": "https://raw.pixls.us/getfile.php/880/nice/Panasonic%20-%20DMC-GF1%20-%204:3.rw2",
+    "license": "CC0-1.0",
+    "sha256": "c660fac3f9e4a3e03c1496db62abbe50a73ed3bd6a11056c41badf87cd0b7841"
+  },
+  {
+    "camera": "Panasonic DC-GX9",
+    "url": "https://raw.pixls.us/getfile.php/2446/nice/Panasonic%20-%20DC-GX9%20-%204:3.RW2",
+    "license": "CC0-1.0",
+    "sha256": "a9e35ffe3ccd2bdc8fe44e4c8dec55f3a7ad7e2369bcf923be4c577c4fa6230f"
+  },
+  {
+    "camera": "Fujifilm X-A3",
+    "url": "https://raw.pixls.us/getfile.php/1371/nice/Fujifilm%20-%20X-A3%20-%2014bit%2014bit%20uncompressed%20%283:2%29.RAF",
+    "license": "CC0-1.0",
+    "sha256": "4187cb5caa72320a74e9b4355db01e8e21edd43f3084873f9b9b67169d8d4ad8"
+  },
+  {
+    "camera": "Fujifilm X-T3",
+    "url": "https://raw.pixls.us/getfile.php/2783/nice/Fujifilm%20-%20X-T3%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF",
+    "license": "CC0-1.0",
+    "sha256": "95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754"
+  }
+]
