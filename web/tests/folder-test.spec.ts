@@ -55,6 +55,13 @@ test('new photos are found without choosing the folder again', async ({
   const report = JSON.parse(text);
   expect(report.visits).toMatchObject([{ reason: 'open', access: 'granted' }]);
   expect(report.scan).toMatchObject({ jpg: 2, dng: 1, paired: 1, read: { bytes: 5 } });
+  expect(report.scan.dngByName).toMatchObject({ '.RAW-02.ORIGINAL.dng found': 1 });
+  expect(report.scan.samples).toContainEqual({
+    pattern: 'PXL_#.RAW-02.ORIGINAL.dng',
+    type: expect.any(String),
+    content: 'other',
+    bytes: 5,
+  });
   expect(report.errors).toEqual([]);
   await context.close();
 });

@@ -51,11 +51,17 @@ interface Scan {
   at: string;
   listMs: number;
   files: number;
+  /** Files with the name of another file in the same folder. */
+  sameName: number;
   folders: number;
   jpg: number;
   dng: number;
   paired: number;
   patterns: Record<string, number>;
+  /** What some files really are, whatever their name says. */
+  samples: { pattern: string; type: string; content: string; bytes: number }[];
+  /** Asking for the DNG of a JPEG by its name, without listing. */
+  dngByName: Record<string, number>;
   /** Asking for the size and date of some files. */
   metadata: { files: number; ms: number };
   added: { jpg: number; dng: number };
@@ -104,7 +110,7 @@ const save = async () => wait((await openStore()).put(saved, 'saved'));
 function showReport(): void {
   // Lists every field on purpose: file names must never get in here.
   const report = {
-    folderTestVersion: 1,
+    folderTestVersion: 2,
     commit: __COMMIT__,
     browser: navigator.userAgent,
     installed: matchMedia('(display-mode: standalone)').matches,
@@ -130,9 +136,11 @@ function fail(step: string, error: unknown): void {
 async function listFiles(folder: Folder) {
   const files = new Map<string, FileSystemFileHandle>();
   let folders = 0;
+  let sameName = 0;
   const visit = async (directory: FileSystemDirectoryHandle, prefix: string) => {
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind === 'file') {
+        if (files.has(prefix + name)) sameName++;
         files.set(prefix + name, handle as FileSystemFileHandle);
       } else if (!name.startsWith('.')) {
         folders++;
@@ -141,7 +149,53 @@ async function listFiles(folder: Folder) {
     }
   };
   await visit(folder, '');
-  return { files, folders };
+  return { files, folders, sameName };
+}
+
+/** The first bytes tell the format. A DNG starts like a TIFF. */
+async function contentOf(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const text = String.fromCharCode(...bytes);
+  if (text.startsWith('\xff\xd8')) return 'jpeg';
+  if (text.startsWith('II*\0') || text.startsWith('MM\0*')) return 'tiff';
+  return text.slice(4, 8) === 'ftyp' ? 'mp4' : 'other';
+}
+
+/** Up to three files of every naming pattern. */
+async function readSamples(files: Map<string, FileSystemFileHandle>): Promise<Scan['samples']> {
+  const samples: Scan['samples'] = [];
+  const counts = new Map<string, number>();
+  for (const [path, handle] of files) {
+    const pattern = Object.keys(namePatterns([path]))[0] as string;
+    const count = counts.get(pattern) ?? 0;
+    if (count === 3) continue;
+    counts.set(pattern, count + 1);
+    try {
+      const file = await handle.getFile();
+      const content = await contentOf(file);
+      samples.push({ pattern, type: file.type, content, bytes: file.size });
+    } catch (error) {
+      samples.push({ pattern, type: '', content: (error as Error).name, bytes: 0 });
+    }
+  }
+  return samples;
+}
+
+async function findDngByName(folder: Folder, photos: string[]): Promise<Scan['dngByName']> {
+  const results: Scan['dngByName'] = {};
+  const raw = photos.filter((path) => /^PXL_[^/]*\.RAW-01\./.test(path)).slice(0, 5);
+  for (const path of raw) {
+    for (const ending of ['.RAW-02.ORIGINAL.dng', '.RAW-02.dng', '.RAW-01.dng', '.dng']) {
+      let result = 'found';
+      try {
+        await folder.getFileHandle(path.replace(/\.RAW-01\..*$/, ending));
+      } catch (error) {
+        result = (error as Error).name;
+      }
+      results[`${ending} ${result}`] = (results[`${ending} ${result}`] ?? 0) + 1;
+    }
+  }
+  return results;
 }
 
 const count = (paths: string[], format: string) =>
@@ -150,7 +204,7 @@ const count = (paths: string[], format: string) =>
 async function scanFolder(folder: Folder, isFirst: boolean): Promise<void> {
   status.textContent = '掃描中';
   let start = performance.now();
-  const { files, folders } = await listFiles(folder);
+  const { files, folders, sameName } = await listFiles(folder);
   const listMs = since(start);
   const paths = [...files.keys()];
   if (isFirst) saved.known = new Set(paths);
@@ -185,11 +239,14 @@ async function scanFolder(folder: Folder, isFirst: boolean): Promise<void> {
     at: now(),
     listMs,
     files: paths.length,
+    sameName,
     folders,
     jpg: count(photos, 'jpg'),
     dng: count(photos, 'dng'),
     paired: pairedShots(paths).size,
-    patterns: namePatterns(photos),
+    patterns: namePatterns(paths),
+    samples: await readSamples(files),
+    dngByName: await findDngByName(folder, photos),
     metadata,
     added: { jpg: count(added, 'jpg'), dng: count(added, 'dng') },
     read,
