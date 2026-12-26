@@ -1,7 +1,7 @@
 //! Compares decoded synthetic files with the values they were made from.
 
 use anthotype_frame::{AsShotSource, ErrorCode, RawFrame, Rect, color};
-use anthotype_samples::{HEIGHT, Sample, WIDTH, WhiteBalanceTag};
+use anthotype_samples::{HEIGHT, LOCAL_GAIN_WEIGHTS, Sample, WIDTH, WhiteBalanceTag};
 
 fn decode(sample: &Sample) -> RawFrame {
     anthotype_raw::decode(sample.to_dng()).unwrap()
@@ -125,6 +125,53 @@ fn gain_maps_for_a_part_of_the_photo_are_left_out() {
 }
 
 #[test]
+fn look_matches_what_was_written() {
+    let info = decode(&Sample {
+        look_table: true,
+        local_gain: true,
+        ..Default::default()
+    })
+    .info;
+    assert_eq!(info.warnings, Vec::<String>::new());
+    let look = info.look;
+    assert_eq!(look.tone_curve, Some(vec![[0.0, 0.0], [1.0, 1.0]]));
+
+    let map = look.local_gain.unwrap();
+    assert_eq!((map.columns, map.rows, map.steps), (4, 3, 9));
+    assert_eq!(map.input_weights, LOCAL_GAIN_WEIGHTS);
+    // Last column of the second row, fourth factor: x = 1, y = 1/2.
+    let gain = map.gains[(4 + 3) * 9 + 3].to_f64();
+    let expected = Sample::local_gain(1.0, 0.5, 3.0 / 9.0);
+    assert!((gain - expected).abs() < 1e-3, "{gain}, not {expected}");
+
+    let table = look.table.unwrap();
+    assert_eq!((table.hues, table.saturations, table.values), (6, 3, 5));
+    assert!(table.srgb_value);
+    // Fifth value, any hue, second saturation.
+    let entry = table.entries[(4 * 6 + 2) * 3 + 1].map(f64::from);
+    for (actual, expected) in entry.into_iter().zip(Sample::look_change(0.5, 1.0)) {
+        assert!((actual - expected).abs() < 1e-2, "{entry:?}");
+    }
+}
+
+#[test]
+fn unusable_tone_curves_are_left_out() {
+    for points in [
+        vec![[0.0, 0.0]],
+        vec![[0.0, 0.0], [0.0, 0.5], [1.0, 1.0]],
+        vec![[0.0, 0.0], [1.0, f32::NAN]],
+    ] {
+        let info = decode(&Sample {
+            tone_curve: Some(points),
+            ..Default::default()
+        })
+        .info;
+        assert_eq!(info.look.tone_curve, None);
+        assert_eq!(info.warnings, ["ProfileToneCurve not applied"]);
+    }
+}
+
+#[test]
 fn bad_files_have_fixed_codes() {
     let mut damaged = Sample::default().to_dng();
     damaged.truncate(damaged.len() / 2);
@@ -147,6 +194,8 @@ fn bad_files_have_fixed_codes() {
 fn damaged_headers_never_crash() {
     let file = Sample {
         gain_map: true,
+        local_gain: true,
+        own_light: Some(color::D50),
         ..Default::default()
     }
     .to_dng();

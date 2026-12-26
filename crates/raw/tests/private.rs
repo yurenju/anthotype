@@ -13,13 +13,15 @@ fn private_samples() {
         let info = anthotype_raw::decode(std::fs::read(&path).unwrap())
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
             .info;
-        let expected = match info.model.as_str() {
-            "Pixel 10 Pro" => Some((4080, 3072)),
-            "E-M5 Mark II" => Some((4640, 3472)),
-            _ => None,
-        };
-        if let Some(size) = expected {
-            assert_eq!((info.width, info.height), size, "{}", path.display());
+        // Phones store other sizes when zooming and at full resolution.
+        if info.model == "E-M5 Mark II" {
+            let size = (info.width, info.height);
+            assert_eq!(size, (4640, 3472), "{}", path.display());
+        }
+        if info.model.starts_with("Pixel") {
+            assert!(info.look.local_gain.is_some(), "{}", path.display());
+            assert!(info.look.table.is_some(), "{}", path.display());
+            assert_eq!(info.color.calibrations.len(), 3, "{}", path.display());
         }
         count += 1;
     }

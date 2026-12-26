@@ -251,7 +251,7 @@ fn stages_match_the_generator() {
     let names: Vec<_> = images.iter().map(|image| image.stage.file_stem()).collect();
     let mut sorted = names.clone();
     sorted.sort();
-    assert_eq!((names.len(), &names), (9, &sorted));
+    assert_eq!((names.len(), &names), (12, &sorted));
 
     // Neutral gray (160) at a green photosite. Green is the strongest channel
     // in daylight, so its balance is 1.
@@ -266,7 +266,10 @@ fn stages_match_the_generator() {
         (Stage::Demosaic, gray),
         (Stage::Resize, gray),
         (Stage::Rec2020, gray),
+        (Stage::LocalGain, gray),
         (Stage::Exposure, gray),
+        (Stage::LookTable, gray),
+        (Stage::ToneCurve, gray),
         (Stage::Display, 160.0 / 255.0),
     ] {
         let image = stage(&images, name);

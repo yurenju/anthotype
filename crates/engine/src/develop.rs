@@ -1,8 +1,17 @@
 use crate::gpu::Gpu;
 use crate::pass::Pass;
 use crate::stages::Stage;
-use anthotype_frame::Result;
 use anthotype_frame::color::{self, Mat3, Vec3};
+use anthotype_frame::{RawInfo, Result};
+use half::f16;
+use wgpu::{Texture, TextureFormat, TextureUsages};
+
+/// Width of the textures that hold a long list, row by row. Every device
+/// supports it.
+const LIST_WIDTH: usize = 1024;
+/// Inputs of the tone curve texture. The curve is steep near black, where each
+/// step of the display needs a few.
+const TONE_SAMPLES: usize = 4096;
 
 /// Everything the pass needs besides the preview.
 #[derive(Clone)]
@@ -13,8 +22,104 @@ pub(crate) struct DevelopSettings {
     pub to_rec2020: Mat3,
     /// EXIF, 1 to 8.
     pub orientation: u8,
-    /// Stops.
+    /// Stops, from the photo and from the user.
+    pub baseline_exposure: f64,
     pub exposure: f64,
+    pub has_tone_curve: bool,
+}
+
+/// The look of one photo on the GPU.
+pub(crate) struct LookTextures {
+    local_gains: Texture,
+    table: Texture,
+    tone: Texture,
+    /// Columns, rows and steps. All 0 without a map.
+    local_gain_size: [u32; 3],
+    /// Grid position of the corner of the preview, and its size in grid steps.
+    local_gain_origin: [f32; 2],
+    local_gain_extent: [f32; 2],
+    local_gain_weights: [f32; 5],
+    /// Hues, saturations and values. All 0 without a table.
+    table_size: [u32; 3],
+    table_srgb_value: bool,
+}
+
+impl LookTextures {
+    /// Leaves colors as they are.
+    pub fn none(gpu: &Gpu) -> Result<Self> {
+        Ok(Self {
+            local_gains: list(gpu, "local-gains", TextureFormat::R16Float, &[f16::ONE])?,
+            table: list(
+                gpu,
+                "look-table",
+                TextureFormat::Rgba16Float,
+                &[[f16::ONE; 4]],
+            )?,
+            tone: list(gpu, "tone-curve", TextureFormat::R16Float, &[f16::ONE])?,
+            local_gain_size: [0; 3],
+            local_gain_origin: [0.0; 2],
+            local_gain_extent: [0.0; 2],
+            local_gain_weights: [0.0; 5],
+            table_size: [0; 3],
+            table_srgb_value: false,
+        })
+    }
+
+    pub fn new(gpu: &Gpu, info: &RawInfo) -> Result<Self> {
+        let mut out = Self::none(gpu)?;
+        let tone = info.look.sample_tone(TONE_SAMPLES);
+        let tone: Vec<_> = tone.into_iter().map(f16::from_f64).collect();
+        out.tone = list(gpu, "tone-curve", TextureFormat::R16Float, &tone)?;
+        if let Some(map) = &info.look.local_gain {
+            out.local_gains = list(gpu, "local-gains", TextureFormat::R16Float, &map.gains)?;
+            out.local_gain_size = [map.columns, map.rows, map.steps];
+            out.local_gain_weights = map.input_weights;
+            let (active, crop) = (info.active_area, info.crop);
+            for (axis, (start, length, active_length)) in [
+                (crop.x - active.x, crop.width, active.width),
+                (crop.y - active.y, crop.height, active.height),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                // A map with one point has no spacing.
+                let spacing = map.spacing[axis];
+                let density = if spacing > 0.0 { 1.0 / spacing } else { 0.0 };
+                let fraction = |v: u32| f64::from(v) / f64::from(active_length);
+                out.local_gain_origin[axis] =
+                    ((fraction(start) - map.origin[axis]) * density) as f32;
+                out.local_gain_extent[axis] = (fraction(length) * density) as f32;
+            }
+        }
+        if let Some(table) = &info.look.table {
+            out.table = list(
+                gpu,
+                "look-table",
+                TextureFormat::Rgba16Float,
+                &table.entries,
+            )?;
+            out.table_size = [table.hues, table.saturations, table.values];
+            out.table_srgb_value = table.srgb_value;
+        }
+        Ok(out)
+    }
+}
+
+/// A texture with these values, `LIST_WIDTH` per row.
+fn list<T: bytemuck::Pod>(
+    gpu: &Gpu,
+    label: &str,
+    format: TextureFormat,
+    values: &[T],
+) -> Result<Texture> {
+    let rows = values.len().div_ceil(LIST_WIDTH);
+    let size = (LIST_WIDTH as u32, rows as u32);
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let texture = gpu.texture(label, size, format, usage)?;
+    let mut padded = values.to_vec();
+    padded.resize(rows * LIST_WIDTH, T::zeroed());
+    gpu.upload(&texture, size, &padded);
+    Ok(texture)
 }
 
 #[repr(C)]
@@ -23,11 +128,25 @@ struct Uniforms {
     rebalance: [f32; 4],
     to_rec2020: [[f32; 4]; 3],
     to_srgb: [[f32; 4]; 3],
+    to_prophoto: [[f32; 4]; 3],
+    from_prophoto: [[f32; 4]; 3],
+    /// The last number is 1 when value is sRGB encoded.
+    table_size: [u32; 4],
+    local_gain_size: [u32; 4],
+    /// Shares of red, green, blue and the smallest channel.
+    local_gain_weights: [f32; 4],
+    local_gain_origin: [f32; 2],
+    local_gain_extent: [f32; 2],
     origin: [i32; 2],
     step_x: [i32; 2],
     step_y: [i32; 2],
     last_stage: u32,
+    baseline_gain: f32,
     exposure_gain: f32,
+    /// Share of the largest channel.
+    local_gain_weight_max: f32,
+    tone_samples: u32,
+    padding: u32,
 }
 
 pub(crate) struct Develop {
@@ -45,6 +164,7 @@ impl Develop {
         &mut self,
         gpu: &Gpu,
         preview: &wgpu::Texture,
+        look: &LookTextures,
         settings: &DevelopSettings,
         stage: Stage,
         target: &wgpu::Texture,
@@ -52,21 +172,43 @@ impl Develop {
         let [r, g, b] = settings.rebalance.map(|v| v as f32);
         let size = (preview.width(), preview.height());
         let [origin, step_x, step_y] = orient(settings.orientation, size);
+        let [hues, saturations, values] = look.table_size;
+        let [columns, rows, steps] = look.local_gain_size;
+        let [red, green, blue, smallest, largest] = look.local_gain_weights;
         let uniforms = Uniforms {
             rebalance: [r, g, b, 1.0],
             to_rec2020: gpu_rows(&settings.to_rec2020),
             to_srgb: gpu_rows(&color::rec2020_to_srgb()),
+            to_prophoto: gpu_rows(&color::rec2020_to_prophoto()),
+            from_prophoto: gpu_rows(&color::prophoto_to_rec2020()),
+            table_size: [hues, saturations, values, look.table_srgb_value.into()],
+            local_gain_size: [columns, rows, steps, 0],
+            local_gain_weights: [red, green, blue, smallest],
+            local_gain_origin: look.local_gain_origin,
+            local_gain_extent: look.local_gain_extent,
             origin,
             step_x,
             step_y,
             last_stage: match stage {
                 Stage::Rec2020 => 0,
-                Stage::Exposure => 1,
-                _ => 2,
+                Stage::LocalGain => 1,
+                Stage::Exposure => 2,
+                Stage::LookTable => 3,
+                Stage::ToneCurve => 4,
+                _ => 5,
             },
-            exposure_gain: settings.exposure.exp2() as f32,
+            baseline_gain: settings.baseline_exposure.exp2() as f32,
+            exposure_gain: (settings.baseline_exposure + settings.exposure).exp2() as f32,
+            local_gain_weight_max: largest,
+            tone_samples: if settings.has_tone_curve {
+                TONE_SAMPLES as u32
+            } else {
+                0
+            },
+            padding: 0,
         };
-        self.pass.draw(gpu, &uniforms, &[preview], target, None);
+        let inputs = [preview, &look.local_gains, &look.table, &look.tone];
+        self.pass.draw(gpu, &uniforms, &inputs, target, None);
         gpu.check()
     }
 }

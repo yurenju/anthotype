@@ -15,7 +15,10 @@ pub enum Stage {
     Demosaic,
     Resize,
     Rec2020,
+    LocalGain,
     Exposure,
+    LookTable,
+    ToneCurve,
     Display,
 }
 
@@ -30,8 +33,11 @@ impl Stage {
             Self::Demosaic => "05-demosaic",
             Self::Resize => "06-resize",
             Self::Rec2020 => "07-rec2020",
-            Self::Exposure => "08-exposure",
-            Self::Display => "09-display",
+            Self::LocalGain => "08-local-gain",
+            Self::Exposure => "09-exposure",
+            Self::LookTable => "10-look-table",
+            Self::ToneCurve => "11-tone-curve",
+            Self::Display => "12-display",
         }
     }
 }

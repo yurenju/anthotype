@@ -106,7 +106,7 @@ fn dumped_stages_can_be_compared() {
             &out,
         ]);
         assert!(result.status.success(), "{result:?}");
-        assert_eq!(json(&result.stdout)["stages"].as_array().unwrap().len(), 9);
+        assert_eq!(json(&result.stdout)["stages"].as_array().unwrap().len(), 12);
         folder
     };
     let (a, b) = (render("stages-a", 0.0), render("stages-b", 0.5));
@@ -116,9 +116,9 @@ fn dumped_stages_can_be_compared() {
     };
     // Only the steps from exposure on differ, which is how to find a culprit.
     assert!(same("05-demosaic"));
-    assert!(same("07-rec2020"));
-    assert!(!same("08-exposure"));
-    assert!(!same("09-display"));
+    assert!(same("08-local-gain"));
+    assert!(!same("09-exposure"));
+    assert!(!same("12-display"));
 }
 
 #[test]

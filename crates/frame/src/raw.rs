@@ -1,4 +1,5 @@
 use crate::color::Vec3;
+use crate::look::Look;
 use crate::profile::ColorProfile;
 use serde::{Deserialize, Serialize};
 
@@ -73,8 +74,10 @@ pub struct RawInfo {
     pub color: ColorProfile,
     pub gain_map: Option<GainMap>,
     /// Stops that belong to the normal look of the photo, from DNG
-    /// `BaselineExposure`. The engine adds them to the exposure parameter.
+    /// `BaselineExposure` or known for the camera. The engine adds them to the
+    /// exposure parameter.
     pub baseline_exposure: f64,
+    pub look: Look,
     /// Things in the file that are not supported and were left out.
     pub warnings: Vec<String>,
 }

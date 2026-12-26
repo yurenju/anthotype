@@ -61,7 +61,7 @@ test('choose, edit, reset and switch the backend', async ({ page, backend }) => 
   for (const value of await gray(page)) expect(Math.abs(value - 160)).toBeLessThanOrEqual(1);
 });
 
-for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.dng']) {
+for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.dng', 'look.dng']) {
   test(`${name} looks the same as on the command line`, async ({ page, backend }, testInfo) => {
     await open(page, backend);
     await choose(page, name);
