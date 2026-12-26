@@ -4,6 +4,7 @@
 
 ## Agent 流程
 
+- **路線圖**：要做的事和粗略順序在 `docs/roadmap.md`。輪到的項目才開 spec，做完一項就更新它。
 - **Issue**：放在 GitHub Issues。開、讀、認領 issue 的做法見 `docs/agents/issue-tracker.md`。
 - **Label**：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，意思見 `docs/agents/issue-tracker.md`。
 - **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
