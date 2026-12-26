@@ -1,0 +1,10 @@
+{
+  "name": "anthotype 資料夾測試",
+  "short_name": "資料夾測試",
+  "start_url": "./folder-test.html",
+  "scope": "./folder-test.html",
+  "display": "standalone",
+  "background_color": "#1b1b1b",
+  "theme_color": "#1b1b1b",
+  "icons": [{ "src": "./folder-test.png", "sizes": "512x512", "type": "image/png" }]
+}
