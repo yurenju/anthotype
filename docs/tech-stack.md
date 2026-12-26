@@ -1,0 +1,95 @@
+# 技術選型
+
+這份文件記錄用什麼技術、為什麼。還沒做到的部分只寫方向，輪到時再定細節。引擎的選擇見 [ADR 0002](adr/0002-rust-wgpu-engine.md)。
+
+## 選擇的標準
+
+程式主要由 AI agent 寫，所以依序看：
+
+1. **agent 熟悉**：公開範例多、寫法穩定。
+2. **agent 能自己驗證**：在雲端容器裡就能測，不用真的 Cloudflare 帳號，錯誤盡量由型別和 lint 抓到。
+3. **安全不靠自己寫**：密碼學這類容易出錯的部分用現成套件。
+
+套件能少就少。加新套件前，先看瀏覽器、Node 或 Cloudflare 有沒有內建。
+
+## 總表
+
+| 部分 | 選擇 | 狀態 |
+|---|---|---|
+| 解碼和引擎 | Rust、rawler、wgpu | 使用中 |
+| 建置 | Vite、pnpm | 使用中 |
+| 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 單張修圖開始用 |
+| 樣式和元件 | CSS Modules、Base UI | 單張修圖開始用 |
+| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖開始用 |
+| 錯誤處理 | 自己寫的小型 `Result` | 單張修圖開始用 |
+| 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
+| 雲端資料 | D1 直接寫 SQL，原檔放 R2 | 方向，做雲端與圖庫時確認 |
+| 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
+| Rust 的格式和 lint | rustfmt、Clippy | 使用中 |
+| TypeScript 的格式和 lint | Oxfmt、Oxlint | 單張修圖開始用，取代 Biome |
+| 測試 | `cargo test`、Node 內建測試、Playwright | 使用中 |
+| 後端測試 | Vitest 加上 `@cloudflare/vitest-plugin` | 方向，做雲端與圖庫時確認 |
+
+## 前端
+
+React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重畫，不等 React 更新。
+
+修圖步驟先寫進 IndexedDB，再同步到 D1，然後到其他裝置。所以換一台裝置，仍然看得到完整的步驟記錄，也能復原和重設。
+
+## 錯誤處理
+
+- **可預期的錯誤用回傳值**：例如格式不支援、空間不足、離線、登入過期、同步衝突。回傳 `Result`，成功時有資料，失敗時有固定的錯誤代碼。
+- **程式寫錯才用例外**：在最外層接住，寫進診斷資訊。
+- **外部錯誤在邊界轉換**：瀏覽器、IndexedDB、網路和 Rust 的錯誤，一進來就轉成我們的錯誤代碼。
+- **每種錯誤都要決定**顯示什麼，以及能不能重試。畫面和 API 共用同一份清單，並和 `crates/frame/src/error.rs` 一致。
+
+會回傳 `Result` 的 TypeScript 函式，名稱用 `try` 開頭，例如 `trySave`，讓 lint 能抓到沒處理的結果。
+
+考慮過 Effect。它連非同步和相依管理都有自己的寫法，用了會擴散到整個專案。如果同步的重試和取消變得很複雜，再評估只在那一塊使用。
+
+## 後端
+
+運算都在裝置上（[ADR 0001](adr/0001-edit-on-device.md)），Worker 只負責存檔、同步和確認身分，同時提供網頁和 API。前後端共用 TypeScript 型別。資料表不多，所以不用 ORM。
+
+### 登入
+
+一個部署只有一位擁有者，用 passkey 登入。
+
+1. 部署時填一組隨機產生的「設定碼」，存成 Worker 的密鑰。
+2. 第一次打開網站時輸入設定碼，建立第一把 passkey。
+3. 建立後關閉註冊，之後只能用 passkey 登入。
+
+要遵守的規則：
+
+- 設定碼沒設定、太短，或還是範例裡的文字時，拒絕註冊。
+- 用過的設定碼把雜湊存進 D1，不能再用。這筆紀錄和建立 passkey 要一起成功或一起失敗。
+- passkey 全部遺失時，到 Cloudflare 後台換一組新的設定碼重新註冊。這會撤銷所有舊的 passkey 和登入狀態，照片不受影響。
+- 設定碼只用表單送出，不放在網址裡。
+- 新增裝置的連結很快過期，只能用一次，產生前要再驗證一次 passkey。
+- 只接受註冊時的網址。passkey 綁定網域，換網址就要重新註冊。
+- Android 同步 app（[#14](https://github.com/yurenju/anthotype/issues/14)）不沿用網頁的登入狀態，另外用可以撤銷的裝置金鑰。
+- 離線時不用登入也能修已下載的照片，同步時才需要登入。
+
+考慮過 Cloudflare Access。它不用自己寫登入，但架設時多一個步驟，也要定期重新登入。
+
+## 測試和 lint
+
+| 部分 | 怎麼測 |
+|---|---|
+| 解碼和引擎 | Rust 測試 |
+| 畫面、IndexedDB、離線 | Playwright，不另外加 React 元件測試工具，也不用模擬的 IndexedDB |
+| 較複雜的 TypeScript 邏輯 | 放在元件外面，用 Node 內建測試 |
+| Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
+| passkey | Playwright 的虛擬 passkey，加上真機試一次 |
+
+跟算圖無關的瀏覽器測試只跑一次，不用 WebGPU 和 WebGL2 都跑。
+
+開始寫 React 時，加上這些檢查：
+
+- 呼叫 `try` 開頭的函式卻丟掉結果，就報錯（Oxlint 自訂規則）。
+- 錯誤代碼對應的顯示文字用完整的型別，漏一種就不能編譯。
+- 忘了 `await`、`switch` 漏掉情況、React Hook 用錯、檔案互相匯入（Oxlint 內建規則）。
+
+選 Oxlint 是因為 agent 常犯的錯多半要有型別資訊才抓得到，而它直接用 TypeScript 7 的編譯器檢查，這部分在 2026 年 7 月[成為正式功能](https://oxc.rs/blog/2026-07-22-type-aware-linting-stable)。原本用的 Biome，同類規則還在試驗區。typescript-eslint 還不支援 TypeScript 7（2026-12 查證）。Oxfmt 跟 Oxlint 是同一套工具，排出來的格式和現在幾乎一樣。
+
+Oxlint 的自訂規則還是 alpha，Oxfmt 也還沒出 1.0，所以兩個都鎖定版本，升級時要重新確認。
