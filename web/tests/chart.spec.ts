@@ -1,28 +1,17 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, waitUntilReady } from './fixtures.ts';
+import { expect, getState, open, readColors, test, waitUntilIdle } from './fixtures.ts';
 
 const chart = JSON.parse(
   readFileSync(new URL('../../crates/engine/src/chart.json', import.meta.url), 'utf8'),
 ) as { patch: number; columns: number; srgb: [number, number, number][] };
 
-test('draws the chart in its defined colors on the requested backend', async ({
-  page,
-  backend,
-}) => {
-  await page.goto(`./?backend=${backend}`);
-  const state = await waitUntilReady(page);
-  expect(state.gpu?.backend).toBe(backend);
-
-  const centers = await page.evaluate(
-    async ({ patch, columns, count }) => {
-      const { width, rgba8 } = await window.__anthotype.readPixels();
-      return Array.from({ length: count }, (_, i) => {
-        const x = (i % columns) * patch + patch / 2;
-        const y = Math.floor(i / columns) * patch + patch / 2;
-        return [...rgba8.slice((y * width + x) * 4, (y * width + x) * 4 + 3)];
-      });
-    },
-    { ...chart, count: chart.srgb.length },
+test('draws the chart in its defined colors', async ({ page, backend }) => {
+  await open(page, backend);
+  await page.evaluate(() => window.__anthotype.loadChart());
+  const center = (n: number) => n * chart.patch + chart.patch / 2;
+  const centers = await readColors(
+    page,
+    chart.srgb.map((_, i) => [center(i % chart.columns), center(Math.floor(i / chart.columns))]),
   );
   chart.srgb.forEach((expected, i) => {
     // Rounding may move a channel by one step.
@@ -33,22 +22,27 @@ test('draws the chart in its defined colors on the requested backend', async ({
   });
 });
 
-test('the canvas shows the chart', async ({ page, backend }) => {
-  await page.goto(`./?backend=${backend}`);
-  await waitUntilReady(page);
-  // Patch 12 is pure red, which nothing else on the page is.
-  const screenshot = (await page.locator('canvas').screenshot({ scale: 'css' })).toString('base64');
-  const color = await page.evaluate(
-    async ({ screenshot, patch }) => {
-      const blob = await (await fetch(`data:image/png;base64,${screenshot}`)).blob();
-      const bitmap = await createImageBitmap(blob);
-      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
-      context?.drawImage(bitmap, 0, 0);
-      return [...(context?.getImageData(patch / 2, patch * 2.5, 1, 1).data ?? [])];
-    },
-    { screenshot, patch: chart.patch },
-  );
-  expect(color).toEqual([255, 0, 0, 255]);
+test('the chart reaches the screen', async ({ page, backend }) => {
+  await open(page, backend);
+  await page.evaluate(() => window.__anthotype.loadChart());
+  // The controls are gray, so pure red can only come from the canvas.
+  await expect
+    .poll(async () => {
+      const png = (await page.locator('#view').screenshot({ scale: 'css' })).toString('base64');
+      return page.evaluate(async (png) => {
+        const blob = await (await fetch(`data:image/png;base64,${png}`)).blob();
+        const bitmap = await createImageBitmap(blob);
+        const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+        context?.drawImage(bitmap, 0, 0);
+        const data = context?.getImageData(0, 0, bitmap.width, bitmap.height).data ?? [];
+        let red = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 0) red++;
+        }
+        return red;
+      }, png);
+    })
+    .toBeGreaterThan(100);
 });
 
 test('fails clearly when the requested backend is missing', async ({ page, backend }) => {
@@ -60,7 +54,9 @@ test('fails clearly when the requested backend is missing', async ({ page, backe
     }
   }, backend);
   await page.goto(`./?backend=${backend}`);
-  await page.waitForFunction(() => window.__anthotype?.getState().status === 'error');
-  const state = await page.evaluate(() => window.__anthotype.getState());
+  await waitUntilIdle(page);
+  const state = await getState(page);
   expect(state.error?.code).toBe('GPU_UNAVAILABLE');
+  expect(state.gpu).toBeNull();
+  await expect(page.locator('#message')).toContainText('不能用這個後端');
 });

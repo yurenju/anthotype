@@ -28,7 +28,7 @@ async function inOrder(steps: Step[]) {
 }
 
 const clippy = ['clippy', '--quiet'];
-const wasmPackages = ['-p', 'anthotype-web-engine'];
+const wasmPackages = ['-p', 'anthotype-web-engine', '-p', 'anthotype-web-decoder'];
 const wasmTarget = ['--release', '--target', 'wasm32-unknown-unknown'];
 const deny = ['--', '-D', 'warnings'];
 // The type check needs the generated bindings. Cargo steps share a lock, so
@@ -49,7 +49,10 @@ if (await check(['wasm', 'node', 'scripts/build-wasm.ts', ...(verify ? ['--optim
 
 if (verify && !failed) {
   process.env.ANTHOTYPE_TEST_BUILD = '1';
-  if (await check(['build', 'node_modules/.bin/vite', 'build', 'web'])) {
+  if (
+    (await check(['licenses', 'node', 'scripts/licenses.ts'])) &&
+    (await check(['build', 'node_modules/.bin/vite', 'build', 'web']))
+  ) {
     await check(['browser tests', 'node_modules/.bin/playwright', 'test', '--trace', 'off']);
   }
 }

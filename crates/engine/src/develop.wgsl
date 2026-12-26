@@ -1,8 +1,10 @@
-// Camera color to the screen: color matrix, exposure, sRGB. Runs on every
+// Balanced camera color to the screen: color matrix, exposure, sRGB. Runs on every
 // slider change, so it reads only the prepared preview.
 
 struct Uniforms {
-    // Rows of the camera to linear Rec.2020 matrix.
+    // Custom white balance relative to the one in the preview.
+    rebalance: vec4f,
+    // Rows of the balanced camera to linear Rec.2020 matrix.
     to_rec2020: array<vec4f, 3>,
     // Rows of the linear Rec.2020 to linear sRGB matrix.
     to_srgb: array<vec4f, 3>,
@@ -36,7 +38,9 @@ fn srgb_encode(linear: vec3f) -> vec3f {
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let p = vec2i(position.xy);
     let camera = textureLoad(preview, u.origin + p.x * u.step_x + p.y * u.step_y, 0);
-    var color = transform(u.to_rec2020, camera.rgb);
+    // Blown areas are already neutral and have no color to correct.
+    let balanced = camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
+    var color = transform(u.to_rec2020, balanced);
     if u.last_stage >= 1u {
         color *= u.exposure_gain;
     }

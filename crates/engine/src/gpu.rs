@@ -253,6 +253,14 @@ impl Gpu {
         Ok(bytemuck::pod_collect_to_vec(&bytes))
     }
 
+    /// Waits until everything submitted so far has been drawn.
+    pub(crate) async fn finish(&self) -> Result<()> {
+        // Reading one texel back is the only wait that works on every backend.
+        let usage = wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+        let texture = self.texture("fence", (1, 1), wgpu::TextureFormat::Rgba8Unorm, usage)?;
+        self.read::<u8>(&texture, (1, 1)).await.map(drop)
+    }
+
     fn poll(&self) -> Result<()> {
         let poll_type = if cfg!(target_arch = "wasm32") {
             wgpu::PollType::Poll

@@ -9,9 +9,12 @@ publish.workspace = true
 [dependencies]
 anthotype-engine.workspace = true
 anthotype-frame.workspace = true
+anthotype-raw.workspace = true
+anthotype-samples.workspace = true
 clap.workspace = true
 image.workspace = true
 pollster.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]

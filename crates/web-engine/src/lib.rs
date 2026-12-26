@@ -74,9 +74,32 @@ impl WebEngine {
         self.0.check().map_err(throw)
     }
 
-    #[wasm_bindgen(js_name = simulateDeviceLoss)]
-    pub fn simulate_device_loss(&self) {
-        self.0.simulate_device_loss();
+    /// Frees the GPU memory at once. Afterwards the device counts as lost.
+    pub fn destroy(&self) {
+        self.0.destroy();
+    }
+
+    /// `info` is the JSON from the decoder.
+    #[wasm_bindgen(js_name = loadRaw)]
+    pub async fn load_raw(
+        &mut self,
+        info: String,
+        samples: Vec<u16>,
+        long_edge: u32,
+    ) -> Result<(), JsValue> {
+        let info = serde_json::from_str(&info)
+            .map_err(|e| throw(Error::new(ErrorCode::RawCorrupt, "prepare", e.to_string())))?;
+        self.0
+            .load_raw(info, &samples, Some(long_edge))
+            .await
+            .map_err(throw)
+    }
+
+    /// `[temperature, tint]` of the shot, or nothing without a photo.
+    #[wasm_bindgen(js_name = asShotLight)]
+    pub fn as_shot_light(&self) -> Option<Vec<f64>> {
+        let (temperature, tint) = self.0.as_shot_light()?;
+        Some(vec![temperature, tint])
     }
 
     #[wasm_bindgen(js_name = loadChart)]
@@ -86,8 +109,9 @@ impl WebEngine {
 
     #[wasm_bindgen(js_name = setParams)]
     pub fn set_params(&mut self, json: &str) -> Result<(), JsValue> {
-        self.0.set_params(Params::from_json(json).map_err(throw)?);
-        Ok(())
+        Params::from_json(json)
+            .and_then(|params| self.0.set_params(params))
+            .map_err(throw)
     }
 
     pub fn present(&mut self) -> Result<(), JsValue> {

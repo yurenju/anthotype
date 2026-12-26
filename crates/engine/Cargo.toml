@@ -24,6 +24,8 @@ wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 
 [dev-dependencies]
+anthotype-raw.workspace = true
+anthotype-samples.workspace = true
 pollster.workspace = true
 
 [lints]

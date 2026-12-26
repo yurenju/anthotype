@@ -1,3 +1,195 @@
+/* Neutral grays only: colored controls would change how the photo looks. */
+:root {
+  color-scheme: dark;
+  --background: #1b1b1b;
+  --panel: #262626;
+  --control: #3a3a3a;
+  --text: #ececec;
+  --muted: #a6a6a6;
+  font:
+    16px / 1.5 system-ui,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100dvh;
   margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+#view {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+
+#view canvas {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#hint {
+  grid-area: 1 / 1;
+  color: var(--muted);
+}
+
+/* At the bottom, where a thumb reaches it. */
+#panel {
+  display: grid;
+  gap: 12px;
+  max-height: 60dvh;
+  padding: 12px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  background: var(--panel);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset:disabled {
+  opacity: 0.45;
+}
+
+legend {
+  float: left;
+  color: var(--muted);
+}
+
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--control);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.primary {
+  background: var(--text);
+  color: var(--background);
+  font-weight: 600;
+}
+
+.button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.button:focus-within,
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) 5em;
+  gap: 8px;
+  align-items: center;
+}
+
+.slider output {
+  order: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.slider input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+#message {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--text);
+  background: var(--control);
+  overflow-wrap: anywhere;
+}
+
+summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+textarea {
+  width: 100%;
+  height: 8em;
+  margin-top: 8px;
+}
+
+.links {
+  display: flex;
+  gap: 16px;
+}
+
+.links a {
+  color: var(--muted);
+}
+
+@media (min-width: 800px) and (orientation: landscape) {
+  body {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px;
+  }
+
+  #panel {
+    align-content: start;
+    max-height: none;
+  }
 }

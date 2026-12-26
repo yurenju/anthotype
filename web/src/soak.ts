@@ -1,0 +1,142 @@
+import type { Editor } from './editor.ts';
+import type { Backend } from './engine.ts';
+import { UpdateMeter } from './meter.ts';
+
+const STORAGE_KEY = 'anthotype.soak';
+export const SOAK_MS = 5 * 60_000;
+/** Length of the parts whose speed is reported separately. */
+const WINDOW_MS = 10_000;
+
+export interface SoakResult {
+  outcome: 'running' | 'finished' | 'stopped';
+  backend: Backend | null;
+  model: string | null;
+  startedAt: string;
+  durationMs: number;
+  elapsedMs: number;
+  updates: number;
+  perSecond: number;
+  /** Speed of the slowest part, to see a device that gets hot and slow. */
+  slowestPerSecond: number | null;
+  longestGapMs: number;
+  /** Time in the background, where browsers stop drawing. Not measured. */
+  hiddenMs: number;
+  deviceLosses: number;
+  errors: string[];
+}
+
+/**
+ * The last test. One that is still "running" after the page was opened again
+ * shows how far it got before the system closed the page.
+ */
+export function savedSoak(): SoakResult | null {
+  const json = localStorage.getItem(STORAGE_KEY);
+  return json ? JSON.parse(json) : null;
+}
+
+/** Changes the parameters on every frame and saves the progress. */
+export async function runSoak(
+  editor: Editor,
+  durationMs: number,
+  signal: AbortSignal,
+  onProgress: (result: SoakResult) => void,
+): Promise<SoakResult> {
+  const before = editor.state;
+  const result: SoakResult = {
+    outcome: 'running',
+    backend: before.gpu?.backend ?? null,
+    model: before.photo?.model ?? null,
+    startedAt: new Date().toISOString(),
+    durationMs,
+    elapsedMs: 0,
+    updates: 0,
+    perSecond: 0,
+    slowestPerSecond: null,
+    longestGapMs: 0,
+    hiddenMs: 0,
+    deviceLosses: 0,
+    errors: [],
+  };
+  const save = () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(result));
+    onProgress(result);
+  };
+  save();
+  // Keeps the screen on. Not every browser has it, and it may be refused.
+  const wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
+
+  let wasHidden = document.hidden;
+  const onVisibility = () => {
+    wasHidden ||= document.hidden;
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const start = performance.now();
+  let last = start;
+  let lastDraw = start;
+  let lastSave = start;
+  let draws = editor.draws;
+  let part = new UpdateMeter(true);
+  let partStart = start;
+  let seenErrors = before.recentErrors[0]?.at ?? '';
+  while (result.elapsedMs < durationMs && !signal.aborted) {
+    const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+    result.elapsedMs = Math.round(now - start);
+    if (wasHidden) {
+      // Browsers pause frames in the background, so this gap says nothing.
+      wasHidden = document.hidden;
+      result.hiddenMs += Math.round(now - last);
+      part = new UpdateMeter(true);
+      partStart = now;
+      lastDraw = now;
+    }
+    last = now;
+    if (editor.draws !== draws) {
+      result.updates += editor.draws - draws;
+      draws = editor.draws;
+      result.longestGapMs = Math.max(result.longestGapMs, Math.round(now - lastDraw));
+      lastDraw = now;
+      part.record(now);
+    }
+    // Slow waves with different periods, so the combinations keep changing.
+    const seconds = result.elapsedMs / 1000;
+    editor.setParams({
+      version: 1,
+      exposure: 2 * Math.sin(seconds * 1.3),
+      whiteBalance: {
+        mode: 'custom',
+        temperature: 6000 + 3000 * Math.sin(seconds * 0.9),
+        tint: 50 * Math.sin(seconds * 0.7),
+      },
+    });
+    if (now - partStart >= WINDOW_MS) {
+      const speed = part.rate?.perSecond ?? 0;
+      result.slowestPerSecond = Math.min(result.slowestPerSecond ?? speed, speed);
+      part = new UpdateMeter(true);
+      partStart = now;
+    }
+    if (now - lastSave >= 1000) {
+      lastSave = now;
+      update();
+      save();
+    }
+  }
+  update();
+  result.outcome = signal.aborted ? 'stopped' : 'finished';
+  save();
+  document.removeEventListener('visibilitychange', onVisibility);
+  await wakeLock?.release();
+  editor.setParams(before.params);
+  return result;
+
+  function update() {
+    const state = editor.state;
+    const measured = (result.elapsedMs - result.hiddenMs) / 1000;
+    result.perSecond = measured > 0 ? Math.round((result.updates / measured) * 10) / 10 : 0;
+    result.backend = state.gpu?.backend ?? result.backend;
+    result.deviceLosses = state.deviceLosses - before.deviceLosses;
+    const fresh = state.recentErrors.filter((error) => error.at > seenErrors);
+    result.errors = [...result.errors, ...fresh.map((e) => e.code)].slice(-20);
+    seenErrors = fresh[0]?.at ?? seenErrors;
+  }
+}

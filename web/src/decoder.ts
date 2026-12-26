@@ -1,0 +1,46 @@
+import type { Reply } from './decoder.worker.ts';
+import { AppError } from './errors.ts';
+
+/** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
+export interface RawInfo {
+  make: string;
+  model: string;
+  width: number;
+  height: number;
+  asShot: { source: string; neutral: number[]; whiteXy: number[] };
+  warnings: string[];
+}
+
+export interface Raw {
+  info: RawInfo;
+  /** All of `RawInfo`, in the form the engine reads. */
+  infoJson: string;
+  samples: Uint16Array<ArrayBuffer>;
+}
+
+/**
+ * Decodes in a worker, so the page stays responsive. Every file gets a new
+ * worker: that returns the decoder's memory, and a crash cannot affect the
+ * next file.
+ */
+export async function decodeRaw(file: Blob): Promise<Raw> {
+  const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    const reply = await new Promise<Reply>((resolve, reject) => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = ({ message }) =>
+        reject(
+          new AppError({
+            code: 'INTERNAL',
+            stage: 'decode',
+            message: message || 'the decoder did not start',
+          }),
+        );
+      worker.postMessage(file);
+    });
+    if ('error' in reply) throw new AppError(reply.error);
+    return { info: JSON.parse(reply.info), infoJson: reply.info, samples: reply.samples };
+  } finally {
+    worker.terminate();
+  }
+}

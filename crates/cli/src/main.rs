@@ -1,6 +1,10 @@
+//! The `anthotype` command.
+
+mod npy;
+
 use anthotype_engine::chart::Chart;
-use anthotype_engine::{Engine, Params, compare_rgba8};
-use anthotype_frame::Error;
+use anthotype_engine::{Engine, Params, Stage, StageImage, compare_rgba8};
+use anthotype_frame::{Error, RawFrame};
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -17,22 +21,44 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print what the decoder read from a RAW file as JSON.
+    Inspect { file: PathBuf },
     /// Draw a photo to a PNG.
     Render {
-        /// Draw the built-in test chart.
-        #[arg(long, required = true)]
+        #[arg(required_unless_present = "chart")]
+        file: Option<PathBuf>,
+        /// Draw the built-in test chart instead of a file.
+        #[arg(long, conflicts_with = "file")]
         chart: bool,
+        /// Longest side of the picture. The page uses 2560. All pixels when
+        /// left out.
+        #[arg(long)]
+        long_edge: Option<u32>,
+        /// Also write the result of every processing step to this folder: an
+        /// .npy file with 32-bit floats and a .png to look at.
+        #[arg(long, conflicts_with = "chart")]
+        dump_stages: Option<PathBuf>,
         /// Parameters as JSON, or the path of a JSON file.
         #[arg(long)]
         params: Option<String>,
         #[arg(long)]
         out: PathBuf,
     },
+    /// Measure the difference of two .npy files from `--dump-stages`. Exits
+    /// with 1 when it is over the limit.
+    CompareStage {
+        a: PathBuf,
+        b: PathBuf,
+        #[arg(long, default_value_t = 0.002)]
+        max: f32,
+    },
     /// Write the expected image of the test chart, without using the GPU.
     ChartReference {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Write the synthetic RAW files used by the tests.
+    MakeSamples { folder: PathBuf },
     /// Measure the color difference (CIEDE2000) of two images. Exits with 1
     /// when it is over a limit.
     Compare {
@@ -83,7 +109,36 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> CliResult<ExitCode> {
     match command {
-        Command::Render { params, out, .. } => pollster::block_on(render(params, &out))?,
+        Command::Inspect { file } => {
+            let info = decode(&file)?.info;
+            let json = serde_json::to_string_pretty(&info).expect("info is plain data");
+            println!("{json}");
+        }
+        Command::MakeSamples { folder } => {
+            for (name, bytes) in anthotype_samples::files() {
+                write_file(&folder.join(name), &bytes)?;
+            }
+        }
+        Command::Render {
+            file,
+            long_edge,
+            dump_stages,
+            params,
+            out,
+            ..
+        } => {
+            let params = read_params(params)?;
+            pollster::block_on(render(file, long_edge, dump_stages, params, &out))?;
+        }
+        Command::CompareStage { a, b, max } => {
+            let result = npy::compare(&npy::read(&a)?, &npy::read(&b)?)?;
+            let pass = result.max_difference <= max;
+            println!(
+                "{}",
+                json!({ "pass": pass, "result": result, "limit": max })
+            );
+            return Ok(exit_code(pass));
+        }
         Command::ChartReference { out } => {
             let chart = Chart::load();
             write_png(&out, chart.size(), &chart.reference_rgba8())?;
@@ -99,11 +154,29 @@ fn run(command: Command) -> CliResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-async fn render(params: Option<String>, out: &Path) -> CliResult<()> {
-    let params = read_params(params)?;
+async fn render(
+    file: Option<PathBuf>,
+    long_edge: Option<u32>,
+    dump_stages: Option<PathBuf>,
+    params: Params,
+    out: &Path,
+) -> CliResult<()> {
     let mut engine = Engine::headless().await?;
-    engine.load_chart()?;
-    engine.set_params(params);
+    let mut dumped = Vec::new();
+    if let Some(file) = file {
+        let RawFrame { info, samples } = decode(&file)?;
+        engine.set_params(params)?;
+        if let Some(folder) = dump_stages {
+            for image in engine.dump_stages(info, &samples, long_edge).await? {
+                dumped.push(write_stage(&folder, &image)?);
+            }
+        } else {
+            engine.load_raw(info, &samples, long_edge).await?;
+        }
+    } else {
+        engine.load_chart()?;
+        engine.set_params(params)?;
+    }
     let image = engine.read_pixels().await?;
     write_png(out, (image.width, image.height), &image.pixels)?;
     let report = json!({
@@ -111,9 +184,39 @@ async fn render(params: Option<String>, out: &Path) -> CliResult<()> {
         "width": image.width,
         "height": image.height,
         "gpu": engine.info(),
+        "stages": dumped,
     });
     println!("{report}");
     Ok(())
+}
+
+/// Returns the path of the .npy file.
+fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
+    let path = folder.join(format!("{}.npy", image.stage.file_stem()));
+    write_file(&path, &npy::encode(image))?;
+    let is_linear = image.stage != Stage::Display;
+    let to_byte = |v: f32| {
+        // A plain gamma is enough to look at linear values.
+        let v = v.clamp(0.0, 1.0);
+        let v = if is_linear { v.powf(1.0 / 2.2) } else { v };
+        (v * 255.0).round() as u8
+    };
+    let rgba8: Vec<u8> = image
+        .values
+        .chunks_exact(image.channels as usize)
+        .flat_map(|texel| {
+            let [r, g, b] = [0, 1, 2].map(|c| to_byte(texel[c.min(texel.len() - 1)]));
+            [r, g, b, 255]
+        })
+        .collect();
+    let size = (image.width, image.height);
+    write_png(&path.with_extension("png"), size, &rgba8)?;
+    Ok(path)
+}
+
+fn decode(path: &Path) -> CliResult<RawFrame> {
+    let file = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(anthotype_raw::decode(file)?)
 }
 
 fn read_params(argument: Option<String>) -> CliResult<Params> {
@@ -146,11 +249,15 @@ fn compare(a: &Path, b: &Path, max: f64, mean: f64, diff: &Path) -> CliResult<Ex
         report["diff"] = json!(diff);
     }
     println!("{report}");
-    Ok(if pass {
+    Ok(exit_code(pass))
+}
+
+fn exit_code(pass: bool) -> ExitCode {
+    if pass {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
-    })
+    }
 }
 
 fn read_image(path: &Path) -> CliResult<image::RgbaImage> {
@@ -159,11 +266,23 @@ fn read_image(path: &Path) -> CliResult<image::RgbaImage> {
 }
 
 fn write_png(path: &Path, (width, height): (u32, u32), rgba8: &[u8]) -> CliResult<()> {
-    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| failed(&e))?;
-    }
-    image::save_buffer(path, rgba8, width, height, image::ColorType::Rgba8)
-        .map_err(|e| failed(&e))?;
-    Ok(())
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut png,
+        rgba8,
+        width,
+        height,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    write_file(path, png.get_ref())
+}
+
+/// Writes a file and the folders it needs.
+fn write_file(path: &Path, bytes: &[u8]) -> CliResult<()> {
+    path.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(path, bytes))
+        .map_err(|e| format!("{}: {e}", path.display()).into())
 }

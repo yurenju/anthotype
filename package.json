@@ -13,7 +13,7 @@
     "verify": "node scripts/check.ts --verify",
     "fix": "cargo fmt --all && biome check --write .",
     "dev": "node scripts/build-wasm.ts && vite web",
-    "build": "node scripts/build-wasm.ts --optimize && vite build web",
+    "build": "node scripts/build-wasm.ts --optimize && node scripts/licenses.ts && vite build web",
     "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
     "debug:browser": "node scripts/debug-browser.ts"
   },

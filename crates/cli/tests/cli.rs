@@ -58,3 +58,65 @@ fn bad_params_print_an_error_code() {
     assert_eq!(render.status.code(), Some(1));
     assert_eq!(json(&render.stderr)["code"], "PARAMS_INVALID");
 }
+
+fn sample(name: &str) -> String {
+    format!("{}/../../samples/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn inspect_prints_what_the_file_says() {
+    let inspect = anthotype(&["inspect", &sample("neutral.dng")]);
+    let info = json(&inspect.stdout);
+    assert_eq!(info["model"], "Synthetic");
+    assert_eq!(info["asShot"]["source"], "neutral");
+    // GRBG from the active area, which starts at an odd row and column.
+    assert_eq!(info["cfa"], "GBRG");
+}
+
+#[test]
+fn bad_files_print_an_error_code() {
+    for (name, code) in [
+        ("damaged.dng", "RAW_CORRUPT"),
+        ("x-trans.dng", "RAW_SENSOR_UNSUPPORTED"),
+    ] {
+        let inspect = anthotype(&["inspect", &sample(name)]);
+        assert_eq!(inspect.status.code(), Some(1));
+        let stderr = String::from_utf8(inspect.stderr).unwrap();
+        // rawler may print a crash message before.
+        let error = json(stderr.lines().last().unwrap().as_bytes());
+        assert_eq!(error["code"], code, "{name}");
+    }
+}
+
+#[test]
+fn dumped_stages_can_be_compared() {
+    let render = |folder: &str, exposure: f64| {
+        let params =
+            format!(r#"{{"version":1,"exposure":{exposure},"whiteBalance":{{"mode":"asShot"}}}}"#);
+        let (folder, file) = (temp(folder), sample("white-xy.dng"));
+        let out = format!("{folder}/out.png");
+        let result = anthotype(&[
+            "render",
+            &file,
+            "--params",
+            &params,
+            "--dump-stages",
+            &folder,
+            "--out",
+            &out,
+        ]);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(json(&result.stdout)["stages"].as_array().unwrap().len(), 9);
+        folder
+    };
+    let (a, b) = (render("stages-a", 0.0), render("stages-b", 0.5));
+    let same = |name: &str| {
+        let [a, b] = [&a, &b].map(|folder| format!("{folder}/{name}.npy"));
+        anthotype(&["compare-stage", &a, &b]).status.success()
+    };
+    // Only the steps from exposure on differ, which is how to find a culprit.
+    assert!(same("05-demosaic"));
+    assert!(same("07-rec2020"));
+    assert!(!same("08-exposure"));
+    assert!(!same("09-display"));
+}

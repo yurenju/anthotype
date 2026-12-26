@@ -5,6 +5,7 @@ pub type Mat3 = [[f64; 3]; 3];
 
 /// White points as CIE 1931 xy.
 pub const D65: [f64; 2] = [0.3127, 0.3290];
+pub const D50: [f64; 2] = [0.3457, 0.3585];
 
 const SRGB_PRIMARIES: [[f64; 2]; 3] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]];
 const REC2020_PRIMARIES: [[f64; 2]; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
@@ -52,6 +53,27 @@ pub fn xy_to_xyz([x, y]: [f64; 2]) -> Vec3 {
     [x / y, 1.0, (1.0 - x - y) / y]
 }
 
+/// `None` for colors without a direction, such as black.
+pub fn xyz_to_xy([x, y, z]: Vec3) -> Option<[f64; 2]> {
+    let sum = x + y + z;
+    let xy = [x / sum, y / sum];
+    (sum.is_finite() && x > 0.0 && y > 0.0 && z > 0.0).then_some(xy)
+}
+
+/// Bradford adaptation: how XYZ colors seen under one white look under another.
+pub fn adapt(from: [f64; 2], to: [f64; 2]) -> Mat3 {
+    const BRADFORD: Mat3 = [
+        [0.8951, 0.2664, -0.1614],
+        [-0.7502, 1.7135, 0.0367],
+        [0.0389, -0.0685, 1.0296],
+    ];
+    let cone = |white| apply(&BRADFORD, xy_to_xyz(white));
+    let (from, to) = (cone(from), cone(to));
+    let scale = diagonal([to[0] / from[0], to[1] / from[1], to[2] / from[2]]);
+    let inverse = invert(&BRADFORD).expect("Bradford is invertible");
+    multiply(&inverse, &multiply(&scale, &BRADFORD))
+}
+
 fn rgb_to_xyz(primaries: &[[f64; 2]; 3], white: [f64; 2]) -> Mat3 {
     let columns = primaries.map(xy_to_xyz);
     let mut m = [[0.0; 3]; 3];
@@ -64,12 +86,16 @@ fn rgb_to_xyz(primaries: &[[f64; 2]; 3], white: [f64; 2]) -> Mat3 {
     multiply(&m, &diagonal(apply(&inverse, xy_to_xyz(white))))
 }
 
+pub fn srgb_to_xyz() -> Mat3 {
+    rgb_to_xyz(&SRGB_PRIMARIES, D65)
+}
+
 pub fn xyz_to_rec2020() -> Mat3 {
     invert(&rgb_to_xyz(&REC2020_PRIMARIES, D65)).expect("Rec.2020 is invertible")
 }
 
 pub fn srgb_to_rec2020() -> Mat3 {
-    multiply(&xyz_to_rec2020(), &rgb_to_xyz(&SRGB_PRIMARIES, D65))
+    multiply(&xyz_to_rec2020(), &srgb_to_xyz())
 }
 
 pub fn rec2020_to_srgb() -> Mat3 {
@@ -87,7 +113,7 @@ pub fn srgb_decode(v: f64) -> f64 {
 /// CIE Lab (D65) of an 8-bit sRGB color.
 pub fn srgb8_to_lab(rgb: [u8; 3]) -> Vec3 {
     let linear = rgb.map(|v| srgb_decode(f64::from(v) / 255.0));
-    let xyz = apply(&rgb_to_xyz(&SRGB_PRIMARIES, D65), linear);
+    let xyz = apply(&srgb_to_xyz(), linear);
     let white = xy_to_xyz(D65);
     let f = |t: f64| {
         if t > (6.0_f64 / 29.0).powi(3) {
@@ -164,6 +190,22 @@ mod tests {
         for row in 0..3 {
             for col in 0..3 {
                 assert_close(actual[row][col], expected[row][col], 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn bradford_matches_published_d65_to_d50() {
+        // Bruce Lindbloom, "Chromatic Adaptation".
+        let expected = [
+            [1.0478, 0.0229, -0.0501],
+            [0.0295, 0.9905, -0.0171],
+            [-0.0092, 0.0150, 0.7521],
+        ];
+        let actual = adapt(D65, D50);
+        for row in 0..3 {
+            for col in 0..3 {
+                assert_close(actual[row][col], expected[row][col], 5e-4);
             }
         }
     }

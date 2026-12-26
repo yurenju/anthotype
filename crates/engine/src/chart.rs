@@ -1,7 +1,7 @@
 //! A built-in chart with known sRGB colors. It goes through the same display
 //! pass as photos, so the expected output is the definition itself.
 
-use crate::color;
+use anthotype_frame::color;
 use half::f16;
 use serde::Deserialize;
 

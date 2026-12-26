@@ -27,18 +27,24 @@
 
 ## 程式碼位置
 
-- `crates/frame`：解碼器和引擎共用的型別、錯誤代碼。
+- `crates/frame`：解碼器和引擎共用的型別、色彩計算、錯誤代碼。
 - `crates/engine`：引擎和 WGSL 著色器。不依賴瀏覽器，也不讀檔案。
+- `crates/raw`：把 RAW 檔變成引擎要的資料，用 rawler 解碼，再補上它沒讀的 DNG 欄位。
+- `crates/samples`：產生合成 RAW。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面。
 - `web`：測試頁和瀏覽器測試。
 
 ## 除錯
 
-1. 先用命令列重現，不用開瀏覽器：`cargo run -q -p anthotype -- render --chart --out out/a.png`。所有子指令和參數看 `--help`。
-2. 用 `cargo run -q -p anthotype -- compare <圖A> <圖B>` 比較。超過門檻時回傳非零代碼，並寫出差異圖的路徑。
-3. 只有瀏覽器會出錯時，用 `pnpm debug:browser --backend webgl2`，截圖、console 訊息和狀態 JSON 在 `out/debug-browser/`。
-4. 錯誤都有固定代碼和發生的步驟，清單在 `crates/frame/src/error.rs`。
+`anthotype` 是命令列工具，用 `cargo run -q -p anthotype -- <子指令>` 執行，參數看 `--help`。
+
+1. 先用命令列重現，不用開瀏覽器：`inspect <檔案>` 印出解碼結果，`render <檔案> --params <json> --out out/a.png` 算圖。
+2. 顏色不對時，加 `--dump-stages out/stages`，每個處理步驟會各存一份 `.npy` 和 `.png`。用 `compare-stage` 逐步比較兩次的結果，第一個不同的步驟就是出錯的地方。
+3. 用 `compare <圖A> <圖B>` 比較兩張圖。超過門檻時回傳非零代碼，並寫出差異圖的路徑。
+4. 只有瀏覽器會出錯時，用 `pnpm debug:browser --backend webgl2 --file <檔案>`，截圖、console 訊息和狀態 JSON 在 `out/debug-browser/`。
+5. 使用者貼來診斷資訊時，存成檔案，用 `pnpm debug:browser --diagnostics <json> --file <同款相機的檔案>` 套用同樣的後端和參數。
+6. 錯誤都有固定代碼和發生的步驟，清單在 `crates/frame/src/error.rs`。
 
 輸出檔放 `out/`，不會進 git。
 
@@ -53,6 +59,7 @@
 
 ## 測試樣本
 
-- 一般測試只用 repo 裡的合成樣本，不用網路。
+- 一般測試只用 `samples/` 裡的合成樣本，不用網路。改了 `crates/samples` 之後，跑 `cargo run -p anthotype -- make-samples samples` 更新。
 - 公開的真實照片只用 CC0。
+- 私人照片放在 repo 外面，用環境變數 `ANTHOTYPE_PRIVATE_SAMPLES` 指到資料夾，測試會逐張解碼。沒設定就略過。
 - 私人照片和由它產生的圖片不放進 repo、issue、PR 或 CI。

@@ -1,4 +1,4 @@
-use crate::color;
+use anthotype_frame::color;
 use serde::Serialize;
 
 /// Color difference between two images of the same size, in CIEDE2000.

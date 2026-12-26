@@ -1,9 +1,11 @@
 use crate::chart::Chart;
-use crate::color;
-use crate::develop::{Develop, DevelopSettings, DevelopStage};
+use crate::develop::{Develop, DevelopSettings, is_sideways};
 use crate::gpu::{Gpu, GpuInfo};
-use crate::params::Params;
-use anthotype_frame::{Error, ErrorCode, Result};
+use crate::params::{Params, WhiteBalance};
+use crate::prepare::Prepare;
+use crate::stages::{Stage, StageImage, StageSink};
+use anthotype_frame::color::{self, Vec3};
+use anthotype_frame::{Error, ErrorCode, RawInfo, Result, temperature};
 use wgpu::{TextureFormat, TextureUsages};
 
 pub struct Rgba8Image {
@@ -15,6 +17,45 @@ pub struct Rgba8Image {
 
 struct Photo {
     preview: wgpu::Texture,
+    /// `None` for the chart, which is linear Rec.2020 already.
+    raw: Option<RawInfo>,
+}
+
+impl Photo {
+    fn settings(&self, params: &Params) -> Result<DevelopSettings> {
+        let Some(raw) = &self.raw else {
+            return Ok(DevelopSettings {
+                rebalance: [1.0; 3],
+                to_rec2020: color::diagonal([1.0; 3]),
+                orientation: 1,
+                exposure: params.exposure,
+            });
+        };
+        let as_shot = &raw.as_shot;
+        let (white_xy, neutral) = match params.white_balance {
+            WhiteBalance::AsShot => (Some(as_shot.white_xy), Some(as_shot.neutral)),
+            WhiteBalance::Custom { temperature, tint } => {
+                let xy = temperature::to_xy(temperature, tint);
+                (Some(xy), raw.color.neutral(xy))
+            }
+        };
+        let settings = white_xy.zip(neutral).and_then(|(xy, neutral)| {
+            Some(DevelopSettings {
+                rebalance: ratio(as_shot.neutral, neutral),
+                to_rec2020: raw.color.balanced_to_rec2020(xy, neutral)?,
+                orientation: raw.orientation,
+                exposure: params.exposure + raw.baseline_exposure,
+            })
+        });
+        settings.ok_or_else(|| {
+            let message = "this white balance is out of range for the camera";
+            Error::new(ErrorCode::ParamsInvalid, "white-balance", message)
+        })
+    }
+}
+
+fn ratio(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] / b[0], a[1] / b[1], a[2] / b[2]]
 }
 
 struct Screen {
@@ -24,6 +65,7 @@ struct Screen {
 
 pub struct Engine {
     gpu: Gpu,
+    prepare: Prepare,
     develop: Develop,
     screen: Option<Screen>,
     photo: Option<Photo>,
@@ -55,6 +97,7 @@ impl Engine {
 
     fn new(gpu: Gpu, screen: Option<Screen>) -> Self {
         Self {
+            prepare: Prepare::new(&gpu),
             develop: Develop::new(&gpu),
             gpu,
             screen,
@@ -72,7 +115,8 @@ impl Engine {
         self.gpu.check()
     }
 
-    pub fn simulate_device_loss(&self) {
+    /// Frees the GPU memory at once. Afterwards the device counts as lost.
+    pub fn destroy(&self) {
         self.gpu.destroy();
     }
 
@@ -86,18 +130,83 @@ impl Engine {
         )?;
         self.gpu
             .upload(&preview, chart.size(), &chart.linear_rec2020());
-        self.photo = Some(Photo { preview });
+        self.photo = Some(Photo { preview, raw: None });
         self.gpu.check()
     }
 
-    pub fn set_params(&mut self, params: Params) {
+    /// Prepares a RAW for drawing. `long_edge` limits the size of the result;
+    /// `None` keeps every pixel. Returns when the GPU is done.
+    pub async fn load_raw(
+        &mut self,
+        info: RawInfo,
+        samples: &[u16],
+        long_edge: Option<u32>,
+    ) -> Result<()> {
+        self.load(info, samples, long_edge, None).await
+    }
+
+    /// Like `load_raw`, and returns the result of every processing step with
+    /// the current parameters.
+    pub async fn dump_stages(
+        &mut self,
+        info: RawInfo,
+        samples: &[u16],
+        long_edge: Option<u32>,
+    ) -> Result<Vec<StageImage>> {
+        let mut sink = StageSink::new(info.crop);
+        self.load(info, samples, long_edge, Some(&mut sink)).await?;
+        for stage in [Stage::Rec2020, Stage::Exposure, Stage::Display] {
+            let target = self.target(TextureFormat::Rgba16Float)?;
+            self.draw(stage, &target)?;
+            sink.add_whole(&self.gpu, stage, &target).await?;
+        }
+        Ok(sink.images)
+    }
+
+    async fn load(
+        &mut self,
+        info: RawInfo,
+        samples: &[u16],
+        long_edge: Option<u32>,
+        sink: Option<&mut StageSink>,
+    ) -> Result<()> {
+        // Frees the old photo first, so two never share the memory.
+        self.photo = None;
+        let preview = self
+            .prepare
+            .run(&self.gpu, &info, samples, long_edge, sink)
+            .await?;
+        self.gpu.finish().await?;
+        let raw = Some(info);
+        self.photo = Some(Photo { preview, raw });
+        Ok(())
+    }
+
+    /// Temperature and tint of the shot, to start custom white balance from.
+    pub fn as_shot_light(&self) -> Option<(f64, f64)> {
+        let raw = self.photo.as_ref()?.raw.as_ref()?;
+        Some(temperature::from_xy(raw.as_shot.white_xy))
+    }
+
+    /// Fails, and keeps the old parameters, when the photo cannot use them.
+    pub fn set_params(&mut self, params: Params) -> Result<()> {
+        if let Some(photo) = &self.photo {
+            photo.settings(&params)?;
+        }
         self.params = params;
+        Ok(())
     }
 
     /// Size of the drawn image.
     pub fn output_size(&self) -> Result<(u32, u32)> {
-        let preview = &self.photo()?.preview;
-        Ok((preview.width(), preview.height()))
+        let photo = self.photo.as_ref().ok_or_else(no_image)?;
+        let (width, height) = (photo.preview.width(), photo.preview.height());
+        let orientation = photo.raw.as_ref().map_or(1, |raw| raw.orientation);
+        Ok(if is_sideways(orientation) {
+            (height, width)
+        } else {
+            (width, height)
+        })
     }
 
     /// Draws the current photo to the screen.
@@ -121,7 +230,7 @@ impl Engine {
                 return Err(Error::new(ErrorCode::GpuDeviceLost, "present", message));
             }
         };
-        self.draw(DevelopStage::Display, &frame.texture)?;
+        self.draw(Stage::Display, &frame.texture)?;
         self.gpu.queue.present(frame);
         self.gpu.check()
     }
@@ -129,13 +238,8 @@ impl Engine {
     /// Draws the current photo and returns its pixels.
     pub async fn read_pixels(&mut self) -> Result<Rgba8Image> {
         let size = self.output_size()?;
-        let target = self.gpu.texture(
-            "output",
-            size,
-            TextureFormat::Rgba8Unorm,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        )?;
-        self.draw(DevelopStage::Display, &target)?;
+        let target = self.target(TextureFormat::Rgba8Unorm)?;
+        self.draw(Stage::Display, &target)?;
         Ok(Rgba8Image {
             width: size.0,
             height: size.1,
@@ -143,18 +247,18 @@ impl Engine {
         })
     }
 
-    fn draw(&mut self, stage: DevelopStage, target: &wgpu::Texture) -> Result<()> {
-        let settings = DevelopSettings {
-            to_rec2020: color::diagonal([1.0; 3]),
-            exposure: self.params.exposure,
-        };
+    fn draw(&mut self, stage: Stage, target: &wgpu::Texture) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
+        let settings = photo.settings(&self.params)?;
         self.develop
             .draw(&self.gpu, &photo.preview, &settings, stage, target)
     }
 
-    fn photo(&self) -> Result<&Photo> {
-        self.photo.as_ref().ok_or_else(no_image)
+    /// A texture to draw the photo into and read back.
+    fn target(&self, format: TextureFormat) -> Result<wgpu::Texture> {
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        self.gpu
+            .texture("output", self.output_size()?, format, usage)
     }
 }
 

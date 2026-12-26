@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { root, run, runOrExit, wasmBindgen } from './tools.ts';
 
-const crates = ['web-engine'];
+const crates = ['web-engine', 'web-decoder'];
 const optimize = process.argv.includes('--optimize');
 const target = 'wasm32-unknown-unknown';
 const out = path.join(root, 'web/src/wasm');
@@ -17,13 +17,13 @@ if (!existsSync(wasmBindgen)) {
   process.exit(1);
 }
 mkdirSync(out, { recursive: true });
-for (const name of crates) {
+async function bind(name: string) {
   const file = `anthotype_${name.replaceAll('-', '_')}.wasm`;
   const input = path.join(root, 'target', target, 'release', file);
   // Skips the slow steps when cargo did not produce a new file.
   const stamp = `${statSync(input).mtimeMs} ${optimize}`;
   const stampFile = path.join(out, `${name}.stamp`);
-  if (existsSync(stampFile) && readFileSync(stampFile, 'utf8') === stamp) continue;
+  if (existsSync(stampFile) && readFileSync(stampFile, 'utf8') === stamp) return;
 
   await runOrExit(wasmBindgen, ['--target', 'web', '--out-dir', out, '--out-name', name, input]);
   if (optimize) {
@@ -40,3 +40,4 @@ for (const name of crates) {
   }
   writeFileSync(stampFile, stamp);
 }
+await Promise.all(crates.map(bind));
