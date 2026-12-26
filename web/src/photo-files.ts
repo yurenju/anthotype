@@ -45,18 +45,20 @@ export function selectNew(paths: string[], known: ReadonlySet<string>, choice: C
 }
 
 /**
- * How the files are named, without the date and time. Names that are not from
- * the Pixel camera may be private, so they all become `other`.
+ * How all the files are named, without the date and time, to see what was not
+ * recognized as a photo. Only the extension is kept of names that are not from
+ * the Pixel camera, because they may be private.
  */
 export function namePatterns(paths: string[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const path of paths) {
-    const name = nameOf(path);
-    const known = /^PXL_\d{8}_\d+[A-Z0-9_.~-]*\.(jpe?g|dng)$/i.test(name);
-    const pattern = known
-      ? name.replace(/^PXL_\d+_\d+/, 'PXL_#')
-      : `other.${formatOf(path) ?? 'file'}`;
-    counts[pattern] = (counts[pattern] ?? 0) + 1;
+    // Android puts `.pending-1-` or `.trashed-1-` before the name.
+    const [, hidden, name] = nameOf(path).match(/^(?:(\.[a-z]+)-\d+-)?(.*)$/s) ?? [];
+    const pattern = /^PXL_\d{8}_\d+[A-Z0-9_.~-]*$/i.test(name ?? '')
+      ? name?.replace(/^PXL_\d+_\d+/, 'PXL_#')
+      : `other${name?.match(/\.[a-z0-9]{1,5}$/i)?.[0].toLowerCase() ?? ''}`;
+    const key = hidden ? `${hidden}-#-${pattern}` : `${pattern}`;
+    counts[key] = (counts[key] ?? 0) + 1;
   }
   return counts;
 }

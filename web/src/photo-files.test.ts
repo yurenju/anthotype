@@ -24,10 +24,19 @@ test('known, unfinished and other files are not added', () => {
 });
 
 test('patterns do not reveal dates or names', () => {
-  assert.deepEqual(namePatterns([jpg, dng, single, 'Anna 2026.jpg']), {
-    'PXL_#.RAW-01.COVER.jpg': 1,
-    'PXL_#.RAW-02.ORIGINAL.dng': 1,
-    'PXL_#.jpg': 1,
-    'other.jpg': 1,
-  });
+  assert.deepEqual(
+    namePatterns([
+      ...[jpg, dng, single, 'Anna 2026.JPG', 'Anna'],
+      ...[`.trashed-1798000000-${dng}`, 'PXL_20261226_010203456.mp4'],
+    ]),
+    {
+      'PXL_#.RAW-01.COVER.jpg': 1,
+      'PXL_#.RAW-02.ORIGINAL.dng': 1,
+      'PXL_#.jpg': 1,
+      'other.jpg': 1,
+      other: 1,
+      '.trashed-#-PXL_#.RAW-02.ORIGINAL.dng': 1,
+      'PXL_#.mp4': 1,
+    },
+  );
 });
