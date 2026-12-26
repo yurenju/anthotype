@@ -8,6 +8,7 @@ pub enum Value {
     Rational(Vec<f64>),
     SRational(Vec<f64>),
     Undefined(Vec<u8>),
+    Float(Vec<f32>),
 }
 
 /// Fine enough that rounding stays far below the test tolerances.
@@ -31,6 +32,11 @@ impl Value {
             Self::Rational(v) => (5, v.len(), rationals(v)),
             Self::SRational(v) => (10, v.len(), rationals(v)),
             Self::Undefined(v) => (7, v.len(), v.clone()),
+            Self::Float(v) => (
+                11,
+                v.len(),
+                v.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ),
         }
     }
 }

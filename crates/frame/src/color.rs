@@ -8,6 +8,8 @@ pub const D65: [f64; 2] = [0.3127, 0.3290];
 pub const D50: [f64; 2] = [0.3457, 0.3585];
 
 const SRGB_PRIMARIES: [[f64; 2]; 3] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]];
+/// ProPhoto RGB, the space that DNG looks are defined in. White is D50.
+const PROPHOTO_PRIMARIES: [[f64; 2]; 3] = [[0.7347, 0.2653], [0.1596, 0.8404], [0.0366, 0.0001]];
 const REC2020_PRIMARIES: [[f64; 2]; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
 
 pub fn apply(m: &Mat3, v: Vec3) -> Vec3 {
@@ -100,6 +102,15 @@ pub fn srgb_to_rec2020() -> Mat3 {
 
 pub fn rec2020_to_srgb() -> Mat3 {
     invert(&srgb_to_rec2020()).expect("sRGB is invertible")
+}
+
+pub fn rec2020_to_prophoto() -> Mat3 {
+    invert(&prophoto_to_rec2020()).expect("Rec.2020 is invertible")
+}
+
+pub fn prophoto_to_rec2020() -> Mat3 {
+    let to_xyz = rgb_to_xyz(&PROPHOTO_PRIMARIES, D50);
+    multiply(&xyz_to_rec2020(), &multiply(&adapt(D50, D65), &to_xyz))
 }
 
 pub fn srgb_decode(v: f64) -> f64 {

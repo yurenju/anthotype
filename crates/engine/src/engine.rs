@@ -1,5 +1,5 @@
 use crate::chart::Chart;
-use crate::develop::{Develop, DevelopSettings, is_sideways};
+use crate::develop::{Develop, DevelopSettings, LookTextures, is_sideways};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo};
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::Prepare;
@@ -19,6 +19,7 @@ struct Photo {
     preview: wgpu::Texture,
     /// `None` for the chart, which is linear Rec.2020 already.
     raw: Option<RawInfo>,
+    look: LookTextures,
 }
 
 impl Photo {
@@ -28,7 +29,9 @@ impl Photo {
                 rebalance: [1.0; 3],
                 to_rec2020: color::diagonal([1.0; 3]),
                 orientation: 1,
+                baseline_exposure: 0.0,
                 exposure: params.exposure,
+                has_tone_curve: false,
             });
         };
         let as_shot = &raw.as_shot;
@@ -44,7 +47,9 @@ impl Photo {
                 rebalance: ratio(as_shot.neutral, neutral),
                 to_rec2020: raw.color.balanced_to_rec2020(xy, neutral)?,
                 orientation: raw.orientation,
-                exposure: params.exposure + raw.baseline_exposure,
+                baseline_exposure: raw.baseline_exposure,
+                exposure: params.exposure,
+                has_tone_curve: true,
             })
         });
         settings.ok_or_else(|| {
@@ -129,7 +134,12 @@ impl Engine {
         )?;
         self.gpu
             .upload(&preview, chart.size(), &chart.linear_rec2020());
-        self.photo = Some(Photo { preview, raw: None });
+        let look = LookTextures::none(&self.gpu)?;
+        self.photo = Some(Photo {
+            preview,
+            raw: None,
+            look,
+        });
         self.gpu.check()
     }
 
@@ -154,7 +164,14 @@ impl Engine {
     ) -> Result<Vec<StageImage>> {
         let mut sink = StageSink::new(info.crop);
         self.load(info, samples, long_edge, Some(&mut sink)).await?;
-        for stage in [Stage::Rec2020, Stage::Exposure, Stage::Display] {
+        for stage in [
+            Stage::Rec2020,
+            Stage::LocalGain,
+            Stage::Exposure,
+            Stage::LookTable,
+            Stage::ToneCurve,
+            Stage::Display,
+        ] {
             let target = self.target(TextureFormat::Rgba16Float)?;
             self.draw(stage, &target)?;
             sink.add_whole(&self.gpu, stage, &target).await?;
@@ -175,9 +192,10 @@ impl Engine {
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
             .await?;
+        let look = LookTextures::new(&self.gpu, &info)?;
         self.gpu.finish().await?;
         let raw = Some(info);
-        self.photo = Some(Photo { preview, raw });
+        self.photo = Some(Photo { preview, raw, look });
         Ok(())
     }
 
@@ -249,8 +267,14 @@ impl Engine {
     fn draw(&mut self, stage: Stage, target: &wgpu::Texture) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
         let settings = photo.settings(&self.params)?;
-        self.develop
-            .draw(&self.gpu, &photo.preview, &settings, stage, target)
+        self.develop.draw(
+            &self.gpu,
+            &photo.preview,
+            &photo.look,
+            &settings,
+            stage,
+            target,
+        )
     }
 
     /// A texture to draw the photo into and read back.

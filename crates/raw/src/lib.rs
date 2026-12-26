@@ -1,14 +1,16 @@
 //! RAW files to frames. rawler unpacks the samples; this crate adds the DNG
 //! fields it leaves out and turns every failure into a fixed error code.
 
+mod look;
 mod opcodes;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
 use anthotype_frame::{
-    AsShot, AsShotSource, Calibration, ColorProfile, Error, ErrorCode, RawFrame, RawInfo, Rect,
-    Result, normalize_neutral,
+    AsShot, AsShotSource, Calibration, ColorProfile, Error, ErrorCode, Look, RawFrame, RawInfo,
+    Rect, Result, normalize_neutral, temperature,
 };
 use image::{DynamicImage, ImageFormat, ImageReader};
+use rawler::bits::Endian;
 use rawler::decoders::{Decoder, FormatHint, RawDecodeParams, WellKnownIFD};
 use rawler::formats::tiff::{IFD, Value};
 use rawler::imgop::xyz::Illuminant;
@@ -196,7 +198,7 @@ fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Res
         Default::default()
     };
     let color = if is_dng {
-        dng_profile(&root)
+        dng_profile(&root, &mut warnings)
     } else {
         camera_profile(image)
     }?;
@@ -215,6 +217,17 @@ fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Res
             warnings.push(format!("{tag:?} not applied"));
         }
     }
+
+    let look = if is_dng {
+        look::read_look(&root, &raw, &mut warnings)
+    } else {
+        Look::default()
+    };
+    let baseline_exposure = if is_dng {
+        numbers(&root, DngTag::BaselineExposure).map_or(0.0, |v: [f64; 1]| v[0])
+    } else {
+        camera_exposure(&image.clean_make, &image.clean_model)
+    };
 
     let orientation = if is_dng {
         image.orientation.to_u16()
@@ -238,9 +251,20 @@ fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Res
         as_shot,
         color,
         gain_map,
-        baseline_exposure: numbers(&root, DngTag::BaselineExposure).map_or(0.0, |v: [f64; 1]| v[0]),
+        baseline_exposure,
+        look,
         warnings,
     })
+}
+
+/// `RawInfo::baseline_exposure` for formats that do not store it. Cameras
+/// differ in how much room they leave for highlights, so each value is
+/// measured: the exposure at which our picture is as bright as Lightroom's.
+fn camera_exposure(make: &str, model: &str) -> f64 {
+    match (make, model) {
+        ("Olympus", "E-M5 Mark II") => 0.45,
+        _ => 0.0,
+    }
 }
 
 /// Colors of the 2 x 2 block at the sensor corner, or why it is not Bayer.
@@ -316,7 +340,7 @@ fn profile(mut calibrations: Vec<Calibration>) -> Result<ColorProfile> {
     Ok(ColorProfile { calibrations })
 }
 
-fn dng_profile(root: &IFD) -> Result<ColorProfile> {
+fn dng_profile(root: &IFD, warnings: &mut Vec<String>) -> Result<ColorProfile> {
     let analog = color::diagonal(numbers(root, DngTag::AnalogBalance).unwrap_or([1.0; 3]));
     let tags = [
         (
@@ -324,26 +348,65 @@ fn dng_profile(root: &IFD) -> Result<ColorProfile> {
             DngTag::ColorMatrix1,
             DngTag::ForwardMatrix1,
             DngTag::CameraCalibration1,
+            DngTag::IlluminantData1,
         ),
         (
             DngTag::CalibrationIlluminant2,
             DngTag::ColorMatrix2,
             DngTag::ForwardMatrix2,
             DngTag::CameraCalibration2,
+            DngTag::IlluminantData2,
+        ),
+        (
+            DngTag::CalibrationIlluminant3,
+            DngTag::ColorMatrix3,
+            DngTag::ForwardMatrix3,
+            DngTag::CameraCalibration3,
+            DngTag::IlluminantData3,
         ),
     ];
-    let calibrations = tags.into_iter().filter_map(|(light, color, forward, own)| {
-        let own = matrix(root, own).unwrap_or(IDENTITY);
-        let reference_to_camera = color::multiply(&analog, &own);
-        let light = root.get_entry(light).map_or(0, |entry| entry.force_u16(0));
-        Some(Calibration {
-            temperature: kelvin(light),
-            xyz_to_camera: color::multiply(&reference_to_camera, &matrix(root, color)?),
-            forward: matrix(root, forward),
-            reference_to_camera,
-        })
-    });
+    let calibrations = tags
+        .into_iter()
+        .filter_map(|(light, color, forward, own, data)| {
+            let own = matrix(root, own).unwrap_or(IDENTITY);
+            let reference_to_camera = color::multiply(&analog, &own);
+            let kind = root.get_entry(light).map_or(0, |entry| entry.force_u16(0));
+            let data = root.get_entry(data).filter(|_| kind == OTHER_LIGHT);
+            let xy = data.and_then(|entry| white_point(bytes(&entry.value)?, root.endian));
+            if data.is_some() && xy.is_none() {
+                warnings.push(format!("{light:?} is not a white point, daylight assumed"));
+            }
+            let (temperature, tint) = xy.map_or((kelvin(kind), 0.0), temperature::from_xy);
+            Some(Calibration {
+                temperature,
+                tint,
+                xyz_to_camera: color::multiply(&reference_to_camera, &matrix(root, color)?),
+                forward: matrix(root, forward),
+                reference_to_camera,
+            })
+        });
     profile(calibrations.collect())
+}
+
+/// EXIF light source "other": the DNG describes the light itself.
+const OTHER_LIGHT: u16 = 255;
+
+/// xy from DNG `IlluminantData`. `None` for its other form, a spectrum.
+fn white_point(data: &[u8], endian: Endian) -> Option<[f64; 2]> {
+    let (kind, rest) = data.split_first_chunk::<2>()?;
+    let (parts, _) = rest.as_chunks::<4>();
+    let [x, x_scale, y, y_scale] = parts else {
+        return None;
+    };
+    let number = |bytes: &[u8; 4]| {
+        f64::from(match endian {
+            Endian::Big => u32::from_be_bytes(*bytes),
+            Endian::Little => u32::from_le_bytes(*bytes),
+        })
+    };
+    let xy = [number(x) / number(x_scale), number(y) / number(y_scale)];
+    let is_color = xy.iter().all(|v| *v > 0.0 && *v < 1.0);
+    (*kind == [0, 0] && is_color).then_some(xy)
 }
 
 /// Matrices from rawler's camera list.
@@ -352,6 +415,7 @@ fn camera_profile(image: &RawImage) -> Result<ColorProfile> {
         let values: [f32; 9] = values.as_slice().try_into().ok()?;
         Some(Calibration {
             temperature: kelvin(u16::from(*light)),
+            tint: 0.0,
             xyz_to_camera: rows(values.map(f64::from)),
             forward: None,
             reference_to_camera: IDENTITY,

@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calibration {
-    /// Kelvin.
+    /// The light, as kelvin and tint.
     pub temperature: f64,
+    pub tint: f64,
     pub xyz_to_camera: Mat3,
     /// DNG `ForwardMatrix`: balanced reference camera color to XYZ under D50.
     pub forward: Option<Mat3>,
@@ -16,20 +17,58 @@ pub struct Calibration {
     pub reference_to_camera: Mat3,
 }
 
-/// One or two calibrations, sorted by temperature.
+/// One to three calibrations, sorted by temperature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColorProfile {
     pub calibrations: Vec<Calibration>,
 }
 
 impl ColorProfile {
-    /// Mixes the two calibrations for a light, linear in 1 / temperature as
-    /// the DNG specification says (chapter 6, "Mapping Camera Color Space to
-    /// CIE XYZ Space").
+    /// Mixes the calibrations for a light.
     fn at(&self, white_xy: [f64; 2]) -> Calibration {
+        let light = temperature::from_xy(white_xy);
+        match self.calibrations.as_slice() {
+            [a, b, c] => Self::mix_three([a, b, c], light),
+            _ => self.mix_two(light),
+        }
+    }
+
+    /// The closer a calibration is to the light, the more it counts. One made
+    /// for exactly this light is used alone: Pixel phones store one for the
+    /// light of each shot.
+    fn mix_three(all: [&Calibration; 3], (kelvin, tint): (f64, f64)) -> Calibration {
+        // Reciprocal megakelvin and tint. 10 of either is a similar step.
+        let weights = all.map(|c| {
+            let distance = (1e6 / c.temperature - 1e6 / kelvin).hypot(c.tint - tint);
+            1.0 / (distance.powi(2) + 1e-6)
+        });
+        let sum: f64 = weights.iter().sum();
+        let mix = |matrix: fn(&Calibration) -> &Mat3| {
+            let mut out = [[0.0; 3]; 3];
+            for (calibration, weight) in all.iter().zip(weights) {
+                for (row, from) in out.iter_mut().zip(matrix(calibration)) {
+                    for (value, from) in row.iter_mut().zip(from) {
+                        *value += from * weight / sum;
+                    }
+                }
+            }
+            out
+        };
+        let has_forward = all.iter().all(|c| c.forward.is_some());
+        Calibration {
+            temperature: kelvin,
+            tint,
+            xyz_to_camera: mix(|c| &c.xyz_to_camera),
+            forward: has_forward.then(|| mix(|c| c.forward.as_ref().expect("checked above"))),
+            reference_to_camera: mix(|c| &c.reference_to_camera),
+        }
+    }
+
+    /// Linear in 1 / temperature, as the DNG specification says (chapter 6,
+    /// "Mapping Camera Color Space to CIE XYZ Space").
+    fn mix_two(&self, (kelvin, tint): (f64, f64)) -> Calibration {
         let first = self.calibrations.first().expect("a profile has a matrix");
         let last = self.calibrations.last().expect("a profile has a matrix");
-        let (kelvin, _) = temperature::from_xy(white_xy);
         let kelvin = kelvin.clamp(first.temperature, last.temperature);
         let t = if first.temperature == last.temperature {
             0.0
@@ -48,6 +87,7 @@ impl ColorProfile {
         };
         Calibration {
             temperature: kelvin,
+            tint,
             xyz_to_camera: mix(&first.xyz_to_camera, &last.xyz_to_camera),
             forward: first.forward.zip(last.forward).map(|(a, b)| mix(&a, &b)),
             reference_to_camera: mix(&first.reference_to_camera, &last.reference_to_camera),
@@ -126,6 +166,7 @@ mod tests {
     fn profile() -> ColorProfile {
         let calibration = |temperature, xyz_to_camera| Calibration {
             temperature,
+            tint: 0.0,
             xyz_to_camera,
             forward: None,
             reference_to_camera: IDENTITY,
@@ -169,6 +210,24 @@ mod tests {
         // Lights outside the measured range use the nearest measurement.
         let cold = profile().at(temperature::to_xy(12_000.0, 0.0));
         assert_eq!(cold.xyz_to_camera[0][0], 0.9422);
+    }
+
+    #[test]
+    fn a_third_calibration_counts_most_near_its_light() {
+        let mut profile = profile();
+        let mut own = profile.calibrations[0].clone();
+        (own.temperature, own.tint) = (4000.0, 20.0);
+        own.xyz_to_camera[0][0] = 5.0;
+        profile.calibrations.insert(1, own);
+        let red = |temperature, tint| {
+            let light = temperature::to_xy(temperature, tint);
+            profile.at(light).xyz_to_camera[0][0]
+        };
+        assert!((red(4000.0, 20.0) - 5.0).abs() < 1e-3);
+        assert!((red(2856.0, 0.0) - 1.0666).abs() < 1e-3);
+        assert!((red(6504.0, 0.0) - 0.9422).abs() < 1e-3);
+        // Going away from it, its share falls.
+        assert!(red(4000.0, 40.0) < 5.0 && red(4000.0, 80.0) < red(4000.0, 40.0));
     }
 
     #[test]

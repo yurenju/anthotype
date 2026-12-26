@@ -41,7 +41,9 @@ export async function decodeRaw(file: Blob): Promise<Raw> {
       worker.postMessage(file);
     });
     if ('error' in reply) throw new AppError(reply.error);
-    return { info: JSON.parse(reply.info), infoJson: reply.info, samples: reply.samples };
+    // The look holds megabytes of tables that only the engine needs.
+    const { look: _, ...info } = JSON.parse(reply.info);
+    return { info, infoJson: reply.info, samples: reply.samples };
   } finally {
     worker.terminate();
   }

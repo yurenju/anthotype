@@ -13,7 +13,8 @@ anthotype-engine = { path = "crates/engine" }
 anthotype-frame = { path = "crates/frame" }
 anthotype-raw = { path = "crates/raw" }
 anthotype-samples = { path = "crates/samples" }
-bytemuck = { version = "1", features = ["derive"] }
+base64 = "0.22"
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 clap = { version = "4", features = ["derive"] }
 half = { version = "2", features = ["bytemuck"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -114,6 +114,19 @@ fn run(command: Command) -> CliResult<ExitCode> {
     match command {
         Command::Inspect { file } => {
             let info = decode(&file)?.info;
+            let mut info = serde_json::to_value(&info).expect("info is plain data");
+            // The large tables are not for reading.
+            for table in [
+                "/look/localGain/gains",
+                "/look/table/entries",
+                "/look/toneCurve",
+            ] {
+                if let Some(table) = info.pointer_mut(table)
+                    && !table.is_null()
+                {
+                    *table = json!("...");
+                }
+            }
             let json = serde_json::to_string_pretty(&info).expect("info is plain data");
             println!("{json}");
         }

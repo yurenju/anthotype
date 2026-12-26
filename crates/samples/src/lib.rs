@@ -81,6 +81,16 @@ pub struct Sample {
     pub orientation: u16,
     /// DNG `BaselineExposure`, in stops. Left out when 0.
     pub baseline_exposure: f64,
+    /// DNG `ProfileToneCurve`. A straight line keeps the colors of the scene;
+    /// without any, the engine uses its own curve.
+    pub tone_curve: Option<Vec<[f32; 2]>>,
+    /// DNG `ProfileLookTable` with sRGB encoding, made from `look_change`.
+    pub look_table: bool,
+    /// DNG `ProfileGainTableMap`, made from `local_gain`.
+    pub local_gain: bool,
+    /// Adds a third color matrix for this light, which is the right one, and
+    /// spoils the first two.
+    pub own_light: Option<[f64; 2]>,
 }
 
 impl Default for Sample {
@@ -97,12 +107,26 @@ impl Default for Sample {
             gain_area: [HEIGHT, WIDTH],
             orientation: 1,
             baseline_exposure: 0.0,
+            tone_curve: Some(vec![[0.0, 0.0], [1.0, 1.0]]),
+            look_table: false,
+            local_gain: false,
+            own_light: None,
         }
     }
 }
 
 /// Points of the gain map grid in x and y.
 pub const GAIN_POINTS: [u32; 2] = [5, 4];
+
+/// Points of the local gain map in x and y, and factors per point.
+const LOCAL_GAIN_POINTS: [u32; 2] = [4, 3];
+const LOCAL_GAIN_STEPS: u32 = 9;
+/// Shares of red, green, blue, smallest and largest channel. All differ, so
+/// mixing them up shows.
+pub const LOCAL_GAIN_WEIGHTS: [f32; 5] = [0.1, 0.25, 0.05, 0.2, 0.4];
+
+/// Hues, saturations and values of the look table.
+const LOOK_SIZE: [u32; 3] = [6, 3, 5];
 
 impl Sample {
     /// Camera color of a neutral surface. The largest channel is 1.
@@ -116,6 +140,22 @@ impl Sample {
     /// its size. Linear along x and along y, so a coarse grid holds it exactly.
     pub fn gain(position: usize, x: f64, y: f64) -> f64 {
         1.0 + 0.5 * x + 0.25 * y + 0.1 * position as f64 * x * y
+    }
+
+    /// Factor of the local gain map at a position in the active area and for a
+    /// brightness, all from 0 to 1. Linear along each, like `gain`.
+    pub fn local_gain(x: f64, y: f64, brightness: f64) -> f64 {
+        (1.2 - 0.4 * x + 0.3 * y) * (1.0 - 0.5 * brightness)
+    }
+
+    /// Degrees to add to the hue, and factors on saturation and value, in the
+    /// look table. Linear in saturation and encoded value, all from 0 to 1.
+    pub fn look_change(saturation: f64, value: f64) -> [f64; 3] {
+        [
+            30.0 * saturation,
+            1.0 - 0.5 * saturation,
+            0.8 + 0.2 * value - 0.1 * saturation,
+        ]
     }
 
     /// Color of the scene as linear sRGB. 1 is white at exposure 0.
@@ -204,6 +244,51 @@ impl Sample {
         list
     }
 
+    /// `ProfileGainTableMap`, in the byte order of the file.
+    fn local_gain_map(&self) -> Vec<u8> {
+        let [columns, rows] = LOCAL_GAIN_POINTS;
+        let mut data = Vec::new();
+        for v in [rows, columns] {
+            data.extend(v.to_le_bytes());
+        }
+        let spacing = [rows, columns].map(|n| 1.0 / f64::from(n - 1));
+        for v in [spacing[0], spacing[1], 0.0, 0.0] {
+            data.extend(v.to_le_bytes());
+        }
+        data.extend(LOCAL_GAIN_STEPS.to_le_bytes());
+        for v in LOCAL_GAIN_WEIGHTS {
+            data.extend(v.to_le_bytes());
+        }
+        for row in 0..rows {
+            for column in 0..columns {
+                let (x, y) = (f64::from(column) * spacing[1], f64::from(row) * spacing[0]);
+                for step in 0..LOCAL_GAIN_STEPS {
+                    // The first factor is for black. White comes one step
+                    // after the last.
+                    let brightness = f64::from(step) / f64::from(LOCAL_GAIN_STEPS);
+                    data.extend((Self::local_gain(x, y, brightness) as f32).to_le_bytes());
+                }
+            }
+        }
+        data
+    }
+
+    fn look_entries() -> Vec<f32> {
+        let [hues, saturations, values] = LOOK_SIZE;
+        let share = |i: u32, count: u32| f64::from(i) / f64::from(count - 1);
+        let mut entries = Vec::new();
+        for value in 0..values {
+            for _ in 0..hues {
+                for saturation in 0..saturations {
+                    let change =
+                        Self::look_change(share(saturation, saturations), share(value, values));
+                    entries.extend(change.map(|v| v as f32));
+                }
+            }
+        }
+        entries
+    }
+
     pub fn to_dng(&self) -> Vec<u8> {
         let [left, top] = self.border;
         let (width, height) = (WIDTH + left, HEIGHT + top);
@@ -233,8 +318,6 @@ impl Sample {
             (50717, Value::Long(vec![self.white.into()])),
             (50719, Value::Long(vec![0, 0])),
             (50720, Value::Long(vec![WIDTH, HEIGHT])),
-            (50721, Value::SRational(XYZ_TO_CAMERA.concat())),
-            (50778, Value::Short(vec![21])),
             (50829, Value::Long(vec![top, left, height, width])),
         ];
         match self.white_balance {
@@ -251,6 +334,38 @@ impl Sample {
         }
         if self.gain_map {
             tags.push((51009, Value::Undefined(self.opcodes())));
+        }
+        if let Some([x, y]) = self.own_light {
+            let spoiled = XYZ_TO_CAMERA.map(|[a, b, c]| [b, a, c]).concat();
+            tags.extend([
+                (50721, Value::SRational(spoiled.clone())),
+                (50722, Value::SRational(spoiled)),
+                (52531, Value::SRational(XYZ_TO_CAMERA.concat())),
+                (50778, Value::Short(vec![17])),
+                (50779, Value::Short(vec![21])),
+                (52529, Value::Short(vec![255])),
+            ]);
+            const SCALE: u32 = 1 << 30;
+            let mut light = vec![0, 0];
+            for v in [x, y] {
+                light.extend(((v * f64::from(SCALE)) as u32).to_le_bytes());
+                light.extend(SCALE.to_le_bytes());
+            }
+            tags.push((52535, Value::Undefined(light)));
+        } else {
+            tags.push((50721, Value::SRational(XYZ_TO_CAMERA.concat())));
+            tags.push((50778, Value::Short(vec![21])));
+        }
+        if let Some(points) = &self.tone_curve {
+            tags.push((50940, Value::Float(points.concat())));
+        }
+        if self.look_table {
+            tags.push((50981, Value::Long(LOOK_SIZE.to_vec())));
+            tags.push((50982, Value::Float(Self::look_entries())));
+            tags.push((51108, Value::Long(vec![1])));
+        }
+        if self.local_gain {
+            tags.push((52525, Value::Undefined(self.local_gain_map())));
         }
         dng::write(tags, &self.samples())
     }
@@ -313,6 +428,18 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         cfa: "GBRG",
         ..Default::default()
     };
+    // Everything that shapes the look, and the engine's own tone curve.
+    let look = Sample {
+        look_table: true,
+        local_gain: true,
+        tone_curve: None,
+        baseline_exposure: 0.5,
+        orientation: 6,
+        white_balance: WhiteBalanceTag::WhiteXy,
+        white_xy: color::D50,
+        own_light: Some(color::D50),
+        ..Default::default()
+    };
     let mut damaged = neutral.to_dng();
     damaged.truncate(damaged.len() / 2);
     vec![
@@ -320,6 +447,7 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         ("neutral.dng", neutral.to_dng()),
         ("gain-map.dng", gain_map.to_dng()),
         ("overexposed.dng", overexposed.to_dng()),
+        ("look.dng", look.to_dng()),
         ("damaged.dng", damaged),
         ("x-trans.dng", x_trans_dng()),
     ]
