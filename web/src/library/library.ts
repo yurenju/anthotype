@@ -113,7 +113,7 @@ export class Library {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.#returned();
     });
-    addEventListener('online', () => void this.refresh());
+    addEventListener('online', () => void this.#reconnected());
     // Another tab has logged out.
     addEventListener('storage', ({ key, newValue }) => {
       if (key === KEPT && newValue === null) this.#returned();
@@ -152,6 +152,12 @@ export class Library {
     } else {
       void this.refresh();
     }
+  }
+
+  async #reconnected(): Promise<void> {
+    // A request that still runs may be one that the old network has lost.
+    await this.#refreshing;
+    await this.refresh();
   }
 
   /** Fetches what is new. Only one at a time; a second call joins the first. */

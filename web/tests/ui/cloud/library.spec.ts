@@ -148,6 +148,28 @@ test('without a network, it shows what it knows and goes on later', async ({ pag
   await expect(problem).toBeHidden();
 });
 
+test('a request that was lost just before the network came back is sent again', async ({
+  page,
+}) => {
+  await fillCloud({ photos: 60 });
+  await logIn(page);
+  await open(page);
+  let requests = 0;
+  const { promise: lost, resolve: lose } = Promise.withResolvers<void>();
+  await page.route('**/api/photos/changes*', async (route) => {
+    requests++;
+    if (requests > 1) return route.continue();
+    await lost;
+    return route.abort('internetdisconnected');
+  });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => requests).toBe(1);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  lose();
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.getByRole('button', { name: '沒有連線' })).toBeHidden();
+});
+
 test('coming back fetches the changes, and nothing on the screen moves', async ({ page }) => {
   const { photos: made } = await fillCloud({ photos: 1200 });
   await logIn(page);
