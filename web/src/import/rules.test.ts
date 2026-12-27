@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { QueuedFile } from './queue.ts';
-import { afterRefusal, isFinished, nextAnnouncement, retried, sortDuplicates } from './rules.ts';
+import {
+  afterRefusal,
+  isFinished,
+  nextAnnouncement,
+  photoIds,
+  retried,
+  sortDuplicates,
+} from './rules.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18);
 
@@ -9,6 +16,8 @@ const file = (id: string, change: Partial<QueuedFile> = {}): QueuedFile => ({
   id,
   photo: id,
   photoId: null,
+  joins: null,
+  checked: false,
   importId: 'import',
   hash: `hash of ${id}`,
   name: `${id}.JPG`,
@@ -35,10 +44,13 @@ const file = (id: string, change: Partial<QueuedFile> = {}): QueuedFile => ({
 });
 
 test('a file is only finished when its images are too', () => {
-  assert.equal(isFinished(file('a', { stored: true })), true);
-  assert.equal(isFinished(file('a', { stored: true, needsImages: true })), false);
-  assert.equal(isFinished(file('a', { stored: true, imagesToSend: ['preview'] })), false);
+  const stored = { stored: true, photoId: 'known' };
+  assert.equal(isFinished(file('a', stored)), true);
+  assert.equal(isFinished(file('a', { ...stored, needsImages: true })), false);
+  assert.equal(isFinished(file('a', { ...stored, imagesToSend: ['preview'] })), false);
   assert.equal(isFinished(file('a')), false);
+  // The answer says whether the library needs its images.
+  assert.equal(isFinished(file('a', { ...stored, photoId: null })), false);
 });
 
 test('counts how often everything had to be sent again', () => {
@@ -73,6 +85,9 @@ test('announces the files of a photo together', () => {
   assert.deepEqual(next([raw, jpeg], ['raw']), ['jpeg']);
   assert.deepEqual(next([raw, { ...jpeg, photoId: 'known' }]), ['raw']);
   assert.deepEqual(next([raw, { ...jpeg, failure: 'DEVICE_FILE_MISSING' }]), ['raw']);
+  // The library knows where a stored one belongs, so it need not wait for the others.
+  const scan = file('scan', { photo: 'p', capturedAt: null });
+  assert.deepEqual(next([raw, { ...scan, stored: true }], ['raw']), ['scan']);
   // One import at a time.
   assert.deepEqual(next([file('a'), file('b', { importId: 'later' })]), ['a']);
   assert.deepEqual(next([raw, jpeg], [], ['raw', 'jpeg']), ['jpeg']);
@@ -80,6 +95,19 @@ test('announces the files of a photo together', () => {
   const many = Array.from({ length: 99 }, (_, index) => file(`${index}`));
   // Two do not fit anymore.
   assert.equal(next([...many, raw, jpeg]).length, 99);
+});
+
+test('files of one photo have the id that the library knows', () => {
+  const [jpeg, raw, other] = [
+    file('jpeg', { photo: 'p' }),
+    file('raw', { photo: 'p' }),
+    file('other'),
+  ];
+  const ids = (...files: QueuedFile[]) => files.map(photoIds(files));
+  assert.deepEqual(ids(jpeg, raw, other), ['p', 'p', 'other']);
+  assert.deepEqual(ids({ ...jpeg, photoId: 'known' }, raw), ['known', 'known']);
+  // Not announced, but the library has said where it belongs.
+  assert.deepEqual(ids(jpeg, { ...raw, joins: 'known' }), ['known', 'known']);
 });
 
 test('content is only in the library when the original has arrived there', () => {

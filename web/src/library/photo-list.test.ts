@@ -89,6 +89,23 @@ test('finds a photo by its id', () => {
   assert.equal(list.indexOf('nonsense'), -1);
 });
 
+test('knows which photos are not backed up', () => {
+  const list = PhotoList.empty.with([row('1', 30, 1), row('2', 20), row('3', 10, 3)]);
+  assert.equal(
+    list.countWaiting(() => false),
+    2,
+  );
+  // What this device takes care of does not count, whether it waits or not.
+  const mine = new Set([id('2'), id('3')]);
+  assert.equal(
+    list.countWaiting((id) => mine.has(id)),
+    1,
+  );
+  const marked = list.withWaiting([1]);
+  assert.equal(marked.at(1).backedUp, false);
+  assert.equal(list.at(1).backedUp, true);
+});
+
 test('finds the place of a time', () => {
   const list = PhotoList.empty.with([row('1', 30), row('2', 20), row('3', 10)]);
   assert.equal(list.firstAtOrBefore(31), 0);

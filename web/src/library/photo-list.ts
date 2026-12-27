@@ -97,9 +97,19 @@ export class PhotoList {
     };
   }
 
-  /** Photos with originals that are not in the cloud. */
-  get waiting(): number {
-    return this.#columns.flags.reduce((sum, flags) => sum + (flags & WAITING), 0);
+  /** Photos with originals that are not in the cloud, without those that `isKnown`. */
+  countWaiting(isKnown: (id: string) => boolean): number {
+    return this.#columns.flags.reduce(
+      (sum, flags, index) => (flags & WAITING && !isKnown(this.id(index)) ? sum + 1 : sum),
+      0,
+    );
+  }
+
+  /** The same list, in which these photos are not backed up. */
+  withWaiting(indexes: readonly number[]): PhotoList {
+    const flags = this.#columns.flags.slice();
+    for (const index of indexes) flags[index] = (flags[index] ?? 0) | WAITING;
+    return new PhotoList({ ...this.#columns, flags });
   }
 
   /** -1 when there is no such photo. */

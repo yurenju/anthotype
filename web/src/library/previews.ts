@@ -1,7 +1,7 @@
 // The large images of the open photo and of the ones next to it, and what else
 // is only needed once a photo is open. Everything else is let go at once: a
 // phone cannot keep many images of this size.
-import { AppError } from '../../../shared/errors.ts';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { type Photo, previewPath } from '../../../shared/library.ts';
 import { tryApi } from '../cloud/api.ts';
 import { queue, type QueuedFile } from '../import/queue.ts';
@@ -22,6 +22,8 @@ export interface Opened {
   photo: Photo | null;
   /** Null until they are known. */
   files: ShownFile[] | null;
+  /** No camera has said when it was taken, so its time is the one of the file. */
+  hasFileTime: boolean;
 }
 
 interface Entry extends Opened {
@@ -39,8 +41,6 @@ interface Entry extends Opened {
 
 /** Someone who holds a key passes many photos. Nothing is asked for them. */
 const QUICK_MS = 150;
-/** For what waits on this device. It is read after the first thumbnails. */
-const LONGEST_WAIT_MS = 5000;
 
 async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageElement | null> {
   const image = new Image();
@@ -63,21 +63,26 @@ async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageEle
 const describeRow = (id: string): string => {
   const { list, local } = library.state;
   const index = list?.indexOf(id) ?? -1;
-  return JSON.stringify([index >= 0 && list?.at(index), local.has(id)]);
+  const row = index >= 0 && list?.at(index);
+  return JSON.stringify([row, local.has(id), library.revisionOf(id)]);
 };
 
-const whenQueueIsKnown = (): Promise<unknown> =>
-  Promise.race([
-    new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT_MS)),
-    new Promise<void>((resolve) => {
-      if (imports.get().uploading) return resolve();
-      const stop = imports.subscribe(() => {
-        if (!imports.get().uploading) return;
-        stop();
-        resolve();
-      });
-    }),
-  ]);
+/**
+ * What waits on this device is read after the first thumbnails. Resolves to why
+ * nobody can know it, or to null.
+ */
+const whenQueueIsKnown = (): Promise<ErrorCode | null> =>
+  new Promise((resolve) => {
+    let stop = () => {};
+    const look = () => {
+      const { uploading, problem } = imports.get();
+      if (!uploading && !problem) return false;
+      stop();
+      resolve(uploading ? null : problem);
+      return true;
+    };
+    if (!look()) stop = imports.subscribe(look);
+  });
 
 class Previews {
   readonly store = new Store<{ opened: ReadonlyMap<string, Opened> }>({ opened: new Map() });
@@ -127,6 +132,7 @@ class Previews {
       if (!entry) {
         entry = {
           ...{ id, state: 'loading', image: null, error: null, photo: null, files: null },
+          hasFileTime: false,
           ...{ source: null, queued: [], seen: '', isLoading: false, isStale: false },
           controller: new AbortController(),
         };
@@ -171,7 +177,8 @@ class Previews {
       this.#publish();
     }
     // Nobody else knows it yet.
-    if (entry.queued.length && entry.queued.every(({ photoId }) => !photoId)) return 'done';
+    const isUnknown = ({ photoId, joins }: QueuedFile) => !photoId && !joins;
+    if (entry.queued.length && entry.queued.every(isUnknown)) return 'done';
 
     for (let isSecond = false; ; isSecond = true) {
       // This also brings back the login. An image cannot say that it needs one.
@@ -206,12 +213,17 @@ class Previews {
   /** The cloud does not know it. After a reload, this device may only find it now. */
   async #searchDevice(entry: Entry, signal: AbortSignal): Promise<Opened['state']> {
     const wasKnown = entry.queued.length > 0;
-    await whenQueueIsKnown();
+    const problem = await whenQueueIsKnown();
     if (signal.aborted) return 'done';
     if (this.#rename(entry)) return 'done';
-    if (library.state.local.has(entry.id)) {
+    if (library.state.local.has(entry.id) || queuedFilesOf(entry.id).length) {
       if (!wasKnown && queuedFilesOf(entry.id).length) entry.isStale = true;
       return 'done';
+    }
+    if (problem) {
+      // It may be here all the same.
+      entry.error = new AppError({ code: problem, stage: 'preview', message: 'no queue' });
+      return 'failed';
     }
     entry.photo = null;
     return 'gone';
@@ -258,7 +270,10 @@ class Previews {
     const opened = [...this.#entries.values()].map(
       ({ id, state, image, error, photo, queued }): [string, Opened] => {
         const files = photo || queued.length ? mergeFiles(photo?.files ?? [], queued) : null;
-        return [id, { state, image, error, photo, files }];
+        const hasFileTime = photo
+          ? !photo.takenByCamera
+          : queued.length > 0 && queued.every(({ capturedAt }) => capturedAt === null);
+        return [id, { state, image, error, photo, files, hasFileTime }];
       },
     );
     this.store.set({ opened: new Map(opened) });

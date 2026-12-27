@@ -6,9 +6,20 @@ import type { QueuedFile } from './queue.ts';
 /** Then a file is left for later, and someone has to look at it. */
 export const MAX_ATTEMPTS = 4;
 
+/** Says how the library calls the photo of each file, see `LocalPhoto`. */
+export function photoIds(files: Iterable<QueuedFile>): (file: QueuedFile) => string {
+  // One file of a photo may be announced and the other one not yet.
+  const ids = new Map<string, string>();
+  for (const { photo, photoId, joins } of files) {
+    const id = photoId ?? joins;
+    if (id && (photoId || !ids.has(photo))) ids.set(photo, id);
+  }
+  return ({ photo, photoId, joins }) => photoId ?? joins ?? ids.get(photo) ?? photo;
+}
+
 /** Nothing left to do. The record only stays to count it. */
-export const isFinished = ({ stored, needsImages, imagesToSend }: QueuedFile): boolean =>
-  stored && !needsImages && imagesToSend.length === 0;
+export const isFinished = ({ stored, photoId, needsImages, imagesToSend }: QueuedFile): boolean =>
+  stored && photoId !== null && !needsImages && imagesToSend.length === 0;
 /** Something can be sent once it is announced. */
 export const hasToSend = ({ stored, imagesToSend }: QueuedFile): boolean =>
   !stored || imagesToSend.length > 0;
@@ -66,7 +77,10 @@ export function nextAnnouncement(
     const request: QueuedFile[] = [];
     for (const [photo, group] of Map.groupBy(sameImport, ({ photo }) => photo)) {
       const isComplete = group.length === waitsFor.get(photo);
-      const going = group.filter(({ capturedAt }) => isComplete || capturedAt !== null);
+      // The library knows already where a stored one belongs.
+      const going = group.filter(
+        ({ capturedAt, stored }) => isComplete || capturedAt !== null || stored,
+      );
       if (request.length > 0 && request.length + going.length > MAX_FILES_PER_REQUEST) break;
       request.push(...going);
     }

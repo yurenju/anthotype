@@ -340,13 +340,13 @@ test('the rail goes to another year by finger and by keyboard', async ({ page, h
   const rail = page.getByRole('slider', { name: '年月' });
   const year = async () => Number((await rail.getAttribute('aria-valuetext'))?.slice(0, 4));
   expect(await year()).toBe(2026);
+  const first = (await rail.getAttribute('aria-valuetext')) ?? '';
   await rail.focus();
   await page.keyboard.press('PageDown');
   await expect.poll(year).toBe(2025);
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Home');
-  await expect.poll(year).toBe(2026);
-  const first = await rail.getAttribute('aria-valuetext');
+  await expect.poll(() => rail.getAttribute('aria-valuetext')).toBe(first);
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => rail.getAttribute('aria-valuetext')).not.toBe(first);
   await page.keyboard.press('ArrowUp');
@@ -363,6 +363,145 @@ test('the rail goes to another year by finger and by keyboard', async ({ page, h
   // On a phone, photos next to the handle can still be pressed.
   await page.touchscreen.tap(384, main.y + 200);
   await expect(page.getByRole('region', { name: '照片' })).toBeVisible();
+});
+
+test('Page Up and Page Down on the rail go one year, whatever months have photos', async ({
+  page,
+}) => {
+  // Over twenty years, so most months have none.
+  const { photos: made } = await fillCloud({ photos: 150 });
+  const months = [
+    ...new Set(made.map(({ takenAt }) => new Date(takenAt).toISOString().slice(0, 7))),
+  ].toSorted();
+  const newest = months.at(-1) ?? '';
+  const yearsFrom = (month: string, years: number) =>
+    `${Number(month.slice(0, 4)) + years}${month.slice(4)}`;
+  const expected = months.findLast((month) => month <= yearsFrom(newest, -1)) ?? '';
+  const back = months.find((month) => month >= yearsFrom(expected, 1));
+  // Going back by months with photos would lead elsewhere.
+  expect(expected).not.toBe(months.at(-13));
+  await logIn(page);
+  await open(page);
+  const rail = page.getByRole('slider', { name: '年月' });
+  const month = async () =>
+    (await rail.getAttribute('aria-valuetext'))
+      ?.match(/\d+/g)
+      ?.map((part) => part.padStart(2, '0'))
+      .join('-');
+  await expect.poll(month).toBe(newest);
+  await rail.focus();
+  await page.keyboard.press('PageDown');
+  await expect.poll(month).toBe(expected);
+  await page.keyboard.press('PageUp');
+  await expect.poll(month).toBe(back);
+});
+
+const allBackedUp = () =>
+  withDatabase((database) => database.exec('UPDATE photos SET waiting = 0'));
+
+test('says that all is backed up only when the server has just confirmed it', async ({ page }) => {
+  await fillCloud({ photos: 60 });
+  allBackedUp();
+  await logIn(page);
+  await open(page);
+  const safe = page.getByRole('button', { name: '已備份' });
+  const unsure = page.getByRole('button', { name: '備份', exact: true });
+  await expect(safe).toBeVisible();
+
+  let answer = () => {};
+  let held = new Promise<void>((resolve) => (answer = resolve));
+  let isBroken = false;
+  await page.route('**/api/photos/changes*', async (route) => {
+    await held;
+    await (isBroken ? route.abort() : route.continue());
+  });
+  // The list from the last visit is there, but another device may have added photos.
+  await page.reload();
+  await page.waitForFunction(() => window.__library?.getState().imports.uploading);
+  await unsure.click();
+  const panel = page.getByRole('dialog', { name: '備份' });
+  await expect(panel).toContainText('正在確認圖庫裡的照片');
+  await page.keyboard.press('Escape');
+  answer();
+  await expect(safe).toBeVisible();
+
+  isBroken = true;
+  await comeBack(page);
+  await unsure.click();
+  await expect(panel).toContainText('不能確認');
+  await expect(panel).not.toContainText('都備份好了');
+  await page.keyboard.press('Escape');
+  isBroken = false;
+  held = Promise.resolve();
+  await page.getByRole('button', { name: '沒有連線' }).click();
+  await expect(safe).toBeVisible();
+});
+
+test('photos that wait on another device count, whatever waits here', async ({ page }) => {
+  const { photos: made } = await fillCloud({ photos: 60 });
+  allBackedUp();
+  withDatabase((database) =>
+    database.prepare('UPDATE photos SET waiting = 1 WHERE id = ?').run(made[0]?.id ?? ''),
+  );
+  await logIn(page);
+  await open(page);
+  // This one is in the cloud by now, and the page still looks after it.
+  const mine = made.at(-1);
+  await page.evaluate(
+    ({ id, takenAt }) =>
+      window.__library.setLocal([
+        {
+          ...{ id, takenAt, ratio: 1.5, color: 0, name: 'P1.JPG' },
+          displayable: true,
+          thumbnail: null,
+          state: 'waiting',
+        },
+      ]),
+    { id: mine?.id ?? '', takenAt: mine?.takenAt ?? 0 },
+  );
+  await expect(page.getByRole('button', { name: '1 張未備份' })).toBeVisible();
+});
+
+for (const [chunk, button, dialog] of [
+  ['LibraryMenu', '選單', '選單'],
+  ['CloudPanel', '已備份', '備份'],
+] as const) {
+  test(`${chunk} can be asked for again when it did not load`, async ({ page }) => {
+    await fillCloud({ photos: 60 });
+    allBackedUp();
+    await logIn(page);
+    // As if a new version had been deployed, or the network were gone.
+    await page.route(`**/${chunk}*`, (route) => route.abort());
+    await open(page);
+    const problem = page.getByRole('alert');
+    await page.getByRole('button', { name: button }).click();
+    await expect(problem).toContainText('程式沒有載入');
+    await page.getByRole('button', { name: '再試一次' }).click();
+    await expect(problem).toContainText('程式沒有載入');
+    await expect(photos(page).first()).toBeVisible();
+    await page.getByRole('button', { name: '關閉' }).click();
+    await expect(problem).toHaveCount(0);
+    await page.getByRole('button', { name: button }).click();
+    await expect(problem).toBeVisible();
+    await page.unroute(`**/${chunk}*`);
+    await page.getByRole('button', { name: '再試一次' }).click();
+    await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
+    await expect(problem).toHaveCount(0);
+  });
+}
+
+test('without the program for imports, the page still explains it', async ({ page }) => {
+  await fillCloud({ photos: 60 });
+  await logIn(page);
+  await page.route('**/importer*', (route) => route.abort());
+  await page.goto('./');
+  await page.getByRole('button', { name: '備份有問題' }).click();
+  const panel = page.getByRole('dialog', { name: '備份' });
+  await expect(panel.getByRole('alert')).toContainText('程式沒有載入');
+  await page.unroute('**/importer*');
+  await panel.getByRole('button', { name: '再試一次' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect.poll(async () => (await state(page)).imports.uploading).not.toBeNull();
 });
 
 test('photos that leave the screen stop loading', async ({ page }) => {

@@ -44,8 +44,20 @@ interface State {
   missing: Months;
   /** Why the last attempt to get photos or changes has failed. */
   error: AppError | null;
+  /**
+   * The server has said during this visit that the list is complete, and
+   * nothing has failed since. Until then, other devices may have added photos.
+   */
+  confirmed: boolean;
   local: ReadonlyMap<string, LocalPhoto>;
+  /** Photos that are not backed up, and this device can do nothing for them. */
+  waitingElsewhere: number;
 }
+
+const NOTHING: State = {
+  ...{ list: null, missing: [], error: null, confirmed: false },
+  ...{ local: new Map(), waitingElsewhere: 0 },
+};
 
 /** Tells index.html and other tabs that this device has a list. */
 const KEPT = 'library';
@@ -73,13 +85,15 @@ const toRow = (photo: LocalPhoto): PhotoRow => [
 ];
 
 export class Library {
-  readonly store = new Store<State>({ list: null, missing: [], error: null, local: new Map() });
+  readonly store = new Store<State>(NOTHING);
   /** What the server has, without the photos that only this device knows. */
   #saved: SavedLibrary | null = null;
   #refreshing: Promise<void> | null = null;
   /** Changes with every logout, so that what is still running then stops. */
   #visit = 0;
   #isKept = false;
+  /** How often the server has said something new about a photo. */
+  readonly #revisions = new Map<string, number>();
   /** Of the local thumbnails. */
   readonly #urls = new Map<string, { blob: Blob; url: string }>();
   #isShown = false;
@@ -120,7 +134,15 @@ export class Library {
     await this.refresh();
   }
 
+  /**
+   * Goes up when a photo has changed, also when that is nothing the list shows,
+   * such as its preview.
+   */
+  revisionOf = (id: string): number => this.#revisions.get(id) ?? 0;
+
   #returned(): void {
+    // It may have been hours.
+    this.store.set({ confirmed: false });
     if (this.#isKept && !localStorage.getItem(KEPT)) {
       this.#forget();
       cloud.set({ state: 'login', expired: false });
@@ -151,7 +173,7 @@ export class Library {
       result = await this.#tryStartOver(visit);
     }
     if (visit !== this.#visit) return;
-    this.store.set({ error: result.ok ? null : result.error });
+    this.store.set({ error: result.ok ? null : result.error, confirmed: result.ok });
   }
 
   async #tryStartOver(visit: number): Promise<Result<null>> {
@@ -185,6 +207,7 @@ export class Library {
         );
         if (!changes.ok) return changes;
         const { photos, change, more } = changes.value;
+        for (const [id] of photos) this.#revisions.set(id, this.revisionOf(id) + 1);
         if (change !== saved.change) await this.#replace(visit, { change }, photos);
         if (!more) return ok(null);
       }
@@ -227,11 +250,19 @@ export class Library {
     if (!this.#saved) return this.store.set({ local });
     const { list, months, next } = this.#saved;
     const theirs = PhotoList.restore(list);
-    const mine = [...local.values()].filter(({ id }) => theirs.indexOf(id) < 0);
+    const mine: LocalPhoto[] = [];
+    const both: number[] = [];
+    for (const photo of local.values()) {
+      const index = theirs.indexOf(photo.id);
+      if (index < 0) mine.push(photo);
+      else both.push(index);
+    }
     this.store.set({
-      list: theirs.with(mine.map(toRow)),
+      // The server may know the photo, but not yet the file that waits here.
+      list: theirs.withWaiting(both).with(mine.map(toRow)),
       missing: next ? monthsMissing(theirs, months) : [],
       local,
+      waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
     });
   }
 
@@ -286,7 +317,8 @@ export class Library {
     this.#refreshing = null;
     for (const { url } of this.#urls.values()) URL.revokeObjectURL(url);
     this.#urls.clear();
-    this.store.set({ list: null, missing: [], error: null, local: new Map() });
+    this.#revisions.clear();
+    this.store.set(NOTHING);
   }
 }
 

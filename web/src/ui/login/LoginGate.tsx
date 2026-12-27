@@ -1,18 +1,20 @@
-import { lazy, type ReactNode, Suspense, useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
+import { AppError } from '../../../../shared/errors.ts';
 import { useCloud } from '../../cloud/api.ts';
 import { takeLinkToken } from '../../cloud/session.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { Store, useStore } from '../../store.ts';
+import { Later, laterPart } from '../Later.tsx';
 import { ErrorNote } from './ErrorNote.tsx';
 import { Screen } from './Screen.tsx';
 import styles from './login.module.css';
 
 // Most visits need none of this, so the first photos do not wait for it.
 const loadScreens = () => import('./LoginScreens.tsx');
-const LoginScreens = lazy(async () => ({ default: (await loadScreens()).LoginScreens }));
-const Join = lazy(async () => ({ default: (await loadScreens()).Join }));
-const loadLoginAgain = () => import('./LoginAgain.tsx');
-const LoginAgain = lazy(async () => ({ default: (await loadLoginAgain()).LoginAgain }));
+const LoginScreens = laterPart(async () => (await loadScreens()).LoginScreens);
+const Join = laterPart(async () => (await loadScreens()).Join);
+const LoginAgain = laterPart(async () => (await import('./LoginAgain.tsx')).LoginAgain);
+const NOT_LOADED = new AppError({ code: 'PROGRAM_NOT_LOADED', stage: 'login', message: '' });
 
 // Outside of the components, because reading it also removes it.
 const link = new Store<{ token: string | null }>({ token: takeLinkToken() });
@@ -36,45 +38,48 @@ export function LoginGate({ children }: { children: ReactNode }) {
 
   // Without a network, it would be too late to load it.
   useEffect(() => {
-    void library.afterFirstScreen.then(loadLoginAgain);
+    void library.afterFirstScreen.then(LoginAgain.load);
   }, []);
 
   if (token) {
     return (
-      <Suspense fallback={<Waiting />}>
-        <Join token={token} onDone={() => link.set({ token: null })} />
-      </Suspense>
+      <Later
+        part={Join}
+        props={{ token, onDone: () => link.set({ token: null }) }}
+        fallback={<Waiting />}
+        problem={(retry) => <Failed error={NOT_LOADED} onRetry={retry} />}
+      />
     );
   }
   if (state === 'logged-in' || (hasList && (state === null || state === 'login'))) {
     return (
       <>
         {children}
-        {expired && (
-          <Suspense>
-            <LoginAgain />
-          </Suspense>
-        )}
+        {expired && <Later part={LoginAgain} props={{}} />}
       </>
     );
   }
   if (state !== null) {
     return (
-      <Suspense fallback={<Waiting />}>
-        <LoginScreens state={state} />
-      </Suspense>
+      <Later
+        part={LoginScreens}
+        props={{ state }}
+        fallback={<Waiting />}
+        problem={(retry) => <Failed error={NOT_LOADED} onRetry={retry} />}
+      />
     );
   }
-  if (!error) return <Waiting />;
-  return (
-    <Screen title="anthotype">
-      <ErrorNote error={error} />
-      <button type="button" className={styles.secondary} onClick={library.refresh}>
-        再試一次
-      </button>
-    </Screen>
-  );
+  return error ? <Failed error={error} onRetry={library.refresh} /> : <Waiting />;
 }
+
+const Failed = ({ error, onRetry }: { error: AppError; onRetry: () => void }) => (
+  <Screen title="anthotype">
+    <ErrorNote error={error} />
+    <button type="button" className={styles.secondary} onClick={onRetry}>
+      再試一次
+    </button>
+  </Screen>
+);
 
 const Waiting = () => (
   <Screen title="anthotype">

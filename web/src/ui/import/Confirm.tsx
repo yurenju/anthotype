@@ -1,6 +1,6 @@
 import { Check, CircleAlert, Image as ImageIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ERROR_TEXTS } from '../../errors.ts';
+import { describeError } from '../../errors.ts';
 import { type ChosenPhoto, filesToImport, takenAtOf } from '../../import/chosen.ts';
 import { bytesNeeded, type Choice, importer, useChoice } from '../../import/importer.ts';
 import { describeAmount, describeDay, describeTime } from '../../library/dates.ts';
@@ -14,7 +14,7 @@ type Tab = 'new' | 'known';
 const isNew = (photo: ChosenPhoto) => filesToImport(photo).length > 0;
 
 /** Rounded up, because this is about whether something fits. */
-function describeBytes(bytes: number): string {
+function describeNeededBytes(bytes: number): string {
   if (bytes >= 1e9) return `${(Math.ceil(bytes / 1e8) / 10).toFixed(1)} GB`;
   return `${Math.max(1, Math.ceil(bytes / 1e6)).toLocaleString('en-US')} MB`;
 }
@@ -103,13 +103,13 @@ function Screen({ choice }: { choice: Choice }) {
             <CircleAlert {...ICON} />
             <span>
               {problem
-                ? `${ERROR_TEXTS[problem].title}。${ERROR_TEXTS[problem].text}`
-                : `這台裝置的空間不夠，還差 ${describeBytes(missing)}。可以清出空間，或取消選一些照片。`}
+                ? describeError(problem)
+                : `這台裝置的空間不夠，還差 ${describeNeededBytes(missing)}。可以清出空間，或取消選一些照片。`}
             </span>
           </p>
         ) : (
           <p>
-            {chosen.length ? `約 ${describeBytes(bytes)}` : '沒有選照片'}
+            {chosen.length ? `約 ${describeNeededBytes(bytes)}` : '沒有選照片'}
             {isMeasuring && '，正在確認空間夠不夠'}
           </p>
         )}

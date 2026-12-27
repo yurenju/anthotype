@@ -1,7 +1,7 @@
 import { CircleAlert, CloudAlert, CloudCheck, CloudUpload, Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
-import { ERROR_TEXTS } from '../../errors.ts';
+import { describeError } from '../../errors.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
 import {
   describeBytes,
@@ -21,17 +21,12 @@ const STATES = {
   failed: { Icon: CloudAlert, text: '沒有傳上去' },
 } as const;
 
-export const describeError = (error: AppError): string => {
-  const { title, text } = ERROR_TEXTS[error.code];
-  return `${title}。${text}`;
-};
-
 /** Until the files are known, or when they cannot be. */
 function Waiting({ opened }: { opened: Opened | undefined }) {
   if (!opened?.error) return <p role="status">載入中…</p>;
   return (
     <>
-      <p role="alert">{describeError(opened.error)}</p>
+      <p role="alert">{describeError(opened.error.code)}</p>
       <button type="button" className={styles.again} onClick={previews.retry}>
         再試一次
       </button>
@@ -48,11 +43,9 @@ interface InfoProps {
 export function InfoPanel({ takenAt, opened }: InfoProps) {
   const files = opened?.files;
   const details = mergeDetails(files?.map(({ details }) => details) ?? []);
-  // Before a camera has said when it was, the list has the time of the file.
-  const isFileTime = opened?.photo?.takenByCamera === false;
   const facts: [name: string, value: ReactNode][] = [
     [
-      isFileTime ? '檔案時間' : '時間',
+      opened?.hasFileTime ? '檔案時間' : '時間',
       takenAt !== null && `${describeDay(takenAt)} ${describeTime(takenAt)}`,
     ],
     ['相機', describeCamera(details)],
@@ -148,7 +141,7 @@ export function OriginalPanel({ opened, running, error, onDownload }: OriginalPr
       )}
       {error && (
         <p role="alert">
-          <CircleAlert {...ICON} /> {describeError(error)}
+          <CircleAlert {...ICON} /> {describeError(error.code)}
         </p>
       )}
     </section>

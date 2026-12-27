@@ -237,8 +237,9 @@ test('only this photo and the ones next to it are loaded, and passed ones are ca
   });
   await tile(page, photos[4]?.id).click();
   await waitForPreviews(page, 3);
-  // The open one first.
-  expect(asked).toEqual([photos[4]?.id, photos[5]?.id, photos[3]?.id]);
+  // The open one first. The others come together, in any order.
+  expect(asked[0]).toBe(photos[4]?.id);
+  expect(new Set(asked.slice(1))).toEqual(new Set([photos[3]?.id, photos[5]?.id]));
   await page.waitForLoadState('networkidle');
   expect(asked).toHaveLength(3);
   // What is there already is not asked for again.
@@ -813,19 +814,67 @@ test('a photo that gets another id in the cloud stays open', async ({ page }) =>
   await waitUntilSafe(page);
   const known = await page.locator('main [data-photo]').getAttribute('data-photo');
   // The RAW of the same photo comes later, and nobody has told this device yet.
-  await page.route('**/api/files', (route) => route.abort());
+  await page.route(/\/api\/files(\/check)?$/, (route) => route.abort());
   await importFiles(page, { 'PXL_1.dng': makeDng({ capturedAt: EVENING, fraction: '3' }) });
   await expect(page.locator('main [data-photo]')).toHaveCount(2);
   const local = page.locator(`main [data-photo]:not([data-photo="${known}"])`);
   await expect(local.locator('img')).toHaveAttribute('src', /^blob:/);
   await local.click();
   await hasPreviewAtAll(page);
-  await page.unroute('**/api/files');
+  await page.unroute(/\/api\/files(\/check)?$/);
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect.poll(() => page.url()).toContain(known);
   await expect(picture(page)).toBeVisible();
   await button(page, '資訊').click();
   await expect(panel(page, '資訊').getByRole('listitem')).toHaveCount(2);
+});
+
+test('a photo of this device stays open, however long it takes to find it', async ({ page }) => {
+  await openEmpty(page);
+  await page.route('**/api/files', (route) => route.abort());
+  // A scan does not say when it was taken.
+  await importFiles(page, { 'scan.jpg': await drawJpeg(page) });
+  const waiting = page.locator('main [data-photo]').first();
+  await expect(waiting.locator('img')).toHaveAttribute('src', /^blob:/);
+  const id = await waiting.getAttribute('data-photo');
+  await waiting.click();
+  await button(page, '資訊').click();
+  const facts = panel(page, '資訊');
+  await expect(facts.getByRole('term')).toHaveText(['檔案時間']);
+
+  await page.route('**/importer*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+    await route.continue();
+  });
+  await page.reload();
+  await expect(facts.getByRole('listitem')).toContainText('scan.jpg', { timeout: 15_000 });
+  await hasPreviewAtAll(page);
+  expect(page.url()).toContain(id);
+});
+
+test('an open photo gets the preview that another device sends', async ({ page, context }) => {
+  const photos = await open(page, 20);
+  const id = photos[0]?.id ?? '';
+  withDatabase((database) =>
+    database.prepare('UPDATE photos SET preview = NULL WHERE id = ?').run(id),
+  );
+  await tile(page, id).click();
+  await expect(one(page).getByRole('status')).toContainText('預覽圖還沒上傳');
+  const other = await context.newPage();
+  await other.goto('./');
+  const image = await drawJpeg(other);
+  const status = await other.evaluate(
+    async ({ path, bytes }) => {
+      const headers = { 'content-type': 'image/jpeg' };
+      const body = new Uint8Array(bytes);
+      return (await fetch(path, { method: 'PUT', headers, body })).status;
+    },
+    { path: `/api/photos/${id}/preview?hash=${sha256(image)}`, bytes: [...image] },
+  );
+  expect(status).toBe(200);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await hasPreview(page, id);
+  await expect(one(page).getByRole('status')).toBeEmpty();
 });
 
 test('looking at photos loads no engine or decoder', async ({ page }) => {

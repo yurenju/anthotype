@@ -1,8 +1,8 @@
 import { CircleAlert, CircleCheck, CloudAlert, CloudUpload, ImageOff, Import } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { ErrorCode } from '../../../../shared/errors.ts';
-import { ERROR_TEXTS } from '../../errors.ts';
-import { importer } from '../../import/importer.ts';
+import { describeError, ERROR_TEXTS } from '../../errors.ts';
+import { withImporter } from '../../import/load.ts';
 import {
   type Copying,
   type ImportStatus as Status,
@@ -12,11 +12,18 @@ import {
 import { useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
 import { Popup } from '../Popup.tsx';
-import { useWaitingElsewhere } from './CloudButton.tsx';
 import barStyles from '../TopBar.module.css';
 import styles from './import.module.css';
 
 const isPhone = matchMedia('(pointer: coarse)').matches;
+
+// The program for imports may be what did not load, so nothing here may need it.
+const startImporter = () => void withImporter((importer) => importer.start());
+const retryCopying = () => void withImporter((importer) => importer.retryCopying());
+const dismissMissed = () => void withImporter((importer) => importer.dismissMissed());
+const pause = () => void withImporter((importer) => importer.pause());
+const resume = () => void withImporter((importer) => importer.resume());
+const retryUploads = () => void withImporter((importer) => importer.retry());
 
 /** Starts open, because it only loads when someone presses the button. */
 export function CloudPanel({ trigger }: { trigger: ReactNode }) {
@@ -49,7 +56,7 @@ function Progress() {
           icon={<CloudAlert {...ICON} />}
           title="不知道這台裝置上還有沒有照片等著上傳"
           files={[{ name: '', code: problem }]}
-          actions={[['再試一次', () => void importer.start()]]}
+          actions={[['再試一次', startImporter]]}
         />
       )}
       {!isCopying && missed.length > 0 && <Missed missed={missed} />}
@@ -61,7 +68,7 @@ function Progress() {
           title={`${uploading.failed.length} 個檔案沒有傳上去`}
           files={uploading.failed}
           note={describePlace(uploading.failed)}
-          actions={[['重試', importer.retry]]}
+          actions={[['再試一次', retryUploads]]}
         />
       ) : null}
       {!isCopying && !missed.length && uploading && !isWaiting && <Done />}
@@ -71,16 +78,16 @@ function Progress() {
           title={`${uploading.withoutImages.length} 張照片缺縮圖或預覽圖`}
           files={uploading.withoutImages}
           note="它們的原檔已經在雲端，不受影響。"
-          actions={[['重試', importer.retry]]}
+          actions={[['再試一次', retryUploads]]}
         />
       ) : null}
       {uploading && <Notes uploading={uploading} />}
       {isCopying || uploading?.busy ? (
         <p className={styles.note}>
-          {isPhone
-            ? '上傳時請讓這一頁開著。關掉的話，下次打開會接著傳。'
-            : isCopying
-              ? '匯入完之前，請不要關掉這一頁。'
+          {isCopying
+            ? '匯入完之前，請不要關掉這一頁。'
+            : isPhone
+              ? '上傳時請讓這一頁開著。關掉的話，下次打開會接著傳。'
               : '關掉這一頁也沒關係，下次打開會接著傳。'}
         </p>
       ) : null}
@@ -127,8 +134,8 @@ function Missed({ missed }: { missed: Status['missed'] }) {
       files={missed}
       note={canRetry ? place : `${place}要匯入的話，請再選一次這些檔案。`}
       actions={[
-        ...(canRetry ? [['再試一次', importer.retryCopying] satisfies Action] : []),
-        ['知道了', importer.dismissMissed],
+        ...(canRetry ? [['再試一次', retryCopying] satisfies Action] : []),
+        ['知道了', dismissMissed],
       ]}
     />
   );
@@ -217,7 +224,7 @@ function Upload({ uploading, isCopying }: { uploading: Uploading; isCopying: boo
         </p>
         {trouble && !paused && <p role="status">{describeTrouble(trouble)}</p>}
       </div>
-      <button type="button" onClick={paused ? importer.resume : importer.pause}>
+      <button type="button" onClick={paused ? resume : pause}>
         {paused ? '繼續' : '暫停'}
       </button>
     </Row>
@@ -246,9 +253,7 @@ function Problem({ icon, title, files, note, actions }: ProblemProps) {
         {title}
         {names.length > 0 && <p>{nameSome(names)}</p>}
         {reasons.map((code) => (
-          <p key={code}>
-            {ERROR_TEXTS[code].title}。{ERROR_TEXTS[code].text}
-          </p>
+          <p key={code}>{describeError(code)}</p>
         ))}
         {note && <p>{note}</p>}
       </div>
@@ -266,10 +271,17 @@ function Problem({ icon, title, files, note, actions }: ProblemProps) {
 /** Nothing waits here. */
 function Done() {
   const photos = useLibrary(({ list }) => list?.length ?? 0);
-  const isKnown = useLibrary(({ list, missing }) => list !== null && missing.length === 0);
-  const elsewhere = useWaitingElsewhere();
+  const isConfirmed = useLibrary((state) => state.confirmed);
+  const error = useLibrary((state) => state.error);
+  const elsewhere = useLibrary((state) => state.waitingElsewhere);
   const failed = useImports(({ uploading }) => uploading?.failed.length ?? 0);
   if (failed) return null;
+  if (!isConfirmed) {
+    const text = error
+      ? `${ERROR_TEXTS[error.code].title}，現在不能確認是不是每一張都已經備份。`
+      : '正在確認圖庫裡的照片…';
+    return <p className={styles.note}>{text}</p>;
+  }
   if (elsewhere) {
     return (
       <Row icon={<CloudUpload {...ICON} />}>
@@ -280,7 +292,6 @@ function Done() {
       </Row>
     );
   }
-  if (!isKnown) return <p className={styles.note}>正在確認圖庫裡的照片…</p>;
   return (
     <Row icon={<CircleCheck {...ICON} />}>
       <div>

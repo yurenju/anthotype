@@ -26,7 +26,7 @@ import {
 import { Copier } from './copier.ts';
 import { prepareImages } from './image-maker.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
-import { isFinished, sortDuplicates } from './rules.ts';
+import { isFinished, photoIds, sortDuplicates } from './rules.ts';
 import type { ScanReply } from './scan.worker.ts';
 import { measureSpace } from './space.ts';
 import { announce, imports } from './status.ts';
@@ -42,6 +42,8 @@ const SPARE = 100_000_000;
 /** The list of the library is asked for at most this often. */
 const REFRESH_MS = 2000;
 const REFRESH_AGAIN_MS = 30_000;
+/** Not that all photos are, because others may wait on another device. */
+const UPLOADED = '等著上傳的照片都備份好了';
 /** Thousands of files take a few milliseconds each time. */
 const SHOW_MS = 100;
 
@@ -86,6 +88,8 @@ class Importer {
   readonly #settled = new Set<string>();
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
   #scan: Worker | null = null;
+  /** The browser goes back a moment later. Going back again would leave the page. */
+  #closing: PromiseWithResolvers<void> | null = null;
   #chosenFiles: readonly ChosenFile[] = [];
   #measuring: AbortController | null = null;
   #wakeLock: WakeLockSentinel | null = null;
@@ -176,6 +180,8 @@ class Importer {
     }
     // The rest of the page may still be loading.
     const problem = await this.start();
+    // Or what closes now would take these files along.
+    await this.#closing?.promise;
     this.#scan?.terminate();
     const state: Choice = {
       photos: [],
@@ -212,8 +218,14 @@ class Importer {
     choice.set({ value: null });
     imports.set({ confirming: false });
     this.#copier.release();
+    this.#closing?.resolve();
+    this.#closing = null;
   };
-  cancel = (): void => history.back();
+  cancel = (): void => {
+    if (!imports.get().confirming || this.#closing) return;
+    this.#closing = Promise.withResolvers();
+    history.back();
+  };
 
   #change(change: Partial<Choice>): void {
     const { value } = choice.get();
@@ -302,6 +314,7 @@ class Importer {
   // -- Copying --
 
   import(photos: readonly ChosenPhoto[]): void {
+    if (this.#closing) return;
     this.cancel();
     if (photos.length === 0) return;
     // Makes it less likely that the browser removes the files when the disk is
@@ -317,10 +330,21 @@ class Importer {
   dismissMissed = (): void => this.#copier.dismiss();
 
   #copied(isComplete: boolean): void {
-    if (isComplete) announce(isPhone.matches ? '已經存好，開始上傳' : '可以拔掉記憶卡了');
-    else announce(`有 ${imports.get().missed.length} 個檔案沒有匯入`);
     // At once, or for a moment it would look as if all were in the cloud.
     this.#show();
+    if (!isComplete) announce(`有 ${imports.get().missed.length} 個檔案沒有匯入`);
+    else announce(isPhone.matches ? this.#describeNext() : '可以拔掉記憶卡了');
+  }
+
+  /** What happens to the files that are on the phone now. */
+  #describeNext(): string {
+    const { uploading, paused } = imports.get();
+    const { state, expired } = cloud.get();
+    if (!uploading?.busy) return UPLOADED;
+    if (paused) return '已經存好，上傳暫停中';
+    if (uploading.trouble === 'OFFLINE') return '已經存好，連上網路後會上傳';
+    if (state !== 'logged-in' || expired) return '已經存好，登入後會上傳';
+    return uploading.trouble ? '已經存好，之後會自動上傳' : '已經存好，開始上傳';
   }
 
   // -- Uploading --
@@ -354,9 +378,12 @@ class Importer {
   }
 
   #show(): void {
-    const isLoggedIn = cloud.get().state === 'logged-in';
-    // After a logout, nobody may see the photos. They stay on the device.
-    const mayShow = isLoggedIn || (cloud.get().state === null && library.state.list !== null);
+    const { state } = cloud.get();
+    const isLoggedIn = state === 'logged-in';
+    // After a logout, nobody may see the photos. They stay on the device. But
+    // when the login has only expired, the list is still there, see `LoginGate`.
+    const mayShow =
+      isLoggedIn || (library.state.list !== null && (state === null || state === 'login'));
     this.#uploader.set({
       active: isLoggedIn && this.#isLeader,
       paused: imports.get().paused,
@@ -371,9 +398,7 @@ class Importer {
   #photos: LocalPhoto[] = [];
   #showPhotos(files: readonly QueuedFile[]): void {
     const photos = new Map<string, LocalPhoto>();
-    // One file of a photo may be announced and the other one not yet.
-    const ids = new Map<string, string>();
-    for (const { photo, photoId } of files) if (photoId) ids.set(photo, photoId);
+    const idOf = photoIds(files);
     // Once the original is safe, the list of the library is right, even when
     // the images are still missing.
     const isShown = ({ id, stored }: QueuedFile) => !stored || !this.#settled.has(id);
@@ -381,7 +406,7 @@ class Importer {
     const hasPicture = ({ id }: QueuedFile) => (queue.images.has(id) ? 0 : 1);
     for (const file of files.toSorted((a, b) => hasPicture(a) - hasPicture(b))) {
       if (!isShown(file)) continue;
-      const id = file.photoId ?? ids.get(file.photo) ?? file.photo;
+      const id = idOf(file);
       const known = photos.get(id);
       if (known) {
         if (hasFailed(file)) known.state = 'failed';
@@ -398,6 +423,11 @@ class Importer {
       });
     }
     if (files.some((file) => file.stored && isShown(file))) this.#refreshSoon(REFRESH_MS);
+    // One that is running may have started before the news. It looks here again.
+    if (this.#uploader.hasNews && !this.#refreshTimer) {
+      this.#uploader.hasNews = false;
+      this.#refreshSoon(REFRESH_MS);
+    }
     const next = [...photos.values()];
     const isSame =
       next.length === this.#photos.length &&
@@ -470,7 +500,7 @@ class Importer {
     });
     const isCopying = this.#copier.isRunning;
     if (this.#wasBusy && !isBusy && !isCopying && !imports.get().missed.length) {
-      announce(failed.length ? `有 ${failed.length} 個檔案沒有傳上去` : '全部備份好了');
+      announce(failed.length ? `有 ${failed.length} 個檔案沒有傳上去` : UPLOADED);
     }
     this.#wasBusy = isBusy || isCopying;
     void this.#keepAwake(isPhone.matches && !imports.get().paused && this.#wasBusy);

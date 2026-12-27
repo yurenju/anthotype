@@ -147,6 +147,15 @@ test('a server that does not answer can be asked again', async ({ page }) => {
   await expect(page.getByLabel('設定碼')).toBeVisible();
 });
 
+test('the login can load later', async ({ page }) => {
+  await page.route('**/LoginScreens*', (route) => route.abort());
+  await page.goto('./');
+  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
+  await page.unroute('**/LoginScreens*');
+  await button(page, '再試一次').click();
+  await expect(page.getByLabel('設定碼')).toBeVisible();
+});
+
 test('is light, and other websites cannot put it into a frame', async ({ page }) => {
   const files: string[] = [];
   page.on('request', (request) => files.push(request.url()));

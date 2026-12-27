@@ -1,7 +1,8 @@
 import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
-import { ERROR_TEXTS } from '../../errors.ts';
+import { describeError, ERROR_TEXTS } from '../../errors.ts';
+import { withImporter } from '../../import/load.ts';
 import { useImports } from '../../import/status.ts';
 import { useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
@@ -10,6 +11,7 @@ import { library, useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
 import { CloudButton } from '../import/CloudButton.tsx';
 import { ImportButton } from '../import/ImportButton.tsx';
+import { Later, laterPart } from '../Later.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
@@ -19,11 +21,11 @@ import styles from './library.module.css';
 
 // The popups need as much code as everything else here, so it comes after the
 // first thumbnails.
-const loadMenu = () => import('./LibraryMenu.tsx');
-const LibraryMenu = lazy(async () => ({ default: (await loadMenu()).LibraryMenu }));
+const LibraryMenu = laterPart(async () => (await import('./LibraryMenu.tsx')).LibraryMenu);
 
 // The same goes for imports, until someone wants one.
-const Confirm = lazy(async () => ({ default: (await import('../import/Confirm.tsx')).Confirm }));
+const Confirm = laterPart(async () => (await import('../import/Confirm.tsx')).Confirm);
+const cancelImport = () => void withImporter((importer) => importer.cancel());
 
 const SIZE = 'library-size';
 const readSize = (): ThumbnailSize => {
@@ -40,10 +42,12 @@ export function Library() {
   );
   const open = useOpenPhoto();
   const isConfirming = useImports((status) => status.confirming);
+  // Photos may wait on this device. Until that is known, it only looks empty.
+  const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
-    void library.afterFirstScreen.then(loadMenu);
+    void library.afterFirstScreen.then(LibraryMenu.load);
   }, []);
 
   const menuButton = (
@@ -69,15 +73,18 @@ export function Library() {
         <CloudButton />
         <ImportButton />
         {wantsMenu ? (
-          <Suspense fallback={menuButton}>
-            <LibraryMenu
-              size={size}
-              onSize={(size) => {
+          <Later
+            part={LibraryMenu}
+            props={{
+              size,
+              onSize: (size) => {
                 localStorage.setItem(SIZE, size);
                 setSize(size);
-              }}
-            />
-          </Suspense>
+              },
+            }}
+            fallback={menuButton}
+            onClose={() => setWantsMenu(false)}
+          />
         ) : (
           menuButton
         )}
@@ -85,14 +92,10 @@ export function Library() {
       {photos ? (
         <PhotoGrid size={size} isDesktop={isDesktop} isCovered={isCovered} />
       ) : (
-        <Nothing isLoaded={photos === 0} />
+        <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
       {open !== null && <OnePhoto id={open} />}
-      {isConfirming && (
-        <Suspense>
-          <Confirm />
-        </Suspense>
-      )}
+      {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
       <Message />
     </div>
   );
@@ -117,13 +120,12 @@ function Problem() {
 
 function TryAgain({ error }: { error: AppError }) {
   const isOffline = error.code === 'OFFLINE';
-  const { title, text } = ERROR_TEXTS[error.code];
   const Icon = isOffline ? CloudOff : CircleAlert;
   return (
     <button
       type="button"
       className={barStyles.button}
-      title={`${title}。${text}`}
+      title={describeError(error.code)}
       onClick={library.refresh}
     >
       <Icon {...ICON} />

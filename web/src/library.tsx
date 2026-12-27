@@ -3,6 +3,7 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
 import { library, type LocalPhoto } from './library/library.ts';
@@ -40,22 +41,21 @@ declare global {
 }
 window.__library = api;
 
+/** If the thumbnails never arrive, an open photo may still be one of this device. */
+const LONGEST_WAIT = 5000;
 // Files from the last visit may wait for their upload. That comes after the
 // first photos, or at once when there are none.
-const startImporter = async () => (await import('./import/importer.ts')).importer.start();
-const whenEmpty = new Promise<void>((resolve) => {
+const whenReady = new Promise<void>((resolve) => {
+  void library.afterFirstScreen.then(resolve);
   const stop = library.store.subscribe(() => {
-    if (library.state.list?.length !== 0) return;
+    const { list } = library.state;
+    if (!list) return;
     stop();
-    resolve();
+    if (list.length === 0) resolve();
+    else setTimeout(resolve, LONGEST_WAIT);
   });
 });
-void Promise.race([library.afterFirstScreen, whenEmpty])
-  .then(startImporter)
-  .catch((thrown) => {
-    console.warn(thrown);
-    imports.set({ problem: 'PROGRAM_NOT_LOADED' });
-  });
+void whenReady.then(() => withImporter((importer) => importer.start()));
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

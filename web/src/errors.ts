@@ -111,6 +111,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   },
   INTERNAL: {
     title: '發生沒有預期的錯誤',
-    text: '可以再試一次。如果一直發生，請從選單複製診斷資訊回報。',
+    text: '可以再試一次。還是不行的話，請重新整理頁面。',
   },
 };
+
+/** In one line, where there is no room for a title. */
+export const describeError = (code: ErrorCode): string =>
+  `${ERROR_TEXTS[code].title}。${ERROR_TEXTS[code].text}`;

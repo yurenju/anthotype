@@ -295,6 +295,8 @@ function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Know
   const modifiedAt = isTime(modified) ? modified : 0;
   return {
     photoId: null,
+    joins: null,
+    checked: false,
     name,
     size: file.size,
     modifiedAt,

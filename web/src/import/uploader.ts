@@ -9,6 +9,11 @@
 //    then the preview. Three files at a time. Whatever is wrong with an image,
 //    the original goes on.
 //
+// Before that, it asks the library whether it has this content already. That
+// costs almost nothing, so it does not wait for the images, and neither does it
+// stop during a pause. What is there leaves the device, and the others are
+// shown with the photo that they are going to belong to.
+//
 // Everything that is done is written down, so it goes on there after a reload.
 // See shared/library.ts for what the Worker expects.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
@@ -18,6 +23,7 @@ import {
   type AddFiles,
   type CheckedFiles,
   type CheckFiles,
+  MAX_FILES_PER_CHECK,
   type NewFile,
   PART_SIZE,
   partCount,
@@ -45,6 +51,8 @@ const IMAGE_PAUSE = 2000;
 /** The id of the file whose images were being made when someone left the page. */
 const LEFT = 'images-left';
 const MINUTE = 60_000;
+/** Files are copied one by one, and each request may ask for a thousand. */
+const CHECK_PAUSE = 2000;
 const LONGEST_WAIT = 30 * MINUTE;
 
 /** These say something about the cloud, not about one file. */
@@ -87,6 +95,13 @@ export class Uploader {
   /** The decoder or the engine could not be loaded. The originals do not wait for that. */
   cannotDraw = false;
   #isAnnouncing = false;
+  #isChecking = false;
+  /** When the library may be asked again, and how often it has not answered. */
+  #checkFrom = 0;
+  #failedChecks = 0;
+  /** The list of the library does not say yet what a backed up photo looks like now. */
+  hasNews = false;
+  #lastWrite: Promise<unknown> = Promise.resolve();
   readonly #troubles = new Map<string, Trouble>();
   /** Files whose request was refused together with others. */
   readonly #alone = new Set<string>();
@@ -124,6 +139,8 @@ export class Uploader {
   wake(): void {
     this.#waitUntil = 0;
     this.#imagesFrom = 0;
+    this.#checkFrom = 0;
+    this.#failedChecks = 0;
     this.cannotDraw = false;
     this.#strikes = 0;
     this.trouble = null;
@@ -146,8 +163,10 @@ export class Uploader {
 
   async #restart(isAsked: boolean): Promise<void> {
     this.#troubles.clear();
-    const put = [...queue.files.values()].flatMap((file) => retried(file, isAsked) ?? []);
-    if (put.length) report(await queue.tryChange({ put }));
+    await this.#inTurn(async () => {
+      const put = [...queue.files.values()].flatMap((file) => retried(file, isAsked) ?? []);
+      if (put.length) report(await queue.tryChange({ put }));
+    });
     this.wake();
   }
 
@@ -171,7 +190,7 @@ export class Uploader {
     // Needs no network, so it also goes on during a pause.
     if (this.#imagesFrom > now) next = this.#imagesFrom;
     else if (!this.#isMaking) void this.#makeNext();
-    if (!this.#paused) next = Math.min(next, this.#sendNext(now));
+    next = Math.min(next, this.#checkNext(now), this.#sendNext(now));
     if (next < Number.POSITIVE_INFINITY) {
       this.#timer = setTimeout(() => this.tick(), Math.max(0, next - Date.now()));
     }
@@ -183,18 +202,90 @@ export class Uploader {
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
     for (const file of queue.files.values()) {
-      if (!hasToSend(file) || file.failure || this.#busy.has(file.id)) continue;
+      const { photoId, stored } = file;
+      if (file.failure || this.#busy.has(file.id) || (photoId && !hasToSend(file))) continue;
+      if (this.#paused && (photoId || !stored)) continue;
       const from = this.#troubles.get(file.id)?.from ?? 0;
       if (from > now) next = Math.min(next, from);
       // The others are announced above.
-      else if (file.photoId && this.#sending < FILES_AT_ONCE) void this.#send(file.id);
+      else if (photoId && this.#sending < FILES_AT_ONCE) void this.#send(file.id);
     }
     return next;
   }
 
-  async #tryUpdate(id: string, change: Partial<QueuedFile>): Promise<Result<null>> {
-    const file = queue.files.get(id);
-    return file ? queue.tryChange({ put: [{ ...file, ...change }] }) : ok(null);
+  /** So that each change of a record starts with what the last one has written. */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.#lastWrite.then(work);
+    this.#lastWrite = done.catch(() => {});
+    return done;
+  }
+
+  #tryUpdate(id: string, change: Partial<QueuedFile>): Promise<Result<null>> {
+    return this.#inTurn(async () => {
+      const file = queue.files.get(id);
+      return file ? queue.tryChange({ put: [{ ...file, ...change }] }) : ok(null);
+    });
+  }
+
+  // -- Is it there already? --
+
+  /** Like `#sendNext`. */
+  #checkNext(now: number): number {
+    if (this.#isChecking) return Number.POSITIVE_INFINITY;
+    const files = [...queue.files.values()]
+      .filter(({ checked, photoId, stored }) => !checked && !photoId && !stored)
+      .slice(0, MAX_FILES_PER_CHECK);
+    if (files.length === 0) return Number.POSITIVE_INFINITY;
+    if (this.#checkFrom > now) return this.#checkFrom;
+    void this.#check(files);
+    return Number.POSITIVE_INFINITY;
+  }
+
+  async #check(files: readonly QueuedFile[]): Promise<void> {
+    this.#isChecking = true;
+    try {
+      const { signal } = this.#stop;
+      const request: CheckFiles = {
+        files: files.map(({ hash, name, capturedAt }) => ({ hash, name, capturedAt })),
+      };
+      const init = { ...json(request), signal };
+      const checked = await tryApi<CheckedFiles>('/api/files/check', init);
+      if (signal.aborted) return;
+      if (!checked.ok && CLOUD_TROUBLE.has(checked.error.code)) {
+        const wait = Math.min(LONGEST_WAIT, CHECK_PAUSE * 2 ** this.#failedChecks++);
+        this.#checkFrom = Date.now() + wait;
+        return;
+      }
+      this.#failedChecks = 0;
+      this.#checkFrom = Date.now() + CHECK_PAUSE;
+      // The announcement says the same later, so an odd answer is not a problem.
+      if (!checked.ok) console.warn(checked.error);
+      const answer = checked.ok ? checked.value : null;
+      report(await this.#tryNote(files, answer));
+      for (const { id } of files) await this.#dropCopy(id);
+    } finally {
+      this.#isChecking = false;
+      this.#changed();
+    }
+  }
+
+  #tryNote(files: readonly QueuedFile[], answer: CheckedFiles | null): Promise<Result<null>> {
+    return this.#inTurn(() => {
+      const put = files.flatMap(({ id }, index): QueuedFile[] => {
+        const file = queue.files.get(id);
+        // It was announced in the meantime.
+        if (!file || file.photoId || file.stored) return [];
+        const joins = answer?.photos[index] ?? file.joins;
+        const isThere = answer?.files[index] === 'stored';
+        return [
+          {
+            ...{ ...file, checked: true, joins },
+            ...(isThere && { stored: true, duplicate: true, uploadId: null, failure: null }),
+          },
+        ];
+      });
+      return queue.tryChange({ put });
+    });
   }
 
   // -- 1. Images --
@@ -236,8 +327,6 @@ export class Uploader {
     });
     // Without the count, a file that crashes the page would do it forever.
     if (!made) return this.#tryUpdate(file.id, { needsImages: false });
-    const current = queue.files.get(file.id);
-    if (!current) return ok(null);
     if (!made.ok) {
       const { code } = made.error;
       console.warn(made.error);
@@ -253,7 +342,12 @@ export class Uploader {
         return ok(null);
       }
       const canDraw = code === 'IMAGE_TOO_LARGE' || code.startsWith('DEVICE_');
-      return this.#tryUpdate(file.id, { needsImages: false, displayable: canDraw });
+      const photoId = queue.files.get(file.id)?.photoId;
+      return this.#tryUpdate(file.id, {
+        ...{ needsImages: false, displayable: canDraw },
+        // The library believes that it can be drawn, so it has to hear it again.
+        ...(!canDraw && photoId && { photoId: null, joins: photoId }),
+      });
     }
     this.cannotDraw = false;
     const { thumbnail, preview, color, width, height } = made.value;
@@ -263,10 +357,14 @@ export class Uploader {
     // thumbnail needs a shape.
     if (thumbnail.type === 'image/webp' && ratio !== null) imagesToSend.push('thumbnail');
     imagesToSend.push('preview');
-    const details = { ...current.details, width, height };
-    return queue.tryChange({
-      put: [{ ...current, needsImages: false, ratio, color, details, imagesToSend }],
-      images: [[file.id, { thumbnail, preview }]],
+    return this.#inTurn(async () => {
+      const current = queue.files.get(file.id);
+      if (!current) return ok(null);
+      const details = { ...current.details, width, height };
+      return queue.tryChange({
+        put: [{ ...current, needsImages: false, ratio, color, details, imagesToSend }],
+        images: [[file.id, { thumbnail, preview }]],
+      });
     });
   }
 
@@ -282,8 +380,10 @@ export class Uploader {
     const now = Date.now();
     const files = nextAnnouncement(
       [...queue.files.values()],
-      ({ id, needsImages }) =>
-        (!needsImages || this.cannotDraw) &&
+      // What is stored already sends nothing, and the answer says whether the
+      // library needs its images.
+      ({ id, needsImages, stored }) =>
+        (stored || (!this.#paused && (!needsImages || this.cannotDraw))) &&
         !this.#busy.has(id) &&
         (this.#troubles.get(id)?.from ?? 0) <= now,
       this.#alone,
@@ -316,21 +416,27 @@ export class Uploader {
 
   async #tryAccept(files: QueuedFile[], answers: AddedFile[]): Promise<Result<null>> {
     const byHash = new Map(answers.map((answer) => [answer.hash, answer]));
-    const put = files.flatMap(({ id }) => {
+    const accept = (id: string): QueuedFile[] => {
       const file = queue.files.get(id);
       const answer = file && byHash.get(file.hash);
       if (!answer) return [];
       const { photoId, stored } = answer;
+      // This device may have sent it itself, and announces it again.
+      const duplicate = file.duplicate || (stored && !file.stored);
       // Pictures from the JPEG of the camera are better than those from its RAW.
       const isBetter = file.kind === 'jpeg' && !stored;
       const isWanted = (kind: 'thumbnail' | 'preview') => isBetter || !answer[kind];
       const imagesToSend = file.imagesToSend.filter(isWanted);
       const needsImages = file.needsImages && (isWanted('thumbnail') || isWanted('preview'));
-      return [{ ...file, photoId, stored, duplicate: stored, imagesToSend, needsImages }];
-    });
-    const written = await queue.tryChange({ put });
+      const answered = { photoId, joins: null, checked: true, stored, duplicate };
+      return [{ ...file, ...answered, imagesToSend, needsImages }];
+    };
+    if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
+    const written = await this.#inTurn(() =>
+      queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
+    );
     if (!written.ok) return written;
-    for (const { id } of put) await this.#dropCopy(id);
+    for (const { id } of files) await this.#dropCopy(id);
     return ok(null);
   }
 
@@ -395,6 +501,7 @@ export class Uploader {
     });
     if (!stored.ok && !IMAGE_REFUSED.has(stored.error.code)) return stored;
     if (!stored.ok) console.warn(stored.error);
+    else if (file.stored) this.hasNews = true;
     const current = queue.files.get(id);
     return this.#tryUpdate(id, {
       imagesToSend: current?.imagesToSend.filter((other) => other !== kind) ?? [],
@@ -528,7 +635,7 @@ export class Uploader {
     this.#troubles.set(id, trouble);
     const file = queue.files.get(id);
     // When only images are left, the cloud has just taken the original.
-    const isCloud = file?.stored ? NO_ANSWER.has(code) : CLOUD_TROUBLE.has(code);
+    const isCloud = file?.stored && file.photoId ? NO_ANSWER.has(code) : CLOUD_TROUBLE.has(code);
     if (isCloud) {
       this.#strikes++;
       // One device has no network, but the others at home have used up what

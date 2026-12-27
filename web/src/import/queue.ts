@@ -1,4 +1,3 @@
-import type { ErrorCode } from '../../../shared/errors.ts';
 // The files that are on this device until they are safe in the cloud. Each one
 // is the only copy that is left once a card has been erased, so:
 //
@@ -10,6 +9,7 @@ import type { ErrorCode } from '../../../shared/errors.ts';
 //   thumbnail and preview are made or given up.
 //
 // Every tab has all records in memory and hears what the others change.
+import type { ErrorCode } from '../../../shared/errors.ts';
 import type { FileDetails, FileKind } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
@@ -23,6 +23,13 @@ export interface QueuedFile {
   photo: string;
   /** What the server calls the photo. Null until the file is announced. */
   photoId: string | null;
+  /**
+   * The photo of the library that it belongs to, although it is not announced,
+   * or has to be announced once more. Null when nobody knows of one.
+   */
+  joins: string | null;
+  /** Whether the library was asked if it has this content. */
+  checked: boolean;
   importId: string;
   hash: string;
   name: string;

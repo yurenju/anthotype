@@ -1,12 +1,13 @@
 import { Import } from 'lucide-react';
-import { lazy, Suspense, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ERROR_TEXTS } from '../../errors.ts';
+import { loadImporter } from '../../import/load.ts';
 import { announce } from '../../import/status.ts';
 import { ICON } from '../icon.ts';
+import { Later, laterPart } from '../Later.tsx';
 import barStyles from '../TopBar.module.css';
 
-const loadImporter = () => import('../../import/importer.ts');
-const Sources = lazy(async () => ({ default: (await import('./Sources.tsx')).Sources }));
+const Sources = laterPart(async () => (await import('./Sources.tsx')).Sources);
 
 /**
  * Chrome on Android shows no DNG inside a folder, so there is no choice there.
@@ -25,8 +26,8 @@ export function ImportButton({ isMain, className }: { isMain?: boolean; classNam
     // Otherwise nothing happens when someone chooses the same files again.
     input.value = '';
     if (!chosen.length) return;
-    const program = await loadImporter().catch(() => null);
-    if (program) return program.importer.choose(chosen);
+    const importer = await loadImporter().catch(() => null);
+    if (importer) return importer.choose(chosen);
     const { title, text } = ERROR_TEXTS.PROGRAM_NOT_LOADED;
     announce(`${title}，沒有匯入。${text}`);
   };
@@ -68,14 +69,16 @@ export function ImportButton({ isMain, className }: { isMain?: boolean; classNam
         onChange={(event) => void choose(event.currentTarget)}
       />
       {asks ? (
-        <Suspense fallback={button}>
-          <Sources
-            trigger={trigger}
-            className={style}
-            onFiles={() => files.current?.click()}
-            onFolder={() => folder.current?.click()}
-          />
-        </Suspense>
+        <Later
+          part={Sources}
+          props={{
+            ...{ trigger, className: style },
+            onFiles: () => files.current?.click(),
+            onFolder: () => folder.current?.click(),
+          }}
+          fallback={button}
+          onClose={() => setAsks(false)}
+        />
       ) : (
         button
       )}
