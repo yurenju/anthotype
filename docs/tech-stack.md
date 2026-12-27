@@ -19,7 +19,8 @@
 | 解碼和引擎 | Rust、rawler、wgpu | 使用中 |
 | 建置 | Vite、pnpm | 使用中 |
 | 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 單張修圖開始用 |
-| 樣式和元件 | CSS Modules、Base UI | 單張修圖開始用 |
+| 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 單張修圖開始用 |
+| 圖示 | lucide-react | 單張修圖開始用 |
 | 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖開始用 |
 | 錯誤處理 | 自己寫的小型 `Result` | 單張修圖開始用 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
