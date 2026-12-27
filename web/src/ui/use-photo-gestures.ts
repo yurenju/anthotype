@@ -11,9 +11,9 @@ import {
   type View,
   zoom,
 } from '../view.ts';
+import { DOUBLE_TAP_MS } from './drag.ts';
 
 const TAP_DISTANCE = 6;
-const DOUBLE_TAP_MS = 350;
 const DOUBLE_TAP_DISTANCE = 30;
 /** How fast a wheel zooms. One notch of a mouse is about 100. */
 const WHEEL_SPEED = 0.0015;
@@ -36,17 +36,18 @@ export function usePhotoGestures(
     const [stage, photo] = [stageRef.current, photoRef.current];
     if (!stage || !photo) return;
     let view = FITTED;
-    let opened = editor.state.opened;
+    let { opened, size } = editor.state;
     let gesture: Gesture | null = null;
     let lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
     const pointers = new Map<number, Point>();
 
     const stageSize = () => ({ width: stage.clientWidth, height: stage.clientHeight });
-    const fittedSize = () =>
-      fit(editor.state.size ?? { width: 1, height: 1 }, stageSize(), padding);
+    const fittedSize = () => fit(size ?? { width: 1, height: 1 }, stageSize(), padding);
     const show = (next: View) => {
       const fitted = fittedSize();
       view = keepInside(next, fitted, stageSize());
+      // While a photo is prepared, the canvas still has the last one.
+      photo.style.visibility = size ? '' : 'hidden';
       photo.style.width = `${fitted.width}px`;
       photo.style.height = `${fitted.height}px`;
       photo.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(-50%, -50%)`;
@@ -76,7 +77,7 @@ export function usePhotoGestures(
       const point = place(event);
       pointers.set(event.pointerId, point);
       if (pointers.size === 1) {
-        const at = isPulling() && editor.state.size && toPhoto(point, view, fittedSize());
+        const at = isPulling() && size && toPhoto(point, view, fittedSize());
         const pull = at && startPull(at.x, at.y);
         if (pull) gesture = { kind: 'pull', from: point, pull };
         else startPan(point, false);
@@ -110,6 +111,12 @@ export function usePhotoGestures(
     };
     const onUp = (event: PointerEvent) => {
       if (!pointers.delete(event.pointerId)) return;
+      const pinch = startPinch();
+      if (pinch) {
+        // The third finger is gone. The pinch goes on with the other two.
+        gesture = { kind: 'pinch', view, ...pinch };
+        return;
+      }
       const [left] = pointers.values();
       if (left) {
         // One finger of a pinch is still there and goes on moving the photo.
@@ -122,7 +129,7 @@ export function usePhotoGestures(
       }
       const isTap = gesture?.kind === 'pan' && !gesture.moved && event.type === 'pointerup';
       gesture = null;
-      if (!isTap || !editor.state.size) return;
+      if (!isTap || !size) return;
       const point = place(event);
       const distance = Math.hypot(point.x - lastTap.point.x, point.y - lastTap.point.y);
       if (event.timeStamp - lastTap.at < DOUBLE_TAP_MS && distance < DOUBLE_TAP_DISTANCE) {
@@ -147,7 +154,6 @@ export function usePhotoGestures(
     stage.addEventListener('wheel', onWheel, { passive: false });
     const observer = new ResizeObserver(() => show(view));
     observer.observe(stage);
-    let size = editor.state.size;
     const unsubscribe = editor.store.subscribe(() => {
       const { state } = editor;
       if (state.size === size && state.opened === opened) return;

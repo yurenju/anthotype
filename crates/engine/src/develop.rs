@@ -25,7 +25,7 @@ pub(crate) struct DevelopSettings {
     pub to_rec2020: Mat3,
     /// EXIF, 1 to 8.
     pub orientation: u8,
-    /// Stops, from the photo and from the user.
+    /// Stops that the photo asks for, on top of the exposure in `params`.
     pub baseline_exposure: f64,
     pub params: Params,
     pub has_tone_curve: bool,

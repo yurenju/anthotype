@@ -1,3 +1,4 @@
+import { clamp } from './clamp.ts';
 /** From 0 to 1, like the display shows it. */
 export type CurvePoint = readonly [input: number, output: number];
 /** `all` applies to every channel first, and then each channel has its own. */
@@ -27,8 +28,6 @@ export interface Light {
   temperature: number;
   tint: number;
 }
-
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 /** The light of a photo, as far as the engine accepts it as a parameter. */
 export const usableLight = ({ temperature, tint }: Light): Light => ({

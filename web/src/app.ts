@@ -16,11 +16,22 @@ export function showToast(text: string | null, forMs?: number): void {
   toast.set({ text });
   if (forMs) toastTimer = setTimeout(() => toast.set({ text: null }), forMs);
 }
+
+// The photo and the edits are back by themselves. This says why it paused.
+let seenLosses = 0;
+editor.store.subscribe(() => {
+  const { deviceLosses, busy, error } = editor.state;
+  if (deviceLosses === seenLosses || busy) return;
+  seenLosses = deviceLosses;
+  if (!error) showToast('顯示卡中斷過，已經恢復', 2600);
+});
+
 export const useToast = () => useStore(toast, (state) => state.text);
 
 export const useEditor = <S>(select: (state: State) => S): S => useStore(editor.store, select);
 
-const isReady = ({ photo, gpu, busy }: State): boolean => photo !== null && gpu !== null && !busy;
+export const isReady = ({ photo, gpu, busy }: State): boolean =>
+  photo !== null && gpu !== null && !busy;
 
 /** Whether there is a photo to edit, and nothing else is going on. */
 export const canEdit = (): boolean => isReady(editor.state) && !soak.store.get().running;

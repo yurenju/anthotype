@@ -1,6 +1,8 @@
+import { CircleAlert } from 'lucide-react';
 import { Component, type ReactNode } from 'react';
 import { editor } from '../app.ts';
 import { ERROR_TEXTS } from '../errors.ts';
+import { ICON } from './icon.ts';
 import styles from './PhotoView.module.css';
 
 /**
@@ -24,6 +26,7 @@ export class CrashGuard extends Component<{ children: ReactNode }, { crashed: bo
     return (
       <main className={styles.message}>
         <div className={styles.card} role="alert">
+          <CircleAlert {...ICON} />
           <h2>{title}</h2>
           <p>照片和調整還在，可以重新打開畫面。</p>
           <button

@@ -244,9 +244,14 @@ impl Engine {
         let target = self
             .gpu
             .texture("surroundings", size, TextureFormat::Rgba16Float, usage)?;
+        let Ok(as_shot) = photo.settings(&Params::default()) else {
+            // The light of the shot is no use. The photo still opens, for the
+            // user to choose another one.
+            return Surroundings::none(&self.gpu);
+        };
         let settings = DevelopSettings {
             orientation: 1,
-            ..photo.settings(&Params::default())?
+            ..as_shot
         };
         let sources = Sources {
             preview: &small,
@@ -425,10 +430,10 @@ impl Engine {
 
 /// The pixels of a read that is done. Otherwise it stays for the next time.
 fn take(gpu: &Gpu, readback: &mut Option<Readback>) -> Result<Option<Vec<[f16; 4]>>> {
-    let Some(running) = readback.take() else {
+    let Some(mut running) = readback.take() else {
         return Ok(None);
     };
-    let pixels = gpu.try_finish_read(&running)?;
+    let pixels = gpu.try_finish_read(&mut running)?;
     if pixels.is_none() {
         *readback = Some(running);
     }

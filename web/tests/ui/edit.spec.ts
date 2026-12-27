@@ -84,6 +84,10 @@ test('sliders work with the keyboard', async ({ page }) => {
   expect((await params(page)).exposure).toBe(0.1);
   await page.keyboard.press('Shift+ArrowLeft');
   expect((await params(page)).exposure).toBe(-0.4);
+  await page.keyboard.press('End');
+  expect((await params(page)).exposure).toBe(5);
+  await page.keyboard.press('Home');
+  expect((await params(page)).exposure).toBe(-5);
   await (await slider(page, '色調')).focus();
   await page.keyboard.press('ArrowLeft');
   const { whiteBalance } = await params(page);
@@ -182,7 +186,7 @@ test('when no backend is left, the page says so and can try again', async ({ pag
     });
     window.__anthotype.simulateDeviceLoss();
   });
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('顯示卡中斷');
   await expect(page.getByRole('slider').first()).toHaveAttribute('aria-disabled', 'true');
   await page.evaluate(() => (window as unknown as { repair: () => void }).repair());
   await page.getByRole('button', { name: '再試一次' }).click();

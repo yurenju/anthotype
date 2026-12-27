@@ -1,4 +1,13 @@
-import { choose, expect, getState, open, openMenu, test, waitUntilIdle } from '../fixtures.ts';
+import {
+  choose,
+  expect,
+  getState,
+  open,
+  openMenu,
+  slider,
+  test,
+  waitUntilIdle,
+} from '../fixtures.ts';
 
 test('copied diagnostics have no private data', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -69,6 +78,23 @@ test('the soak test reports its result and remembers an interruption', async ({ 
   await expect(page.getByTestId('soak-status')).toContainText('沒有跑完');
   const { soak } = await page.evaluate(() => window.__anthotype.getDiagnostics());
   expect(soak?.elapsedMs).toBeGreaterThanOrEqual(1000);
+});
+
+test('a slider touched during the soak test makes no step', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const exposure = await slider(page, '曝光');
+  await page.evaluate(() => {
+    const running = window.__anthotype.runSoak(1500);
+    Object.assign(window, { running });
+  });
+  await exposure.click({ force: true });
+  await page.keyboard.press('ArrowRight');
+  await exposure.blur();
+  await page.evaluate(() => (window as unknown as { running: Promise<unknown> }).running);
+  const { history, params } = await getState(page);
+  expect(history.steps).toHaveLength(1);
+  expect(params).toEqual(history.steps[0]?.params);
 });
 
 test('the published page comes with its licenses', async ({ request }) => {

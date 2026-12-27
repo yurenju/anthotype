@@ -29,7 +29,7 @@
   padding: 4px 12px;
   transform: translateX(-50%);
   border-radius: var(--radius);
-  background: rgb(0 0 0 / 70%);
+  background: var(--color-overlay);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;

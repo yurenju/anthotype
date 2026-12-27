@@ -1,3 +1,4 @@
+import { clamp } from './clamp.ts';
 /** Where the photo is on the stage. All lengths are CSS pixels. */
 export interface View {
   /** 1 fits the whole photo. */
@@ -22,8 +23,6 @@ export const FITTED: View = { scale: 1, x: 0, y: 0 };
 export const MAX_SCALE = 8;
 /** What a double tap zooms to. */
 export const DETAIL_SCALE = 3;
-
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 /** Size of the photo at scale 1, with `padding` around it. */
 export function fit(photo: Size, stage: Size, padding: number): Size {

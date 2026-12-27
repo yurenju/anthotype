@@ -1,7 +1,7 @@
 //! Every adjustment against its formula, and what it does to places next to
 //! each other.
 
-use anthotype_engine::{Curves, Engine, Params, Rgba8Image};
+use anthotype_engine::{Curves, Engine, Params, Rgba8Image, Stage};
 use anthotype_frame::Rect;
 use anthotype_frame::color::{self, Vec3};
 use anthotype_samples::{PATCH, PATCHES, Sample};
@@ -112,6 +112,19 @@ fn contrast_whites_and_blacks_match_their_formulas() {
         };
         assert_formula(&mut engine, &format!("blacks {percent}"), blacks, |v| {
             keep_hue(v, |v| (v + amount * 0.1 * (1.0 - v).powi(3)).max(0.0))
+        });
+        let all = Params {
+            contrast: percent,
+            whites: -percent,
+            blacks: percent,
+            ..Default::default()
+        };
+        assert_formula(&mut engine, &format!("all {percent}"), all, |v| {
+            keep_hue(v, |v| {
+                let v = v + amount * 0.1 * (1.0 - v).powi(3);
+                let v = (v - amount * 0.15 * v.powi(3)).clamp(0.0, 1.0);
+                v + amount * 1.6 * v * (1.0 - v) * (v - 0.5)
+            })
         });
     }
 }
@@ -350,5 +363,40 @@ fn brighter_places_stay_brighter() {
             // Half a step of 8 bits, for rounding.
             assert!(row[x] >= row[x - 8] - 0.2, "{params:?} at {x}");
         }
+    }
+}
+
+/// Dumps are for finding the step where a picture goes wrong.
+#[test]
+fn every_edit_shows_in_its_own_stage_first() {
+    let mut engine = block_on(Engine::headless()).unwrap();
+    let mut dump = |params: Params| {
+        let frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
+        engine.set_params(params).unwrap();
+        block_on(engine.dump_stages(frame.info, &frame.samples, None)).unwrap()
+    };
+    let before = dump(Params::default());
+    let set = |change: fn(&mut Params)| {
+        let mut params = Params::default();
+        change(&mut params);
+        params
+    };
+    for (params, stage) in [
+        (set(|p| p.exposure = 0.5), Stage::Exposure),
+        (set(|p| p.highlights = 50.0), Stage::HighlightsShadows),
+        (set(|p| p.shadows = 50.0), Stage::HighlightsShadows),
+        (set(|p| p.contrast = 50.0), Stage::Contrast),
+        (set(|p| p.whites = 50.0), Stage::Contrast),
+        (set(|p| p.blacks = 50.0), Stage::Contrast),
+        (set(|p| p.vibrance = 50.0), Stage::Saturation),
+        (set(|p| p.saturation = 50.0), Stage::Saturation),
+        (set(|p| p.curve.all[0][1] = 0.2), Stage::Curve),
+    ] {
+        let after = dump(params);
+        let first = before
+            .iter()
+            .zip(&after)
+            .find(|(a, b)| a.values != b.values);
+        assert_eq!(first.map(|(a, _)| a.stage), Some(stage));
     }
 }

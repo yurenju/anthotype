@@ -67,7 +67,10 @@ impl Default for Params {
 impl Params {
     pub fn from_json(json: &str) -> Result<Self> {
         let invalid = |message: String| Error::new(ErrorCode::ParamsInvalid, "params", message);
-        let params: Self = serde_json::from_str(json).map_err(|e| invalid(e.to_string()))?;
+        let mut json = serde_json::Deserializer::from_str(json);
+        let params: Self = serde_path_to_error::deserialize(&mut json)
+            .map_err(|e| invalid(format!("{}: {}", e.path(), e.inner())))?;
+        json.end().map_err(|e| invalid(e.to_string()))?;
         let check = |name: &str, value: f64, range: &std::ops::RangeInclusive<f64>| {
             if range.contains(&value) {
                 Ok(())
@@ -154,6 +157,14 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"red":[[0,0]]}}"#,
                 "curve.red",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"contrast":"x"}"#,
+                "contrast",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"blue":[[0,0],[1]]}}"#,
+                "curve.blue[1]",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"cyan":[]}}"#,

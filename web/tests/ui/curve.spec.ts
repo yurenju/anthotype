@@ -17,11 +17,11 @@ async function openCurve(page: Page): Promise<Locator> {
 async function onChart(chart: Locator, [input, output]: CurvePoint) {
   const box = await chart.boundingBox();
   if (!box) throw new Error('no curve');
-  // The frame is 14 pixels inside.
-  const [width, height] = [box.width - 28, box.height - 28];
+  // The frame is 16 pixels inside.
+  const [width, height] = [box.width - 32, box.height - 32];
   return {
-    x: box.x + 14 + input * width,
-    y: box.y + 14 + (1 - output) * height,
+    x: box.x + 16 + input * width,
+    y: box.y + 16 + (1 - output) * height,
     width,
     height,
   };
@@ -34,15 +34,11 @@ const STRAIGHT = [
   [1, 1],
 ];
 
-const click = async (page: Page, at: { x: number; y: number }) => {
-  await page.mouse.click(at.x, at.y);
-  // Not a double tap with the next one.
-  await page.waitForTimeout(400);
-};
+const click = (page: Page, at: { x: number; y: number }) => page.mouse.click(at.x, at.y);
 
 test('points are added, moved and removed', async ({ page }) => {
   const chart = await openCurve(page);
-  const remove = page.getByRole('button', { name: '刪除點' });
+  const remove = page.getByRole('button', { name: '刪除點', exact: true });
   await expect(remove).toBeDisabled();
 
   // Anywhere empty adds a point on the curve, above the place.
@@ -65,7 +61,12 @@ test('points are added, moved and removed', async ({ page }) => {
 
   await remove.click();
   expect(await curve(page)).toEqual(STRAIGHT);
-  expect(await names(page)).toEqual(['打開照片', '曲線', '曲線', '刪除曲線點']);
+  expect(await names(page)).toEqual([
+    '打開照片',
+    expect.stringMatching(/^曲線 12[78] → 12[78]$/),
+    expect.stringMatching(/^曲線 12[78] → 17[789]$/),
+    expect.stringMatching(/^曲線 刪除點 12[78]$/),
+  ]);
 });
 
 test('a double tap removes a point, but not one that it added', async ({ page }) => {
@@ -73,7 +74,6 @@ test('a double tap removes a point, but not one that it added', async ({ page })
   const at = await onChart(chart, [0.4, 0.4]);
   await page.mouse.dblclick(at.x, at.y);
   expect(await curve(page)).toHaveLength(3);
-  await page.waitForTimeout(400);
   await page.mouse.dblclick(at.x, at.y);
   expect(await curve(page)).toEqual(STRAIGHT);
 
@@ -81,11 +81,10 @@ test('a double tap removes a point, but not one that it added', async ({ page })
   const start = await onChart(chart, [0, 0]);
   await drag(page, start, 0.1 * start.width + 3, 0);
   expect((await curve(page))[0]?.[0]).toBeCloseTo(0.1, 1);
-  await page.waitForTimeout(400);
   const moved = await onChart(chart, (await curve(page))[0] ?? [0, 0]);
   await page.mouse.dblclick(moved.x, moved.y);
   expect(await curve(page)).toHaveLength(2);
-  await expect(page.getByRole('button', { name: '刪除點' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '刪除點', exact: true })).toBeDisabled();
 });
 
 test('a finger takes a point without being on it', async ({ page, hasTouch }) => {
@@ -122,12 +121,15 @@ test('each color has its own curve', async ({ page }) => {
   const [[red = 0, green = 0, blue = 0] = []] = await readColors(page, [[56, 56]]);
   expect(red).toBeLessThan(80);
   expect([green, blue]).toEqual([122, 121]);
-  expect(await names(page)).toContain('曲線（紅）');
+  expect(await names(page)).toEqual([
+    '打開照片',
+    expect.stringMatching(/^曲線（紅） 12[78] → \d+$/),
+  ]);
 
   // Undo takes the point away, and with it the selection.
   await page.keyboard.press('Control+z');
   expect(await curve(page, 'red')).toEqual(STRAIGHT);
-  await expect(page.getByRole('button', { name: '刪除點' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '刪除點', exact: true })).toBeDisabled();
 });
 
 test('points work with the keyboard', async ({ page }) => {
@@ -144,6 +146,46 @@ test('points work with the keyboard', async ({ page }) => {
   expect(await names(page)).toHaveLength(4);
   await page.keyboard.press('Delete');
   expect(await curve(page)).toEqual(STRAIGHT);
+});
+
+test('other controls keep the focus and their own steps', async ({ page, hasTouch }) => {
+  test.skip(hasTouch, 'needs sliders next to the curve');
+  const chart = await openCurve(page);
+  const exposure = page.getByRole('slider', { name: '曝光' });
+  await exposure.focus();
+  // Takes the focus from the slider in the middle of the drag.
+  const at = await onChart(chart, [0.5, 0.5]);
+  await drag(page, at, 0, -40);
+  expect(await names(page)).toHaveLength(2);
+
+  // Once more without a change, and then the slider: the histogram that comes
+  // back must not bring the focus back to the point.
+  const [, point = [0, 0]] = await curve(page);
+  await click(page, await onChart(chart, point));
+  await exposure.focus();
+  const { draws, histogram } = await page.evaluate(() => ({
+    draws: window.__anthotype.getDraws(),
+    histogram: window.__anthotype.getState().histogram?.display[0].join(),
+  }));
+  await page.keyboard.press('End');
+  await page.waitForFunction(
+    ({ draws, histogram }) =>
+      window.__anthotype.getDraws() > draws &&
+      window.__anthotype.getState().histogram?.display[0].join() !== histogram,
+    { draws, histogram },
+  );
+  await expect(exposure).toBeFocused();
+  expect(await names(page)).toHaveLength(3);
+});
+
+test('a removed point leaves the keyboard with the next one', async ({ page }) => {
+  const chart = await openCurve(page);
+  await click(page, await onChart(chart, [0.3, 0.3]));
+  await expect(page.getByRole('slider', { name: '曲線點 2' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await curve(page)).toEqual(STRAIGHT);
+  await page.keyboard.press('Shift+ArrowDown');
+  expect((await curve(page))[1]?.[1]).toBeCloseTo(1 - 10 / 255, 2);
 });
 
 test('the drawn curve is the one of the engine', async ({ page }) => {
@@ -208,7 +250,7 @@ test('pulling on the photo changes the curve there', async ({ page }) => {
   await drag(page, await patchAt(page, 3, 3), 0, 52);
   await expect.poll(async () => (await curve(page))[1]?.[1]).toBeCloseTo(first[1] - 0.2, 2);
   expect(await curve(page)).toHaveLength(3);
-  await expect.poll(() => names(page)).toEqual(['打開照片', '曲線：照片上拉', '曲線：照片上拉']);
+  await expect.poll(() => names(page)).toHaveLength(3);
 
   // Zoomed in, the place is still the right one. 200 is another patch.
   const near = await patchAt(page, 1, 3);

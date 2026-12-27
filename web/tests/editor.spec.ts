@@ -82,6 +82,22 @@ test('the histogram follows the picture', async ({ page, backend }) => {
   await expect.poll(brightest).toBe(16);
 });
 
+test('pulling on the photo finds the brightness there', async ({ page, backend }) => {
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  await page.getByRole('tab', { name: '曲線' }).click();
+  await page.getByRole('button', { name: '在照片上拉' }).click();
+  const box = await page.locator('#view canvas').boundingBox();
+  if (!box) throw new Error('no photo');
+  // The patch with the gray 122.
+  await page.mouse.move(box.x + (3.5 / 6) * box.width, box.y + (3.5 / 4) * box.height);
+  await page.mouse.down();
+  await page.mouse.up();
+  const points = async () => (await getState(page)).params.curve.all;
+  await expect.poll(points).toHaveLength(3);
+  expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(122);
+});
+
 for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.dng', 'look.dng']) {
   test(`${name} looks the same as on the command line`, async ({ page, backend }, testInfo) => {
     await open(page, backend);

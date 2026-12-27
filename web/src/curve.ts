@@ -1,3 +1,4 @@
+import { clamp } from './clamp.ts';
 import type { CurvePoint } from './params.ts';
 
 type Points = readonly CurvePoint[];
@@ -7,7 +8,6 @@ type Evaluate = (points: Points, inputs: number[]) => number[];
 /** How close two points can get. Closer ones make steps, and are hard to tell apart. */
 export const MIN_GAP = 0.02;
 
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 /** Fine enough for 8 bits, and short in the saved parameters. */
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
 

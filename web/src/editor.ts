@@ -484,7 +484,9 @@ export class Editor {
     } catch (thrown) {
       // Without an engine, nothing tries again until the user does.
       this.#close();
-      throw thrown;
+      this.#remember(toAppError(thrown, 'recover'));
+      // That the device was lost says more than that no other one is there.
+      throw error;
     }
   }
 

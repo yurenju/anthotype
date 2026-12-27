@@ -1,5 +1,6 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useRef } from 'react';
 import { canEdit, editor, showToast, useCanEdit, useEditor } from '../app.ts';
+import { clamp } from '../clamp.ts';
 import {
   CHANNELS,
   commitCurve,
@@ -110,16 +111,18 @@ function Chart(props: {
   const tapped = useRef<number | null>(null);
   /** Whether keys changed something that is no step yet. */
   const typing = useRef(false);
-  /** A point can only get the focus once it is on the page. */
+  /** Whether the next render brings a new point, which should get the focus. */
   const wantsFocus = useRef(false);
   const line = useMemo(() => linePath(points), [points]);
   const bins = useEditor((state) => state.histogram?.curveInput[channel]);
   useEffect(() => editor.watchHistogram(), []);
+  const focusPoint = (index: number) =>
+    frame.current
+      ?.querySelectorAll<HTMLElement>('[role=slider]')
+      [index]?.focus({ preventScroll: true });
   useEffect(() => {
-    if (!wantsFocus.current || selected === null) return;
+    if (wantsFocus.current && selected !== null) focusPoint(selected);
     wantsFocus.current = false;
-    const point = frame.current?.querySelectorAll<HTMLElement>('[role=slider]')[selected];
-    point?.focus({ preventScroll: true });
   });
 
   const size = () => {
@@ -136,11 +139,14 @@ function Chart(props: {
       const reach = event.pointerType === 'mouse' ? REACH.mouse : REACH.touch;
       const near = closestPoint(points, distance, reach);
       const before = editor.state.params;
-      if (near === null) grabPoint(Math.min(Math.max(x / width, 0), 1), 0);
-      else selectPoint(near);
+      if (near === null) grabPoint(clamp(x / width, 0, 1), 0);
+      else {
+        selectPoint(near);
+        focusPoint(near);
+      }
       const isNew = before !== editor.state.params;
       grab.current = { start: selectedPoint() ?? [0, 0], isNew, before };
-      wantsFocus.current = true;
+      wantsFocus.current = isNew;
       showSelected();
       return true;
     },
@@ -171,11 +177,14 @@ function Chart(props: {
     commitCurve();
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const onKeyDown = (event: KeyboardEvent, index: number) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || !canEdit()) return;
+    // The focus stays when a step or a removal takes the selection away.
+    selectPoint(index);
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      removeSelected();
+      // Holding the key would go on with the next points.
+      if (!event.repeat) removeSelected();
       return;
     }
     const direction = KEYS[event.key];
@@ -220,9 +229,9 @@ function Chart(props: {
               aria-valuetext={pointText([input, output])}
               aria-disabled={disabled}
               onFocus={() => selectPoint(i)}
-              onKeyDown={onKeyDown}
+              onKeyDown={(event) => onKeyDown(event, i)}
               // A key that is held is one step, like a drag.
-              onKeyUp={(event) => KEYS[event.key] && finish()}
+              onKeyUp={() => typing.current && finish()}
               onBlur={() => typing.current && finish()}
             />
           ))}

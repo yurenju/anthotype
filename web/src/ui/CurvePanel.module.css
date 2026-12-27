@@ -17,7 +17,7 @@
 
 .button {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
   padding: 0 12px;
   color: var(--color-text-muted);
@@ -41,7 +41,7 @@
 
 .chart {
   height: 296px;
-  padding: 14px;
+  padding: 16px;
   border-radius: var(--radius);
   background: var(--color-well);
   cursor: crosshair;
@@ -117,7 +117,7 @@
   }
 
   .row {
-    padding: 0 12px;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   }
 
   .chart {
@@ -126,6 +126,6 @@
   }
 
   .panel > .button {
-    margin: 0 12px;
+    margin: 0 max(12px, env(safe-area-inset-left));
   }
 }

@@ -7,7 +7,7 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-large);
   background: var(--color-panel);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 60%);
+  box-shadow: 0 8px 32px var(--color-shadow);
   transition: opacity 120ms;
 }
 

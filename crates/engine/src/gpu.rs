@@ -285,6 +285,7 @@ impl Gpu {
             mapped,
             row,
             padded_row,
+            failed: false,
         }
     }
 
@@ -292,7 +293,7 @@ impl Gpu {
     /// Never waits.
     pub(crate) fn try_finish_read<T: bytemuck::Pod>(
         &self,
-        readback: &Readback,
+        readback: &mut Readback,
     ) -> Result<Option<Vec<T>>> {
         self.check()?;
         self.device
@@ -301,6 +302,12 @@ impl Gpu {
         match readback.result() {
             None => Ok(None),
             Some(Ok(())) => readback.pixels().map(Some),
+            // A lost device fails this first and reports the loss a moment
+            // later, so the next call finds the error that matters.
+            Some(Err(_)) if !readback.failed => {
+                readback.failed = true;
+                Ok(None)
+            }
             Some(Err(error)) => Err(read_failed(error.to_string())),
         }
     }
@@ -324,6 +331,8 @@ pub(crate) struct Readback {
     mapped: Arc<Mutex<Option<MapResult>>>,
     row: u32,
     padded_row: u32,
+    /// Whether `try_finish_read` has seen an error.
+    failed: bool,
 }
 
 type MapResult = std::result::Result<(), wgpu::BufferAsyncError>;

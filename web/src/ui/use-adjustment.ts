@@ -17,6 +17,8 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
   const initial = useEditor((state) => adjustment.initial(asShotLight(state)));
   const disabled = !useCanEdit();
   const start = useRef(value);
+  /** Whether keys changed something that is no step yet. */
+  const typing = useRef(false);
 
   const read = () => adjustment.get(editor.state.params, asShotLight(editor.state));
   const write = (next: number) => {
@@ -24,7 +26,14 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
     editor.setParams(adjustment.set(editor.state.params, next, asShotLight(editor.state)));
   };
 
-  const commit = () => editor.commit(`${adjustment.label} ${adjustment.format(read())}`);
+  const commit = () => {
+    typing.current = false;
+    editor.commit(`${adjustment.label} ${adjustment.format(read())}`);
+  };
+  // Losing the focus in any other case must not end the drag of something else.
+  const commitTyping = () => {
+    if (typing.current) commit();
+  };
 
   const drag = useDrag({
     onStart: () => {
@@ -61,16 +70,19 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
       'aria-disabled': disabled,
       ...drag,
       onKeyDown(event: KeyboardEvent) {
+        if (event.ctrlKey || event.metaKey || event.altKey || !canEdit()) return;
         const direction = DIRECTIONS[event.key];
-        if (!direction || event.ctrlKey || event.metaKey || event.altKey) return;
+        const next = direction
+          ? read() + direction * step * (event.shiftKey ? 10 : 1)
+          : ({ Home: min, End: max } as Record<string, number>)[event.key];
+        if (next === undefined) return;
         event.preventDefault();
-        write(snap(adjustment, read() + direction * step * (event.shiftKey ? 10 : 1)));
+        typing.current = true;
+        write(snap(adjustment, next));
       },
       // A key that is held is one step, like a drag.
-      onKeyUp(event: KeyboardEvent) {
-        if (DIRECTIONS[event.key]) commit();
-      },
-      onBlur: commit,
+      onKeyUp: commitTyping,
+      onBlur: commitTyping,
     },
   };
 }

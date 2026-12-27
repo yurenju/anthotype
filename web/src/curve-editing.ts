@@ -48,14 +48,21 @@ function write(channel: Channel, points: readonly CurvePoint[]): void {
   editor.setParams({ ...params, curve: { ...params.curve, [channel]: points } });
 }
 
-/** Such as "曲線（紅）". */
-function commit(name: string): void {
+const LEVELS = 255;
+const toLevel = (value: number) => Math.round(value * LEVELS);
+
+/** Makes a step, such as "曲線（紅） 128 → 140". */
+export function commitCurve(): void {
   const { channel } = editing.get();
-  const label = CHANNELS.find(({ id }) => id === channel)?.label;
-  editor.commit(channel === 'all' ? name : `${name}（${label}）`);
+  const point = selectedPoint();
+  const values = point ? ` ${point.map(toLevel).join(' → ')}` : '';
+  editor.commit(`${curveName(channel)}${values}`);
 }
 
-export const commitCurve = () => commit('曲線');
+function curveName(channel: Channel): string {
+  const label = CHANNELS.find(({ id }) => id === channel)?.label;
+  return channel === 'all' ? '曲線' : `曲線（${label}）`;
+}
 
 /** Selects the point for an input, or a new one. `reach` is a distance between inputs. */
 export function grabPoint(input: number, reach: number): void {
@@ -71,10 +78,9 @@ export function selectedPoint(): CurvePoint | null {
   return index === null ? null : (points[index] ?? null);
 }
 
-const LEVELS = 255;
 /** As levels of the display, such as "輸入 128，輸出 140". */
 export const pointText = ([input, output]: CurvePoint): string =>
-  `輸入 ${Math.round(input * LEVELS)}，輸出 ${Math.round(output * LEVELS)}`;
+  `輸入 ${toLevel(input)}，輸出 ${toLevel(output)}`;
 
 export function moveSelected(to: CurvePoint): void {
   const { channel, points, index } = selected();
@@ -87,9 +93,10 @@ export function moveSelected(to: CurvePoint): void {
 export function removeSelected(): void {
   const { channel, points, index } = selected();
   if (!canRemove(points, index) || !canEdit()) return;
+  const [input = 0] = points[index] ?? [];
   write(channel, removePoint(points, index));
   selectPoint(null);
-  commit('刪除曲線點');
+  editor.commit(`${curveName(channel)} 刪除點 ${toLevel(input)}`);
 }
 
 /** How close the brightness in the photo has to be to an existing point. */
@@ -117,7 +124,7 @@ export function startPull(x: number, y: number): Pull | null {
   };
   const finish = () => {
     showToast(null);
-    commit('曲線：照片上拉');
+    commitCurve();
   };
   void editor.pickTones(x, y).then((tones) => {
     // The answer takes a moment. A fast finger may be gone already.

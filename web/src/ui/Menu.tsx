@@ -1,6 +1,6 @@
 import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
-import { editor, soak, useEditor } from '../app.ts';
+import { editor, soak, useEditor, isReady } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
 import type { Backend } from '../engine.ts';
 import { AppError } from '../errors.ts';
@@ -97,7 +97,7 @@ function BackendRow() {
 
 function SoakRow() {
   const { running, result } = useStore(soak.store, (state) => state);
-  const ready = useEditor((state) => state.photo !== null && state.gpu !== null && !state.busy);
+  const ready = useEditor(isReady);
   return (
     <>
       <button
