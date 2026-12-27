@@ -29,6 +29,7 @@
   --text-small: 13px; /* 圖示下的字、項目下的數值 */
   --text-body: 15px;
   --text-value: 20px; /* 手機刻度尺上的數值 */
+  --text-title: 20px; /* 整頁只有一件事時的標題，例如登入 */
 
   --radius: 8px; /* 按鈕、選到的項目、提示訊息 */
   --radius-large: 12px; /* 選單、對話框 */

@@ -36,6 +36,44 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '雲端檔案空間沒有回應',
     text: '可以等一下再試。如果一直發生，請到 Cloudflare 後台檢查 R2。',
   },
+  REQUEST_INVALID: { title: '伺服器看不懂這個請求', text: '請重新整理頁面，再試一次。' },
+  REQUEST_TOO_LARGE: { title: '送出的內容太大', text: '請重新整理頁面，再試一次。' },
+  CROSS_SITE: { title: '請求被拒絕', text: '它看起來來自別的網站。請重新整理頁面，再試一次。' },
+  TOO_MANY_TRIES: { title: '試太多次了', text: '請等一分鐘再試。' },
+  LOGIN_REQUIRED: { title: '登入已經過期', text: '請用 passkey 再登入一次。' },
+  LOGIN_TIMED_OUT: { title: '等太久了', text: '請再試一次。' },
+  PASSKEY_UNKNOWN: {
+    title: '這把 passkey 不能用了',
+    text: '它不屬於這個網站，或已經被新的設定取代。請選另一把。',
+  },
+  PASSKEY_REJECTED: { title: 'passkey 驗證失敗', text: '請再試一次，或用另一把 passkey。' },
+  WRONG_ADDRESS: {
+    title: '網址不對',
+    text: 'passkey 只能在當初設定的網址使用。請改用那個網址，或換一組設定碼重新設定。',
+  },
+  SETUP_CODE_UNUSABLE: {
+    title: '還不能設定',
+    text: '設定碼沒有設定，或太容易猜到。請照部署文件產生一組，再試一次。',
+  },
+  SETUP_CODE_WRONG: { title: '設定碼不對', text: '請檢查有沒有少複製幾個字。' },
+  SETUP_CODE_USED: {
+    title: '設定碼已經用過',
+    text: '請用 passkey 登入。passkey 都不見時，換一組新的設定碼。',
+  },
+  LINK_INVALID: {
+    title: '連結不能用了',
+    text: '它過期了，或已經用過。請在登入過的裝置上重新產生。',
+  },
+  OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
+  PASSKEY_CANCELLED: {
+    title: '沒有完成 passkey 驗證',
+    text: '可能是取消了，或等太久。請再試一次。',
+  },
+  PASSKEY_EXISTS: { title: '這台裝置已經有 passkey', text: '可以直接登入，不用再加入。' },
+  PASSKEY_UNSUPPORTED: {
+    title: '這個瀏覽器不能用 passkey',
+    text: '請更新瀏覽器或換一個，並確認網址是 https 開頭、裝置有設定螢幕鎖。',
+  },
   INTERNAL: {
     title: '發生沒有預期的錯誤',
     text: '可以再試一次。如果一直發生，請從選單複製診斷資訊回報。',

@@ -26,7 +26,8 @@ export interface Login {
 export interface DeviceLink {
   /** Belongs into the fragment of an address, which browsers keep to themselves. */
   token: string;
-  expiresAt: number;
+  /** Not a time, because the clock of the device may be wrong. */
+  expiresInMs: number;
 }
 
 /** `GET /api/status`: whether the database and the file storage work. */

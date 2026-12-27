@@ -290,7 +290,7 @@ async function makeLink(client: Awaited<ReturnType<typeof createLoggedIn>>) {
     await client.passkey.sign(await options.json()),
   );
   expect(response.status).toBe(200);
-  return response.json<{ token: string; expiresAt: number }>();
+  return response.json<{ token: string; expiresInMs: number }>();
 }
 
 describe('a link for a new device', () => {
@@ -334,13 +334,13 @@ describe('a link for a new device', () => {
 
   test('expires after ten minutes, also when the device had already started', async () => {
     vi.setSystemTime(start);
-    const { token, expiresAt } = await makeLink(await createLoggedIn());
-    expect(expiresAt).toBe(start + 10 * MINUTE);
+    const { token, expiresInMs } = await makeLink(await createLoggedIn());
+    expect(expiresInMs).toBe(10 * MINUTE);
     vi.setSystemTime(start + 9 * MINUTE);
     const slow = createClient();
     const options = await slow.post('/api/join/options', { token });
     expect(options.status).toBe(200);
-    vi.setSystemTime(expiresAt);
+    vi.setSystemTime(start + 10 * MINUTE);
     const passkey = await createPasskey(ORIGIN);
     const response = await slow.post('/api/join', await passkey.register(await options.json()));
     expect(await codeOf(response)).toBe('LINK_INVALID');

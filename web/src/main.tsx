@@ -36,7 +36,11 @@ const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 createRoot(root).render(
   <StrictMode>
-    <CrashGuard>
+    {/* The photo and the edits are not part of the components. */}
+    <CrashGuard
+      text="照片和調整還在，可以重新打開畫面。"
+      onBug={(error) => editor.recordBug(error)}
+    >
       <App />
     </CrashGuard>
   </StrictMode>,

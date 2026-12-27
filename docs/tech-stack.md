@@ -25,7 +25,7 @@
 | 錯誤處理 | 自己寫的小型 `Result`（`shared/result.ts`） | 使用中 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 使用中 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2（[ADR 0006](adr/0006-content-hash.md)） | 使用中 |
-| 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
+| 登入 | passkey，用 SimpleWebAuthn 驗證 | 使用中 |
 | Rust 的格式和 lint | rustfmt、Clippy | 使用中 |
 | TypeScript 的格式和 lint | Oxfmt、Oxlint | 使用中 |
 | 測試 | `cargo test`、Node 內建測試、Playwright | 使用中 |
@@ -78,6 +78,17 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 - Android 同步 app（[#14](https://github.com/yurenju/anthotype/issues/14)）不沿用網頁的登入狀態，另外用可以撤銷的裝置金鑰。
 - 離線時不用登入也能修已下載的照片，同步時才需要登入。
 
+做法：
+
+- **預設都要登入**：`worker/src/login/guard.ts` 擋下所有路由，只放行 `PUBLIC_ROUTES`。新的路由不用做任何事就受保護。測試會列出所有註冊的路由，逐一確認沒登入會被拒絕。
+- **登入狀態**：cookie 裡放隨機值，D1 只存它的雜湊。60 天沒有使用才過期，使用時最多一天延長一次，所以每個請求通常只多讀一列。
+- **其他網站的請求**：cookie 是 `SameSite=Strict`，會改變資料的請求還要檢查 `Origin`。所以不要用 `GET` 改資料。
+- **只成功一次**：設定碼、連結和 passkey 的驗證都只能用一次。設定碼和連結由 D1 的限制條件保證，不是先查再寫。
+- **限制嘗試次數**：沒登入的人，每個 IP 每分鐘最多開始 10 次。次數記在 D1。
+- **登入過期**：網頁用 `web/src/cloud/api.ts` 的 `tryApi` 呼叫 API。遇到 `LOGIN_REQUIRED` 時，它會在目前的畫面上要求登入，成功後把同一個請求再送一次，呼叫的人不用處理。
+- **新增裝置的連結**：token 放在 `#` 後面，瀏覽器不會把這段送給伺服器。
+- **本機的設定碼**：寫在 `worker/src/login/setup-code.ts`，只有網址是 localhost 時才有效。
+
 考慮過 Cloudflare Access。它不用自己寫登入，但架設時多一個步驟，也要定期重新登入。
 
 ## 測試和 lint
@@ -90,7 +101,7 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
 
-需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每次執行 Playwright 都從空的資料開始，同一次執行的測試共用資料。
+需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。
 
 跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 

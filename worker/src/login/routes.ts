@@ -13,9 +13,10 @@ import {
   tryCheckPasskey,
   tryReadNewPasskey,
 } from './passkeys.ts';
+import { sameSecret } from './same-secret.ts';
 import { endSession, findSession, newSession, rememberSession } from './session.ts';
 import { usableSetupCode } from './setup-code.ts';
-import { createToken, hash, sameSecret } from './tokens.ts';
+import { createToken, hash } from './tokens.ts';
 
 const LINK_LIFETIME = 10 * 60_000;
 const MAX_BODY = 64 * 1024;
@@ -213,7 +214,6 @@ login.post(
     if (!passkey.ok) return passkey;
     const { DB } = c.env;
     const token = createToken();
-    const expiresAt = Date.now() + LINK_LIFETIME;
     const stored = await tryBatch(
       c,
       [
@@ -222,11 +222,11 @@ login.post(
         DB.prepare('DELETE FROM device_links'),
         DB.prepare(
           'INSERT INTO device_links (token_hash, passkey_id, expires_at) VALUES (?, ?, ?)',
-        ).bind(await hash(token), passkey.value.id, expiresAt),
+        ).bind(await hash(token), passkey.value.id, Date.now() + LINK_LIFETIME),
       ],
       { 'FOREIGN KEY': failure('PASSKEY_UNKNOWN', 'This passkey is not registered.') },
     );
-    return stored.ok ? ok({ value: { token, expiresAt } }) : stored;
+    return stored.ok ? ok({ value: { token, expiresInMs: LINK_LIFETIME } }) : stored;
   }),
 );
 

@@ -25,7 +25,7 @@
 | `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑 |
 | `pnpm fix`                              | 自動修正格式                                           |
 | `pnpm dev`                              | 開發伺服器                                             |
-| `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787` |
+| `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，圖庫在 `/library`，設定碼會印出來 |
 | `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
 | `worker/node_modules/.bin/vitest run --root worker <檔名>` | 只跑某個 Worker 測試 |
@@ -38,6 +38,7 @@
 - `crates/samples`：產生合成 RAW。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面。
+- `web/library.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result` 和 API 型別。
 - `web`：修圖頁和瀏覽器測試。`src/editor.ts` 管狀態和引擎，`src/ui` 是 React 元件。`folder-test.html` 是另外的測試頁，不用 React。

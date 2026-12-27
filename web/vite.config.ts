@@ -17,7 +17,7 @@ export default defineConfig({
   build: {
     target: 'es2023',
     rolldownOptions: {
-      input: ['index.html', 'folder-test.html'].map((page) =>
+      input: ['index.html', 'library.html', 'folder-test.html'].map((page) =>
         fileURLToPath(new URL(page, import.meta.url)),
       ),
     },

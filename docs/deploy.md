@@ -92,9 +92,25 @@ GitHub Actions 用它代表你部署。
 
 沒有設定兩個必填的密鑰時，`deploy` 會略過並顯示原因，整個流程仍然是綠的。
 
-設定碼：登入功能（[#30](https://github.com/yurenju/anthotype/issues/30)）完成之後，要在這裡設定。
+## 6. 設定碼和第一把 passkey
 
-## 6. 確認成功
+設定碼證明網站是你的，建立第一把 passkey 時要輸入。還沒設定時，誰都不能註冊。
+
+1. 產生一組隨機的設定碼，不要自己想。用密碼管理員產生 32 個以上的英文和數字，或執行：
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. 到 Cloudflare 的「Workers & Pages」→ `anthotype` →「Settings」→「Variables and Secrets」→「Add」。
+3. 類型選「Secret」，名稱填 `SETUP_CODE`，內容貼上設定碼，再按「Deploy」。之後重新部署不會動到它。
+4. 打開 `<網址>/library`，輸入設定碼並建立 passkey。
+
+設定碼少於 24 個字、重複的字太多，或看起來像範例時，網站會當作沒有設定。用過一次就不能再用，所以不用保存，也不用刪掉。
+
+要在其他裝置登入時，從圖庫的選單按「新增裝置」，把連結傳到那台裝置打開。passkey 有在裝置之間同步的話，直接登入就好。
+
+## 7. 確認成功
 
 1. 到 Cloudflare 的「Workers & Pages」打開 `anthotype`，可以看到它的網址。
 2. 打開網址，會看到修圖頁。
@@ -117,12 +133,20 @@ GitHub Actions 用它代表你部署。
 | `Authentication error` | token 的權限或帳號不對，重做第 3 步 |
 | `register a workers.dev subdomain` | 打開一次「Workers & Pages」，再部署一次 |
 | 網頁打不開，但部署成功 | 新網域的憑證要等幾分鐘 |
+| 網站顯示「還不能設定」 | 沒有 `SETUP_CODE`，名稱打錯，或太容易猜到。重做第 6 步 |
+| 網站顯示「設定碼不對」 | 換成重新產生的設定碼，貼上時不要漏字 |
 | 狀態顯示 `DATABASE_FAILED` | 可能是今天的 D1 免費用量用完了，每天 UTC 0 點重新計算 |
 | 狀態顯示 `STORAGE_FAILED` | 到「R2 Object Storage」確認 bucket 還在，訂閱也正常 |
 
 `/api/status` 的詳細錯誤在 Cloudflare 的「Workers & Pages」→ `anthotype` →「Observability」。
 
 修好後重新執行「Verify」。部署可以重複執行，不會動到已經有的資料。
+
+## passkey 全部遺失時
+
+照第 6 步產生一組**新的**設定碼，用「Edit」換掉原本的 `SETUP_CODE`，再打開 `<網址>/library` 重新設定。
+
+完成後，所有舊的 passkey、登入和新增裝置的連結都會失效，照片不受影響。裝置遺失或被偷時，也可以用這個方法把它登出。換網址時也要重新設定。
 
 ## 從自己的電腦部署
 
