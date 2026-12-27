@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { root, run } from './tools.ts';
 
 test('a dropped Result is a lint error, a used one is not', async () => {
-  // Inside the project, because the linter looks for its settings from there.
-  const folder = mkdtempSync(path.join(root, 'scripts/lint-'));
+  // Inside the project, because the linter looks for its settings from there,
+  // and where the type check that runs at the same time does not see it.
+  mkdirSync(path.join(root, 'out'), { recursive: true });
+  const folder = mkdtempSync(path.join(root, 'out/lint-'));
   try {
     const file = path.join(folder, 'sample.ts');
     writeFileSync(
