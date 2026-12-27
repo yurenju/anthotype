@@ -22,7 +22,8 @@ async function measure(wanted: number): Promise<number> {
     try {
       // Only changes the length, so this is fast for any size.
       probe.truncate(bytes);
-      return true;
+      // Chrome 153 does nothing without space, but does not say so either.
+      return probe.getSize() === bytes;
     } catch (thrown) {
       if ((thrown as DOMException).name === 'QuotaExceededError') return false;
       throw thrown;
