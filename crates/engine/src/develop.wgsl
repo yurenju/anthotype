@@ -1,7 +1,8 @@
-// Balanced camera color to the screen: color matrix, local gain, dehaze, exposure,
-// highlights and shadows, texture and clarity, look table, tone curve, contrast, saturation, sRGB,
-// curves. Runs on every slider change, so it reads only the prepared preview.
-// The look follows chapter 6 of the DNG specification.
+// Balanced camera color to the screen: color matrix, local gain, dehaze,
+// exposure, highlights and shadows, texture and clarity, look table, tone curve,
+// contrast, saturation, sRGB, curves. Runs on every slider change, so it reads
+// only the prepared preview. The look follows chapter 6 of the DNG
+// specification.
 
 struct Uniforms {
     // Custom white balance relative to the one in the preview.
@@ -260,9 +261,13 @@ fn dehaze_line(color: vec3f, at: vec2f) -> vec2f {
     let root = line.x * sqrt(clamp(brightness / u.haze_light, 0.0, 1.0)) + line.y;
     let seen = min(root * max(root, 0.0), most);
     let veil = u.dehaze * DEHAZE_MOST * seen;
+    if veil <= 0.0 {
+        // Also where noise or a strong color makes the brightness negative.
+        return vec2f(1.0, 0.0);
+    }
     let clear = (brightness - veil * u.haze_light) / (1.0 - veil);
     // Between keeping how colorful it is and taking the haze from each channel.
-    let factor = mix(clear / max(brightness, 1e-6), 1.0 / (1.0 - veil), DEHAZE_COLOR);
+    let factor = mix(clear / brightness, 1.0 / (1.0 - veil), DEHAZE_COLOR);
     return vec2f(factor, clear - factor * brightness);
 }
 
@@ -301,7 +306,9 @@ fn texture_and_clarity(around: f32, at: vec2f) -> f32 {
     let fine = u.texture * select(TEXTURE_LESS, TEXTURE_MORE, u.texture > 0.0) * visible;
     let bent = u.clarity * mix(CLARITY_START, 1.0, abs(u.clarity)) * middle;
     let larger = bent * select(CLARITY_LESS, CLARITY_MORE, u.clarity > 0.0);
-    return dot(detail, vec2f(fine + CLARITY_FINE * larger, larger));
+    // Both together must not take more away than there is.
+    let all_fine = max(fine + CLARITY_FINE * larger, -TEXTURE_LESS);
+    return dot(detail, vec2f(all_fine, larger));
 }
 
 // How far whites and blacks move the ends, and how much contrast bends the

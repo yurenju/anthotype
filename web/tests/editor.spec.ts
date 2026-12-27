@@ -149,10 +149,10 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       expect(status, stdout + stderr).toBe(0);
     };
     cli('render', samplePath(name), '--params', JSON.stringify(params), '--out', native);
-    // Rounding all three channels the other way is a difference of 1.54 in a
-    // dark color such as (35, 64, 78), so 1.6 allows that and hardly more. The
-    // mean keeps it rare.
-    cli('compare', browser, native, '--max', '1.6', '--mean', '0.2', '--diff', diff);
+    // One step of 8 bits in all three channels is a difference of up to 2.4 near
+    // black, so 2.5 allows that rounding. More than that in some colors moves the
+    // mean, whose limit is far below what people can see.
+    cli('compare', browser, native, '--max', '2.5', '--mean', '0.2', '--diff', diff);
   });
 }
 
@@ -185,7 +185,9 @@ test('a file that crashes the decoder is only an error', async ({ page, backend 
 test('the photo and edits survive a lost device', async ({ page, backend }) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await setParams(page, { exposure: 1 });
+  // The effects need what is measured when a photo is loaded.
+  const edits = { exposure: 1, texture: 50, clarity: 50, dehaze: 50 };
+  await setParams(page, edits);
   const before = await gray(page);
 
   const lose = async () => {
@@ -203,7 +205,7 @@ test('the photo and edits survive a lost device', async ({ page, backend }) => {
   const state = await getState(page);
   expect(state.gpu?.backend).toBe(backend);
   expect(state.error).toBeNull();
-  expect(state.params.exposure).toBe(1);
+  expect(state.params).toMatchObject(edits);
   expect(await gray(page)).toEqual(before);
 
   // The same backend failed twice in a row, so WebGL2 takes over.

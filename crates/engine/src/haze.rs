@@ -10,7 +10,7 @@
 //! some haze better, but taking it away would tint clouds and gray walls.
 
 use crate::gpu::Gpu;
-use crate::surroundings::{box_mean, luminance};
+use crate::surroundings::{guided_filter, luminance, radius_of};
 use anthotype_frame::Result;
 use half::f16;
 use wgpu::{Texture, TextureFormat, TextureUsages};
@@ -52,14 +52,13 @@ impl Haze {
         baseline_gain: f64,
     ) -> Result<Self> {
         let width = size.0 as usize;
-        let radius = |share: f64| ((f64::from(size.0.max(size.1)) * share).round() as usize).max(1);
         let darkest: Vec<f64> = pixels
             .iter()
             .map(|[r, g, b, _]| r.min(*g).min(*b).to_f64().max(0.0))
             .collect();
         // The largest of the smallest values puts the edges of the dark things back
         // where they were.
-        let area = radius(AREA_RADIUS);
+        let area = radius_of(AREA_RADIUS, size);
         let veil = box_extreme(&darkest, width, area, f64::min);
         let veil = box_extreme(&veil, width, area, f64::max);
         let mut sorted = veil.clone();
@@ -71,7 +70,11 @@ impl Haze {
         let share = |v: f64| (v.max(0.0) / light).min(1.0).sqrt();
         let veil: Vec<f64> = veil.into_iter().map(share).collect();
         let brightness: Vec<f64> = pixels.iter().map(|p| share(luminance(p))).collect();
-        let lines = fit(&brightness, &veil, width, radius(FILTER_RADIUS));
+        let radius = radius_of(FILTER_RADIUS, size);
+        let lines: Vec<_> = guided_filter(&brightness, &veil, width, radius, EDGE_VARIANCE)
+            .into_iter()
+            .map(|line| line.map(f16::from_f64))
+            .collect();
         Self::upload(gpu, &lines, size, light as f32)
     }
 
@@ -81,27 +84,6 @@ impl Haze {
         gpu.upload(&texture, size, lines);
         Ok(Self { texture, light })
     }
-}
-
-/// Guided filter: lines from `guide` to `values`, as slope and offset.
-fn fit(guide: &[f64], values: &[f64], width: usize, radius: usize) -> Vec<[f16; 2]> {
-    let mean = |values: &[f64]| box_mean(values, width, radius);
-    let product =
-        |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a * b).collect() };
-    let (guide_mean, value_mean) = (mean(guide), mean(values));
-    let squares = mean(&product(guide, guide));
-    let products = mean(&product(guide, values));
-    let (slopes, offsets): (Vec<f64>, Vec<f64>) = (0..guide.len())
-        .map(|i| {
-            let variance = (squares[i] - guide_mean[i].powi(2)).max(0.0);
-            let slope = (products[i] - guide_mean[i] * value_mean[i]) / (variance + EDGE_VARIANCE);
-            (slope, value_mean[i] - slope * guide_mean[i])
-        })
-        .unzip();
-    let lines = mean(&slopes).into_iter().zip(mean(&offsets));
-    lines
-        .map(|(slope, offset)| [slope, offset].map(f16::from_f64))
-        .collect()
 }
 
 /// Smallest or largest value of the square around each one.

@@ -42,10 +42,13 @@ test('groups of the panel can be closed', async ({ page, hasTouch }) => {
   const heading = page.getByRole('button', { name: '亮度' });
   await expect(heading).toHaveAttribute('aria-expanded', 'true');
   await expect(heading).toHaveAttribute('title', '收合');
+  const arrow = heading.locator('svg');
+  await expect(arrow).toHaveClass(/lucide-chevron-up/);
   await heading.click();
   await expect(exposure).toBeHidden();
   await expect(heading).toHaveAttribute('aria-expanded', 'false');
   await expect(heading).toHaveAttribute('title', '展開');
+  await expect(arrow).toHaveClass(/lucide-chevron-down/);
   await expect(page.getByRole('slider', { name: '色溫' })).toBeVisible();
   await heading.press('Enter');
   await expect(exposure).toBeVisible();

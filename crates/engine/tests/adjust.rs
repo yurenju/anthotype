@@ -447,8 +447,7 @@ fn texture_leaves_large_shapes_alone() {
 fn clarity_changes_larger_details() {
     let mut engine = gray_scene(wave(MIDDLE_GRAY, 0.3, 80.0));
     let (before, mean) = height_and_mean(&lightness(&mut engine, Params::default()));
-    // 8 is what people use most. A tenth more contrast is about the least that
-    // shows.
+    // 8 is what people use most, and has to show. A twelfth more contrast does.
     for (amount, expected) in [(8.0, 1.08..1.2), (100.0, 1.6..3.0), (-100.0, 0.3..0.7)] {
         let (after, new_mean) = height_and_mean(&lightness(&mut engine, clarity(amount)));
         assert!(
@@ -457,6 +456,23 @@ fn clarity_changes_larger_details() {
         );
         assert!((new_mean - mean).abs() < 0.5, "{mean} became {new_mean}");
     }
+}
+
+/// The two add up on fine details, but may only make them flat.
+#[test]
+fn less_texture_and_clarity_do_not_turn_details_around() {
+    let mut engine = gray_scene(wave(MIDDLE_GRAY, 0.2, 8.0));
+    let before = lightness(&mut engine, Params::default());
+    let params = Params {
+        texture: -100.0,
+        clarity: -100.0,
+        ..Default::default()
+    };
+    let after = lightness(&mut engine, params);
+    let same: f64 = (16..before.len() - 16)
+        .map(|x| (before[x] - before[x + 4]) * (after[x] - after[x + 4]))
+        .sum();
+    assert!(same > 0.0, "{same}");
 }
 
 #[test]
@@ -483,7 +499,12 @@ fn texture_and_clarity_leave_no_halo() {
         let edge = WIDTH as usize / 2;
         let mut engine = gray_scene(|x| if x < WIDTH / 2 { dark } else { bright });
         let before = lightness(&mut engine, Params::default());
-        for params in [texture(100.0), clarity(100.0), clarity(-100.0)] {
+        for params in [
+            texture(100.0),
+            texture(-100.0),
+            clarity(100.0),
+            clarity(-100.0),
+        ] {
             let after = lightness(&mut engine, params.clone());
             // Demosaicing itself changes a few pixels at an edge.
             let near = 4;
@@ -643,6 +664,35 @@ fn dehaze_does_not_tint_gray() {
                 );
             }
         }
+    }
+}
+
+/// Noise in black goes below 0, and so do colors that a camera sees and a screen
+/// cannot show. There is no haze in them.
+#[test]
+fn dehaze_leaves_colors_below_zero_alone() {
+    for color in [[0.0004, -0.0006, 0.0002], [-0.01, -0.04, 0.4]] {
+        let mut frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
+        let info = &mut frame.info;
+        info.as_shot.neutral = [1.0; 3];
+        (info.black, info.white) = ([6_000.0; 4], [66_000.0; 4]);
+        info.gain_map = None;
+        let width = info.width as usize;
+        let (left, top) = (info.active_area.x as usize, info.active_area.y as usize);
+        for (i, sample) in frame.samples.iter_mut().enumerate() {
+            let place = (i / width + top) % 2 * 2 + (i % width + left) % 2;
+            let channel = match info.cfa.as_bytes()[place] {
+                b'R' => 0,
+                b'G' => 1,
+                _ => 2,
+            };
+            *sample = (6_000.0 + 60_000.0 * color[channel]) as u16;
+        }
+        let mut engine = block_on(Engine::headless()).unwrap();
+        block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+        let before = render(&mut engine, Params::default());
+        let after = render(&mut engine, dehaze(100.0));
+        assert!(before.pixels == after.pixels, "{color:?}");
     }
 }
 

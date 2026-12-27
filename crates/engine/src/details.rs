@@ -10,7 +10,7 @@
 
 use crate::gpu::Gpu;
 use crate::pass::Pass;
-use crate::surroundings::{Surroundings, TEXTURE_VARIANCE};
+use crate::surroundings::{Surroundings, TEXTURE_VARIANCE, radius_of};
 use anthotype_frame::{Result, color};
 use half::f16;
 use wgpu::{Texture, TextureFormat, TextureUsages};
@@ -76,7 +76,7 @@ impl DetailPasses {
         let [r, g, b] = color::rec2020_luminance().map(|v| v as f32);
         let uniforms = Uniforms {
             luminance: [r, g, b, 0.0],
-            radius: ((f64::from(size.0.max(size.1)) * RADIUS).round() as i32).max(1),
+            radius: radius_of(RADIUS, size) as i32,
             variance: TEXTURE_VARIANCE as f32,
             wide_radius: WIDE_RADIUS as f32,
             padding: 0,
