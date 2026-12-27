@@ -50,6 +50,8 @@ CREATE TABLE challenges (
   subject TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- Strangers can add rows here, so finding the old ones must not read all.
+CREATE INDEX challenges_expires ON challenges (expires_at);
 
 -- How often someone without a login tried something in one minute.
 CREATE TABLE attempts (
@@ -57,3 +59,4 @@ CREATE TABLE attempts (
   minute INTEGER NOT NULL,
   count INTEGER NOT NULL
 ) WITHOUT ROWID;
+CREATE INDEX attempts_minute ON attempts (minute);

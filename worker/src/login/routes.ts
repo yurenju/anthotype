@@ -78,7 +78,7 @@ async function stateOf(c: AppContext): Promise<Login['state']> {
   return setup.origin === new URL(c.req.url).origin ? 'login' : 'wrong-address';
 }
 
-/** Runs all statements or none. `refused` says what a broken constraint means. */
+/** Runs all statements or none. `refused` says what an error of SQLite means. */
 async function tryBatch(
   c: AppContext,
   statements: D1PreparedStatement[],
@@ -90,7 +90,7 @@ async function tryBatch(
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     for (const [constraint, result] of Object.entries(refused)) {
-      if (message.includes(`constraint failed: ${constraint}`)) return result;
+      if (message.includes(constraint)) return result;
     }
     throw error;
   }
@@ -132,7 +132,10 @@ login.post(
     const { token, statements } = await newSession(c.env, passkey.value.id);
     const stored = await tryBatch(c, [passkey.value.statement, ...statements], {
       // A new setup has removed it in the meantime.
-      'FOREIGN KEY': failure('PASSKEY_UNKNOWN', 'This passkey is not registered.'),
+      'FOREIGN KEY constraint failed': failure(
+        'PASSKEY_UNKNOWN',
+        'This passkey is not registered.',
+      ),
     });
     return stored.ok ? ok({ value: {}, token }) : stored;
   }),
@@ -184,7 +187,10 @@ login.post(
         ...statements,
       ],
       {
-        'setups.code_hash': failure('SETUP_CODE_USED', 'The setup code was already used.'),
+        'constraint failed: setups.code_hash': failure(
+          'SETUP_CODE_USED',
+          'The setup code was already used.',
+        ),
       },
     );
     return stored.ok ? ok({ value: {}, token }) : stored;
@@ -224,7 +230,12 @@ login.post(
           'INSERT INTO device_links (token_hash, passkey_id, expires_at) VALUES (?, ?, ?)',
         ).bind(await hash(token), passkey.value.id, Date.now() + LINK_LIFETIME),
       ],
-      { 'FOREIGN KEY': failure('PASSKEY_UNKNOWN', 'This passkey is not registered.') },
+      {
+        'FOREIGN KEY constraint failed': failure(
+          'PASSKEY_UNKNOWN',
+          'This passkey is not registered.',
+        ),
+      },
     );
     return stored.ok ? ok({ value: { token, expiresInMs: LINK_LIFETIME } }) : stored;
   }),
@@ -288,8 +299,11 @@ login.post(
         ...statements,
       ],
       {
-        'passkeys.setup_id': linkInvalid(),
-        'passkeys.id': failure('PASSKEY_EXISTS', 'This passkey is already registered.'),
+        'constraint failed: passkeys.setup_id': linkInvalid(),
+        'constraint failed: passkeys.id': failure(
+          'PASSKEY_EXISTS',
+          'This passkey is already registered.',
+        ),
       },
     );
     return stored.ok ? ok({ value: {}, token }) : stored;

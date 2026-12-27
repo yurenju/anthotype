@@ -127,6 +127,9 @@ describe('the first setup', () => {
     // An IPv6 connection has countless addresses that start the same.
     for (let i = 0; i < 10; i++) await guess(`2001:db8:1:2::${i}`);
     expect((await guess('2001:db8:1:2:3:4:5:6')).status).toBe(429);
+    // Many providers give one connection 256 networks.
+    expect((await guess('2001:db8:1:ff::1')).status).toBe(429);
+    expect((await guess('2001:db8:1:100::1')).status).toBe(403);
     vi.setSystemTime(start + MINUTE);
     expect((await guess('192.0.2.1')).status).toBe(403);
   });
@@ -222,6 +225,18 @@ describe('the login', () => {
     expect(await codeOf(await client.post('/api/login', forged))).toBe('PASSKEY_REJECTED');
   });
 
+  test('says so when a new setup removes the passkey in the last moment', async () => {
+    const { passkey } = await createLoggedIn();
+    // Right after the check, as the first statement of the login runs.
+    await env.DB.prepare(
+      `CREATE TRIGGER removed AFTER UPDATE ON passkeys
+       BEGIN DELETE FROM passkeys WHERE id = new.id; END`,
+    ).run();
+    const response = await logIn(createClient(), passkey);
+    expect(await codeOf(response)).toBe('PASSKEY_UNKNOWN');
+    expect(response.status).toBe(403);
+  });
+
   test('refuses a copy of a passkey whose counter went back', async () => {
     const { passkey } = await createLoggedIn();
     const client = createClient();
@@ -259,6 +274,23 @@ describe('the login', () => {
     }
     const huge = await client.request('/api/login', { method: 'POST', body: 'x'.repeat(100_000) });
     expect(huge.status).toBe(413);
+  });
+});
+
+describe('what strangers leave behind', () => {
+  // D1 counts every row it looks at, so a scan for each attempt would let one
+  // connection use up the free plan of a day.
+  test.each([
+    ['challenges', 'expires_at', "SELECT 'c' || n, 'login', '', 1000 + n FROM numbers"],
+    ['attempts', 'minute', "SELECT 'a' || n, 1000 + n, 1 FROM numbers"],
+  ])('old %s are found without reading the others', async (table, column, rows) => {
+    await env.DB.prepare(
+      `WITH RECURSIVE numbers (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 500)
+       INSERT INTO ${table} ${rows}`,
+    ).run();
+    const { meta } = await env.DB.prepare(`DELETE FROM ${table} WHERE ${column} < 1002`).run();
+    expect(await count(table)).toBe(499);
+    expect(meta.rows_read).toBeLessThan(10);
   });
 });
 
