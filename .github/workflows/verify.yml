@@ -148,10 +148,8 @@ jobs:
         include:
           - name: engine
             tests: --project=webgpu --project=webgl2
-          - name: edit page 1
-            tests: --project=phone --project=desktop --shard=1/2 ui/(?!cloud/)
-          - name: edit page 2
-            tests: --project=phone --project=desktop --shard=2/2 ui/(?!cloud/)
+          - name: edit page
+            tests: --project=phone --project=desktop ui/(?!cloud/)
           - name: library 1
             tests: --project=phone --project=desktop --shard=1/2 ui/cloud/
           - name: library 2
@@ -172,9 +170,10 @@ jobs:
         with:
           name: page
           path: web/dist
-      # These compare the page with the command line tool.
+      # Compares the page with the command line tool, or runs `debug:browser`,
+      # which starts its own server.
       - uses: actions/download-artifact@v8
-        if: matrix.name == 'engine'
+        if: matrix.name == 'engine' || matrix.name == 'edit page'
         with:
           name: engine
       - run: |
