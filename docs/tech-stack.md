@@ -200,7 +200,7 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 | `rust` | Rust 的格式、lint 和測試 |
 | `code` | 單元測試、Worker 測試、格式、瀏覽器測試的次數 |
 | `page` | 編譯 WebAssembly 和命令列工具，建置網頁，檢查型別和 lint |
-| `browser` | 等 `page` 做好，分成五份測同一份網頁 |
+| `browser` | 等 `page` 做好，分成四份測同一份網頁 |
 
 - **Rust 沒改就不重新編譯**：快取的 key 包含 Rust 原始碼、`Cargo.lock`、工具鏈版本、編譯腳本和是否最佳化。多了會影響結果的檔案時，要加進 `page` 的 `ENGINE`。
 - **只有 `main` 最佳化**：`wasm-opt` 很慢，PR 上略過，但可以沿用 `main` 最佳化過的。部署的是在 `main` 測過的那一份。
