@@ -7,3 +7,7 @@
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
+
+# Their names change with their content, so nobody has to ask for them again.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

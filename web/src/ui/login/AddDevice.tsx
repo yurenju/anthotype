@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { tryMakeLink } from '../../cloud/login.ts';
+import { tryMakeLink } from '../../cloud/passkey.ts';
 import { ICON } from '../icon.ts';
 import { PasskeyButton, useRun } from './PasskeyButton.tsx';
 import styles from './login.module.css';

@@ -33,7 +33,7 @@ declare global {
 window.__anthotype = api;
 
 const root = document.getElementById('root');
-if (!root) throw new Error('#root is missing in index.html');
+if (!root) throw new Error('#root is missing in edit.html');
 createRoot(root).render(
   <StrictMode>
     {/* The photo and the edits are not part of the components. */}

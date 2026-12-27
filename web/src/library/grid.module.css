@@ -1,0 +1,127 @@
+.tile {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--color-placeholder);
+  /* Nothing in it can change anything around it, which makes scrolling cheap. */
+  contain: strict;
+}
+
+@media (hover: hover) {
+  .tile:hover:not(:disabled) {
+    background: var(--color-placeholder);
+  }
+}
+
+.tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Browsers draw a frame around an image without an address. */
+.tile img:not([src]) {
+  visibility: hidden;
+}
+
+.tile img[hidden],
+.file[hidden],
+.badge[hidden] {
+  display: none;
+}
+
+/* The image would cover an outline of the tile itself. */
+.tile:focus-visible::after {
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--color-thumb);
+  box-shadow: inset 0 0 0 1px var(--color-canvas);
+  content: '';
+}
+
+.tile:focus-visible {
+  outline: none;
+}
+
+.badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--color-overlay);
+}
+
+.file {
+  display: grid;
+  gap: 4px;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  padding: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: 1.2;
+}
+
+.file svg {
+  width: 20px;
+  height: 20px;
+}
+
+.file span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.day,
+.month {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  height: 44px;
+  padding: 16px 12px 0;
+  line-height: 20px;
+}
+
+.day h2,
+.month h2 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 400;
+}
+
+.day span,
+.month span {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stands for photos that have not arrived yet. */
+.month::before {
+  position: absolute;
+  inset: 44px 0 8px;
+  background: var(--color-panel);
+  content: '';
+}
+
+/* A month can be higher than the screen. */
+.month h2,
+.month span {
+  position: sticky;
+  top: 16px;
+}

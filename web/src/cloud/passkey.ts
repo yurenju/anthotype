@@ -1,3 +1,4 @@
+// Everything that needs a passkey. Only loaded when someone has to use one.
 import {
   type AuthenticationResponseJSON,
   browserSupportsWebAuthn,
@@ -8,22 +9,15 @@ import {
   startAuthentication,
   startRegistration,
 } from '@simplewebauthn/browser';
-import type { DeviceLink, Login } from '../../../shared/api.ts';
+import type { DeviceLink } from '../../../shared/api.ts';
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { cloud, json, tryApi, trySend } from './api.ts';
+import { LINK } from './session.ts';
 
 type Send = typeof trySend;
 
 export const canUsePasskeys = browserSupportsWebAuthn;
-
-/** Asks the Worker what to show. */
-export async function tryCheckLogin(): Promise<Result<null>> {
-  const login = await trySend<Login>('/api/login');
-  if (!login.ok) return login;
-  cloud.set({ state: login.value.state });
-  return ok(null);
-}
 
 function passkeyError(thrown: unknown): AppError {
   const { name, message, code: detail } = thrown as Error & { code?: string };
@@ -86,16 +80,6 @@ export const trySetUp = (code: string): Promise<Result<null>> =>
 export const tryJoin = (token: string): Promise<Result<null>> =>
   tryCreatePasskey('/api/join', json({ token }));
 
-export async function tryLogOut(): Promise<Result<null>> {
-  const result = await trySend<object>('/api/logout', json({}));
-  // An expired login is just as well.
-  if (!result.ok && result.error.code !== 'LOGIN_REQUIRED') return result;
-  cloud.set({ state: 'login', expired: false });
-  return ok(null);
-}
-
-const LINK = '#device=';
-
 /** Checks the passkey once more and returns an address for the new device. */
 export async function tryMakeLink(): Promise<Result<{ url: string; expiresInMs: number }>> {
   const link = await tryUsePasskey<DeviceLink>(tryApi, '/api/device-links');
@@ -103,12 +87,4 @@ export async function tryMakeLink(): Promise<Result<{ url: string; expiresInMs: 
   const { token, expiresInMs } = link.value;
   // Browsers never send the part after `#`, so no server or log sees the token.
   return ok({ url: location.origin + location.pathname + LINK + token, expiresInMs });
-}
-
-/** The token of the link that opened this page. Also removes it from the address. */
-export function takeLinkToken(): string | null {
-  if (!location.hash.startsWith(LINK)) return null;
-  const token = location.hash.slice(LINK.length);
-  history.replaceState(history.state, '', location.pathname + location.search);
-  return token;
 }

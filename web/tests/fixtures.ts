@@ -11,7 +11,7 @@ export const getState = (page: Page): Promise<State> =>
 
 /** Opens the page on one backend and waits until it can be used. */
 export async function open(page: Page, backend = 'webgpu'): Promise<void> {
-  await page.goto(`./?backend=${backend}`);
+  await page.goto(`./edit?backend=${backend}`);
   await waitUntilIdle(page);
   expect((await getState(page)).gpu?.backend).toBe(backend);
 }

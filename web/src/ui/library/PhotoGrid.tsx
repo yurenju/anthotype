@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from 'react';
+import { openPhoto, useOpenPhoto } from '../../library/address.ts';
+import { Grid } from '../../library/grid.ts';
+import type { ThumbnailSize } from '../../library/layout.ts';
+import { library, useLibrary } from '../../library/library.ts';
+import { GridIcons } from './GridIcons.tsx';
+import { YearRail } from './YearRail.tsx';
+import styles from './library.module.css';
+
+interface Props {
+  size: ThumbnailSize;
+  isDesktop: boolean;
+}
+
+/** All photos by day. `Grid` draws them, this only tells it when something is new. */
+export function PhotoGrid({ size, isDesktop }: Props) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [grid, setGrid] = useState<Grid | null>(null);
+  const list = useLibrary((state) => state.list);
+  const missing = useLibrary((state) => state.missing);
+  const local = useLibrary((state) => state.local);
+  const error = useLibrary((state) => state.error);
+
+  useEffect(() => {
+    if (!scroller.current || !canvas.current) return;
+    const grid = new Grid(scroller.current, canvas.current, {
+      thumbnailOf: (photo) => library.thumbnailOf(photo),
+      hasFailed: (id) => library.state.local.get(id)?.state === 'failed',
+      onOpen: openPhoto,
+      onLoaded: () => library.firstScreenShown(),
+      // It finds out whether the login has ended or the network is gone.
+      onImageError: () =>
+        void library.refresh().then(() => {
+          if (!library.state.error) grid.retry();
+        }),
+    });
+    setGrid(grid);
+    return () => grid.destroy();
+  }, []);
+
+  useEffect(() => {
+    if (list) grid?.show({ list, missing, size, isDesktop });
+  }, [grid, list, missing, local, size, isDesktop]);
+
+  useEffect(() => {
+    if (!error) grid?.retry();
+  }, [grid, error]);
+
+  // Whichever photo was open last, it is where someone wants to go on.
+  const open = useOpenPhoto();
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open && last.current) grid?.reveal(last.current);
+    last.current = open;
+  }, [grid, open]);
+
+  return (
+    // Whatever is open over it covers it completely.
+    <div className={styles.photos} inert={open !== null}>
+      <GridIcons />
+      <main ref={scroller} className={styles.scroller} aria-label="所有照片">
+        <div ref={canvas} className={styles.canvas} />
+      </main>
+      {grid && <YearRail grid={grid} isDesktop={isDesktop} />}
+    </div>
+  );
+}

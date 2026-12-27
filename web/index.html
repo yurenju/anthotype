@@ -6,7 +6,16 @@
     <meta name="theme-color" content="#262626" />
     <title>anthotype</title>
     <link rel="icon" href="data:," />
-    <script type="module" src="./src/main.tsx"></script>
+    <script>
+      // On a device without a list of photos, this does not wait for the code
+      // below. See `send` in src/cloud/api.ts.
+      if (!localStorage.getItem('library')) {
+        const response = fetch('/api/photos');
+        response.catch(() => {});
+        window.__early = { path: '/api/photos', response };
+      }
+    </script>
+    <script type="module" src="./src/library.tsx"></script>
   </head>
   <body>
     <div id="root"></div>

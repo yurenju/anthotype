@@ -38,6 +38,11 @@ export function Menu({ className, canChoose, onChoose }: Props) {
       open={open}
       onOpenChange={setOpen}
     >
+      {__HAS_LIBRARY__ && (
+        <a className={`${styles.row} ${styles.link}`} href="./">
+          回到圖庫
+        </a>
+      )}
       <button
         type="button"
         className={styles.row}

@@ -177,7 +177,10 @@ describe('the login', () => {
     expect(JSON.stringify(results)).not.toContain(client.cookie().split('=')[1]);
 
     const before = client.cookie();
-    expect((await client.post('/api/logout')).status).toBe(200);
+    const logout = await client.post('/api/logout');
+    expect(logout.status).toBe(200);
+    // Thumbnails go, but not `storage`, where files wait for their upload.
+    expect(logout.headers.get('clear-site-data')).toBe('"cache"');
     expect(await stateOf(client)).toBe('login');
     client.useCookie(before);
     expect(await stateOf(client)).toBe('login');

@@ -2,7 +2,7 @@ import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import { AppError } from '../../../../shared/errors.ts';
 import type { Result } from '../../../../shared/result.ts';
-import { canUsePasskeys } from '../../cloud/login.ts';
+import { canUsePasskeys } from '../../cloud/passkey.ts';
 import { ICON } from '../icon.ts';
 import { ErrorNote } from './ErrorNote.tsx';
 import styles from './login.module.css';

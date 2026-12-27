@@ -7,7 +7,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const loggedIn = (page: Page) => expect(page.getByRole('heading', { name: '圖庫' })).toBeVisible();
 
 async function setUp(page: Page) {
-  await page.goto('library');
+  await page.goto('./');
   await expect(page.getByRole('heading', { name: '第一次設定' })).toBeVisible();
   await page.getByLabel('設定碼').fill(LOCAL_SETUP_CODE);
   await button(page, '建立 passkey').click();
@@ -16,7 +16,7 @@ async function setUp(page: Page) {
 
 test('from the first setup to the logout and back', async ({ page }) => {
   await addAuthenticator(page);
-  await page.goto('library');
+  await page.goto('./');
   await page.getByLabel('設定碼').fill('wrong');
   await button(page, '建立 passkey').click();
   await expect(page.getByRole('alert')).toContainText('設定碼不對');
@@ -36,7 +36,7 @@ test('from the first setup to the logout and back', async ({ page }) => {
 test('a new setup code replaces the old passkey', async ({ page }) => {
   // This passkey comes from another code than the one of the Worker.
   await logIn(page);
-  await page.goto('library');
+  await page.goto('./');
   await loggedIn(page);
   await openMenu(page);
   await button(page, '登出').click();
@@ -59,12 +59,12 @@ test('a link adds another device once', async ({ page, browser, baseURL, hasTouc
     };
   });
   await logIn(page);
-  await page.goto('library');
+  await page.goto('./');
   await openMenu(page);
   await button(page, '新增裝置').click();
   await button(page, '驗證並產生連結').click();
   const link = await page.getByLabel('新增裝置的連結').inputValue();
-  expect(link).toContain('/library#device=');
+  expect(link).toContain('/#device=');
   // Phones have a share sheet, where the link goes to another device directly.
   await expect(button(page, '分享')).toHaveCount(hasTouch ? 1 : 0);
   if (hasTouch) {
@@ -99,7 +99,7 @@ test('a link adds another device once', async ({ page, browser, baseURL, hasTouc
 
 test('an expired login is renewed over the page, which then goes on', async ({ page }) => {
   await logIn(page);
-  await page.goto('library');
+  await page.goto('./');
   await openMenu(page);
   await button(page, '新增裝置').click();
   await page.evaluate(() => Object.assign(window, { memory: 'kept' }));
@@ -118,7 +118,7 @@ test('an expired login is renewed over the page, which then goes on', async ({ p
 test('says what went wrong and lets try again', async ({ page, context }) => {
   const reader = await logIn(page);
   expireSessions();
-  await page.goto('library');
+  await page.goto('./');
   await button(page, '用現有的 passkey 登入').click();
   await reader.setVerified(false);
   await button(page, '用 passkey 登入').click();
@@ -134,13 +134,13 @@ test('says what went wrong and lets try again', async ({ page, context }) => {
 
 test('a browser without passkeys learns about it', async ({ page }) => {
   await page.addInitScript(() => Reflect.deleteProperty(window, 'PublicKeyCredential'));
-  await page.goto('library');
+  await page.goto('./');
   await expect(page.getByRole('alert')).toContainText('這個瀏覽器不能用 passkey');
 });
 
 test('a server that does not answer can be asked again', async ({ page }) => {
   await page.route('**/api/login', (route) => route.abort());
-  await page.goto('library');
+  await page.goto('./');
   await expect(page.getByRole('alert')).toContainText('連不到伺服器');
   await page.unroute('**/api/login');
   await button(page, '再試一次').click();
@@ -151,7 +151,7 @@ test('is light, and other websites cannot put it into a frame', async ({ page })
   const files: string[] = [];
   page.on('request', (request) => files.push(request.url()));
   await logIn(page);
-  const response = await page.goto('library');
+  const response = await page.goto('./');
   await loggedIn(page);
   expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
   expect(files.filter((file) => /wasm|engine|decoder|main/.test(file))).toEqual([]);
@@ -169,11 +169,11 @@ test('fits on a small phone with large enough buttons', async ({ page, hasTouch 
       expect(box?.width).toBeGreaterThanOrEqual(44);
     }
   };
-  await page.goto('library');
+  await page.goto('./');
   await expect(page.getByLabel('設定碼')).toBeVisible();
   await check();
   await logIn(page);
-  await page.goto('library');
+  await page.goto('./');
   await openMenu(page);
   await check();
   await button(page, '新增裝置').click();

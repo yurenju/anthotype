@@ -1,0 +1,294 @@
+// All photos of the library, and how the page gets to know them. Outside of
+// React, like `Editor`, because the grid reads thousands of them directly.
+//
+// 1. The list on this device is shown at once, whatever the login says.
+// 2. Then only the changes since then are fetched. That happens again whenever
+//    someone comes back to the page.
+// 3. Without a list, the newest photos come first and are shown. The others
+//    follow in the background, after the first thumbnails.
+import type { AppError } from '../../../shared/errors.ts';
+import {
+  type Changes,
+  type FirstBatch,
+  type PhotoBatch,
+  type PhotoRow,
+  thumbnailPath,
+} from '../../../shared/library.ts';
+import { ok, type Result } from '../../../shared/result.ts';
+import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
+import { Store, useStore } from '../store.ts';
+import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
+import { type Months, monthsMissing } from './layout.ts';
+import { PhotoList } from './photo-list.ts';
+
+/**
+ * A photo whose files are still on this device. Use the id that the server has
+ * answered as soon as there is one, then it is the same photo in the list.
+ */
+export interface LocalPhoto {
+  id: string;
+  /** Local time, see shared/library.ts. */
+  takenAt: number;
+  ratio: number | null;
+  color: number | null;
+  name: string;
+  displayable: boolean;
+  thumbnail: Blob | null;
+  state: 'waiting' | 'failed';
+}
+
+interface State {
+  /** Null until there is something to show. */
+  list: PhotoList | null;
+  /** The months whose photos have not arrived yet. */
+  missing: Months;
+  /** Why the last attempt to get photos or changes has failed. */
+  error: AppError | null;
+  local: ReadonlyMap<string, LocalPhoto>;
+}
+
+/** Tells index.html and other tabs that this device has a list. */
+const KEPT = 'library';
+/** If the thumbnails never arrive, the other photos should. */
+const LONGEST_WAIT = 5000;
+
+const copyOf = (first: FirstBatch): SavedLibrary => ({
+  copy: crypto.randomUUID(),
+  library: first.library,
+  change: first.change,
+  next: first.next,
+  months: first.months,
+  list: PhotoList.empty.with(first.photos).save(),
+});
+
+const toRow = (photo: LocalPhoto): PhotoRow => [
+  photo.id,
+  photo.takenAt,
+  photo.ratio && Math.round(photo.ratio * 1000),
+  photo.color,
+  null,
+  1 + (photo.displayable ? 0 : 2),
+  photo.name,
+];
+
+export class Library {
+  readonly store = new Store<State>({ list: null, missing: [], error: null, local: new Map() });
+  /** What the server has, without the photos that only this device knows. */
+  #saved: SavedLibrary | null = null;
+  #refreshing: Promise<void> | null = null;
+  /** Changes with every logout, so that what is still running then stops. */
+  #visit = 0;
+  #isKept = false;
+  /** Of the local thumbnails. */
+  readonly #urls = new Map<string, { blob: Blob; url: string }>();
+  #isShown = false;
+  readonly #firstScreen = Promise.withResolvers<void>();
+
+  get state(): State {
+    return this.store.get();
+  }
+
+  /** False when everything has arrived and is saved, as far as this page knows. */
+  get isRefreshing(): boolean {
+    return this.#refreshing !== null;
+  }
+
+  /** Call it once. */
+  async start(): Promise<void> {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.#returned();
+    });
+    addEventListener('online', () => void this.refresh());
+    // Another tab has logged out.
+    addEventListener('storage', ({ key, newValue }) => {
+      if (key === KEPT && newValue === null) this.#returned();
+    });
+    // The browser has kept this page as it was when someone left it.
+    addEventListener('pageshow', ({ persisted }) => {
+      if (persisted) this.#returned();
+    });
+    cloud.subscribe(() => {
+      if (cloud.get().state === 'logged-in' && !this.state.list) void this.refresh();
+    });
+
+    const saved = await tryReadLibrary();
+    if (saved.ok && saved.value && localStorage.getItem(KEPT)) {
+      this.#isKept = true;
+      this.#show(saved.value);
+    }
+    await this.refresh();
+  }
+
+  #returned(): void {
+    if (this.#isKept && !localStorage.getItem(KEPT)) {
+      this.#forget();
+      cloud.set({ state: 'login', expired: false });
+    } else if (cloud.get().expired) {
+      // Another tab may have logged in. If not, the question stays.
+      void tryCheckLogin().then(() => {});
+    } else {
+      void this.refresh();
+    }
+  }
+
+  /** Fetches what is new. Only one at a time; a second call joins the first. */
+  refresh = (): Promise<void> => {
+    if (this.#refreshing) return this.#refreshing;
+    const refreshing = this.#update().finally(() => {
+      // After a logout, there may already be another one.
+      if (this.#refreshing === refreshing) this.#refreshing = null;
+    });
+    this.#refreshing = refreshing;
+    return refreshing;
+  };
+
+  async #update(): Promise<void> {
+    const visit = this.#visit;
+    let result = await (this.#saved ? this.#tryCatchUp(visit) : this.#tryStartOver(visit));
+    if (!result.ok && result.error.code === 'LIST_OUTDATED' && visit === this.#visit) {
+      // What is on the screen stays until the new list is there.
+      result = await this.#tryStartOver(visit);
+    }
+    if (visit !== this.#visit) return;
+    this.store.set({ error: result.ok ? null : result.error });
+  }
+
+  async #tryStartOver(visit: number): Promise<Result<null>> {
+    const first = await tryApi<FirstBatch>('/api/photos');
+    if (!first.ok) return first;
+    if (visit !== this.#visit) return ok(null);
+    this.#show(copyOf(first.value));
+    await this.#save(true);
+    return this.#tryCatchUp(visit);
+  }
+
+  async #tryCatchUp(visit: number): Promise<Result<null>> {
+    if (this.#saved?.next) {
+      const late = new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT));
+      await Promise.race([this.afterFirstScreen, late]);
+    }
+    for (;;) {
+      const saved = this.#saved;
+      if (visit !== this.#visit || !saved) return ok(null);
+      if (saved.next) {
+        const batch = await tryApi<PhotoBatch>(
+          `/api/photos?before=${encodeURIComponent(saved.next)}`,
+          { priority: 'low' },
+        );
+        if (!batch.ok) return batch;
+        const { photos, next } = batch.value;
+        await this.#replace(visit, { next }, photos);
+      } else {
+        const changes = await tryApi<Changes>(
+          `/api/photos/changes?after=${saved.change}&library=${encodeURIComponent(saved.library)}`,
+        );
+        if (!changes.ok) return changes;
+        const { photos, change, more } = changes.value;
+        if (change !== saved.change) await this.#replace(visit, { change }, photos);
+        if (!more) return ok(null);
+      }
+    }
+  }
+
+  async #replace(
+    visit: number,
+    progress: Partial<SavedLibrary>,
+    rows: Changes['photos'],
+  ): Promise<void> {
+    if (visit !== this.#visit || !this.#saved) return;
+    const list = PhotoList.restore(this.#saved.list).with(rows).save();
+    this.#show({ ...this.#saved, ...progress, list });
+    await this.#save(false);
+  }
+
+  async #save(isNew: boolean): Promise<void> {
+    const visit = this.#visit;
+    if (!this.#saved) return;
+    const result = await trySaveLibrary(this.#saved, isNew);
+    if (visit !== this.#visit) {
+      // The logout came while it was being written.
+      if (isNew) void tryRemoveLibrary().then(() => {});
+      return;
+    }
+    if (!result.ok) return console.warn(result.error);
+    if (!result.value) return;
+    localStorage.setItem(KEPT, '1');
+    this.#isKept = true;
+  }
+
+  #show(saved: SavedLibrary): void {
+    this.#saved = saved;
+    this.#merge();
+  }
+
+  /** Puts the photos of this device between the others. */
+  #merge(local = this.state.local): void {
+    if (!this.#saved) return this.store.set({ local });
+    const { list, months, next } = this.#saved;
+    const theirs = PhotoList.restore(list);
+    const mine = [...local.values()].filter(({ id }) => theirs.indexOf(id) < 0);
+    this.store.set({
+      list: theirs.with(mine.map(toRow)),
+      missing: next ? monthsMissing(theirs, months) : [],
+      local,
+    });
+  }
+
+  /** All photos that are still on their way to the cloud. Replaces the last ones. */
+  setLocal(photos: readonly LocalPhoto[]): void {
+    const local = new Map(photos.map((photo) => [photo.id, photo]));
+    for (const [id, { blob, url }] of this.#urls) {
+      if (local.get(id)?.thumbnail === blob) continue;
+      URL.revokeObjectURL(url);
+      this.#urls.delete(id);
+    }
+    this.#merge(local);
+  }
+
+  /** The address of a thumbnail, or null when there is none yet. */
+  thumbnailOf({ id, thumbnail }: { id: string; thumbnail: string | null }): string | null {
+    const blob = this.state.local.get(id)?.thumbnail;
+    if (!blob) return thumbnail && thumbnailPath(id, thumbnail);
+    let known = this.#urls.get(id);
+    if (!known) {
+      known = { blob, url: URL.createObjectURL(blob) };
+      this.#urls.set(id, known);
+    }
+    return known.url;
+  }
+
+  /** For everything that is not needed for the first thumbnails. */
+  readonly afterFirstScreen = this.#firstScreen.promise;
+  /** The grid says when the thumbnails that someone sees first are there. */
+  firstScreenShown(): void {
+    if (!this.#isShown) performance.mark('first-screen');
+    this.#isShown = true;
+    this.#firstScreen.resolve();
+  }
+
+  /**
+   * After the logout, nobody else at this browser may see the list. Files that
+   * wait for their upload are not part of it: they are the only copy, so
+   * whoever keeps them has to keep them, see `LocalPhoto`.
+   */
+  async clear(): Promise<void> {
+    this.#forget();
+    localStorage.removeItem(KEPT);
+    const result = await tryRemoveLibrary();
+    if (!result.ok) console.warn(result.error);
+  }
+
+  #forget(): void {
+    this.#visit++;
+    this.#saved = null;
+    this.#isKept = false;
+    this.#refreshing = null;
+    for (const { url } of this.#urls.values()) URL.revokeObjectURL(url);
+    this.#urls.clear();
+    this.store.set({ list: null, missing: [], error: null, local: new Map() });
+  }
+}
+
+/** There is one for the page. */
+export const library = new Library();
+export const useLibrary = <S>(select: (state: State) => S): S => useStore(library.store, select);

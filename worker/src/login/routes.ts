@@ -202,6 +202,9 @@ login.post(
   limited,
   route(async (c) => {
     await endSession(c, c.var.session);
+    // The thumbnails that the browser has kept. Not `storage`: files that wait
+    // for their upload are only there, and nowhere else.
+    c.header('Clear-Site-Data', '"cache"');
     return ok({ value: {} });
   }),
 );

@@ -26,7 +26,8 @@ jobs:
         with:
           cache-directories: .tools
       - run: pnpm setup:dev
-      - run: pnpm build
+      # The edit page alone. The library needs the Worker.
+      - run: pnpm build:pages
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist

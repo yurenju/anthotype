@@ -3,12 +3,38 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { followAddress } from './library/address.ts';
+import { library, type LocalPhoto } from './library/library.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
-import { Library } from './ui/Library.tsx';
+import { Library } from './ui/library/Library.tsx';
 import { LoginGate } from './ui/login/LoginGate.tsx';
 
+/** For browser tests. */
+const api = {
+  getState: () => {
+    const { list, missing, error, local } = library.state;
+    return {
+      photos: list?.length ?? null,
+      missing: missing.reduce((sum, [, photos]) => sum + photos, 0),
+      error: error?.toJSON() ?? null,
+      local: local.size,
+      isRefreshing: library.isRefreshing,
+    };
+  },
+  setLocal: (photos: LocalPhoto[]) => library.setLocal(photos),
+  refresh: library.refresh,
+};
+declare global {
+  interface Window {
+    __library: typeof api;
+  }
+}
+window.__library = api;
+
 const root = document.getElementById('root');
-if (!root) throw new Error('#root is missing in library.html');
+if (!root) throw new Error('#root is missing in index.html');
+followAddress();
+void library.start();
 createRoot(root).render(
   <StrictMode>
     <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={console.error}>

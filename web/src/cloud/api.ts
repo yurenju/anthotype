@@ -7,11 +7,29 @@ import { Store, useStore } from '../store.ts';
 interface Cloud {
   /** Null until the Worker has answered for the first time. */
   state: Login['state'] | null;
-  /** The login ended while the page was in use. `LoginAgain` then asks for it. */
+  /** Requests are waiting until someone has logged in, see `tryApi`. */
   expired: boolean;
 }
 export const cloud = new Store<Cloud>({ state: null, expired: false });
 export const useCloud = <S>(select: (value: Cloud) => S): S => useStore(cloud, select);
+
+/** What index.html has asked for while this code was still loading. */
+interface Early {
+  path: string;
+  response: Promise<Response>;
+}
+declare global {
+  interface Window {
+    __early?: Early | undefined;
+  }
+}
+
+function send(path: string, init?: RequestInit): Promise<Response> {
+  const early = window.__early;
+  if (early?.path !== path) return fetch(path, init);
+  window.__early = undefined;
+  return early.response;
+}
 
 const isFailure = (body: unknown): body is Failure =>
   typeof (body as Failure | null)?.error?.code === 'string';
@@ -21,7 +39,7 @@ export async function trySend<T>(path: string, init?: RequestInit): Promise<Resu
   let response: Response;
   let body: unknown;
   try {
-    response = await fetch(path, init);
+    response = await send(path, init);
     body = await response.json().catch(() => null);
   } catch (thrown) {
     return failed(new AppError({ code: 'OFFLINE', stage: 'api', message: String(thrown) }));
@@ -31,6 +49,16 @@ export async function trySend<T>(path: string, init?: RequestInit): Promise<Resu
   // Not from our Worker, for example on a host that only has the page.
   const code = response.status === 404 ? 'NOT_FOUND' : 'INTERNAL';
   return failed(new AppError({ code, stage: 'api', message: `status ${response.status}` }));
+}
+
+/** Asks the Worker what to show. */
+export async function tryCheckLogin(): Promise<Result<null>> {
+  const login = await trySend<Login>('/api/login');
+  if (!login.ok) return login;
+  const { state } = login.value;
+  // Perhaps another tab has logged in while requests were waiting here.
+  cloud.set(state === 'logged-in' ? { state, expired: false } : { state });
+  return ok(null);
 }
 
 /** Resolves when the login works again, or at once when it does. */
@@ -52,7 +80,18 @@ export const waitForLogin = (): Promise<void> =>
 export async function tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>> {
   for (;;) {
     const result = await trySend<T>(path, init);
-    if (result.ok || result.error.code !== 'LOGIN_REQUIRED') return result;
+    if (result.ok) {
+      if (cloud.get().state !== 'logged-in') cloud.set({ state: 'logged-in' });
+      return result;
+    }
+    if (result.error.code !== 'LOGIN_REQUIRED') return result;
+    if (cloud.get().state === null) {
+      // The page has just been opened. It may be the setup that is missing.
+      const login = await tryCheckLogin();
+      if (!login.ok) return login;
+      // Another tab has logged in between the two requests.
+      if (cloud.get().state === 'logged-in') continue;
+    }
     cloud.set({ expired: true });
     await waitForLogin();
   }

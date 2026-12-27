@@ -7,6 +7,7 @@
   --color-chart-fill: rgb(255 255 255 / 14%); /* 曲線後面的分布圖 */
   --color-chart-line: rgb(255 255 255 / 12%); /* 曲線的格線 */
   --color-chart-diagonal: rgb(255 255 255 / 25%); /* 曲線的對角線，表示沒有改變 */
+  --color-placeholder: #333333; /* 還沒有縮圖和代表色的照片 */
   --color-selected: #3d3d3d; /* 選到的項目 */
   --color-line: #3b3b3b; /* 分隔線 */
   --color-track: #565656; /* 滑桿軌道 */

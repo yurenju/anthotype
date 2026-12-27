@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { useCloud } from '../../cloud/api.ts';
-import { tryLogIn } from '../../cloud/login.ts';
+import { tryLogIn } from '../../cloud/passkey.ts';
 import { PasskeyButton, useRun } from './PasskeyButton.tsx';
 import styles from './login.module.css';
 
