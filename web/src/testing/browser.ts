@@ -1,17 +1,19 @@
 // What the edit page needs from a browser when its modules load. Import this
 // before them. Frames only come when a test asks for them.
 
-let frames: ((now: number) => void)[] = [];
+let frames = new Map<number, (now: number) => void>();
+let lastFrame = 0;
 
 const saved = new Map<string, string>();
 Object.assign(globalThis, {
   // The page asks the GPU now and then whether it is still there. A test does
   // that itself, and could not end otherwise.
   setInterval: () => 0,
-  requestAnimationFrame: (work: (now: number) => void) => frames.push(work),
-  cancelAnimationFrame: (id: number) => {
-    frames[id - 1] = () => {};
+  requestAnimationFrame: (work: (now: number) => void) => {
+    frames.set(++lastFrame, work);
+    return lastFrame;
   },
+  cancelAnimationFrame: (id: number) => frames.delete(id),
   // Someone who wants less motion, so that nothing has to be waited for.
   matchMedia: () => ({ matches: true, addEventListener() {} }),
   ResizeObserver: class {
@@ -36,6 +38,6 @@ Object.assign(globalThis, {
 /** Draws one frame. */
 export function nextFrame(): void {
   const due = frames;
-  frames = [];
-  for (const work of due) work(performance.now());
+  frames = new Map();
+  for (const work of due.values()) work(performance.now());
 }

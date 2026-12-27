@@ -122,12 +122,18 @@ test('pulling on a cropped, turned photo finds the brightness there', async ({ p
   const input = async (index: number) => Math.round(((await points())[index]?.[0] ?? 0) * 255);
   expect(await input(1)).toBe(160);
 
-  // Zoomed in, the place is still the right one. The middle is another patch.
-  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  await page.mouse.move(middle.x, middle.y);
-  await page.mouse.wheel(0, -900);
-  const height = async () => (await page.locator('#view canvas').boundingBox())?.height ?? 0;
-  await expect.poll(height).toBeGreaterThan(box.height * 1.5);
+  // Zoomed in to about twice the size (the wheel counts physical pixels here), the place is still the right one. The middle
+  // of the photo is where the first patch was then.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
+  await page.mouse.wheel(0, -1200);
+  const zoomed = async () => {
+    const now = await page.locator('#view canvas').boundingBox();
+    if (!now) throw new Error('no photo');
+    return now;
+  };
+  await expect.poll(async () => (await zoomed()).height).toBeGreaterThan(box.height * 1.5);
+  const { x, y, width, height } = await zoomed();
+  await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(points).toHaveLength(4);
@@ -252,6 +258,54 @@ test('the photo and edits survive a lost device', async ({ page, backend }) => {
     return deviceLosses === 2 && !busy;
   });
   expect((await getState(page)).gpu?.backend).toBe('webgl2');
+  (await gray(page)).forEach((value, i) => {
+    expect(Math.abs(value - (before[i] as number))).toBeLessThanOrEqual(1);
+  });
+});
+
+test('losing the device in the middle of an action keeps the photo', async ({ page, backend }) => {
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  await setParams(page, { exposure: 1 });
+  const before = await gray(page);
+
+  const readBack = await page.evaluate(async () => {
+    const reading = window.__anthotype.readPixels();
+    // Lets the action start.
+    await new Promise((resolve) => setTimeout(resolve));
+    window.__anthotype.simulateDeviceLoss();
+    return reading.then(
+      () => 'finished',
+      (error) => error.code,
+    );
+  });
+  // Software rendering can be done before the loss.
+  expect(['finished', 'GPU_DEVICE_LOST']).toContain(readBack);
+  await page.waitForFunction(() => {
+    const { busy, deviceLosses } = window.__anthotype.getState();
+    return deviceLosses === 1 && !busy;
+  });
+  const state = await getState(page);
+  expect(state.error).toBeNull();
+  expect(state.params.exposure).toBe(1);
+  expect(await gray(page)).toEqual(before);
+
+  // Again while the photo is loaded into a new engine.
+  const other = otherThan(backend);
+  await page.evaluate(async (other) => {
+    const switching = window.__anthotype.switchBackend(other);
+    const { getState, simulateDeviceLoss } = window.__anthotype;
+    while (getState().gpu?.backend !== other) await new Promise((resolve) => setTimeout(resolve));
+    simulateDeviceLoss();
+    await switching;
+  }, other);
+  await page.waitForFunction(() => {
+    const { busy, deviceLosses } = window.__anthotype.getState();
+    return deviceLosses === 2 && !busy;
+  });
+  const again = await getState(page);
+  expect(again.error).toBeNull();
+  expect(again.photo?.model).toBe('Synthetic');
   (await gray(page)).forEach((value, i) => {
     expect(Math.abs(value - (before[i] as number))).toBeLessThanOrEqual(1);
   });

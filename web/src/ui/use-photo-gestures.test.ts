@@ -78,6 +78,18 @@ test('a crop with another shape shows the whole photo again', async () => {
   assert.deepEqual(view(), { x: 0, y: 0, scale: 1 });
 });
 
+test('a cropped photo also keeps its place when the device is lost', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const crop = { ...wholeCrop({ width: 96, height: 64 }), turns: 1 };
+  editor.setParams({ ...params(), crop });
+  await settle();
+  doubleTap([0, 0]);
+  assert.equal(view().scale, 3);
+  editor.simulateDeviceLoss();
+  await settle();
+  assert.equal(view().scale, 3);
+});
+
 test('two fingers zoom, and the one that stays moves the photo', () => {
   stage.pinch(80, 160);
   assert.deepEqual(view(), { x: 0, y: 0, scale: 2 });
@@ -133,6 +145,31 @@ test('pulling on the photo changes the curve at the brightness there', async (t)
   assert.equal(curve('green').length, 2);
   assert.equal(steps().length, 4);
   assert.equal(view().scale, 2);
+
+  // So does the browser when it takes the finger away.
+  stage.down([0, 0]);
+  stage.move([0, -20]);
+  await settle();
+  assert.equal(curve('green').length, 3);
+  stage.cancel([0, -20]);
+  assert.equal(curve('green').length, 2);
+});
+
+test('pulling takes the place under the pointer, also when zoomed', async (t) => {
+  setCurveOpen(true);
+  togglePulling();
+  t.after(() => {
+    togglePulling();
+    setCurveOpen(false);
+  });
+  stage.drag([240, 160], [240, 140]);
+  await settle();
+  assert.deepEqual(gpus.picked, [0.75, 0.75]);
+  // Twice as large around the middle, so it is half as far from there.
+  stage.pinch(80, 160);
+  stage.drag([240, 160], [240, 140]);
+  await settle();
+  assert.deepEqual(gpus.picked, [0.625, 0.625]);
 });
 
 test('pulling only works while the curve is open', async (t) => {

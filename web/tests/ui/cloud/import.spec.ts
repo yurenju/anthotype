@@ -123,12 +123,13 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
 });
 
 /** How the server shows a photo: sizes, and the colors at these places (0 to 1). */
-async function look(page: Page, kind: 'thumbnail' | 'preview', places: [number, number][]) {
-  // Not one that shows its name, because it has no picture.
-  const id = await photos(page)
-    .filter({ hasNotText: /\.(HEIC|dng)$/ })
-    .first()
-    .getAttribute('data-photo');
+async function look(
+  page: Page,
+  name: string,
+  kind: 'thumbnail' | 'preview',
+  places: [number, number][],
+) {
+  const id = stored().find((file) => file.name === name)?.photo_id;
   return page.evaluate(
     async ({ id, kind, places }) => {
       const photo = await (await fetch(`/api/photos/${id}`)).json();
@@ -174,9 +175,9 @@ test('a JPEG gets pictures that stand upright, and what cannot be drawn is backe
     [0.5, 0.2],
     [0.5, 0.8],
   ];
-  const thumbnail = await look(page, 'thumbnail', places);
+  const thumbnail = await look(page, 'a.jpg', 'thumbnail', places);
   expect(thumbnail).toMatchObject({ type: 'image/webp', width: 267, height: 400 });
-  const preview = await look(page, 'preview', places);
+  const preview = await look(page, 'a.jpg', 'preview', places);
   expect(preview).toMatchObject({ type: 'image/webp', width: 1707, height: 2560 });
   for (const { colors } of [thumbnail, preview]) {
     expectColor(colors[0], [0xcc, 0x33, 0x33]);
@@ -249,7 +250,7 @@ test('a RAW looks like on the edit page before any edit, also without WebGPU', a
     await choose(page, info, { [name]: raw });
     await importNow(page).click();
     await waitUntilSafe(page);
-    const preview = await look(page, 'preview', places);
+    const preview = await look(page, name, 'preview', places);
     expect(preview).toMatchObject({ width: edit.width, height: edit.height });
     expect(preview.height).toBeGreaterThan(preview.width);
     // The picture is tiny, so WebP mixes the colors of small patches a little more.
@@ -261,7 +262,6 @@ test('a RAW looks like on the edit page before any edit, also without WebGPU', a
   await page.close();
   const other = await context.newPage();
   await other.addInitScript(withoutWebGpu);
-  // The later one is the first in the library.
   await looks(other, 'b.dng', LATER);
   expect(await other.evaluate(() => sessionStorage.getItem('contexts'))).toContain('webgl2');
 });
@@ -429,6 +429,30 @@ test('without enough space, it says how much is missing before it starts', async
     .click();
   await expect(confirm(page).getByRole('alert')).toHaveCount(0);
   expect(await copies(page)).toEqual([]);
+});
+
+test('when the space runs out on the way, it says what is not here', async ({ page }, info) => {
+  await logIn(page);
+  await open(page);
+  await choose(page, info, {
+    'P2.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }),
+    'P1.dng': makeDng({ capturedAt: EVENING }, 40 * MB),
+  });
+  await limitSpace(page, 20 * MB);
+  await importNow(page).click();
+  await page.getByRole('button', { name: '1 個沒匯入' }).click();
+  const problem = page.getByRole('dialog', { name: '備份' }).getByRole('alert');
+  await expect(problem).toContainText('1 個檔案沒有匯入');
+  await expect(problem).toContainText('P1.dng');
+  await expect(problem).toContainText('這台裝置的空間不夠');
+  await expect(page.getByText('可以拔掉記憶卡')).toHaveCount(0);
+  await limitSpace(page, null);
+  await page.getByRole('button', { name: '再試一次' }).click();
+  await waitUntilSafe(page);
+  expect(stored().map(({ name, stored }) => [name, stored])).toEqual([
+    ['P1.dng', 1],
+    ['P2.JPG', 1],
+  ]);
 });
 
 test('another tab shows what waits, and goes on when the first one is closed', async ({

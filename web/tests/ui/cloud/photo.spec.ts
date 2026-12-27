@@ -469,6 +469,16 @@ test('originals come back as they were, and with two files someone chooses', asy
 const hasPreviewAtAll = (page: Page) =>
   expect(picture(page).locator('[data-preview] img')).toBeAttached();
 
+test('an original that is not in the cloud says so', async ({ page }) => {
+  const photos = await open(page, 60);
+  await tile(page, photos[0]?.id).click();
+  await hasPreview(page, photos[0]?.id);
+  await button(page, '原檔').click();
+  const file = panel(page, '原檔').getByRole('button').first();
+  await expect(file).toBeDisabled();
+  await expect(file).toContainText('還沒備份，備份好才能下載');
+});
+
 test('going back closes the panel first and then the photo', async ({ page }) => {
   const photos = await open(page, 400);
   await page.locator('main').evaluate((main) => (main.scrollTop = 900));

@@ -151,6 +151,13 @@ test('turning the wheel is one step, and undo does not have to wait for it', () 
   assert.equal(steps().length, 3);
 });
 
+test('a drag right after the wheel is another step', () => {
+  stage.wheel([0, 0], -600);
+  stage.drag([0, 0], [30, 0]);
+  mock.timers.tick(400);
+  assert.deepEqual(steps(), ['打開照片', '調整裁切框', '移動裁切']);
+});
+
 test('two fingers zoom around the middle of the frame', () => {
   stage.pinch(80, 160);
   assert.ok(Math.abs(crop().frame.width - 0.5) < 1e-6);
@@ -185,6 +192,8 @@ test('the cursor follows its place', () => {
   for (const degrees of [0, 90, 180, 270]) {
     assert.match(cursor(around(degrees, 345)), new RegExp(`rotate\\(${degrees} 14 14\\)`));
   }
+  // Next to a corner, a bit further to the right than up: 40 degrees above the right.
+  assert.match(cursor([345, -290]), /rotate\(50 14 14\)/);
   assert.equal(cursor([5, 5]), 'move');
   assert.equal(cursor([320, 0]), 'ew-resize');
   assert.equal(cursor([-320, -320]), 'nwse-resize');

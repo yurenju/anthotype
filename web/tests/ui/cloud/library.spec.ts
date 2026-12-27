@@ -105,6 +105,27 @@ test('shows the photos by day, in their shape and in three sizes', async ({ page
   expect(box?.y).toBeLessThan(400);
 });
 
+test('says when the photos cannot be loaded, and tries again', async ({ page }) => {
+  await fillCloud({ photos: 20 });
+  await logIn(page);
+  let answer: () => void = () => {};
+  const wait = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/photos', async (route) => {
+    await wait;
+    await route.fulfill({
+      status: 503,
+      json: { error: { code: 'DATABASE_FAILED', stage: 'api', message: '' } },
+    });
+  });
+  await page.goto('./');
+  await expect(page.getByRole('status')).toHaveText('載入中…');
+  answer();
+  await expect(page.getByRole('alert')).toContainText('雲端資料庫沒有回應');
+  await page.unroute('**/api/photos');
+  await page.getByRole('button', { name: '再試一次' }).click();
+  await expect(photos(page)).toHaveCount(20);
+});
+
 test('without a network, it shows what it knows and goes on later', async ({ page, context }) => {
   await fillCloud({ photos: 60 });
   await logIn(page);

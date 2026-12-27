@@ -81,8 +81,11 @@ test('ratios, edges and corners change the frame', async ({ page }) => {
   await expect(button(page, '9:16')).toHaveAttribute('aria-pressed', 'true');
   const standing = await settledFrame(page);
   expect(standing.width / standing.height).toBeCloseTo(9 / 16, 2);
-  await button(page, '還原裁切').click();
+  const resetCrop = page.getByRole('complementary').getByRole('button', { name: '還原裁切' });
+  await resetCrop.click();
+  await expect(resetCrop).toBeDisabled();
   await button(page, '自由').click();
+  expect(await names(page)).toEqual(['打開照片', '直橫互換', '比例 9:16', '還原裁切', '比例 自由']);
   const whole = await settledFrame(page);
   const right = { x: whole.right, y: whole.top + whole.height * 0.3 };
   await drag(page, right, -whole.width / 4, 0, true);
@@ -165,11 +168,26 @@ test('the ruler, its keys and a line turn the photo', async ({ page }) => {
   await ruler.press('Home');
   expect(await angle()).toBe(-45);
   await expect.poll(async () => (await getState(page)).error).toBeNull();
+  // Leaving in the middle of a drag makes a step.
   await ruler.dblclick();
+  const steps = (await names(page)).length;
+  await drag(page, await middleOf(ruler), 40, 0, true);
+  await page.keyboard.press('r');
+  await expect(page.locator('#crop-frame')).toBeHidden();
+  await page.mouse.up();
+  expect(await names(page)).toHaveLength(steps + 1);
+  await button(page, '復原').click();
+  expect(await crop(page)).toBeNull();
+  // Undo does not go to another page.
+  await expect(page.locator('#crop-frame')).toBeHidden();
+  await page.keyboard.press('r');
 
   const level = page.getByRole('button', { name: '畫線拉平' });
   const { left, top, width, height } = await settledFrame(page);
   const middle = { x: left + width / 2, y: top + height / 2 };
+  await level.click();
+  await level.click();
+  await expect(level).toHaveAttribute('aria-pressed', 'false');
   await level.click();
   await expect(level).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('沿著地平線或牆邊畫一條線')).toBeVisible();

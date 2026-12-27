@@ -71,9 +71,9 @@ test('a double tap removes a point, but not one that it added', () => {
 test('a finger takes a point without being on it, and a mouse does not', () => {
   mouse.tap(at(128, 128));
   mouse.wait();
-  // 20 pixels below, where the finger does not hide the point.
+  // 25 pixels away, where the finger does not hide the point.
   const finger = new Hand(() => chart().drag, 'touch');
-  finger.drag(at(128, 108), at(128, 108 + 28));
+  finger.drag(at(143, 108), at(143, 108 + 28));
   // By as much as the finger moved, not to the finger.
   assert.deepEqual(curve()[1], [128, 153]);
   mouse.tap(at(160, 130));

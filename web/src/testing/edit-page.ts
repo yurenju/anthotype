@@ -50,7 +50,12 @@ export class FakeScreen {
     loadChart: this.#check,
     loadRaw: async () => {
       await this.#gpus.whileLoading?.();
-      this.#check();
+      if (this.isLost) {
+        // A lost device breaks what runs on it first, and is reported a moment later.
+        this.isLost = false;
+        setTimeout(() => (this.isLost = true));
+        refuse('GPU_FAILED');
+      }
       if (this.#gpus.tooSmall.has(this.gpu.backend)) refuse('IMAGE_TOO_LARGE');
       this.#hasPhoto = true;
     },
@@ -84,7 +89,10 @@ export class FakeScreen {
     },
     startHistogram: this.#check,
     takeHistogram: () => new Uint32Array(7 * 64),
-    startPick: this.#check,
+    startPick: (x: number, y: number) => {
+      this.#check();
+      this.#gpus.picked = [x, y];
+    },
     takePick: () => new Float32Array(this.#gpus.tones),
   };
 }
@@ -97,6 +105,8 @@ class Gpus {
   /** All that were opened. */
   readonly screens: FakeScreen[] = [];
   whileLoading: (() => void | Promise<void>) | null = null;
+  /** Where someone pressed, as a share of the photo. */
+  picked = [0, 0];
   /** The brightness of the place that someone presses: all, red, green, blue. */
   tones = [0.5, 0.5, 0.5, 0.5];
 
@@ -133,7 +143,7 @@ export async function settle(): Promise<void> {
   nextFrame();
 }
 
-/** Like after a reload. */
+/** Starts the engine. The page keeps its photo and edits until another is opened. */
 export async function openPage(backend: Backend | null = 'webgpu'): Promise<void> {
   gpus = new Gpus();
   file.problem = null;

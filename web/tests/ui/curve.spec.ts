@@ -71,27 +71,31 @@ test('points are added, moved and removed', async ({ page }) => {
   ]);
 });
 
-test('points work with the keyboard', async ({ page }) => {
+test('a new point has the keyboard, and the next one after it is removed', async ({ page }) => {
   const chart = await openCurve(page);
   await click(page, await onChart(chart, [0.5, 0.5]));
-  const point = page.getByRole('slider', { name: '曲線點 2' });
-  await expect(point).toBeFocused();
-  const [, before = [0, 0]] = await curve(page);
+  await expect(page.getByRole('slider', { name: '曲線點 2' })).toBeFocused();
   await page.keyboard.press('Shift+ArrowUp');
-  await page.keyboard.press('ArrowLeft');
-  const [, after = [0, 0]] = await curve(page);
-  expect((after[1] - before[1]) * 255).toBeCloseTo(10, 1);
-  expect((after[0] - before[0]) * 255).toBeCloseTo(-1, 1);
-  expect(await names(page)).toHaveLength(4);
+  expect(await names(page)).toHaveLength(3);
   await page.keyboard.press('Delete');
   expect(await curve(page)).toEqual(STRAIGHT);
-  // The next one has the keyboard now.
   await page.keyboard.press('Shift+ArrowDown');
   expect((await curve(page))[1]?.[1]).toBeCloseTo(1 - 10 / 255, 2);
 
   await page.getByRole('button', { name: '紅', exact: true }).click();
   await click(page, await onChart(chart, [0.5, 0.5]));
   expect(await curve(page, 'red')).toHaveLength(3);
+
+  // Closing the curve also ends pulling, which would have asked the GPU by then.
+  await page.getByRole('button', { name: '在照片上拉' }).click();
+  await page.getByRole('button', { name: '曲線', exact: true }).click();
+  const photo = await page.locator('#view canvas').boundingBox();
+  if (!photo) throw new Error('no photo');
+  const before = await params(page);
+  const middle = { x: photo.x + photo.width / 2, y: photo.y + photo.height / 2 };
+  await drag(page, middle, 0, -26);
+  await readColors(page, [[0, 0]]);
+  expect((await params(page)).curve).toEqual(before.curve);
 });
 
 test('other controls keep the focus and their own steps', async ({ page }) => {
@@ -155,4 +159,27 @@ test('the drawn curve is the one of the engine', async ({ page }) => {
     // Rounding of the input and the output to 8 bits, where it is steep.
     expect(Math.abs(value - (after[i]?.[0] ?? 0))).toBeLessThan(2.5);
   }
+});
+
+test('a finger takes a point without being on it', { tag: '@phone' }, async ({ page }) => {
+  const chart = await openCurve(page);
+  await click(page, await onChart(chart, [0.5, 0.5]));
+  const at = await onChart(chart, [0.5, 0.5]);
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', dx = 0, dy = 0) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      // 20 pixels below, where the finger does not hide the point.
+      touchPoints: type === 'touchEnd' ? [] : [{ x: at.x + dx, y: at.y + 20 + dy }],
+    });
+  await touch('touchStart');
+  const before = await curve(page);
+  expect(before).toHaveLength(3);
+  await touch('touchMove', 0, -10);
+  await touch('touchMove', 0, -0.1 * at.height - 3);
+  await touch('touchEnd');
+  const after = await curve(page);
+  expect(after).toHaveLength(3);
+  // By as much as the finger moved, not to the finger.
+  expect((after[1]?.[1] ?? 0) - (before[1]?.[1] ?? 0)).toBeCloseTo(0.1, 1);
 });

@@ -161,11 +161,28 @@ test('an impossible white balance explains itself until it is changed', async ({
   expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
 });
 
-test('when no backend is left, the page says so and can try again', async ({ page }) => {
+test('when a backend cannot show the photo or none is left, the page can try again', async ({
+  page,
+}) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   await (await slider(page, '曝光')).focus();
   await page.keyboard.press('ArrowRight');
+  // Too small for the photo, so the switch fails after the engine started.
+  await page.evaluate(async () => {
+    const prototype = WebGL2RenderingContext.prototype;
+    // oxlint-disable-next-line typescript/unbound-method -- called with its own `this` below
+    const { getParameter } = prototype;
+    prototype.getParameter = function (name) {
+      return name === this.MAX_TEXTURE_SIZE ? 64 : getParameter.call(this, name);
+    };
+    await window.__anthotype.switchBackend('webgl2');
+    prototype.getParameter = getParameter;
+  });
+  const { error, gpu, photo } = await getState(page);
+  expect([error?.code, gpu?.backend]).toEqual(['IMAGE_TOO_LARGE', 'webgpu']);
+  expect(photo?.model).toBe('Synthetic');
+
   await page.evaluate(() => {
     const prototype = HTMLCanvasElement.prototype;
     const original = Object.getOwnPropertyDescriptor(prototype, 'getContext');
@@ -243,7 +260,9 @@ test('two fingers zoom', { tag: '@phone' }, async ({ page }) => {
   expect(zoomed.x).toBeCloseTo(fitted.x, 0);
 });
 
-test('uses WebGL2 by itself when WebGPU is missing', async ({ page }) => {
+test('uses WebGL2 by itself when WebGPU is missing, but not when WebGPU was asked for', async ({
+  page,
+}) => {
   await page.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined }),
   );
@@ -253,12 +272,17 @@ test('uses WebGL2 by itself when WebGPU is missing', async ({ page }) => {
   expect(gpu?.backend).toBe('webgl2');
   expect(error).toBeNull();
   expect(recentErrors[0]?.code).toBe('GPU_UNAVAILABLE');
+
+  await page.goto('./edit?backend=webgpu');
+  await waitUntilIdle(page);
+  await expect(page.getByRole('alert')).toContainText('不能用這個後端');
 });
 
 test('debug:browser repeats pasted diagnostics and names the real error', async ({
   page,
 }, testInfo) => {
-  await open(page);
+  // Not the default of the script.
+  await open(page, 'webgl2');
   await choose(page, 'white-xy.dng');
   await page.evaluate(() => {
     const { getState, setParams } = window.__anthotype;
@@ -280,7 +304,7 @@ test('debug:browser repeats pasted diagnostics and names the real error', async 
   };
   const state = debug('white-xy.dng');
   expect(state.error).toBeNull();
-  expect(state.gpu?.backend).toBe('webgpu');
+  expect(state.gpu?.backend).toBe('webgl2');
   expect(state.params).toEqual(diagnostics.params);
   // And not the whole photo.
   expect(state.size).toEqual({ width: 10, height: 10 });

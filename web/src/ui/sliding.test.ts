@@ -1,7 +1,7 @@
 // Sliders, steps and undo, by hand and with keys.
 import '../testing/browser.ts';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, mock, test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import { redo, reset, showStep, undo } from '../actions.ts';
 import { type Adjustment, COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, soak } from '../app.ts';
@@ -11,7 +11,6 @@ import { newSliding, slidingEvents } from './sliding.ts';
 
 beforeEach(openPhoto);
 afterEach(() => {
-  mock.restoreAll();
   soak.store.set({ running: false });
 });
 
@@ -50,6 +49,10 @@ test('sliders end at their range', () => {
   assert.equal(params().exposure, 5);
   hand.drag([0, 0], [-500, 0]);
   assert.equal(params().exposure, -5);
+  // What was outside before, such as the light of a shot, starts at the end.
+  editor.setParams({ ...params(), exposure: 9 });
+  hand.drag([43, 0], [20, 0]);
+  assert.equal(params().exposure, 4);
 });
 
 test('a double tap goes back to the light of the shot', () => {
