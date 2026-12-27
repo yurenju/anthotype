@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
+import { button, canvasSize, crop, frame, names, openCrop, settledFrame } from '../crop-page.ts';
 import { drag, expect, getState, middleOf, screenColor, test } from '../fixtures.ts';
-import { button, canvasSize, crop, frame, names, openCrop, settledFrame } from './crop-page.ts';
 
 const angle = async (page: Page) => (await crop(page))?.angle ?? 0;
 const ruler = (page: Page) => page.getByRole('slider', { name: '角度' });

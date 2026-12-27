@@ -390,20 +390,25 @@ fn shares(f: f32) -> vec4f {
     );
 }
 
-// The preview at any position, which counts pixels from the corner.
-fn preview_between(position: vec2f) -> vec4f {
+// Blown areas are already neutral and have no color to correct.
+fn rebalance(camera: vec4f) -> vec3f {
+    return camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
+}
+
+// The balanced preview at any position, which counts pixels from the corner.
+fn preview_between(position: vec2f) -> vec3f {
     let last = vec2i(textureDimensions(preview)) - 1;
     let first = floor(position - 0.5);
     let f = position - 0.5 - first;
     var across = shares(f.x);
     var down = shares(f.y);
-    var sum = vec4f(0.0);
-    var low = vec4f(65504.0);
-    var high = vec4f(-65504.0);
+    var sum = vec3f(0.0);
+    var low = vec3f(65504.0);
+    var high = vec3f(-65504.0);
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
             let texel = vec2i(first) + vec2i(x, y) - 1;
-            let color = textureLoad(preview, clamp(texel, vec2i(0), last), 0);
+            let color = rebalance(textureLoad(preview, clamp(texel, vec2i(0), last), 0));
             sum += color * across[x] * down[y];
             low = min(low, color);
             high = max(high, color);
@@ -421,14 +426,12 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         p = floor(p) + 0.5;
     }
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
-    var camera: vec4f;
+    var balanced: vec3f;
     if u.is_between == 0u {
-        camera = textureLoad(preview, vec2i(source), 0);
+        balanced = rebalance(textureLoad(preview, vec2i(source), 0));
     } else {
-        camera = preview_between(source);
+        balanced = preview_between(source);
     }
-    // Blown areas are already neutral and have no color to correct.
-    let balanced = camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
     var color = transform(u.to_rec2020, balanced);
     let at = source / vec2f(textureDimensions(preview));
     if u.last_stage >= 1u && u.local_gain_size.z > 0u {

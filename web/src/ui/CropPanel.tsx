@@ -6,7 +6,7 @@ import {
   Ruler as RulerIcon,
   SquareAxisDashedVertical,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { useCanEdit, useEditor } from '../app.ts';
 import {
   ANGLE,
@@ -108,11 +108,17 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Ratios({ className }: { className: string | undefined }) {
   const { ratio: picked, landscape } = useCrop();
   const disabled = !useCanEdit();
+  const pickedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // On a phone, the row is wider than the screen.
+    pickedButton.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [picked]);
   return (
     <div className={className} role="group" aria-label="比例">
       {RATIOS.map((ratio) => (
         <button
           key={ratio}
+          ref={ratio === picked ? pickedButton : null}
           type="button"
           aria-pressed={ratio === picked}
           disabled={disabled}
@@ -136,7 +142,9 @@ function Turning({ className, children }: { className?: string; children: ReactN
   return (
     <div
       className={className}
-      onPointerDown={() => setTurning(true)}
+      onPointerDown={(event) => {
+        if (event.button === 0) setTurning(true);
+      }}
       onPointerUp={stop}
       onPointerCancel={stop}
       onLostPointerCapture={stop}
@@ -198,7 +206,7 @@ function ResetCrop({ label, className }: { label: string; className: string | un
     <button
       type="button"
       className={className}
-      title="只還原裁切和角度"
+      title="只還原裁切、角度和方向"
       disabled={disabled}
       onClick={resetCrop}
     >

@@ -18,6 +18,7 @@ import { boxOf, movePhoto, setAngle, tilt, turnedSize, withBox, zoomPhoto } from
 import type { Crop } from '../params.ts';
 import type { Store } from '../store.ts';
 import { fit, type Point, type Size } from '../view.ts';
+import { pinchOf, placeOn } from './pointers.ts';
 import { turnCursor } from './turn-cursor.ts';
 import { wheelPixels } from './wheel.ts';
 
@@ -142,13 +143,7 @@ export function useCropGestures(
       showToast(`${Math.round(width)} × ${Math.round(height)}`);
     };
 
-    const place = (event: MouseEvent): Point => {
-      const box = stage.getBoundingClientRect();
-      return {
-        x: event.clientX - box.left - box.width / 2,
-        y: event.clientY - box.top - box.height / 2,
-      };
-    };
+    const place = (event: MouseEvent) => placeOn(stage, event);
     const showAngle = () => showToast(ANGLE.format(current().crop.angle));
     /** Ends a drag without a step. */
     const drop = () => {
@@ -171,10 +166,7 @@ export function useCropGestures(
         camera,
         event.pointerType === 'mouse' ? REACH.mouse : REACH.touch,
       );
-    const fingerDistance = () => {
-      const [a, b] = [...pointers.values()];
-      return a && b ? Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1) : 1;
-    };
+    const fingerDistance = () => pinchOf(pointers)?.distance ?? 1;
 
     const dragEdge = (update: ReturnType<EdgeDrag['move']>) => {
       const { crop, photo } = current();
@@ -204,6 +196,9 @@ export function useCropGestures(
       pointers.set(event.pointerId, at);
       const { crop, photo } = current();
       if (pointers.size === 2) {
+        // Without a drag before, such as when one finger of the last pinch stayed.
+        if (!gesture) before = crop;
+        cancelAnimationFrame(animation);
         drop();
         gesture = { kind: 'pinch', distance: fingerDistance(), crop };
         return;
@@ -262,31 +257,38 @@ export function useCropGestures(
         showToast(ANGLE.format(tilt(from, at)));
       }
     };
+    /** Makes a step of the drag. */
+    const finish = () => {
+      if (!gesture) return;
+      const { kind } = gesture;
+      drop();
+      showToast(null);
+      if (kind === 'line') return;
+      if (kind === 'turn') {
+        editor.commit(`${ANGLE.label} ${ANGLE.format(current().crop.angle)}`);
+      } else {
+        editor.commit(kind === 'move' ? '移動裁切' : '調整裁切框');
+      }
+    };
     const onUp = (event: PointerEvent) => {
       if (!pointers.delete(event.pointerId) || !gesture) return;
       // A second finger is gone, and the first one still drags.
       if (pointers.size && gesture.kind !== 'pinch') return;
-      const last = gesture;
-      drop();
-      showToast(null);
       if (event.type === 'pointercancel') {
+        drop();
+        showToast(null);
         if (before) write(before);
         return;
       }
-      if (last.kind === 'line') {
-        levelAlong(last.from, place(event));
-        return;
-      }
-      if (last.kind === 'turn') {
-        editor.commit(`${ANGLE.label} ${ANGLE.format(current().crop.angle)}`);
-        return;
-      }
-      editor.commit(last.kind === 'move' ? '移動裁切' : '調整裁切框');
+      const from = gesture.kind === 'line' && gesture.from;
+      finish();
+      if (from) levelAlong(from, place(event));
       animate();
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       if (gesture || !canEdit()) return;
+      cancelAnimationFrame(animation);
       const { crop, photo } = current();
       write(zoomPhoto(crop, photo, Math.exp(-wheelPixels(event) * WHEEL_SPEED)));
       showSize();
@@ -319,6 +321,9 @@ export function useCropGestures(
     addEventListener('keydown', onKeyDown);
     settle();
     return () => {
+      // Such as another tab in the middle of a drag, which must not leave a
+      // change without a step.
+      finish();
       finishWheel();
       unsubscribeTool();
       removeEventListener('keydown', onKeyDown);

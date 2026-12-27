@@ -108,7 +108,7 @@ export const defaultParams = (): Params => ({
 
 const WHOLE: Frame = { x: 0.5, y: 0.5, width: 1, height: 1 };
 /** What the engine takes for missing fields of a crop. */
-const DEFAULT_CROP: Crop = {
+export const DEFAULT_CROP: Crop = {
   flip: false,
   turns: 0,
   angle: 0,

@@ -373,14 +373,14 @@ export class Editor {
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
       this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
     }
-    // Drawing needs parameters that fit the photo. This does not.
-    if (source) this.#showSize(true);
     this.#loaded = true;
     try {
       this.#draw();
     } catch (thrown) {
       // The photo is fine. The next frame reports the parameters again.
       if (toAppError(thrown, 'render').code !== 'PARAMS_INVALID') throw thrown;
+      // Unlike drawing, this does not need parameters that fit the photo.
+      if (source) this.#showSize(true);
     }
   }
 

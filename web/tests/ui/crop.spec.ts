@@ -1,4 +1,16 @@
+import type { Page } from '@playwright/test';
 import { defaultParams } from '../../src/params.ts';
+import {
+  button,
+  canvasSize,
+  crop,
+  frame,
+  isPhone,
+  names,
+  openCrop,
+  setCropping,
+  settledFrame,
+} from '../crop-page.ts';
 import {
   choose,
   drag,
@@ -12,17 +24,6 @@ import {
   test,
   waitUntilIdle,
 } from '../fixtures.ts';
-import {
-  button,
-  canvasSize,
-  crop,
-  frame,
-  isPhone,
-  names,
-  openCrop,
-  setCropping,
-  settledFrame,
-} from './crop-page.ts';
 
 test('the crop shows the whole photo, and leaving it only what is left', async ({ page }) => {
   await openCrop(page);
@@ -78,8 +79,8 @@ test('the crop stays open in the other layout', async ({ page }) => {
   await expect(page.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
   await page.setViewportSize({ width: 1200, height: 800 });
   await expect(button(page, '裁切')).toHaveAttribute('aria-pressed', 'true');
-  await settledFrame(page).catch(() => {});
-  expect((await frame(page)).width).toBeGreaterThan(400);
+  // Below 900 pixels, there is less space around it.
+  expect((await settledFrame(page, 36)).width).toBeGreaterThan(400);
 });
 
 test('without a photo, nothing can be cropped', async ({ page }) => {
@@ -230,10 +231,16 @@ test('turning the wheel is one step', async ({ page, hasTouch }) => {
   // e^(-600 * 0.0008)
   await expect.poll(async () => (await crop(page))?.frame.width).toBeCloseTo(0.619, 2);
   await expect.poll(() => names(page)).toEqual(['打開照片', '調整裁切框']);
-  await page.mouse.wheel(0, 2000);
-  await expect.poll(() => crop(page)).toBeNull();
-  // Undo does not have to wait until the step is made.
-  await page.keyboard.press('Control+z');
+  // Undo does not have to wait until the step is made. Both at once, as the
+  // step would be made after a moment.
+  await page.evaluate(() => {
+    const options = { bubbles: true, cancelable: true };
+    document
+      .querySelector('#view')
+      ?.dispatchEvent(new WheelEvent('wheel', { deltaY: 2000, ...options }));
+    if (window.__anthotype.getState().params.crop) throw new Error('not the whole photo');
+    dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, ...options }));
+  });
   expect((await crop(page))?.frame.width).toBeCloseTo(0.619, 2);
   expect(await names(page)).toHaveLength(3);
 });
@@ -353,4 +360,87 @@ test('dragging the frame does not draw the photo again', async ({ page }) => {
   await drag(page, { x: part.left, y: part.top }, 60, 60);
   await settledFrame(page);
   expect(await draws()).toBe(before);
+});
+
+/** Leaves the page of the crop in the middle of a drag. */
+async function leaveWhileDragging(page: Page): Promise<void> {
+  // A second finger can do this on a phone, and the key R on a wide screen.
+  if (isPhone(page)) await page.getByRole('tab', { name: '亮度' }).dispatchEvent('click');
+  else await page.keyboard.press('r');
+  await expect(page.locator('#crop-frame')).toBeHidden();
+}
+
+test('leaving in the middle of a drag makes a step, and nothing changes after', async ({
+  page,
+}) => {
+  await openCrop(page);
+  await page.evaluate(() => {
+    const { getState, setParams } = window.__anthotype;
+    const small = { x: 0.5, y: 0.5, width: 0.1, height: 0.1 };
+    setParams({ ...getState().params, crop: { frame: small, chosen: small } });
+  });
+  const start = await settledFrame(page);
+  // Held outside, where it goes on by itself.
+  await drag(page, { x: start.right, y: start.bottom }, 25, 25, true);
+  await leaveWhileDragging(page);
+  const left = await crop(page);
+  expect(left?.frame.width).toBeGreaterThan(0.1);
+  await page.mouse.move(start.left, start.top, { steps: 5 });
+  await page.mouse.up();
+  expect(await crop(page)).toEqual(left);
+  expect(await names(page)).toEqual(['打開照片', '設定參數', '調整裁切框']);
+  await button(page, '復原').click();
+  expect((await crop(page))?.frame.width).toBe(0.1);
+});
+
+test('leaving while the angle is dragged makes a step', async ({ page }) => {
+  await openCrop(page);
+  await drag(page, await middleOf(page.getByRole('slider', { name: '角度' })), 30, 0, true);
+  await leaveWhileDragging(page);
+  await page.mouse.up();
+  expect(await names(page)).toEqual(['打開照片', expect.stringMatching(/^角度 /)]);
+  await button(page, '復原').click();
+  expect(await crop(page)).toBeNull();
+});
+
+test('losing the device in the middle of a drag keeps the crop and the steps', async ({ page }) => {
+  await openCrop(page);
+  const whole = await settledFrame(page);
+  await drag(page, { x: whole.left, y: whole.top }, 60, 40, true);
+  await page.evaluate(() => window.__anthotype.simulateDeviceLoss());
+  await page.waitForFunction(() => {
+    const { busy, deviceLosses } = window.__anthotype.getState();
+    return deviceLosses === 1 && !busy;
+  });
+  await page.mouse.up();
+  const kept = await crop(page);
+  expect(kept?.frame.width).toBeLessThan(1);
+  expect(await names(page)).toEqual(['打開照片', '調整裁切框']);
+  await settledFrame(page);
+  expect(await crop(page)).toEqual(kept);
+});
+
+test('a lost device keeps the place that a cropped photo is zoomed to', async ({ page }) => {
+  await openCrop(page);
+  await button(page, '1:1').click();
+  await setCropping(page, false);
+  await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
+  const { x, y, width, height } = await canvasSize(page);
+  await page.mouse.dblclick(x + width / 2, y + height / 2);
+  const zoomed = await canvasSize(page);
+  expect(zoomed.width).toBeGreaterThan(width * 1.5);
+  await page.evaluate(() => window.__anthotype.simulateDeviceLoss());
+  await page.waitForFunction(() => {
+    const { busy, deviceLosses } = window.__anthotype.getState();
+    return deviceLosses === 1 && !busy;
+  });
+  expect(await canvasSize(page)).toEqual(zoomed);
+});
+
+test('a click right after a drag leaves the frame in the middle', async ({ page }) => {
+  await openCrop(page);
+  const whole = await settledFrame(page);
+  await drag(page, { x: whole.left, y: whole.top }, 60, 40);
+  await page.mouse.click(whole.left + whole.width / 2, whole.top - 24);
+  await settledFrame(page);
 });

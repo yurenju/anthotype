@@ -12,6 +12,7 @@ import {
   zoom,
 } from '../view.ts';
 import { DOUBLE_TAP_MS } from './drag.ts';
+import { pinchOf, placeOn } from './pointers.ts';
 import { wheelPixels } from './wheel.ts';
 
 const TAP_DISTANCE = 6;
@@ -57,19 +58,8 @@ export function usePhotoGestures(
       photo.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(-50%, -50%)`;
       photo.style.transformOrigin = '0 0';
     };
-    const place = (event: MouseEvent): Point => {
-      const box = stage.getBoundingClientRect();
-      return {
-        x: event.clientX - box.left - box.width / 2,
-        y: event.clientY - box.top - box.height / 2,
-      };
-    };
-    const startPinch = () => {
-      const [a, b] = [...pointers.values()];
-      if (!a || !b) return;
-      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      return { distance: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), middle };
-    };
+    const place = (event: MouseEvent) => placeOn(stage, event);
+    const startPinch = () => pinchOf(pointers);
     const startPan = (from: Point, moved: boolean) => {
       gesture = { kind: 'pan', from, view, moved };
     };

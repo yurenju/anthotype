@@ -2,7 +2,7 @@
 //! place of everything follows from a formula.
 
 use anthotype_engine::{
-    Crop, Engine, Frame, Framing, Histogram, Params, Rgba8Image, Stage, StageImage,
+    Crop, Engine, Frame, Framing, Histogram, Params, Rgba8Image, Stage, StageImage, WhiteBalance,
 };
 use anthotype_frame::color::{self, srgb8_to_lab};
 use anthotype_frame::{ErrorCode, RawInfo, Rect};
@@ -265,6 +265,56 @@ fn a_crop_changes_no_color_in_it() {
     // Of 255. The straight lines of this formula cut the tops of the structure
     // by about 1, and both pictures are rounded.
     assert!(worst < 4.0, "{worst}");
+}
+
+#[test]
+fn the_edge_of_a_blown_area_is_between_its_sides() {
+    // The white balance leaves out what is blown, so it differs at both sides.
+    let (info, samples) = scene(48, 32, |x, _| if x < 24.0 { 1.0 } else { 0.2 });
+    let mut engine = block_on(Engine::headless()).unwrap();
+    let mut row = |crop: Option<Crop>| -> Vec<[f64; 3]> {
+        engine
+            .set_params(Params {
+                white_balance: WhiteBalance::Custom {
+                    temperature: 3000.0,
+                    tint: 0.0,
+                },
+                crop,
+                ..Default::default()
+            })
+            .unwrap();
+        let stages = block_on(engine.dump_stages(info.clone(), &samples, None)).unwrap();
+        let image = stages.iter().find(|image| image.stage == Stage::Rec2020);
+        let image = image.unwrap();
+        let start = (image.height / 2 * image.width) as usize;
+        (start..start + image.width as usize)
+            .map(|i| [0, 1, 2].map(|c| f64::from(image.values[i * 3 + c])))
+            .collect()
+    };
+    let whole = row(None);
+    // Half a pixel to the right, at an angle that moves nothing.
+    let between = row(Some(Crop {
+        angle: 1e-6,
+        frame: frame(24.5 / 48.0, 0.5, 0.5, 0.5),
+        ..Default::default()
+    }));
+    let step = |i: usize| (whole[i][1] - whole[i + 1][1]).abs();
+    let edge = (13..34)
+        .max_by(|&a, &b| step(a).total_cmp(&step(b)))
+        .unwrap();
+    assert!(step(edge) > 0.2, "{whole:?}");
+    for c in 0..3 {
+        // Catmull-Rom, half-way between the second and the third.
+        let expected =
+            (9.0 * (whole[edge][c] + whole[edge + 1][c]) - whole[edge - 1][c] - whole[edge + 2][c])
+                / 16.0;
+        let actual = between[edge - 12][c];
+        // Half floats, and positions in the shader with about 7 digits.
+        assert!(
+            (actual - expected).abs() < 0.003,
+            "channel {c}: {actual} instead of {expected}"
+        );
+    }
 }
 
 /// The nearest pixel would be up to half a pixel off, which looks like stairs

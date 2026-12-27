@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { choose, expect, getState, open, params } from '../fixtures.ts';
+import { choose, expect, getState, open, params } from './fixtures.ts';
 
 export const isPhone = (page: Page) => page.viewportSize()?.width === 390;
 
@@ -32,10 +32,9 @@ export async function frame(page: Page) {
 }
 
 /** Waits until it is back in the middle of the stage, after letting go. */
-export async function settledFrame(page: Page) {
+export async function settledFrame(page: Page, padding = isPhone(page) ? 32 : 36) {
   const stage = await page.locator('#view').boundingBox();
   if (!stage) throw new Error('no stage');
-  const padding = isPhone(page) ? 32 : 36;
   await expect
     .poll(async () => {
       const { left, top, width, height } = await frame(page);

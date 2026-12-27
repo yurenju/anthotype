@@ -1,5 +1,5 @@
 import { clamp } from './clamp.ts';
-import type { Crop, Frame, Ratio } from './params.ts';
+import { type Crop, DEFAULT_CROP, type Frame, type Ratio } from './params.ts';
 import type { Point, Size } from './view.ts';
 
 /**
@@ -48,17 +48,10 @@ export const originalSize = (photo: { crop: Size; orientation: number }): Size =
 export const turnedSize = ({ width, height }: Size, turns: number): Size =>
   turns % 2 ? { width: height, height: width } : { width, height };
 
-const WHOLE: Frame = { x: 0.5, y: 0.5, width: 1, height: 1 };
-
 /** The whole photo, which is what `Params.crop` means when it is null. */
 export const wholeCrop = (photo: Size): Crop => ({
-  flip: false,
-  turns: 0,
-  angle: 0,
-  ratio: 'original',
+  ...DEFAULT_CROP,
   landscape: photo.width >= photo.height,
-  frame: WHOLE,
-  chosen: WHOLE,
 });
 
 /** Whether two crops only differ by rounding. */
