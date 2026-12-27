@@ -1,8 +1,8 @@
 import { type PointerEvent, useRef } from 'react';
+import { DOUBLE_TAP_MS } from '../view.ts';
 
 /** Pixels before a touch counts as a drag. */
 const THRESHOLD = 3;
-export const DOUBLE_TAP_MS = 350;
 
 export interface DragHandlers {
   /** Returns false to ignore the touch. */

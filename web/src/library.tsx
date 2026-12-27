@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
 import { library, type LocalPhoto } from './library/library.ts';
+import { previews } from './library/previews.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
 import { Library } from './ui/library/Library.tsx';
 import { LoginGate } from './ui/login/LoginGate.tsx';
@@ -20,6 +21,12 @@ const api = {
       error: error?.toJSON() ?? null,
       local: local.size,
       isRefreshing: library.isRefreshing,
+      /** The large images that are kept, by the id of their photo. */
+      previews: [...previews.store.get().opened].map(([id, { state, image }]) => ({
+        id,
+        state,
+        hasImage: image !== null,
+      })),
       imports: imports.get(),
     };
   },

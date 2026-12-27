@@ -1,0 +1,347 @@
+.one {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template:
+    'bar' auto
+    'view' minmax(0, 1fr)
+    'panel' auto
+    'actions' auto
+    / minmax(0, 1fr);
+  background: var(--color-canvas);
+}
+
+.bar {
+  grid-area: bar;
+}
+
+/* -- The photo -- */
+
+.view {
+  grid-area: view;
+  position: relative;
+  min-height: 0;
+  --padding: 0px;
+}
+
+.stage {
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.track {
+  position: relative;
+  height: 100%;
+}
+
+.slide {
+  position: absolute;
+  inset: var(--padding);
+  display: grid;
+  place-items: center;
+  /* 16px is GAP in library/stage.ts. */
+  transform: translateX(calc(var(--position) * (100% + 2 * var(--padding) + 16px)));
+  container-type: size;
+}
+
+/* As large as the photo fits. Only the ratio decides, not the image that is there. */
+.box {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  height: min(100cqh, 100cqw / var(--ratio));
+  background: var(--color-placeholder);
+}
+
+.box img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.box img[data-fit='contain'],
+.box [data-fit='contain'] img {
+  object-fit: contain;
+}
+
+@media (pointer: fine) {
+  .stage[data-zoomed] {
+    cursor: grab;
+  }
+
+  .stage[data-zoomed]:active {
+    cursor: grabbing;
+  }
+}
+
+.file {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  max-width: 340px;
+  padding: 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.file strong {
+  font-weight: 600;
+}
+
+.file p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.previous,
+.next {
+  position: absolute;
+  top: calc(50% - 28px);
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 56px;
+  padding: 0;
+  background: var(--color-overlay);
+}
+
+.previous {
+  left: 8px;
+}
+
+.next {
+  right: 8px;
+}
+
+.previous[aria-disabled='true'],
+.next[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.states {
+  grid-area: view;
+  position: relative;
+  pointer-events: none;
+}
+
+/* Why the photo is not sharp. */
+.state {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 4px 4px 4px 12px;
+  transform: translateX(-50%);
+  border-radius: var(--radius);
+  background: var(--color-overlay);
+  pointer-events: auto;
+}
+
+.state p {
+  margin: 0;
+  padding: 8px 8px 8px 0;
+}
+
+.state svg,
+.state button {
+  flex: none;
+}
+
+/* Most previews are there before anyone could read it. */
+.loading {
+  animation: appear 0s 600ms both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* -- What can be done with it. Editing, rating and deleting come here later. -- */
+
+.actions {
+  grid-area: actions;
+  display: flex;
+  gap: 4px;
+  padding: 4px max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left));
+  border-top: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
+.actions button {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  place-items: center;
+  align-content: center;
+  min-height: 52px;
+  padding: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: 1;
+}
+
+.actions button[aria-expanded='true'] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.panel {
+  grid-area: panel;
+  max-height: 45dvh;
+  padding: 16px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--color-panel);
+}
+
+.panel h2,
+.panel h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.panel h3 {
+  margin-top: 16px;
+}
+
+.panel p {
+  margin: 8px 0 0;
+  color: var(--color-text-muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 12px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.files {
+  display: grid;
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.files li {
+  display: grid;
+  gap: 4px;
+}
+
+.files strong {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.files small {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.files small span {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.files small svg {
+  width: 16px;
+  height: 16px;
+}
+
+.originals {
+  display: grid;
+  gap: 4px;
+  margin: 8px -12px 0;
+}
+
+.originals button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 52px;
+  padding: 4px 12px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.originals svg {
+  flex: none;
+}
+
+.originals span {
+  display: grid;
+  min-width: 0;
+  white-space: normal;
+}
+
+.originals small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.again {
+  margin: 8px 0 0 -12px;
+}
+
+@media (min-width: 900px) {
+  .one {
+    grid-template:
+      'bar bar bar' auto
+      'view panel actions' minmax(0, 1fr)
+      / minmax(0, 1fr) auto auto;
+  }
+
+  .view {
+    --padding: 20px;
+  }
+
+  .previous,
+  .next {
+    display: grid;
+  }
+
+  .actions {
+    flex-direction: column;
+    border-top: 0;
+    border-left: 1px solid var(--color-line);
+  }
+
+  .actions button {
+    flex: none;
+    width: 64px;
+  }
+
+  .panel {
+    width: 300px;
+    max-height: none;
+  }
+}
