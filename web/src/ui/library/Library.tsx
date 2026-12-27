@@ -1,0 +1,167 @@
+import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { AppError } from '../../../../shared/errors.ts';
+import { describeError, ERROR_TEXTS } from '../../errors.ts';
+import { withImporter } from '../../import/load.ts';
+import { useImports } from '../../import/status.ts';
+import { useOpenPhoto } from '../../library/address.ts';
+import { describeAmount } from '../../library/dates.ts';
+import type { ThumbnailSize } from '../../library/layout.ts';
+import { library, useLibrary } from '../../library/library.ts';
+import { ICON } from '../icon.ts';
+import { CloudButton } from '../import/CloudButton.tsx';
+import { ImportButton } from '../import/ImportButton.tsx';
+import { Later, laterPart } from '../Later.tsx';
+import { useIsDesktop } from '../use-is-desktop.ts';
+import { OnePhoto } from './OnePhoto.tsx';
+import { PhotoGrid } from './PhotoGrid.tsx';
+import importStyles from '../import/import.module.css';
+import barStyles from '../TopBar.module.css';
+import styles from './library.module.css';
+
+// The popups need as much code as everything else here, so it comes after the
+// first thumbnails.
+const LibraryMenu = laterPart(async () => (await import('./LibraryMenu.tsx')).LibraryMenu);
+
+// The same goes for imports, until someone wants one.
+const Confirm = laterPart(async () => (await import('../import/Confirm.tsx')).Confirm);
+const cancelImport = () => void withImporter((importer) => importer.cancel());
+
+const SIZE = 'library-size';
+const readSize = (): ThumbnailSize => {
+  const saved = localStorage.getItem(SIZE);
+  return saved === 'small' || saved === 'large' ? saved : 'medium';
+};
+
+export function Library() {
+  const isDesktop = useIsDesktop();
+  const [size, setSize] = useState(readSize);
+  const [wantsMenu, setWantsMenu] = useState(false);
+  const photos = useLibrary(({ list, missing }) =>
+    list ? missing.reduce((sum, [, amount]) => sum + amount, list.length) : null,
+  );
+  const open = useOpenPhoto();
+  const isConfirming = useImports((status) => status.confirming);
+  // Photos may wait on this device. Until that is known, it only looks empty.
+  const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
+  const isCovered = open !== null || isConfirming;
+
+  useEffect(() => {
+    void library.afterFirstScreen.then(LibraryMenu.load);
+  }, []);
+
+  const menuButton = (
+    <button
+      type="button"
+      className={barStyles.button}
+      aria-haspopup="dialog"
+      onClick={() => setWantsMenu(true)}
+    >
+      <MenuIcon {...ICON} />
+      選單
+    </button>
+  );
+  return (
+    <div className={styles.library}>
+      <header className={barStyles.bar} inert={isCovered}>
+        <h1 className={styles.title}>
+          圖庫
+          {photos ? <small>{describeAmount(photos)}</small> : null}
+        </h1>
+        <span className={barStyles.gap} />
+        <Problem />
+        <CloudButton />
+        <ImportButton />
+        {wantsMenu ? (
+          <Later
+            part={LibraryMenu}
+            props={{
+              size,
+              onSize: (size) => {
+                localStorage.setItem(SIZE, size);
+                setSize(size);
+              },
+            }}
+            fallback={menuButton}
+            onClose={() => setWantsMenu(false)}
+          />
+        ) : (
+          menuButton
+        )}
+      </header>
+      {photos ? (
+        <PhotoGrid size={size} isDesktop={isDesktop} isCovered={isCovered} />
+      ) : (
+        <Nothing isLoaded={photos === 0 && isQueueKnown} />
+      )}
+      {open !== null && <OnePhoto id={open} />}
+      {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
+      <Message />
+    </div>
+  );
+}
+
+/** What has just been done, for a moment. */
+function Message() {
+  const message = useImports(({ message, confirming }) => (confirming ? null : message));
+  return (
+    <div className={importStyles.toast} role="status">
+      {message}
+    </div>
+  );
+}
+
+/** The photos on the screen may be old. Pressing it tries again. */
+function Problem() {
+  const error = useLibrary((state) => (state.list?.length ? state.error : null));
+  // Always there, or screen readers would not say what appears in it.
+  return <div role="status">{error && <TryAgain error={error} />}</div>;
+}
+
+function TryAgain({ error }: { error: AppError }) {
+  const isOffline = error.code === 'OFFLINE';
+  const Icon = isOffline ? CloudOff : CircleAlert;
+  return (
+    <button
+      type="button"
+      className={barStyles.button}
+      title={describeError(error.code)}
+      onClick={library.refresh}
+    >
+      <Icon {...ICON} />
+      {isOffline ? '沒有連線' : '沒有更新'}
+    </button>
+  );
+}
+
+/** Instead of the photos. */
+function Nothing({ isLoaded }: { isLoaded: boolean }) {
+  const error = useLibrary((state) => state.error);
+  if (error) {
+    const { title, text } = ERROR_TEXTS[error.code];
+    return (
+      <main className={styles.message} role="alert">
+        <CircleAlert {...ICON} />
+        <h2>{title}</h2>
+        <p>{text}</p>
+        <button type="button" className={styles.primary} onClick={library.refresh}>
+          再試一次
+        </button>
+      </main>
+    );
+  }
+  if (!isLoaded) {
+    return (
+      <main className={styles.message}>
+        <p role="status">載入中…</p>
+      </main>
+    );
+  }
+  return (
+    <main className={styles.message}>
+      <h2>還沒有照片</h2>
+      <p>匯入第一批照片，原檔會備份到你的雲端，並依日期出現在這裡。</p>
+      <ImportButton isMain className={styles.primary} />
+    </main>
+  );
+}

@@ -1,0 +1,135 @@
+// Which photo is open is part of the address, so the back button of the
+// browser or the phone closes it. The part after `#` stays in the browser.
+//
+// Going back closes the panel first, so there may be two entries in the
+// history: the photo, and the photo with a panel. Both belong to one look at
+// the photos. While it lasts, the photo that was shown last counts, whatever
+// an older entry says.
+import { Store, useStore } from '../store.ts';
+
+const PHOTO = '#photo=';
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** What is open next to the photo. */
+export type Panel = 'info' | 'original';
+interface Address {
+  /** The id of the open photo. */
+  photo: string | null;
+  panel: Panel | null;
+}
+/** What the history keeps with an open photo. */
+interface Entry {
+  look: string;
+  /** False when the page was opened with this photo. Then no grid is behind it. */
+  overGrid: boolean;
+  panel: Panel | null;
+}
+
+export const address = new Store<Address>({ photo: null, panel: null });
+export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
+export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
+
+/** Safari allows 100 changes in 30 seconds. Someone who holds a key needs more. */
+const WRITE_MS = 400;
+let written = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** The browser goes back a moment later. Until then, going back again could leave the page. */
+let isGoingBack = false;
+let isLeaving = false;
+
+const readEntry = () => history.state as Partial<Entry> | null;
+const readPhoto = () => {
+  const id = location.hash.startsWith(PHOTO) ? location.hash.slice(PHOTO.length) : '';
+  return ID.test(id) ? id : null;
+};
+const withoutPhoto = () => location.pathname + location.search;
+let look: string | undefined;
+
+function update(): void {
+  isGoingBack = false;
+  if (isLeaving) {
+    isLeaving = false;
+    history.replaceState(null, '', withoutPhoto());
+  }
+  const entry = readEntry();
+  let photo = readPhoto();
+  if (photo && !entry?.look) {
+    // A link, or someone has changed the address by hand.
+    const first: Entry = { look: crypto.randomUUID(), overGrid: false, panel: null };
+    history.replaceState(first, '');
+  }
+  const last = address.get().photo;
+  if (photo && last && entry?.look === look) photo = last;
+  look = photo ? readEntry()?.look : undefined;
+  address.set({ photo, panel: (photo && readEntry()?.panel) || null });
+  write();
+}
+
+/** Puts the photo that is open into the address. */
+function write(): void {
+  clearTimeout(timer);
+  const { photo } = address.get();
+  if (!photo || photo === readPhoto() || readEntry()?.look !== look) return;
+  written = performance.now();
+  history.replaceState(history.state, '', PHOTO + photo);
+}
+
+/** Call it once, after the link for a new device has been taken out of the address. */
+export function followAddress(): void {
+  update();
+  // Also fires when someone changes the address by hand.
+  addEventListener('popstate', update);
+  addEventListener('pagehide', write);
+}
+
+function push(photo: string, entry: Entry): void {
+  history.pushState(entry, '', PHOTO + photo);
+  ({ look } = entry);
+  address.set({ photo, panel: entry.panel });
+}
+
+/** Over the grid. Going back returns to it. */
+export function openPhoto(id: string): void {
+  push(id, { look: crypto.randomUUID(), overGrid: true, panel: null });
+}
+
+/** Another photo instead of the open one. Going back still returns to the grid. */
+export function switchPhoto(id: string): void {
+  address.set({ photo: id });
+  clearTimeout(timer);
+  timer = setTimeout(write, Math.max(0, written + WRITE_MS - performance.now()));
+}
+
+export function openPanel(panel: Panel): void {
+  const { photo, panel: open } = address.get();
+  const entry = readEntry();
+  if (!photo || !entry?.look || isGoingBack || open === panel) return;
+  write();
+  const next: Entry = { look: entry.look, overGrid: entry.overGrid ?? false, panel };
+  if (!open) return push(photo, next);
+  history.replaceState(next, '');
+  address.set({ panel });
+}
+
+function goBack(steps: number): void {
+  isGoingBack = true;
+  history.go(-steps);
+}
+
+/** Like the back button of the browser: first the panel, then the photo. */
+export function closeNext(): void {
+  if (isGoingBack) return;
+  if (address.get().panel) goBack(1);
+  else closePhoto();
+}
+
+/** Together with the panel. */
+export function closePhoto(): void {
+  if (isGoingBack) return;
+  const panels = address.get().panel ? 1 : 0;
+  if (readEntry()?.overGrid) return goBack(panels + 1);
+  // A page that was opened with a photo has no grid behind it.
+  isLeaving = true;
+  if (panels) goBack(panels);
+  else update();
+}

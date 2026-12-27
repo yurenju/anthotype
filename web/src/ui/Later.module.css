@@ -1,0 +1,26 @@
+/* Looks like a popup, but needs none of its code. */
+.problem {
+  position: fixed;
+  z-index: 3;
+  top: 68px;
+  right: 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+  width: min(340px, calc(100vw - 16px));
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-large);
+  background: var(--color-panel);
+  box-shadow: 0 8px 32px var(--color-shadow);
+}
+
+.problem p {
+  margin: 0;
+}
+
+.problem div {
+  grid-column: 2;
+  justify-self: end;
+}

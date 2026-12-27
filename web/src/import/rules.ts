@@ -1,0 +1,108 @@
+// Decisions about the files of the queue, without doing anything.
+import type { ErrorCode } from '../../../shared/errors.ts';
+import { MAX_FILES_PER_REQUEST } from '../../../shared/library.ts';
+import type { QueuedFile } from './queue.ts';
+
+/** Then a file is left for later, and someone has to look at it. */
+export const MAX_ATTEMPTS = 4;
+
+/** Says how the library calls the photo of each file, see `LocalPhoto`. */
+export function photoIds(files: Iterable<QueuedFile>): (file: QueuedFile) => string {
+  // One file of a photo may be announced and the other one not yet.
+  const ids = new Map<string, string>();
+  for (const { photo, photoId, joins } of files) {
+    const id = photoId ?? joins;
+    if (id && (photoId || !ids.has(photo))) ids.set(photo, id);
+  }
+  return ({ photo, photoId, joins }) => photoId ?? joins ?? ids.get(photo) ?? photo;
+}
+
+/** Nothing left to do. The record only stays to count it. */
+export const isFinished = ({ stored, photoId, needsImages, imagesToSend }: QueuedFile): boolean =>
+  stored && photoId !== null && !needsImages && imagesToSend.length === 0;
+/** Something can be sent once it is announced. */
+export const hasToSend = ({ stored, imagesToSend }: QueuedFile): boolean =>
+  !stored || imagesToSend.length > 0;
+/** The copy on this device must stay. */
+export const needsCopy = ({ stored, needsImages }: QueuedFile): boolean => !stored || needsImages;
+
+/** Everything that was sent has to be sent again. */
+const REFUSED = new Set<ErrorCode>(['UPLOAD_GONE', 'UPLOAD_CORRUPT', 'UPLOAD_INCOMPLETE']);
+
+/** What a failed upload changes in the record. */
+export function afterRefusal(
+  { refusals }: Pick<QueuedFile, 'refusals'>,
+  code: ErrorCode,
+): Partial<QueuedFile> {
+  return {
+    // An upload with missing parts goes on. The other two are over.
+    ...((code === 'UPLOAD_GONE' || code === 'UPLOAD_CORRUPT') && { uploadId: null }),
+    ...(code === 'FILE_UNKNOWN' && { photoId: null }),
+    // In the record, because parts that arrive say nothing about the whole
+    // file. Otherwise a damaged one would be sent again and again.
+    ...(REFUSED.has(code) && { refusals: refusals + 1 }),
+  };
+}
+
+/**
+ * A failed file that should be tried again, or null when it should not. When
+ * the page starts, that is not for files that the cloud has refused
+ * completely, or each visit would send all of it several times. When someone
+ * asks for it, they get one more try.
+ */
+export function retried(file: QueuedFile, isAsked: boolean): QueuedFile | null {
+  if (!file.failure || (!isAsked && file.refusals >= MAX_ATTEMPTS)) return null;
+  return { ...file, failure: null, refusals: Math.min(file.refusals, MAX_ATTEMPTS - 1) };
+}
+
+/**
+ * The files of the next announcement. All belong to one import, and the files
+ * of a photo come together if possible. A file without a capture time only
+ * finds its photo when the others are announced before it or together with it,
+ * so it waits for them.
+ */
+export function nextAnnouncement(
+  files: readonly QueuedFile[],
+  isReady: (file: QueuedFile) => boolean,
+  /** Their request was refused together with others. */
+  alone: ReadonlySet<string>,
+): QueuedFile[] {
+  const open = files.filter(({ photoId, failure }) => !photoId && !failure);
+  const ready = open.filter(isReady);
+  const together = ready.filter(({ id }) => !alone.has(id));
+  const waitsFor = new Map<string, number>();
+  for (const { photo } of open) waitsFor.set(photo, (waitsFor.get(photo) ?? 0) + 1);
+  const byImport = Map.groupBy(together, ({ importId }) => importId);
+  for (const sameImport of byImport.values()) {
+    const request: QueuedFile[] = [];
+    for (const [photo, group] of Map.groupBy(sameImport, ({ photo }) => photo)) {
+      const isComplete = group.length === waitsFor.get(photo);
+      // The library knows already where a stored one belongs.
+      const going = group.filter(
+        ({ capturedAt, stored }) => isComplete || capturedAt !== null || stored,
+      );
+      if (request.length > 0 && request.length + going.length > MAX_FILES_PER_REQUEST) break;
+      request.push(...going);
+    }
+    if (request.length > 0) return request;
+  }
+  const [first] = ready
+    .filter(({ id }) => alone.has(id))
+    .toSorted((a, b) => Number(a.capturedAt === null) - Number(b.capturedAt === null));
+  return first ? [first] : [];
+}
+
+/**
+ * Files whose content was here before. The library only has it when the
+ * original has arrived there. Records of finished files are removed at some
+ * point, so no record means that it has.
+ */
+export function sortDuplicates(
+  duplicates: readonly { name: string; hash: string }[],
+  files: readonly QueuedFile[],
+): { inLibrary: string[]; waiting: string[] } {
+  const waiting = new Set(files.filter(({ stored }) => !stored).map(({ hash }) => hash));
+  const names = (isWaiting: boolean) =>
+    duplicates.filter(({ hash }) => waiting.has(hash) === isWaiting).map(({ name }) => name);
+  return { inLibrary: names(false), waiting: names(true) };
+}

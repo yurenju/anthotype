@@ -1,0 +1,17 @@
+[package]
+name = "anthotype-web-hash"
+description = "SHA-256 for files that are too large for the browser's own function, as WebAssembly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+sha2 = "0.11"
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

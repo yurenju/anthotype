@@ -13,7 +13,11 @@
     "verify": "node scripts/check.ts --verify",
     "fix": "cargo fmt --all && oxlint --fix && oxfmt",
     "dev": "node scripts/build-wasm.ts && vite web",
+    "dev:cloud": "node scripts/build-wasm.ts && node scripts/cloud.ts",
+    "dev:fill": "node scripts/fill-cloud.ts",
+    "deploy:cloudflare": "node scripts/deploy.ts",
     "build": "node scripts/build-wasm.ts --optimize && node scripts/licenses.ts && vite build web",
+    "build:pages": "pnpm build --mode pages",
     "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
     "debug:browser": "node scripts/debug-browser.ts",
     "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
@@ -31,6 +35,9 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "workerd"
     ]
   }
 }

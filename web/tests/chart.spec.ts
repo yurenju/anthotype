@@ -49,7 +49,7 @@ test('uses WebGL2 by itself when WebGPU is missing', async ({ page }) => {
   await page.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined }),
   );
-  await page.goto('./');
+  await page.goto('./edit');
   await waitUntilIdle(page);
   const { gpu, error, recentErrors } = await getState(page);
   expect(gpu?.backend).toBe('webgl2');
@@ -65,7 +65,7 @@ test('fails clearly when the requested backend is missing', async ({ page, backe
       HTMLCanvasElement.prototype.getContext = () => null;
     }
   }, backend);
-  await page.goto(`./?backend=${backend}`);
+  await page.goto(`./edit?backend=${backend}`);
   await waitUntilIdle(page);
   const state = await getState(page);
   expect(state.error?.code).toBe('GPU_UNAVAILABLE');

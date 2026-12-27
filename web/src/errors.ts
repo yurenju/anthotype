@@ -1,48 +1,4 @@
-/** See `ErrorCode` in crates/frame/src/error.rs. */
-export type ErrorCode =
-  | 'PARAMS_INVALID'
-  | 'RAW_UNSUPPORTED'
-  | 'RAW_SENSOR_UNSUPPORTED'
-  | 'RAW_CORRUPT'
-  | 'GPU_UNAVAILABLE'
-  | 'GPU_DEVICE_LOST'
-  | 'GPU_OUT_OF_MEMORY'
-  | 'GPU_FAILED'
-  | 'IMAGE_TOO_LARGE'
-  | 'NO_IMAGE'
-  /** A bug in the page itself. Rust never reports it. */
-  | 'INTERNAL';
-
-export interface ErrorInfo {
-  code: ErrorCode;
-  stage: string;
-  message: string;
-}
-
-export class AppError extends Error {
-  readonly code: ErrorCode;
-  readonly stage: string;
-
-  constructor({ code, stage, message }: ErrorInfo) {
-    super(message);
-    this.code = code;
-    this.stage = stage;
-  }
-
-  toJSON(): ErrorInfo {
-    return { code: this.code, stage: this.stage, message: this.message };
-  }
-}
-
-/** Turns anything thrown into an AppError. Rust throws errors as JSON strings. */
-export function toAppError(thrown: unknown, stage: string): AppError {
-  if (thrown instanceof AppError) return thrown;
-  if (typeof thrown === 'string' && thrown.startsWith('{')) {
-    return new AppError(JSON.parse(thrown));
-  }
-  const message = thrown instanceof Error ? thrown.message : String(thrown);
-  return new AppError({ code: 'INTERNAL', stage, message });
-}
+import type { ErrorCode } from '../../shared/errors.ts';
 
 /** What the page shows for each error: what happened, and what to do now. */
 export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
@@ -71,8 +27,94 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   },
   GPU_FAILED: { title: '算圖失敗', text: '調整還在，可以再試一次。' },
   NO_IMAGE: { title: '沒有照片', text: '請選一張 RAW。' },
+  NOT_FOUND: { title: '找不到', text: '可能已經換了位置。請重新整理再試一次。' },
+  DATABASE_FAILED: {
+    title: '雲端資料庫沒有回應',
+    text: '可以等一下再試。如果一直發生，可能是今天的免費用量用完了。',
+  },
+  STORAGE_FAILED: {
+    title: '雲端檔案空間沒有回應',
+    text: '可以等一下再試。如果一直發生，請到 Cloudflare 後台檢查 R2。',
+  },
+  REQUEST_INVALID: { title: '伺服器看不懂這個請求', text: '請重新整理頁面，再試一次。' },
+  REQUEST_TOO_LARGE: { title: '送出的內容太大', text: '請重新整理頁面，再試一次。' },
+  CROSS_SITE: { title: '請求被拒絕', text: '它看起來來自別的網站。請重新整理頁面，再試一次。' },
+  TOO_MANY_TRIES: { title: '試太多次了', text: '請等一分鐘再試。' },
+  LOGIN_REQUIRED: { title: '登入已經過期', text: '請用 passkey 再登入一次。' },
+  LOGIN_TIMED_OUT: { title: '等太久了', text: '請再試一次。' },
+  PASSKEY_UNKNOWN: {
+    title: '這把 passkey 不能用了',
+    text: '它不屬於這個網站，或已經被新的設定取代。請選另一把。',
+  },
+  PASSKEY_REJECTED: { title: 'passkey 驗證失敗', text: '請再試一次，或用另一把 passkey。' },
+  WRONG_ADDRESS: {
+    title: '網址不對',
+    text: 'passkey 只能在當初設定的網址使用。請改用那個網址，或換一組設定碼重新設定。',
+  },
+  SETUP_CODE_UNUSABLE: {
+    title: '還不能設定',
+    text: '設定碼沒有設定，或太容易猜到。請照部署文件產生一組，再試一次。',
+  },
+  SETUP_CODE_WRONG: { title: '設定碼不對', text: '請檢查有沒有少複製幾個字。' },
+  SETUP_CODE_USED: {
+    title: '設定碼已經用過',
+    text: '請用 passkey 登入。passkey 都不見時，換一組新的設定碼。',
+  },
+  LINK_INVALID: {
+    title: '連結不能用了',
+    text: '它過期了，或已經用過。請在登入過的裝置上重新產生。',
+  },
+  DATABASE_BUSY: { title: '圖庫正在忙', text: '其他裝置也在匯入。請等一下再試。' },
+  FILE_UNKNOWN: { title: '雲端還不認得這個檔案', text: '請再試一次，會重新登記這個檔案。' },
+  UPLOAD_GONE: { title: '上傳中斷太久', text: '請再試一次，會從頭上傳這個檔案。' },
+  UPLOAD_INCOMPLETE: { title: '檔案還沒傳完', text: '請再試一次，會接著傳剩下的部分。' },
+  UPLOAD_CORRUPT: {
+    title: '上傳的內容不完整',
+    text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次，或從原本的地方再匯入一次。',
+  },
+  LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
+  CLOUD_UNAVAILABLE: {
+    title: '雲端暫時不能用',
+    text: '可能是今天的免費用量用完了，或 Cloudflare 出了狀況。請等一下再試。',
+  },
+  FILE_UNREADABLE: {
+    title: '讀不到檔案',
+    text: '請確認記憶卡還插著、檔案沒有被移走，再試一次。',
+  },
+  DEVICE_FULL: { title: '這台裝置的空間不夠', text: '請先清出空間，再試一次。' },
+  DEVICE_STORAGE_FAILED: {
+    title: '不能把檔案存到這台裝置',
+    text: '私密瀏覽的視窗可能不允許。請用一般的視窗，再試一次。',
+  },
+  DEVICE_FILE_MISSING: {
+    title: '裝置上的檔案不見了',
+    text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
+  },
+  IMPORT_INTERRUPTED: {
+    title: '匯入到一半頁面就關掉了',
+    text: '請從原本的地方再匯入一次。',
+  },
+  PROGRAM_NOT_LOADED: {
+    title: '程式沒有載入',
+    text: '請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
+  },
+  IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
+  OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
+  PASSKEY_CANCELLED: {
+    title: '沒有完成 passkey 驗證',
+    text: '可能是取消了，或等太久。請再試一次。',
+  },
+  PASSKEY_EXISTS: { title: '這台裝置已經有 passkey', text: '可以直接登入，不用再加入。' },
+  PASSKEY_UNSUPPORTED: {
+    title: '這個瀏覽器不能用 passkey',
+    text: '請更新瀏覽器或換一個，並確認網址是 https 開頭、裝置有設定螢幕鎖。',
+  },
   INTERNAL: {
     title: '發生沒有預期的錯誤',
-    text: '可以再試一次。如果一直發生，請從選單複製診斷資訊回報。',
+    text: '可以再試一次。還是不行的話，請重新整理頁面。',
   },
 };
+
+/** In one line, where there is no room for a title. */
+export const describeError = (code: ErrorCode): string =>
+  `${ERROR_TEXTS[code].title}。${ERROR_TEXTS[code].text}`;

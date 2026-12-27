@@ -17,10 +17,9 @@ import {
 import { boxOf, movePhoto, setAngle, tilt, turnedSize, withBox, zoomPhoto } from '../crop.ts';
 import type { Crop } from '../params.ts';
 import type { Store } from '../store.ts';
-import { fit, type Point, type Size } from '../view.ts';
+import { fit, type Point, type Size, wheelPixels } from '../view.ts';
 import { pinchOf, placeOn } from './pointers.ts';
 import { turnCursor } from './turn-cursor.ts';
-import { wheelPixels } from './wheel.ts';
 
 /** In CSS pixels. Positions count from the center of the stage, and that of the frame is its center. */
 export interface ShownFrame extends Point, Size {

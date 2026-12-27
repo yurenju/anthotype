@@ -1,0 +1,226 @@
+/* -- The panel of the cloud button -- */
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 12px;
+}
+
+.row > svg {
+  flex: none;
+}
+
+.row > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.row > .actions {
+  display: grid;
+  flex: none;
+  gap: 4px;
+}
+
+.row p,
+.note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  padding: 4px 12px;
+}
+
+.track {
+  height: 4px;
+  margin: 6px 0 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-track);
+}
+
+.track > div {
+  height: 100%;
+  background: var(--color-fill);
+}
+
+/* -- What to import -- */
+
+.confirm {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: var(--color-canvas);
+}
+
+.options {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.options p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.tabs button {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabs button[aria-pressed='true'] {
+  color: var(--color-text);
+}
+
+.cells {
+  position: relative;
+  overflow: hidden auto;
+}
+
+.cell {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--color-placeholder);
+}
+
+.cell:disabled {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .cell:hover:not(:disabled) {
+    background: var(--color-placeholder);
+  }
+}
+
+.cell:focus-visible {
+  outline-offset: -3px;
+}
+
+.cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.blank {
+  display: grid;
+  gap: 4px;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  padding: 0 6px 20px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.cell[aria-pressed='false'] img,
+.cell[aria-pressed='false'] .blank {
+  opacity: 0.35;
+}
+
+.mark {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-thumb);
+  border-radius: 50%;
+  background: var(--color-overlay);
+}
+
+.cell[aria-pressed='true'] .mark {
+  background: var(--color-thumb);
+  color: var(--color-on-primary);
+}
+
+.label {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 2px 6px;
+  overflow: hidden;
+  background: var(--color-overlay);
+  font-size: var(--text-small);
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.label small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: inherit;
+}
+
+.foot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: var(--color-panel);
+}
+
+.foot p {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.foot p svg {
+  flex: none;
+}
+
+.foot button {
+  flex: none;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- What has just happened -- */
+
+.toast {
+  position: absolute;
+  z-index: 2;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  background: var(--color-overlay);
+  pointer-events: none;
+}
+
+.toast:empty {
+  display: none;
+}

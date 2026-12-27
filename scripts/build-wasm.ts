@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { root, run, runOrExit, wasmBindgen } from './tools.ts';
 
-const crates = ['web-engine', 'web-decoder'];
+const crates = ['web-engine', 'web-decoder', 'web-hash'];
 const optimize = process.argv.includes('--optimize');
 const target = 'wasm32-unknown-unknown';
 const out = path.join(root, 'web/src/wasm');

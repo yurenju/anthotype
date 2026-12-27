@@ -1,4 +1,5 @@
 import { clamp } from './clamp.ts';
+
 /** Where the photo is on the stage. All lengths are CSS pixels. */
 export interface View {
   /** 1 fits the whole photo. */
@@ -60,3 +61,45 @@ export function toPhoto(point: Point, view: View, fitted: Size): Point | null {
   const y = (point.y - view.y) / (fitted.height * view.scale) + 0.5;
   return x >= 0 && x < 1 && y >= 0 && y < 1 ? { x, y } : null;
 }
+
+/** Two fingers on the photo. */
+export interface Spread {
+  distance: number;
+  middle: Point;
+}
+export const spread = (a: Point, b: Point): Spread => ({
+  distance: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+  middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+});
+
+/** `view` is what it was when the fingers were at `from`. */
+export function pinch(view: View, from: Spread, to: Spread): View {
+  // Moves with the fingers first, then zooms around their middle.
+  const moved = {
+    ...view,
+    x: view.x + to.middle.x - from.middle.x,
+    y: view.y + to.middle.y - from.middle.y,
+  };
+  return zoom(moved, (view.scale * to.distance) / from.distance, to.middle);
+}
+
+/** How fast a wheel zooms. One notch of a mouse is about 100. */
+const WHEEL_SPEED = 0.0015;
+const TRACKPAD_SPEED = 0.01;
+const LINE = 33;
+
+/** How far a wheel was turned. Some mice report lines instead of pixels. */
+export const wheelPixels = (event: Pick<WheelEvent, 'deltaY' | 'deltaMode'>): number =>
+  event.deltaY * (event.deltaMode === 1 ? LINE : 1);
+
+/** What a wheel event multiplies the scale with. */
+export function wheelScale(event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
+  const pixels = wheelPixels(event);
+  // Two fingers on a trackpad arrive as small steps with Ctrl.
+  const isPinch = event.ctrlKey && Math.abs(pixels) < 50;
+  return Math.exp(-pixels * (isPinch ? TRACKPAD_SPEED : WHEEL_SPEED));
+}
+
+export const TAP_DISTANCE = 6;
+export const DOUBLE_TAP_DISTANCE = 30;
+export const DOUBLE_TAP_MS = 350;

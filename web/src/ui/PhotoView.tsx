@@ -70,7 +70,10 @@ function Message({ onChoose }: { onChoose: () => void }) {
       <div className={`${styles.card} ${hasPicture ? styles.overPhoto : ''}`} role="alert">
         <CircleAlert {...ICON} />
         <h2>{title}</h2>
-        <p>{text}</p>
+        <p>
+          {text}
+          {error.code === 'INTERNAL' && '如果一直發生，請從選單複製診斷資訊回報。'}
+        </p>
         <p className={styles.detail}>
           {error.code}：{error.message}
         </p>

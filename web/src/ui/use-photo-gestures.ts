@@ -3,27 +3,26 @@ import { editor } from '../app.ts';
 import { isPulling, type Pull, startPull } from '../curve-editing.ts';
 import {
   DETAIL_SCALE,
+  DOUBLE_TAP_DISTANCE,
+  DOUBLE_TAP_MS,
   FITTED,
   fit,
   keepInside,
+  pinch,
   type Point,
+  type Spread,
+  TAP_DISTANCE,
   toPhoto,
   type View,
+  wheelScale,
   zoom,
 } from '../view.ts';
-import { DOUBLE_TAP_MS } from './drag.ts';
 import { pinchOf, placeOn } from './pointers.ts';
-import { wheelPixels } from './wheel.ts';
-
-const TAP_DISTANCE = 6;
-const DOUBLE_TAP_DISTANCE = 30;
-/** How fast a wheel zooms. One notch of a mouse is about 100. */
-const WHEEL_SPEED = 0.0015;
 
 type Gesture =
   | { kind: 'pan'; from: Point; view: View; moved: boolean }
   | { kind: 'pull'; from: Point; pull: Pull }
-  | { kind: 'pinch'; distance: number; middle: Point; view: View };
+  | { kind: 'pinch'; from: Spread; view: View };
 
 /**
  * Zooms and moves the photo, or pulls the curve on it. Works on the elements directly, so that the photo
@@ -59,7 +58,7 @@ export function usePhotoGestures(
       photo.style.transformOrigin = '0 0';
     };
     const place = (event: MouseEvent) => placeOn(stage, event);
-    const startPinch = () => pinchOf(pointers);
+    const fingers = () => pinchOf(pointers);
     const startPan = (from: Point, moved: boolean) => {
       gesture = { kind: 'pan', from, view, moved };
     };
@@ -76,25 +75,18 @@ export function usePhotoGestures(
         if (pull) gesture = { kind: 'pull', from: point, pull };
         else startPan(point, false);
       }
-      const pinch = pointers.size === 2 && startPinch();
+      const from = pointers.size === 2 && fingers();
       // A second finger means zooming, also when the first one pulled already.
-      if (pinch && gesture?.kind === 'pull') gesture.pull.cancel();
-      if (pinch) gesture = { kind: 'pinch', view, ...pinch };
+      if (from && gesture?.kind === 'pull') gesture.pull.cancel();
+      if (from) gesture = { kind: 'pinch', view, from };
     };
     const onMove = (event: PointerEvent) => {
       if (!pointers.has(event.pointerId)) return;
       const point = place(event);
       pointers.set(event.pointerId, point);
       if (gesture?.kind === 'pinch') {
-        const now = startPinch();
-        if (!now) return;
-        // Moves with the fingers first, then zooms around their middle.
-        const moved = {
-          ...gesture.view,
-          x: gesture.view.x + now.middle.x - gesture.middle.x,
-          y: gesture.view.y + now.middle.y - gesture.middle.y,
-        };
-        show(zoom(moved, (gesture.view.scale * now.distance) / gesture.distance, now.middle));
+        const to = fingers();
+        if (to) show(pinch(gesture.view, gesture.from, to));
       } else if (gesture?.kind === 'pull') {
         gesture.pull.move(gesture.from.y - point.y);
       } else if (gesture?.kind === 'pan') {
@@ -105,10 +97,10 @@ export function usePhotoGestures(
     };
     const onUp = (event: PointerEvent) => {
       if (!pointers.delete(event.pointerId)) return;
-      const pinch = startPinch();
-      if (pinch) {
+      const from = fingers();
+      if (from) {
         // The third finger is gone. The pinch goes on with the other two.
-        gesture = { kind: 'pinch', view, ...pinch };
+        gesture = { kind: 'pinch', view, from };
         return;
       }
       const [left] = pointers.values();
@@ -135,7 +127,7 @@ export function usePhotoGestures(
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      show(zoom(view, view.scale * Math.exp(-wheelPixels(event) * WHEEL_SPEED), place(event)));
+      show(zoom(view, view.scale * wheelScale(event), place(event)));
     };
 
     stage.addEventListener('pointerdown', onDown);

@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "anthotype",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "send_metrics": false,
+  // Files are served without running the Worker, which is free. Only the API
+  // and addresses without a file reach it, so none of them get a page back.
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*"],
+  },
+  // scripts/deploy.ts fills in the names, the id and the address.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "anthotype", "migrations_dir": "migrations" },
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "anthotype" }],
+  "preview_urls": false,
+  "observability": { "enabled": true },
+}

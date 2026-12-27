@@ -1,6 +1,7 @@
-import type { Reply } from './decoder.worker.ts';
-import { AppError, toAppError } from './errors.ts';
-import { failed, ok, type Result } from './result.ts';
+import { AppError, toAppError } from '../../shared/errors.ts';
+import { failed, ok, type Result } from '../../shared/result.ts';
+import type { RawReply, Reply, Request, SmallPicture } from './decoder.worker.ts';
+import { workerError } from './program.ts';
 
 /** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
 export interface RawInfo {
@@ -31,28 +32,44 @@ export interface Raw {
  * worker: that returns the decoder's memory, and a crash cannot affect the
  * next file.
  */
-export async function tryDecodeRaw(file: Blob): Promise<Result<Raw>> {
+async function tryDecode(
+  request: Request,
+  onReady?: () => void,
+): Promise<Result<RawReply | SmallPicture>> {
   const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' });
   try {
-    const reply = await new Promise<Reply>((resolve, reject) => {
-      worker.onmessage = ({ data }) => resolve(data);
-      worker.onerror = ({ message }) =>
-        reject(
-          new AppError({
-            code: 'INTERNAL',
-            stage: 'decode',
-            message: message || 'the decoder did not start',
-          }),
-        );
-      worker.postMessage(file);
+    const reply = await new Promise<Exclude<Reply, { ready: true }>>((resolve, reject) => {
+      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if ('ready' in data) onReady?.();
+        else resolve(data);
+      };
+      worker.onerror = (event) => reject(workerError(event, 'decode'));
+      worker.postMessage(request);
     });
-    if ('error' in reply) return failed(new AppError(reply.error));
-    // The look holds megabytes of tables that only the engine needs.
-    const { look: _, ...info } = JSON.parse(reply.info);
-    return ok({ info, infoJson: reply.info, samples: reply.samples });
+    return 'error' in reply ? failed(new AppError(reply.error)) : ok(reply);
   } catch (thrown) {
     return failed(toAppError(thrown, 'decode'));
   } finally {
     worker.terminate();
   }
+}
+
+/** `onReady`: everything is loaded, and only the file itself is left to do. */
+export async function tryDecodeRaw(file: Blob, onReady?: () => void): Promise<Result<Raw>> {
+  const reply = await tryDecode({ file }, onReady);
+  if (!reply.ok) return reply;
+  const { info: infoJson, samples } = reply.value as RawReply;
+  // The look holds megabytes of tables that only the engine needs.
+  const { look: _, ...info } = JSON.parse(infoJson);
+  return ok({ info, infoJson, samples });
+}
+
+/** A PNG, at most `longEdge` long. Browsers cannot read TIFF. */
+export async function tryDecodeTiff(
+  file: Blob,
+  longEdge: number,
+  onReady?: () => void,
+): Promise<Result<SmallPicture>> {
+  const reply = await tryDecode({ file, longEdge }, onReady);
+  return reply.ok ? ok(reply.value as SmallPicture) : reply;
 }

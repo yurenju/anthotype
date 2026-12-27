@@ -1,4 +1,4 @@
-import type { Point } from '../view.ts';
+import { type Point, type Spread, spread } from '../view.ts';
 
 /** Where a pointer is, counted from the center of the stage. */
 export function placeOn(stage: HTMLElement, event: MouseEvent): Point {
@@ -10,11 +10,7 @@ export function placeOn(stage: HTMLElement, event: MouseEvent): Point {
 }
 
 /** The first two fingers, or null with less. */
-export function pinchOf(
-  pointers: ReadonlyMap<number, Point>,
-): { distance: number; middle: Point } | null {
+export function pinchOf(pointers: ReadonlyMap<number, Point>): Spread | null {
   const [a, b] = [...pointers.values()];
-  if (!a || !b) return null;
-  const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  return { distance: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), middle };
+  return a && b ? spread(a, b) : null;
 }

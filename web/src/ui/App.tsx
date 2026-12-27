@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef } from 'react';
 import { redo, undo } from '../actions.ts';
 import { editor, soak, useEditor } from '../app.ts';
 import { useStore } from '../store.ts';
@@ -7,16 +7,11 @@ import { PhonePanel } from './PhonePanel.tsx';
 import { PhotoView } from './PhotoView.tsx';
 import { StepsPanel } from './Steps.tsx';
 import { TopBar } from './TopBar.tsx';
+import { useIsDesktop } from './use-is-desktop.ts';
 import styles from './App.module.css';
 
-const wide = matchMedia('(min-width: 900px)');
-const onWide = (listener: () => void) => {
-  wide.addEventListener('change', listener);
-  return () => wide.removeEventListener('change', listener);
-};
-
 export function App() {
-  const isDesktop = useSyncExternalStore(onWide, () => wide.matches);
+  const isDesktop = useIsDesktop();
   const input = useRef<HTMLInputElement>(null);
   const busy = useEditor((state) => state.busy);
   const running = useStore(soak.store, (state) => state.running);

@@ -1,6 +1,6 @@
+import { type AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import { tryDecodeRaw, type Raw, type RawInfo } from './decoder.ts';
 import { type Backend, type GpuInfo, Screen } from './engine.ts';
-import { type AppError, type ErrorInfo, toAppError } from './errors.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
 import { type Channel, defaultParams, type Params, sameParams } from './params.ts';
