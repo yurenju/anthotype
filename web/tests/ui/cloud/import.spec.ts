@@ -330,7 +330,11 @@ test(
     await expect(
       page.getByText(isMobile ? '已經存好，開始上傳' : '可以拔掉記憶卡了'),
     ).toBeVisible();
-    const mine = page.getByRole('button', { name: /12 月 24 日 週四 19:00，還沒備份/ });
+    // After a reload, its name is also said when the library knew the photo before
+    // the thumbnail had arrived there, however fast that was.
+    const mine = page.getByRole('button', {
+      name: /12 月 24 日 週四 19:00(，P1\.JPG)?，還沒備份/,
+    });
     const isShown = () =>
       expect
         .poll(() => mine.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
