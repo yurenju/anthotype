@@ -6,7 +6,7 @@ const NBSP = '\u00a0';
 
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 
-function describeTime(seconds: number): string {
+function describeExposureTime(seconds: number): string {
   // Cameras also write 0.3" and longer without a fraction.
   if (seconds < 0.29) return `1/${Math.round(1 / seconds)}${NBSP}秒`;
   return `${round(seconds, 1)}${NBSP}秒`;
@@ -24,7 +24,7 @@ export function describeExposure(details: FileDetails): string | null {
   const { exposureTime, aperture, iso, focalLength, focalLength35 } = details;
   return (
     [
-      exposureTime && describeTime(exposureTime),
+      exposureTime && describeExposureTime(exposureTime),
       aperture && `f/${round(aperture, aperture < 1 ? 2 : 1)}`,
       iso && `ISO${NBSP}${iso.toLocaleString('en-US')}`,
       describeFocalLength(focalLength, focalLength35),
@@ -51,7 +51,7 @@ export function describeBytes(bytes: number): string {
   return `${value < 9.95 ? value.toFixed(1) : Math.round(value)} ${unit}`;
 }
 
-const SHORT: Record<string, string> = { JPEG: 'JPG', TIFF: 'TIF' };
+const SHORT: Record<string, string> = { JPEG: 'JPG', TIF: 'TIFF' };
 
 /** Such as DNG. That says more than `kind` to someone who has two files. */
 export function describeFormat(name: string): string {

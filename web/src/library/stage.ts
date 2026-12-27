@@ -1,7 +1,7 @@
-import { pinchOf, placeOn } from '../ui/pointers.ts';
 // Moves the open photo and the ones next to it: zooming, dragging and swiping.
 // It works on the elements directly, so that they follow a finger without
 // waiting for React.
+import { pinchOf, placeOn } from '../ui/pointers.ts';
 import {
   DETAIL_SCALE,
   DOUBLE_TAP_DISTANCE,

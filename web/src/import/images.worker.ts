@@ -17,8 +17,6 @@ export interface Images {
   thumbnail: Blob;
   /** Long edge 2560. */
   preview: Blob;
-  /** Width / height. */
-  ratio: number;
   /** 0xRRGGBB, the average. */
   color: number;
   /** Of the whole photo, the way it is shown. */
@@ -128,7 +126,6 @@ async function make(request: ImagesRequest): Promise<Images> {
     return {
       thumbnail: await thumbnail.canvas.convertToBlob({ type: 'image/webp', quality: 0.8 }),
       preview: await toPreview(preview.canvas),
-      ratio: width / height,
       color: averageOf(thumbnail),
       width,
       height,

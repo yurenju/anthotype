@@ -62,7 +62,7 @@ test('sizes have a unit that fits', () => {
 test('a format is named by the end of the file name', () => {
   assert.equal(describeFormat('PXL_1.RAW-02.ORIGINAL.dng'), 'DNG');
   assert.equal(describeFormat('a.jpeg'), 'JPG');
-  assert.equal(describeFormat('a.TIFF'), 'TIF');
+  assert.equal(describeFormat('a.TIF'), 'TIFF');
   assert.equal(describeFormat('scan'), '檔案');
 });
 
