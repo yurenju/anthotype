@@ -95,8 +95,8 @@ export function YearRail({ grid, isDesktop }: { grid: Grid; isDesktop: boolean }
       ArrowRight: () => grid.goToMonth(1),
       ArrowUp: () => grid.goToMonth(-1),
       ArrowLeft: () => grid.goToMonth(-1),
-      PageDown: () => grid.goToMonth(12),
-      PageUp: () => grid.goToMonth(-12),
+      PageDown: () => grid.goToYear(1),
+      PageUp: () => grid.goToYear(-1),
       Home: () => grid.goToEnd('newest'),
       End: () => grid.goToEnd('oldest'),
     };

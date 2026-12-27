@@ -21,6 +21,7 @@ import {
   type Shape,
   shapeOf,
   type ThumbnailSize,
+  yearAway,
 } from './layout.ts';
 import type { PhotoList } from './photo-list.ts';
 import styles from './grid.module.css';
@@ -242,23 +243,41 @@ export class Grid {
     this.#stopped();
   }
 
-  /** To the start of a month: 1 is the next one with photos, -1 the one before. */
-  goToMonth(distance: number): void {
+  /** Where each month with photos starts, the newest first. */
+  #monthStarts(): { month: number; top: number }[] {
     const { layout, list } = this.store.get();
-    if (!layout?.length || !list) return;
-    const starts: number[] = [];
-    let month = 0;
+    const starts: { month: number; top: number }[] = [];
+    if (!layout || !list) return starts;
     for (let row = 0; row < layout.length; row++) {
-      if (layout.kinds[row] === 'photos' || monthAt(layout, list, row) === month) continue;
-      month = monthAt(layout, list, row);
-      starts.push(layout.tops[row] ?? 0);
+      if (layout.kinds[row] === 'photos') continue;
+      const month = monthAt(layout, list, row);
+      if (starts.at(-1)?.month !== month) starts.push({ month, top: layout.tops[row] ?? 0 });
     }
+    return starts;
+  }
+
+  /** To the start of a month: 1 is the next one with photos, -1 the one before. */
+  goToMonth(distance: 1 | -1): void {
+    const starts = this.#monthStarts();
     const top = this.#scroller.scrollTop;
-    const current = starts.findLastIndex((start) => start <= top + 1);
+    const current = starts.findLastIndex((start) => start.top <= top + 1);
     // Going back first goes to the start of this month.
-    const isInside = distance < 0 && (starts[current] ?? 0) < top - 1;
-    const next = Math.max(0, Math.min(starts.length - 1, current + distance + (isInside ? 1 : 0)));
-    this.#scroller.scrollTop = starts[next] ?? 0;
+    const isInside = distance < 0 && (starts[current]?.top ?? 0) < top - 1;
+    const next = Math.max(0, Math.min(starts.length - 1, current + (isInside ? 0 : distance)));
+    this.#scroller.scrollTop = starts[next]?.top ?? 0;
+  }
+
+  /** One year older (1) or newer (-1). */
+  goToYear(direction: 1 | -1): void {
+    const { month } = this;
+    if (month === null) return;
+    const starts = this.#monthStarts();
+    const next = yearAway(
+      starts.map(({ month }) => month),
+      month,
+      direction,
+    );
+    this.#scroller.scrollTop = starts.find(({ month }) => month === next)?.top ?? 0;
   }
 
   goToEnd(end: 'newest' | 'oldest'): void {

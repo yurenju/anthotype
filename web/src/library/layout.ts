@@ -246,6 +246,17 @@ export function monthAt(layout: Layout, list: PhotoList, row: number): number {
   return layout.kinds[row] === 'month' ? first : monthOf(list.takenAt[first] ?? 0);
 }
 
+/**
+ * From one month to the one a year older (1) or newer (-1), or the next one in
+ * that direction when it has no photos. `months` starts with the newest.
+ */
+export function yearAway(months: readonly number[], month: number, direction: 1 | -1): number {
+  const wanted = month - direction * 100;
+  return direction > 0
+    ? (months.find((other) => other <= wanted) ?? months.at(-1) ?? month)
+    : (months.findLast((other) => other >= wanted) ?? months[0] ?? month);
+}
+
 /** A place that is still right when the list or the layout has changed. */
 export type Anchor =
   | { kind: 'top' }

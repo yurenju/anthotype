@@ -15,6 +15,7 @@ import {
   rowsBetween,
   type Shape,
   shapeOf,
+  yearAway,
   yearsOf,
 } from './layout.ts';
 import { PhotoList } from './photo-list.ts';
@@ -267,4 +268,16 @@ test('huge screens get larger photos, so that never more than 200 are needed', (
   // 3800 × 2000 pixels with photos of 120 × 160 would be about 400.
   const { target } = shapeOf('small', 3800, 2000, true);
   assert.ok((3800 * 2000) / (target * target * 1.2) < 150);
+});
+
+test('a year away is a calendar year, or the next month with photos', () => {
+  const months = [202612, 202611, 202603, 202512, 202511, 202204, 201901];
+  assert.equal(yearAway(months, 202612, 1), 202512);
+  // Nothing in March 2025, so the first one before that.
+  assert.equal(yearAway(months, 202603, 1), 202204);
+  assert.equal(yearAway(months, 201901, 1), 201901);
+  assert.equal(yearAway(months, 202512, -1), 202612);
+  // Nothing in April 2023, so the first one after that.
+  assert.equal(yearAway(months, 202204, -1), 202511);
+  assert.equal(yearAway(months, 202611, -1), 202612);
 });
