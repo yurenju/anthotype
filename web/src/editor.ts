@@ -1,9 +1,10 @@
 import { type AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
-import { tryDecodeRaw, type Raw, type RawInfo } from './decoder.ts';
-import { type Backend, type GpuInfo, Screen } from './engine.ts';
+import type { Result } from '../../shared/result.ts';
+import type { Raw, RawInfo } from './decoder.ts';
+import type { Backend, GpuInfo, Screen } from './engine.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
-import { type Channel, defaultParams, type Params, sameParams } from './params.ts';
+import { type Channel, type CurvePoint, defaultParams, type Params, sameParams } from './params.ts';
 import { Store } from './store.ts';
 
 /** Longest side of the picture. Keeps the original off a phone's GPU. */
@@ -56,6 +57,34 @@ export interface State {
   recentErrors: (ErrorInfo & { at: string })[];
 }
 
+type Engine = Screen['engine'];
+/** What the editor uses of a `Screen`. */
+export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close'> & {
+  engine: Pick<
+    Engine,
+    | 'asShotLight'
+    | 'check'
+    | 'loadChart'
+    | 'loadRaw'
+    | 'outputSize'
+    | 'present'
+    | 'readPixels'
+    | 'setParams'
+    | 'startHistogram'
+    | 'startPick'
+    | 'takeHistogram'
+    | 'takePick'
+  >;
+};
+
+/** The parts that need WebAssembly. Unit tests replace them. */
+export interface EditorSurroundings {
+  openScreen(backend: Backend): Promise<EngineScreen>;
+  tryDecodeRaw(file: Blob): Promise<Result<Raw>>;
+  /** Outputs of a curve, like the engine draws it. */
+  curveOutputs(points: readonly CurvePoint[], inputs: number[]): number[];
+}
+
 const isDeviceLost = (thrown: unknown): boolean =>
   toAppError(thrown, 'gpu').code === 'GPU_DEVICE_LOST';
 
@@ -79,7 +108,8 @@ export class Editor {
     error: null,
     recentErrors: [],
   });
-  #screen: Screen | null = null;
+  #around: EditorSurroundings | null = null;
+  #screen: EngineScreen | null = null;
   /** Kept to load again on another device. */
   #source: Raw | 'chart' | null = null;
   /** Whether the engine holds the source. */
@@ -100,6 +130,15 @@ export class Editor {
   constructor() {
     // The engine reports a loss only when asked.
     setInterval(() => this.#checkDevice(), 500);
+  }
+
+  /** Comes before everything else. */
+  connect(around: EditorSurroundings): void {
+    this.#around = around;
+  }
+  get around(): EditorSurroundings {
+    if (!this.#around) throw new Error('the editor is not connected');
+    return this.#around;
   }
 
   get state(): State {
@@ -131,7 +170,7 @@ export class Editor {
   loadFile(file: Blob): Promise<void> {
     return this.#run('load', async () => {
       const start = performance.now();
-      const raw = await tryDecodeRaw(file);
+      const raw = await this.around.tryDecodeRaw(file);
       if (!raw.ok) throw raw.error;
       const decoded = performance.now();
       const params = defaultParams();
@@ -333,7 +372,7 @@ export class Editor {
   /** Replaces the engine and brings the photo back. */
   async #open(backend: Backend): Promise<void> {
     this.#close();
-    const screen = await Screen.open(backend);
+    const screen = await this.around.openScreen(backend);
     this.#screen = screen;
     this.store.set({ gpu: screen.gpu });
     this.#host?.append(screen.canvas);
@@ -384,7 +423,7 @@ export class Editor {
     }
   }
 
-  #requireScreen(): Screen {
+  #requireScreen(): EngineScreen {
     if (this.#screen) return this.#screen;
     throw toAppError(
       JSON.stringify({ code: 'GPU_UNAVAILABLE', stage: 'gpu-setup', message: 'no engine' }),
@@ -499,7 +538,7 @@ export class Editor {
   }
 
   /** Builds a new engine, on WebGL2 when the old backend does not hold. */
-  async #rebuild(lost: Screen, error: AppError): Promise<void> {
+  async #rebuild(lost: EngineScreen, error: AppError): Promise<void> {
     // Two checks can notice the same loss.
     if (this.#screen !== lost) return;
     const relapsed = performance.now() - this.#lastLoss < RELAPSE_MS;

@@ -1,6 +1,5 @@
 import { canEdit, editor, showToast } from './app.ts';
 import { canRemove, movePoint, pointAt, removePoint } from './curve.ts';
-import { curveOutputs } from './engine.ts';
 import type { Channel, CurvePoint } from './params.ts';
 import { Store, useStore } from './store.ts';
 
@@ -36,7 +35,8 @@ export function togglePulling(): void {
   showToast(pulling ? '在照片上按住，往上變亮，往下變暗' : null, 2600);
 }
 
-const selected = () => {
+/** The curve that is shown, and which of its points is selected. */
+export const selection = () => {
   const { channel, point } = editing.get();
   const points = editor.state.params.curve[channel];
   return { channel, points, index: point !== null && points[point] ? point : null };
@@ -66,15 +66,17 @@ function curveName(channel: Channel): string {
 
 /** Selects the point for an input, or a new one. `reach` is a distance between inputs. */
 export function grabPoint(input: number, reach: number): void {
-  const { channel, points } = selected();
-  const grabbed = pointAt(points, input, reach, curveOutputs);
+  const { channel, points } = selection();
+  const grabbed = pointAt(points, input, reach, (curve, inputs) =>
+    editor.around.curveOutputs(curve, inputs),
+  );
   write(channel, grabbed.points);
   selectPoint(grabbed.index);
 }
 
 /** The selected point, or null. */
 export function selectedPoint(): CurvePoint | null {
-  const { points, index } = selected();
+  const { points, index } = selection();
   return index === null ? null : (points[index] ?? null);
 }
 
@@ -83,7 +85,7 @@ export const pointText = ([input, output]: CurvePoint): string =>
   `輸入 ${toLevel(input)}，輸出 ${toLevel(output)}`;
 
 export function moveSelected(to: CurvePoint): void {
-  const { channel, points, index } = selected();
+  const { channel, points, index } = selection();
   if (index === null || !canEdit()) return;
   const moved = movePoint(points, index, to);
   write(channel, moved);
@@ -91,7 +93,7 @@ export function moveSelected(to: CurvePoint): void {
 }
 
 export function removeSelected(): void {
-  const { channel, points, index } = selected();
+  const { channel, points, index } = selection();
   if (!canRemove(points, index) || !canEdit()) return;
   const [input = 0] = points[index] ?? [];
   write(channel, removePoint(points, index));
