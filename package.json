@@ -11,7 +11,7 @@
     "setup:dev": "node scripts/setup.ts",
     "check": "node scripts/check.ts",
     "verify": "node scripts/check.ts --verify",
-    "fix": "cargo fmt --all && biome check --write .",
+    "fix": "cargo fmt --all && oxlint --fix && oxfmt",
     "dev": "node scripts/build-wasm.ts && vite web",
     "build": "node scripts/build-wasm.ts --optimize && node scripts/licenses.ts && vite build web",
     "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
@@ -19,10 +19,12 @@
     "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.12",
     "@playwright/test": "1.63.0",
     "@types/node": "22.20.8",
     "binaryen": "134.0.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2",
     "vite": "8.4.6"
   },

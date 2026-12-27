@@ -229,6 +229,7 @@ test('the photo survives a switch to a backend that cannot show it', async ({ pa
   await page.evaluate((other) => {
     if (other === 'webgl2') {
       // Too small for the photo, so the switch fails after the engine started.
+      // oxlint-disable-next-line typescript/unbound-method -- called with its own `this` below
       const { getParameter } = WebGL2RenderingContext.prototype;
       WebGL2RenderingContext.prototype.getParameter = function (name) {
         return name === this.MAX_TEXTURE_SIZE ? 64 : getParameter.call(this, name);

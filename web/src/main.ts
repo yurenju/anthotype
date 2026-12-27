@@ -142,7 +142,7 @@ async function startSoak(durationMs = SOAK_MS): Promise<SoakResult> {
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   // Lets the same file be chosen again.
-  if (file) editor.loadFile(file).finally(() => (fileInput.value = ''));
+  if (file) void editor.loadFile(file).finally(() => (fileInput.value = ''));
 });
 resetButton.addEventListener('click', () => editor.setParams(defaultParams()));
 exposure.addEventListener('input', () =>
@@ -172,7 +172,7 @@ for (const input of backendInputs) {
 }
 soakButton.addEventListener('click', () => {
   if (soakControl) soakControl.abort();
-  else startSoak();
+  else void startSoak();
 });
 element('copy').addEventListener('click', async () => {
   const text = JSON.stringify(createDiagnostics(editor.state, soak), null, 2);

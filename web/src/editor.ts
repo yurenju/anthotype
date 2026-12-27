@@ -251,7 +251,8 @@ export class Editor {
   }
 
   #requestDraw(): void {
-    this.#frame ??= requestAnimationFrame((now) => {
+    if (this.#frame !== null) return;
+    this.#frame = requestAnimationFrame((now) => {
       this.#frame = null;
       // The action that is running asks for a new frame when it ends.
       if (this.#state.busy || !this.#loaded) return;
@@ -288,7 +289,7 @@ export class Editor {
   #recoverOrFail(error: AppError): void {
     const screen = this.#screen;
     if (error.code === 'GPU_DEVICE_LOST' && screen) {
-      this.#run('recover', () => this.#rebuild(screen, error));
+      void this.#run('recover', () => this.#rebuild(screen, error));
     } else {
       this.#fail(error);
     }
