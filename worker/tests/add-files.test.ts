@@ -248,7 +248,9 @@ test('checks many files at once, by name and by hash', async () => {
     { hash: 'f'.repeat(64) },
   ];
   const expected = ['stored', 'new', 'new', 'new', 'new', 'waiting', 'stored', 'waiting', 'new'];
-  expect(await read(await device.post('/api/files/check', { files }))).toEqual({ files: expected });
+  expect(await read(await device.post('/api/files/check', { files }))).toMatchObject({
+    files: expected,
+  });
 
   const many = Array.from({ length: 999 }, (_, i) => ({ ...known, name: `IMG_${i}.JPG`, size: 5 }));
   const answer = await read<CheckedFiles>(
@@ -280,4 +282,72 @@ test('incomplete requests are refused as a whole', async () => {
     expect(await codeOf(response)).toBe('REQUEST_INVALID');
   }
   expect(await device.list()).toEqual([]);
+});
+
+describe('a file that turns out not to be drawable', () => {
+  /** 2: this app cannot draw it, see `PhotoRow`. */
+  const isDrawable = async () => ((await device.list())[0]?.[5] ?? 0) < 2;
+
+  test('is corrected when it is announced again, and others hear about it', async () => {
+    const { file } = await dng();
+    await device.add([file]);
+    expect(await isDrawable()).toBe(true);
+    const { change } = await device.first();
+    const [again] = await device.add([{ ...file, displayable: false }]);
+    expect(again).toMatchObject({ photoId: file.photoId, stored: false });
+    expect(await isDrawable()).toBe(false);
+    expect((await device.changes(change)).photos).toEqual([expect.arrayContaining([file.photoId])]);
+    expect((await device.photo(file.photoId)).files[0]?.displayable).toBe(false);
+
+    // Another device only guesses by the name when it says that it can.
+    const later = (await device.first()).change;
+    await device.add([{ ...file, displayable: false }]);
+    await device.add([file]);
+    expect((await device.changes(later)).photos).toEqual([]);
+  });
+
+  test('does not matter when the photo has another file or a picture', async () => {
+    const [raw, jpeg] = await Promise.all([dng(), jpg()]);
+    await device.add([raw.file, jpeg.file]);
+    await device.add([{ ...raw.file, displayable: false }]);
+    expect(await isDrawable()).toBe(true);
+    expect((await device.photo(raw.file.photoId)).files.map((file) => file.displayable)).toEqual([
+      true,
+      false,
+    ]);
+
+    const only = await dng({ capturedAt: EVENING + 60_000 });
+    await device.add([only.file]);
+    await env.DB.prepare("UPDATE photos SET thumbnail = '00000000' WHERE id = ?")
+      .bind(only.file.photoId)
+      .run();
+    await device.add([{ ...only.file, displayable: false }]);
+    expect(await isDrawable()).toBe(true);
+  });
+});
+
+test('a check by hash says which photo the file belongs to', async () => {
+  const [known, partner, other, untimed] = await Promise.all([
+    jpg(),
+    dng(),
+    dng({ capturedAt: EVENING + 60_000 }),
+    dng({ capturedAt: null }),
+  ]);
+  await device.add([known.file]);
+  await device.upload(known.file.hash, known.content);
+  const files = [known, partner, other, untimed].map(({ file: { hash, name, capturedAt } }) => ({
+    hash,
+    name,
+    capturedAt,
+  }));
+  const id = known.file.photoId;
+  expect(await read<CheckedFiles>(await device.post('/api/files/check', { files }))).toEqual({
+    files: ['stored', 'new', 'new', 'new'],
+    // Without a time, only an import can tell.
+    photos: [id, id, null, null],
+  });
+  // Nothing is written.
+  expect(await device.list()).toHaveLength(1);
+  const wrong = { files: [{ hash: known.file.hash, name: 5 }] };
+  expect(await codeOf(await device.post('/api/files/check', wrong))).toBe('REQUEST_INVALID');
 });

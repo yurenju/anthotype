@@ -102,12 +102,15 @@ export function tryReadFilesToCheck(body: unknown): Result<CheckFiles['files']> 
   }
   const fine = files.every((file: unknown) => {
     if (!isObject(file)) return false;
-    if ('hash' in file) return isHash(file.hash);
     const { name, size, capturedAt } = file as {
       name?: unknown;
       size?: unknown;
       capturedAt?: unknown;
     };
+    if ('hash' in file) {
+      const isNamed = name === undefined || isName(name);
+      return isHash(file.hash) && isNamed && orNull(capturedAt ?? null, isTime);
+    }
     return isName(name) && isSize(size) && orNull(capturedAt, isTime);
   });
   return fine ? ok(files as CheckFiles['files']) : invalid('A file is not complete.');

@@ -56,12 +56,15 @@ export async function tryStoreImage(
   );
   if (!stored.ok) return stored;
   if (kind === 'preview') {
-    // The list does not mention it, so nobody has to hear about it.
-    await DB.prepare(
-      'UPDATE photos SET preview = ?2 WHERE id = ?1 AND deleted = 0 AND preview IS NOT ?2',
-    )
-      .bind(photoId, image)
-      .run();
+    // The list does not mention it, but another device may have the photo open.
+    const differs = 'id = ?1 AND deleted = 0 AND preview IS NOT ?2';
+    await DB.batch([
+      DB.prepare(nextChange(`EXISTS (SELECT 1 FROM photos WHERE ${differs})`)).bind(photoId, image),
+      DB.prepare(`UPDATE photos SET preview = ?2, change = ${LAST_CHANGE} WHERE ${differs}`).bind(
+        photoId,
+        image,
+      ),
+    ]);
   } else {
     const differs = `id = ?1 AND deleted = 0
       AND (thumbnail IS NOT ?2 OR ratio IS NOT ?3 OR color IS NOT ?4)`;

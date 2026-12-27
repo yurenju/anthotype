@@ -62,14 +62,18 @@ test('a thumbnail shows up in the list, can be cached forever and needs the logi
   expect((await device.photo(id)).thumbnail).toBe(second);
 });
 
-test('a preview may be a JPEG and does not change the list', async () => {
+test('a preview may be a JPEG, and others hear about it although the list looks the same', async () => {
   const image = createContent(400_000);
-  const { change } = await device.first();
+  const { change, photos } = await device.first();
   const path = `/api/photos/${id}/preview?hash=${await sha256(image)}`;
   const { image: name } = await read<StoredImage>(
     await device.send('PUT', path, image, 'image/jpeg'),
   );
-  expect((await device.first()).change).toBe(change);
+  // Another device may have the photo open.
+  expect(await device.changes(change)).toMatchObject({ photos, change: change + 1 });
+  // Again: nothing new.
+  await read(await device.send('PUT', path, image, 'image/jpeg'));
+  expect((await device.first()).change).toBe(change + 1);
   expect(await device.photo(id)).toMatchObject({ preview: name, thumbnail: null });
   const response = await device.request(previewPath(id, name));
   expect(response.headers.get('content-type')).toBe('image/jpeg');

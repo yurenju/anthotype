@@ -42,7 +42,7 @@ const answerFile = (c: AppContext, result: Result<Response>) =>
 library.post('/api/files/check', limited, async (c) => {
   const files = tryReadFilesToCheck(await readJson(c));
   if (!files.ok) return answerFailure(c, files.error);
-  return c.json<CheckedFiles>({ files: await checkFiles(c.env.DB, files.value) });
+  return c.json<CheckedFiles>(await checkFiles(c.env.DB, files.value));
 });
 
 library.post('/api/files', limited, async (c) => {

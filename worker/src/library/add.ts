@@ -12,7 +12,7 @@ import {
 } from './sql.ts';
 import { toThousandths } from './validate.ts';
 
-/** Each one asks up to 10 queries, and the free plan allows 50 per request. */
+/** Each one asks up to 11 queries, and the free plan allows 50 per request. */
 const MAX_ATTEMPTS = 4;
 
 /** A photo while the rules are applied. */
@@ -20,6 +20,8 @@ interface Draft extends NewPhotoRow {
   thumbnail: string | null;
   preview: string | null;
   names: string[];
+  /** How many of its files this app can draw. */
+  drawable: number;
   capturedAt: number | null;
   sameImport: boolean;
   /** Whether `imports` already says so. */
@@ -43,11 +45,13 @@ interface PhotoRow {
   preview: string | null;
   /** JSON, the names of its files. */
   names: string;
+  drawable: number;
   imported: 0 | 1;
 }
 interface KnownRow {
   hash: string;
   photo_id: string;
+  displayable: 0 | 1;
   stored: 0 | 1;
   thumbnail: 0 | 1;
   preview: 0 | 1;
@@ -82,7 +86,7 @@ async function read(DB: D1Database, { importId, files }: AddFiles) {
   const [library, known, taken, photos] = await DB.batch([
     DB.prepare('SELECT last_change FROM library'),
     DB.prepare(
-      `SELECT hash, photo_id, stored_at IS NOT NULL AS stored,
+      `SELECT hash, photo_id, files.displayable, stored_at IS NOT NULL AS stored,
               thumbnail IS NOT NULL AS thumbnail, preview IS NOT NULL AS preview
        FROM files JOIN photos ON photos.id = photo_id
        WHERE hash IN (SELECT value FROM json_each(?))`,
@@ -94,6 +98,7 @@ async function read(DB: D1Database, { importId, files }: AddFiles) {
       `SELECT id, name, shot, taken_at, taken_by_camera, utc_offset, displayable, waiting, ratio,
               thumbnail, preview,
               (SELECT json_group_array(name) FROM files WHERE photo_id = photos.id) AS names,
+              (SELECT count(*) FROM files WHERE photo_id = photos.id AND displayable) AS drawable,
               EXISTS (SELECT 1 FROM imports WHERE import_id = ?2 AND shot = photos.shot
                       AND photo_id = photos.id) AS imported
        FROM photos WHERE id IN (${CANDIDATES}) AND deleted = 0 ORDER BY id`,
@@ -125,6 +130,7 @@ function toDrafts({ photos, known }: Awaited<ReturnType<typeof read>>): Draft[] 
     thumbnail: photo.thumbnail,
     preview: photo.preview,
     names: JSON.parse(photo.names) as string[],
+    drawable: photo.drawable,
     capturedAt: photo.taken_by_camera ? photo.taken_at : null,
     sameImport: photo.imported === 1 || again.has(photo.id),
     importKnown: photo.imported === 1,
@@ -147,6 +153,10 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
       preview: preview === 1,
     });
   }
+  const drawable = new Map(
+    state.known.map(({ hash, displayable }) => [hash, displayable === 1] as const),
+  );
+  const undrawable: string[] = [];
   const files: NewFileRow[] = [];
   // Files with a capture time first: then it does not matter in which order
   // the files of one request come.
@@ -156,7 +166,19 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
   for (const file of sorted) {
     const { hash, name, capturedAt, utcOffset, displayable } = file;
     // The same content under another name adds nothing.
-    if (answers.has(hash)) continue;
+    const known = answers.get(hash);
+    if (known) {
+      if (displayable || !drawable.get(hash)) continue;
+      // A device has tried it. The first announcement had only guessed.
+      drawable.set(hash, false);
+      undrawable.push(hash);
+      const photo = drafts.find(({ id }) => id === known.photoId);
+      if (!photo) continue;
+      photo.drawable -= 1;
+      photo.displayable = photo.drawable > 0 || (photo.thumbnail ?? photo.preview) !== null;
+      photo.changed = true;
+      continue;
+    }
     const ratio = file.ratio === null ? null : toThousandths(file.ratio);
     let photo = findPhoto(file, drafts);
     if (photo) {
@@ -169,6 +191,7 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
       photo.ratio ??= ratio;
       photo.waiting += 1;
       photo.names.push(name);
+      photo.drawable += Number(displayable);
       photo.sameImport = true;
       photo.changed = true;
     } else {
@@ -188,6 +211,7 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
         thumbnail: null,
         preview: null,
         names: [name],
+        drawable: Number(displayable),
         capturedAt,
         sameImport: true,
         importKnown: false,
@@ -208,14 +232,22 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
   const changed = drafts.filter((photo) => photo.changed);
   for (const [index, photo] of changed.entries()) photo.change = state.lastChange + index + 1;
   const imported = drafts.filter(({ sameImport, importKnown }) => sameImport && !importKnown);
-  return ok({ files, changed, imported, answers });
+  return ok({ files, undrawable, changed, imported, answers });
+}
+
+interface Plan {
+  changed: Draft[];
+  imported: Draft[];
+  files: NewFileRow[];
+  /** Hashes of known files that turned out to be impossible to draw. */
+  undrawable: string[];
 }
 
 /** Writes the plan, unless anything has changed since `lastChange` was read. */
 function write(
   DB: D1Database,
   { lastChange, importId }: { lastChange: number; importId: string },
-  { changed, imported, files }: { changed: Draft[]; imported: Draft[]; files: NewFileRow[] },
+  { changed, imported, files, undrawable }: Plan,
 ) {
   const months = new Map<number, number>();
   const count = (month: number, difference: number) =>
@@ -246,6 +278,10 @@ function write(
       changed.filter(({ countedIn }) => countedIn !== null),
     ),
     run(INSERT_FILES, files),
+    run(
+      'UPDATE files SET displayable = 0 WHERE hash IN (SELECT value FROM json_each(?))',
+      undrawable,
+    ),
     DB.prepare(
       `INSERT INTO imports (import_id, shot, photo_id)
        SELECT ?, value ->> 'shot', value ->> 'id' FROM json_each(?)`,
@@ -270,9 +306,9 @@ export async function tryAddFiles(DB: D1Database, request: AddFiles): Promise<Re
     const state = await read(DB, request);
     const plan = tryPlan(request, state);
     if (!plan.ok) return plan;
-    const { files, imported, answers } = plan.value;
+    const { files, undrawable, imported, answers } = plan.value;
     try {
-      if (files.length > 0 || imported.length > 0) {
+      if (files.length + undrawable.length + imported.length > 0) {
         await write(DB, { ...state, importId: request.importId }, plan.value);
       }
       return ok(request.files.map(({ hash }) => answers.get(hash) as AddedFile));

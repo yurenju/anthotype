@@ -2,7 +2,8 @@
 // the login. How an import works:
 //
 // 1. `POST /api/files/check` with names, sizes and capture times: what to show
-//    before anything has been read completely.
+//    before anything has been read completely. Later once more with the hashes,
+//    so that what the library has already leaves the device soon.
 // 2. When a file is safe on the device and its hash is known:
 //    `POST /api/files`. From now on, all devices see the photo as "not backed
 //    up yet". The answer says which photo each file belongs to.
@@ -73,7 +74,8 @@ export interface FileDetails {
  */
 export type FileToCheck =
   | { name: string; size: number; capturedAt: number | null }
-  | { hash: string };
+  /** With a name and a time, the answer also says which photo it would join. */
+  | { hash: string; name?: string; capturedAt?: number | null };
 
 /**
  * `waiting`: some device has announced it, but the original has not arrived.
@@ -88,6 +90,12 @@ export interface CheckFiles {
 /** In the same order. */
 export interface CheckedFiles {
   files: FileState[];
+  /**
+   * For files with a hash: the photo that has this content, or that a file with
+   * this name and time belongs to. Null when there is none, or when only the
+   * import can tell.
+   */
+  photos: (string | null)[];
 }
 
 // -- Adding files --
@@ -108,7 +116,10 @@ export interface NewFile {
   /** Minutes east of UTC on this device at that time. Without a capture time, it dates the photo. */
   modifiedOffset: number;
   kind: FileKind;
-  /** Whether this app can draw it. */
+  /**
+   * Whether this app can draw it. Before someone has tried, that is a guess by
+   * the name. Announce the file again with `false` when it was wrong.
+   */
   displayable: boolean;
   /** Local time, or null when the file does not say it. */
   capturedAt: number | null;
@@ -167,7 +178,7 @@ export type Upload =
 
 // -- The list --
 
-/** Only what the layout needs. Read it with `readListedPhoto`. */
+/** Only what the layout needs. `PhotoList` of the page reads it. */
 export type PhotoRow = [
   id: string,
   takenAt: number,
@@ -200,25 +211,6 @@ export interface ListedPhoto {
 }
 
 export const isDeleted = (row: PhotoRow | DeletedRow): row is DeletedRow => row.length === 1;
-
-export const readListedPhoto = ([
-  id,
-  takenAt,
-  ratio,
-  color,
-  thumbnail,
-  flags,
-  name,
-]: PhotoRow): ListedPhoto => ({
-  id,
-  takenAt,
-  ratio: ratio && ratio / 1000,
-  color,
-  thumbnail,
-  backedUp: (flags & 1) === 0,
-  displayable: (flags & 2) === 0,
-  name: name ?? null,
-});
 
 /** `GET /api/photos?before=<next>`: the next batch, newest first. */
 export interface PhotoBatch {
