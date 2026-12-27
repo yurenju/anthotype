@@ -15,6 +15,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["web", "scripts", "playwright.config.ts"],
+  "include": ["web", "shared", "scripts", "worker/*.ts", "playwright.config.ts"],
   "exclude": ["web/dist"]
 }

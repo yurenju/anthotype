@@ -1,5 +1,5 @@
 //! JavaScript bindings for the engine. Errors are thrown as the JSON of
-//! `anthotype_frame::Error`; `web/src/errors.ts` turns them into objects.
+//! `anthotype_frame::Error`; `shared/errors.ts` turns them into objects.
 #![cfg(target_arch = "wasm32")]
 
 use anthotype_engine::{Backend, Curve, CurvePoint, DeviceHandle, Engine, Params, Tones};

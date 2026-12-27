@@ -1,4 +1,4 @@
-import { type ErrorInfo, toAppError } from './errors.ts';
+import { type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import init, { decode } from './wasm/web-decoder.js';
 import wasmUrl from './wasm/web-decoder_bg.wasm?url';
 

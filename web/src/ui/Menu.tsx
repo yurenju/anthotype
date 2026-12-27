@@ -1,10 +1,10 @@
 import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
+import { AppError } from '../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
 import { editor, soak, useEditor, isReady } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
 import type { Backend } from '../engine.ts';
-import { AppError } from '../errors.ts';
-import { failed, ok, type Result } from '../result.ts';
 import type { SoakResult } from '../soak.ts';
 import { useStore } from '../store.ts';
 import { ICON } from './icon.ts';

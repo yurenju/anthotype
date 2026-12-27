@@ -1,6 +1,6 @@
+import { AppError, toAppError } from '../../shared/errors.ts';
+import { failed, ok, type Result } from '../../shared/result.ts';
 import type { Reply } from './decoder.worker.ts';
-import { AppError, toAppError } from './errors.ts';
-import { failed, ok, type Result } from './result.ts';
 
 /** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
 export interface RawInfo {
