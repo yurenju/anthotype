@@ -1,7 +1,9 @@
 import { Collapsible } from '@base-ui/react/collapsible';
-import { ChevronDown, ChevronUp } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { ChevronDown, ChevronUp, Crop, SlidersVertical } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
+import { editor, useEditor } from '../app.ts';
+import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
 import { ICON } from './icon.ts';
@@ -9,9 +11,53 @@ import { Slider } from './Slider.tsx';
 import styles from './DesktopPanel.module.css';
 
 export function DesktopPanel() {
+  const cropping = useEditor((state) => state.cropping);
   return (
     <aside className={styles.panel} aria-label="調整">
+      <ModeSwitch cropping={cropping} />
       <HistogramChart />
+      {cropping && <DesktopCropPanel />}
+      {/* Only hidden, so that closed groups stay closed. */}
+      <div hidden={cropping}>
+        <Adjustments cropping={cropping} />
+      </div>
+    </aside>
+  );
+}
+
+function ModeSwitch({ cropping }: { cropping: boolean }) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'r' || event.repeat) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if ((event.target as Element).closest('input, textarea')) return;
+      editor.setCropping(!editor.state.cropping);
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, []);
+  return (
+    <div className={styles.modes} role="group" aria-label="面板">
+      <button type="button" aria-pressed={!cropping} onClick={() => editor.setCropping(false)}>
+        <SlidersVertical {...ICON} />
+        調整
+      </button>
+      <button
+        type="button"
+        title="裁切（R）"
+        aria-pressed={cropping}
+        onClick={() => editor.setCropping(true)}
+      >
+        <Crop {...ICON} />
+        裁切
+      </button>
+    </div>
+  );
+}
+
+function Adjustments({ cropping }: { cropping: boolean }) {
+  return (
+    <>
       <Group title="亮度">
         {LIGHT.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
@@ -28,9 +74,10 @@ export function DesktopPanel() {
         ))}
       </Group>
       <Group title="曲線">
-        <CurvePanel />
+        {/* Not kept, because dragging on the photo depends on it being open. */}
+        {!cropping && <CurvePanel />}
       </Group>
-    </aside>
+    </>
   );
 }
 

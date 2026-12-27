@@ -7,9 +7,10 @@ import { workerError } from './program.ts';
 export interface RawInfo {
   make: string;
   model: string;
+  /** Of the sensor, with borders that are not shown. */
   width: number;
   height: number;
-  /** The part to show, before it is turned. */
+  /** The part to show, before `orientation` turns it. */
   crop: { width: number; height: number };
   /** EXIF, 1 to 8. */
   orientation: number;

@@ -70,8 +70,8 @@ if (values.file) {
   await page.evaluate(() => window.__anthotype.loadChart());
 }
 if (params) await page.evaluate((params) => window.__anthotype.setParams(params), params);
-// Reading back also waits until the last parameters are drawn. Without a photo
-// it would only hide the error that explains why.
+// Reading back also finds problems with the last parameters. Without a photo it
+// would only hide the error that explains why.
 const readError = await page.evaluate(() =>
   window.__anthotype.getState().error
     ? null
@@ -81,6 +81,9 @@ const readError = await page.evaluate(() =>
       ),
 );
 if (readError) log.push(`[readPixels] ${readError}`);
+// The page draws in the next frame after that, and only then knows the size of
+// a crop. Its frame was asked for first, so it is done before this one.
+await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 const state = await page.evaluate(() => window.__anthotype.getState());
 
 mkdirSync(values.out, { recursive: true });

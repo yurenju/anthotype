@@ -1,3 +1,4 @@
+import { pinchOf, placeOn } from '../ui/pointers.ts';
 // Moves the open photo and the ones next to it: zooming, dragging and swiping.
 // It works on the elements directly, so that they follow a finger without
 // waiting for React.
@@ -11,7 +12,6 @@ import {
   type Point,
   type Size,
   type Spread,
-  spread,
   TAP_DISTANCE,
   type View,
   wheelScale,
@@ -142,18 +142,13 @@ export class Stage {
 
   /** From the center of the stage. */
   #place(event: MouseEvent): Point {
-    const box = this.#stage.getBoundingClientRect();
-    return {
-      x: event.clientX - box.left - box.width / 2,
-      y: event.clientY - box.top - box.height / 2,
-    };
+    return placeOn(this.#stage, event);
   }
 
   // -- Fingers and the mouse --
 
   #fingers(): Spread | null {
-    const [a, b] = [...this.#pointers.values()];
-    return a && b ? spread(a, b) : null;
+    return pinchOf(this.#pointers);
   }
 
   readonly #onDown = (event: PointerEvent): void => {

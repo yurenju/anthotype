@@ -88,10 +88,13 @@ const WHEEL_SPEED = 0.0015;
 const TRACKPAD_SPEED = 0.01;
 const LINE = 33;
 
+/** How far a wheel was turned. Some mice report lines instead of pixels. */
+export const wheelPixels = (event: Pick<WheelEvent, 'deltaY' | 'deltaMode'>): number =>
+  event.deltaY * (event.deltaMode === 1 ? LINE : 1);
+
 /** What a wheel event multiplies the scale with. */
 export function wheelScale(event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
-  // Some mice report lines instead of pixels.
-  const pixels = event.deltaY * (event.deltaMode === 1 ? LINE : 1);
+  const pixels = wheelPixels(event);
   // Two fingers on a trackpad arrive as small steps with Ctrl.
   const isPinch = event.ctrlKey && Math.abs(pixels) < 50;
   return Math.exp(-pixels * (isPinch ? TRACKPAD_SPEED : WHEEL_SPEED));

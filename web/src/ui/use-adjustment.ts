@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useRef } from 'react';
 import { type Adjustment, snap } from '../adjustments.ts';
 import { asShotLight, canEdit, editor, useCanEdit, useEditor } from '../app.ts';
 import { useDrag } from './drag.ts';
@@ -17,8 +17,8 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
   const initial = useEditor((state) => adjustment.initial(asShotLight(state)));
   const disabled = !useCanEdit();
   const start = useRef(value);
-  /** Whether keys changed something that is no step yet. */
-  const typing = useRef(false);
+  /** What may have changed something that is no step yet. */
+  const pending = useRef<'drag' | 'keys' | null>(null);
 
   const read = () => adjustment.get(editor.state.params, asShotLight(editor.state));
   const write = (next: number) => {
@@ -27,18 +27,28 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
   };
 
   const commit = () => {
-    typing.current = false;
+    pending.current = null;
     editor.commit(`${adjustment.label} ${adjustment.format(read())}`);
   };
   // Losing the focus in any other case must not end the drag of something else.
   const commitTyping = () => {
-    if (typing.current) commit();
+    if (pending.current === 'keys') commit();
   };
+  // Such as another page of the panel in the middle of a drag.
+  const commitPending = useRef(() => {});
+  useEffect(() => {
+    commitPending.current = () => {
+      if (pending.current) commit();
+    };
+  });
+  useEffect(() => () => commitPending.current(), []);
 
   const drag = useDrag({
     onStart: () => {
+      if (!canEdit()) return false;
       start.current = read();
-      return canEdit();
+      pending.current = 'drag';
+      return true;
     },
     onMove: (dx) => {
       // The light of a shot may be outside of the slider.
@@ -50,7 +60,13 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
       write(initial);
       commit();
     },
-    onCancel: () => write(start.current),
+    onTap: () => {
+      pending.current = null;
+    },
+    onCancel: () => {
+      pending.current = null;
+      write(start.current);
+    },
   });
 
   return {
@@ -77,7 +93,7 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
           : ({ Home: min, End: max } as Record<string, number>)[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        typing.current = true;
+        pending.current ??= 'keys';
         write(snap(adjustment, next));
       },
       // A key that is held is one step, like a drag.

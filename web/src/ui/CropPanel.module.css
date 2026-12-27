@@ -1,0 +1,90 @@
+.row {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  scrollbar-width: none;
+}
+
+.row button {
+  flex: none;
+  min-width: 52px;
+  padding: 0 8px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.grid button {
+  padding: 0;
+}
+
+.row button,
+.grid button,
+.tool,
+.wide {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.row button[aria-pressed='true'],
+.grid button[aria-pressed='true'],
+.tool[aria-pressed='true'],
+.wide[aria-pressed='true'] {
+  color: var(--color-text);
+}
+
+.tools {
+  display: flex;
+  gap: 4px;
+  padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+}
+
+/* An icon with its name below. */
+.tool {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  place-items: center;
+  align-content: center;
+  min-height: 52px;
+  padding: 0;
+  font-size: var(--text-small);
+  line-height: 1;
+}
+
+/* The scale is as high as below the other adjustments. */
+.ruler {
+  display: grid;
+  height: 78px;
+}
+
+.directions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.wide {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.section {
+  padding: 4px 0 8px;
+  border-top: 1px solid var(--color-line);
+}
+
+.section h2 {
+  margin: 0;
+  padding: 8px 0 4px;
+  font-size: var(--text-body);
+  font-weight: 600;
+}

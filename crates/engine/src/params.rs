@@ -1,3 +1,4 @@
+use crate::crop::Crop;
 use crate::curve::Curves;
 use anthotype_frame::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,9 @@ pub struct Params {
     pub saturation: f64,
     #[serde(default)]
     pub curve: Curves,
+    /// `None` shows the whole photo.
+    #[serde(default)]
+    pub crop: Option<Crop>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +73,7 @@ impl Default for Params {
             vibrance: 0.0,
             saturation: 0.0,
             curve: Curves::default(),
+            crop: None,
         }
     }
 }
@@ -116,6 +121,9 @@ impl Params {
             check(name, amount, &AMOUNT_RANGE)?;
         }
         params.curve.check()?;
+        if let Some(crop) = &params.crop {
+            crop.check()?;
+        }
         Ok(params)
     }
 }
@@ -123,6 +131,7 @@ impl Params {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crop::{Frame, Ratio};
 
     #[test]
     fn reads_both_white_balance_modes() {
@@ -201,6 +210,70 @@ mod tests {
             (r#"{"version":1,"exposure":0}"#, "whiteBalance"),
         ] {
             let error = Params::from_json(json).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ParamsInvalid);
+            assert!(error.message.contains(field), "{field}: {}", error.message);
+        }
+    }
+
+    fn with_crop(crop: &str) -> Result<Params> {
+        Params::from_json(&format!(
+            r#"{{"version":1,"exposure":0,"whiteBalance":{{"mode":"asShot"}},"crop":{crop}}}"#
+        ))
+    }
+
+    #[test]
+    fn reads_a_crop() {
+        let params = with_crop(
+            r#"{"flip":true,"turns":3,"angle":-3.4,"ratio":"16:9","landscape":false,
+                "frame":{"x":0.5,"y":0.4,"width":0.25,"height":0.5},
+                "chosen":{"x":0.5,"y":0.4,"width":0.3,"height":0.6}}"#,
+        );
+        let frame = |width, height| Frame {
+            x: 0.5,
+            y: 0.4,
+            width,
+            height,
+        };
+        let expected = Crop {
+            flip: true,
+            turns: 3,
+            angle: -3.4,
+            ratio: Ratio::SixteenToNine,
+            landscape: false,
+            frame: frame(0.25, 0.5),
+            chosen: frame(0.3, 0.6),
+        };
+        assert_eq!(params.unwrap().crop, Some(expected));
+        // What is left out is as in the whole photo.
+        assert_eq!(with_crop("{}").unwrap().crop, Some(Crop::default()));
+        assert_eq!(with_crop("null"), Ok(Params::default()));
+    }
+
+    #[test]
+    fn rejects_a_bad_crop_and_names_the_field() {
+        for (crop, field) in [
+            (r#"{"turns":4}"#, "crop.turns"),
+            (r#"{"turns":-1}"#, "crop.turns"),
+            (r#"{"angle":45.1}"#, "crop.angle"),
+            (r#"{"angle":"x"}"#, "crop.angle"),
+            (r#"{"flip":1}"#, "crop.flip"),
+            (r#"{"ratio":"2:1"}"#, "crop.ratio"),
+            (r#"{"zoom":1}"#, "zoom"),
+            (
+                r#"{"frame":{"x":1.5,"y":0.5,"width":0.1,"height":0.1}}"#,
+                "crop.frame.x",
+            ),
+            (
+                r#"{"frame":{"x":0.5,"y":0.5,"width":0,"height":0.1}}"#,
+                "crop.frame.width",
+            ),
+            (r#"{"frame":{"x":0.5,"y":0.5,"width":1}}"#, "crop.frame"),
+            (
+                r#"{"chosen":{"x":0.5,"y":0.5,"width":1,"height":-1}}"#,
+                "crop.chosen.height",
+            ),
+        ] {
+            let error = with_crop(crop).unwrap_err();
             assert_eq!(error.code, ErrorCode::ParamsInvalid);
             assert!(error.message.contains(field), "{field}: {}", error.message);
         }

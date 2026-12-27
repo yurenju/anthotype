@@ -2,6 +2,11 @@
   background: var(--color-panel);
 }
 
+/* Base UI keeps the last tab for one more frame, which would move the photo. */
+.panel > [data-ending-style] {
+  display: none;
+}
+
 .content {
   display: grid;
   grid-template-rows: auto 1fr;

@@ -1,7 +1,8 @@
 use crate::chart::Chart;
+use crate::crop::{Crop, Framing, Picture};
 use crate::curve::Curves;
 use crate::details::{self, DetailPasses, Details};
-use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources, is_sideways};
+use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
@@ -40,12 +41,22 @@ struct Photo {
 }
 
 impl Photo {
-    fn settings(&self, params: &Params) -> Result<DevelopSettings> {
+    fn picture(&self, crop: Option<&Crop>, framing: Framing) -> Result<Picture> {
+        let preview = (self.preview.width(), self.preview.height());
+        let (photo, orientation) = match &self.raw {
+            Some(raw) => ((raw.crop.width, raw.crop.height), raw.orientation),
+            None => (preview, 1),
+        };
+        Picture::new(preview, photo, orientation, crop, framing)
+    }
+
+    fn settings(&self, params: &Params, framing: Framing) -> Result<DevelopSettings> {
+        let picture = self.picture(params.crop.as_ref(), framing)?;
         let Some(raw) = &self.raw else {
             return Ok(DevelopSettings {
                 rebalance: [1.0; 3],
                 to_rec2020: color::diagonal([1.0; 3]),
-                orientation: 1,
+                picture,
                 baseline_exposure: 0.0,
                 params: params.clone(),
                 has_tone_curve: false,
@@ -63,7 +74,7 @@ impl Photo {
             Some(DevelopSettings {
                 rebalance: ratio(as_shot.neutral, neutral),
                 to_rec2020: raw.color.balanced_to_rec2020(xy, neutral)?,
-                orientation: raw.orientation,
+                picture,
                 baseline_exposure: raw.baseline_exposure,
                 params: params.clone(),
                 has_tone_curve: true,
@@ -210,7 +221,7 @@ impl Engine {
             Stage::Curve,
         ] {
             let target = self.target(TextureFormat::Rgba16Float)?;
-            self.draw(stage, &target)?;
+            self.draw(stage, Framing::Crop, &target)?;
             sink.add_whole(&self.gpu, stage, &target).await?;
         }
         Ok(sink.images)
@@ -248,7 +259,7 @@ impl Engine {
     /// Finds out what the edits need to know about the places in the photo.
     /// Returns when the GPU is done with everything before.
     async fn measure(&mut self, photo: &mut Photo) -> Result<()> {
-        let Ok(as_shot) = photo.settings(&Params::default()) else {
+        let Ok(as_shot) = photo.settings(&Params::default(), Framing::Whole) else {
             // The light of the shot is no use. The photo still opens, for the
             // user to choose another one.
             return Ok(());
@@ -283,7 +294,7 @@ impl Engine {
             .gpu
             .texture("unedited", size, TextureFormat::Rgba16Float, usage)?;
         let settings = DevelopSettings {
-            orientation: 1,
+            picture: Picture::stored(size),
             ..as_shot.clone()
         };
         let sources = Sources {
@@ -315,7 +326,7 @@ impl Engine {
     /// Fails, and keeps the old parameters, when the photo cannot use them.
     pub fn set_params(&mut self, params: Params) -> Result<()> {
         if let Some(photo) = &self.photo {
-            photo.settings(&params)?;
+            photo.settings(&params, Framing::Crop)?;
         }
         if params.curve != self.params.curve {
             self.curves = CurveTexture::new(&self.gpu, &params.curve)?;
@@ -324,22 +335,17 @@ impl Engine {
         Ok(())
     }
 
-    /// Size of the drawn image.
-    pub fn output_size(&self) -> Result<(u32, u32)> {
+    /// Size of the drawn picture.
+    pub fn output_size(&self, framing: Framing) -> Result<(u32, u32)> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
-        let (width, height) = (photo.preview.width(), photo.preview.height());
-        let orientation = photo.raw.as_ref().map_or(1, |raw| raw.orientation);
-        Ok(if is_sideways(orientation) {
-            (height, width)
-        } else {
-            (width, height)
-        })
+        let crop = self.params.crop.as_ref();
+        Ok(photo.picture(crop, framing)?.size)
     }
 
     /// Draws the current photo to the screen.
-    pub fn present(&mut self) -> Result<()> {
+    pub fn present(&mut self, framing: Framing) -> Result<()> {
         self.gpu.check()?;
-        let (width, height) = self.output_size()?;
+        let (width, height) = self.output_size(framing)?;
         let screen = self.screen.as_mut().ok_or_else(no_screen)?;
         if (screen.config.width, screen.config.height) != (width, height) {
             (screen.config.width, screen.config.height) = (width, height);
@@ -357,16 +363,16 @@ impl Engine {
                 return Err(Error::new(ErrorCode::GpuDeviceLost, "present", message));
             }
         };
-        self.draw(Stage::Curve, &frame.texture)?;
+        self.draw(Stage::Curve, framing, &frame.texture)?;
         self.gpu.queue.present(frame);
         self.gpu.check()
     }
 
     /// Draws the current photo and returns its pixels.
     pub async fn read_pixels(&mut self) -> Result<Rgba8Image> {
-        let size = self.output_size()?;
+        let size = self.output_size(Framing::Crop)?;
         let target = self.target(TextureFormat::Rgba8Unorm)?;
-        self.draw(Stage::Curve, &target)?;
+        self.draw(Stage::Curve, Framing::Crop, &target)?;
         Ok(Rgba8Image {
             width: size.0,
             height: size.1,
@@ -377,12 +383,12 @@ impl Engine {
     /// Starts to count the current picture. `take_histogram` has the result
     /// once the GPU is done, so drawing goes on in the meantime.
     pub fn start_histogram(&mut self) -> Result<()> {
-        let size = scaled_size(self.output_size()?, Some(HISTOGRAM_LONG_EDGE));
+        let size = scaled_size(self.output_size(Framing::Crop)?, Some(HISTOGRAM_LONG_EDGE));
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         let target = self
             .gpu
             .texture("histogram", size, TextureFormat::Rgba16Float, usage)?;
-        self.draw(Stage::Display, &target)?;
+        self.draw(Stage::Display, Framing::Crop, &target)?;
         self.histogram = Some(self.gpu.start_read(&target, size));
         Ok(())
     }
@@ -396,7 +402,7 @@ impl Engine {
     /// Starts to look up how bright the picture is around a place, from 0 to 1
     /// in both directions. `take_pick` has the result, like a histogram.
     pub fn start_pick(&mut self, x: f64, y: f64) -> Result<()> {
-        let (width, height) = self.output_size()?;
+        let (width, height) = self.output_size(Framing::Crop)?;
         let size = (PICK_SIZE.min(width), PICK_SIZE.min(height));
         let start = |at: f64, length: u32, size: u32| {
             let first = (at * f64::from(length) - f64::from(size) / 2.0).round();
@@ -412,7 +418,7 @@ impl Engine {
         let target = self
             .gpu
             .texture("pick", size, TextureFormat::Rgba16Float, usage)?;
-        self.draw_area(Stage::Display, area, &target)?;
+        self.draw_area(Stage::Display, Framing::Crop, area, &target)?;
         self.pick = Some(self.gpu.start_read(&target, size));
         Ok(())
     }
@@ -429,16 +435,22 @@ impl Engine {
         }))
     }
 
-    fn draw(&mut self, stage: Stage, target: &wgpu::Texture) -> Result<()> {
-        let (width, height) = self.output_size()?;
+    fn draw(&mut self, stage: Stage, framing: Framing, target: &wgpu::Texture) -> Result<()> {
+        let (width, height) = self.output_size(framing)?;
         let area = [0.0, 0.0, width as f32, height as f32];
-        self.draw_area(stage, area, target)
+        self.draw_area(stage, framing, area, target)
     }
 
     /// Fills the target with a part of the picture (x, y, width, height).
-    fn draw_area(&mut self, stage: Stage, area: [f32; 4], target: &wgpu::Texture) -> Result<()> {
+    fn draw_area(
+        &mut self,
+        stage: Stage,
+        framing: Framing,
+        area: [f32; 4],
+        target: &wgpu::Texture,
+    ) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
-        let settings = photo.settings(&self.params)?;
+        let settings = photo.settings(&self.params, framing)?;
         self.develop.draw(
             &self.gpu,
             Sources {
@@ -460,7 +472,7 @@ impl Engine {
     fn target(&self, format: TextureFormat) -> Result<wgpu::Texture> {
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         self.gpu
-            .texture("output", self.output_size()?, format, usage)
+            .texture("output", self.output_size(Framing::Crop)?, format, usage)
     }
 }
 

@@ -11,13 +11,13 @@ import {
   pinch,
   type Point,
   type Spread,
-  spread,
   TAP_DISTANCE,
   toPhoto,
   type View,
   wheelScale,
   zoom,
 } from '../view.ts';
+import { pinchOf, placeOn } from './pointers.ts';
 
 type Gesture =
   | { kind: 'pan'; from: Point; view: View; moved: boolean }
@@ -32,12 +32,15 @@ export function usePhotoGestures(
   stageRef: RefObject<HTMLElement | null>,
   photoRef: RefObject<HTMLElement | null>,
   padding: number,
+  enabled: boolean,
 ): void {
   useEffect(() => {
     const [stage, photo] = [stageRef.current, photoRef.current];
-    if (!stage || !photo) return;
+    if (!stage || !photo || !enabled) return;
     let view = FITTED;
     let { opened, size } = editor.state;
+    /** Also known while the photo is prepared again. */
+    let lastSize = size;
     let gesture: Gesture | null = null;
     let lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
     const pointers = new Map<number, Point>();
@@ -54,17 +57,8 @@ export function usePhotoGestures(
       photo.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(-50%, -50%)`;
       photo.style.transformOrigin = '0 0';
     };
-    const place = (event: MouseEvent): Point => {
-      const box = stage.getBoundingClientRect();
-      return {
-        x: event.clientX - box.left - box.width / 2,
-        y: event.clientY - box.top - box.height / 2,
-      };
-    };
-    const fingers = (): Spread | null => {
-      const [a, b] = [...pointers.values()];
-      return a && b ? spread(a, b) : null;
-    };
+    const place = (event: MouseEvent) => placeOn(stage, event);
+    const fingers = () => pinchOf(pointers);
     const startPan = (from: Point, moved: boolean) => {
       gesture = { kind: 'pan', from, view, moved };
     };
@@ -149,7 +143,11 @@ export function usePhotoGestures(
       if (state.size === size && state.opened === opened) return;
       const isNew = state.opened !== opened;
       ({ size, opened } = state);
-      show(isNew ? FITTED : view);
+      // A crop with another shape has other places to look at.
+      const isReshaped =
+        size && (size.width !== lastSize?.width || size.height !== lastSize.height);
+      lastSize = size ?? lastSize;
+      show(isNew || isReshaped ? FITTED : view);
     });
     show(view);
     return () => {
@@ -161,5 +159,5 @@ export function usePhotoGestures(
       observer.disconnect();
       unsubscribe();
     };
-  }, [stageRef, photoRef, padding]);
+  }, [stageRef, photoRef, padding, enabled]);
 }
