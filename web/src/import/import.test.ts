@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { bytesNeeded, choice } from './chooser.ts';
+import { filesToImport } from './chosen.ts';
 import { imports } from './status.ts';
 import { Device, EVENING, MINUTE } from './testing/device.ts';
 import { Page } from './testing/page.ts';
@@ -113,6 +114,39 @@ test('a card with thousands of photos needs few requests', async () => {
   await device.settle();
   assert.deepEqual([chosen().filesDone, chosen().photos.length], [3000, 3000]);
   assert.equal(device.cloud.count(/files\/check/), 3);
+});
+
+test('only what is safe in the library counts as known', async () => {
+  const add = (name: string, content: string, capturedAt: number, isStored: boolean) => {
+    const file = device.add(name, content, { capturedAt });
+    device.cloud.announce({ ...file, photoId: name });
+    (device.cloud.files.get(file.hash) ?? assert.fail()).stored = isStored;
+    device.change({ remove: [file.id] });
+  };
+  add('P1.JPG', 'safe', EVENING, true);
+  // On another device, which may be lost.
+  add('P2.JPG', 'waits', LATER, false);
+  await page.chooser.choose([
+    page.file('P1.JPG', 'safe', EVENING),
+    page.file('P1.ORF', 'raw', EVENING),
+    page.file('P2.JPG', 'waits', LATER),
+    page.file('P3.JPG', 'new', LATER + MINUTE),
+    // Without a capture time, the quick look never knows it.
+    page.file('scan.tif', 'safe', null),
+  ]);
+  await device.settle();
+  const known = chosen().photos.flatMap(({ files }) => files.filter((file) => file.known));
+  assert.deepEqual(
+    known.map(({ name }) => name),
+    ['P1.JPG'],
+  );
+  assert.deepEqual(
+    chosen()
+      .photos.flatMap(filesToImport)
+      .map(({ name }) => name)
+      .toSorted(),
+    ['P1.ORF', 'P2.JPG', 'P3.JPG', 'scan.tif'],
+  );
 });
 
 test('without an answer from the library, all photos look new', async () => {
@@ -261,6 +295,21 @@ test('files that are added just after the last one was copied are copied too', a
   assert.equal(page.isHeld, false);
 });
 
+test('a file without a record is not on this device', async () => {
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  const old = { ...device.record('P1.JPG'), failure: 'UPLOAD_CORRUPT' } as const;
+  device.change({ put: [old] });
+  device.queueProblem = 'DEVICE_STORAGE_FAILED';
+  await importAll(page.file('P1.JPG', 'photo', EVENING), page.file('P2.JPG', 'other', LATER));
+  assert.equal(page.done.at(-1), false);
+  assert.deepEqual(missed().toSorted(), [
+    'P1.JPG DEVICE_STORAGE_FAILED',
+    'P2.JPG DEVICE_STORAGE_FAILED',
+  ]);
+  // The one that would have been replaced stays.
+  assert.deepEqual([...device.copies.keys()], [old.id]);
+});
+
 test('the same content is not copied twice, and a damaged copy is replaced', async () => {
   await importAll(page.file('P1.JPG', 'photo', EVENING));
   const { id, photo } = device.record('P1.JPG');
@@ -301,6 +350,18 @@ test('a RAW that comes later joins its JPEG', async () => {
   assert.equal(device.draws, 1);
 });
 
+test('a RAW that comes later belongs to its JPEG before it is announced', async () => {
+  await device.open();
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  await device.until(nothingLeft);
+  const [jpeg] = device.cloud.files.values();
+  device.change({ remove: [...device.files.keys()] });
+  device.pause(true);
+  await importAll(page.file('P1.ORF', 'raw', EVENING + 400));
+  await device.until(() => device.record('P1.ORF').checked);
+  assert.equal(device.record('P1.ORF').joins, jpeg?.photoId);
+});
+
 for (const when of ['at once', 'after a reload', 'after a pause']) {
   test(`a RAW without a time joins the JPEG that is known already, ${when}`, async () => {
     const jpeg = page.file('P1.JPG', 'photo', EVENING);
@@ -311,12 +372,13 @@ for (const when of ['at once', 'after a reload', 'after a pause']) {
       tab.close();
       // Records of finished files are removed at the start.
       device.change({ remove: [...device.files.keys()] });
-      tab = await device.open({ paused: when === 'after a pause' });
+      device.pause(when === 'after a pause');
+      tab = await device.open();
     }
     await importAll(jpeg, page.file('P1.ORF', 'raw', null));
     if (when === 'after a pause') {
       await device.until(() => device.copies.size === 1);
-      tab.uploader.set({ paused: false });
+      device.pause(false);
     }
     await device.until(nothingLeft);
     assert.deepEqual(inCloud(), [['P1.JPG', 'P1.ORF']]);

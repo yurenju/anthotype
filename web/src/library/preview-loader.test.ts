@@ -24,6 +24,8 @@ function setUp() {
   const status = new Store<ImportStatus>({ ...imports.get() });
   const listeners = new Set<() => void>();
   const images: string[] = [];
+  /** Of the image that a photo has asked for last. */
+  const signals = new Map<string, AbortSignal>();
   let open: string | null = null;
   let online = () => {};
   /** Photos whose image takes until then. */
@@ -59,13 +61,27 @@ function setUp() {
       images.push(url.startsWith('blob:') ? 'blob' : url);
       if (url.startsWith('blob:')) return image(url);
       const isBroken = [...broken].some((pattern) => pattern.test(url));
-      await slow.get(url.split('/')[3] ?? '');
+      const id = url.split('/')[3] ?? '';
+      signals.set(id, signal);
+      await slow.get(id);
       return isBroken || signal.aborted || !cloud.isOnline ? null : image(url);
     },
     onOnline: (work) => (online = work),
   });
   return {
-    ...{ device, cloud, previews, revisions, library, status, images, slow, broken, loader },
+    ...{
+      device,
+      cloud,
+      previews,
+      revisions,
+      library,
+      status,
+      images,
+      signals,
+      slow,
+      broken,
+      loader,
+    },
     get open() {
       return open;
     },
@@ -113,6 +129,39 @@ test('the open photo comes first, and those that are far away are let go', async
   assert.deepEqual([...all.loader.store.get().opened.keys()].toSorted(), [C, D]);
   // The one that stays is not loaded again.
   assert.equal(all.images.length, 4);
+});
+
+test('the photos next to the open one wait until it is there', async () => {
+  let arrive = () => {};
+  all.slow.set(A, new Promise((resolve) => (arrive = resolve)));
+  await all.look(A, B, C);
+  assert.deepEqual(all.images, [`/api/photos/${A}/preview/v1`]);
+  arrive();
+  await all.device.settle();
+  assert.equal(all.images.length, 3);
+});
+
+test('a photo that someone has passed is cancelled', async () => {
+  all.slow.set(A, new Promise(() => {}));
+  await all.look(A);
+  assert.equal(all.signals.get(A)?.aborted, false);
+  await all.look(D);
+  assert.equal(all.signals.get(A)?.aborted, true);
+  assert.equal(all.show(D).state, 'done');
+});
+
+test('nothing is asked for photos that are passed quickly', async () => {
+  await all.look(A);
+  for (const id of [B, C, D]) {
+    all.loader.want([id]);
+    mock.timers.tick(30);
+    await all.device.settle();
+  }
+  assert.equal(all.cloud.count(/api\/photos/), 1);
+  mock.timers.tick(200);
+  await all.device.settle();
+  assert.equal(all.cloud.count(/api\/photos/), 2);
+  assert.equal(all.show(D).state, 'done');
 });
 
 test('without the preview it says so, and tries again when someone asks', async () => {

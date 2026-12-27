@@ -1,6 +1,7 @@
 import { Check, CircleAlert, Image as ImageIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { describeError } from '../../errors.ts';
+import { layoutCells } from '../../import/cells.ts';
 import { bytesNeeded, type Choice, useChoice } from '../../import/chooser.ts';
 import { type ChosenPhoto, filesToImport, takenAtOf } from '../../import/chosen.ts';
 import { importer } from '../../import/importer.ts';
@@ -153,8 +154,6 @@ function Notes({ choice }: { choice: Choice }) {
   );
 }
 
-const GAPS = { desktop: 4, phone: 2 };
-
 interface CellsProps {
   photos: readonly ChosenPhoto[];
   left: ReadonlySet<number>;
@@ -162,7 +161,6 @@ interface CellsProps {
   onToggle: (key: number) => void;
 }
 
-/** Only the rows near the screen exist, because a card can have thousands of photos. */
 function Cells({ photos, left, isReading, onToggle }: CellsProps) {
   const isDesktop = useIsDesktop();
   const scroller = useRef<HTMLDivElement>(null);
@@ -186,25 +184,13 @@ function Cells({ photos, left, isReading, onToggle }: CellsProps) {
     };
   }, []);
 
-  const gap = isDesktop ? GAPS.desktop : GAPS.phone;
-  const columns = isDesktop ? Math.max(1, Math.floor((view.width - gap) / 154)) : 3;
-  const side = (view.width - gap * (columns + 1)) / columns;
-  const step = side + gap;
-  const rows = Math.ceil(photos.length / columns);
-  const first = Math.max(0, Math.floor(view.top / step) - 2);
-  const last = Math.min(rows, Math.ceil((view.top + view.height) / step) + 2);
+  const { side, height, start, end, placeOf } = layoutCells(photos.length, view, isDesktop);
   return (
     <div ref={scroller} className={styles.cells} role="group" aria-label="選到的照片">
       {view.width > 0 && (
-        <div style={{ height: rows * step + gap }}>
-          {photos.slice(first * columns, last * columns).map((photo, index) => {
-            const at = first * columns + index;
-            const style = {
-              width: side,
-              height: side,
-              left: gap + (at % columns) * step,
-              top: gap + Math.floor(at / columns) * step,
-            };
+        <div style={{ height }}>
+          {photos.slice(start, end).map((photo, index) => {
+            const style = { width: side, height: side, ...placeOf(start + index) };
             return (
               <Cell
                 key={photo.key}

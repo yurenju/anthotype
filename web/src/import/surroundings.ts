@@ -52,6 +52,7 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
   isOnline: async () => (await trySend('/api/login')).ok,
   storage: localStorage,
   watchLeaving,
+  onOnline: (work) => addEventListener('online', work),
   startSaveWorker: () =>
     new Worker(new URL('./save.worker.ts', import.meta.url), { type: 'module' }),
   whileCopying,

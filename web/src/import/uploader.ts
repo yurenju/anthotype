@@ -89,6 +89,8 @@ export interface UploaderSurroundings {
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   /** Says when someone leaves the page or hides it, and when they are back. Returns how to stop. */
   watchLeaving(onChange: (isLeaving: boolean) => void): () => void;
+  /** The network is back. */
+  onOnline(work: () => void): void;
   clock: Clock;
 }
 export interface Clock {
@@ -177,6 +179,7 @@ export class Uploader {
 
   /** This tab is the one that uploads now. */
   async start(): Promise<void> {
+    this.#around.onOnline(() => this.wake());
     // Someone has closed the last page, which says nothing about the file.
     const left = this.#around.queue.files.get(this.#around.storage.getItem(LEFT) ?? '');
     this.#around.storage.removeItem(LEFT);

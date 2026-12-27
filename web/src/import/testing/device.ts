@@ -5,6 +5,7 @@ import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../../shared/result.ts';
 import { cloud as login, tryApi, trySend } from '../../cloud/api.ts';
 import type { Images, ImagesRequest } from '../images.worker.ts';
+import { isPaused, setPaused } from '../pause.ts';
 import type { Changes, QueuedFile, QueuedImages } from '../queue.ts';
 import { summarize } from '../summary.ts';
 import { type Clock, type UploaderSurroundings, Uploader } from '../uploader.ts';
@@ -68,6 +69,15 @@ export class Device {
   readonly copies = new Map<string, File>();
   /** `localStorage`. */
   readonly storage = new Map<string, string>();
+  /** The browser says that the network is back. */
+  readonly #onOnline = new Set<() => void>();
+  /** Why nothing can be written into the queue. */
+  queueProblem: ErrorCode | null = null;
+  readonly #storage = {
+    getItem: (key: string) => this.storage.get(key) ?? null,
+    setItem: (key: string, value: string) => void this.storage.set(key, value),
+    removeItem: (key: string) => void this.storage.delete(key),
+  };
   /** Of the tabs that are open. */
   readonly #uploaders = new Set<Uploader>();
   /** Tabs that hold their lock. */
@@ -120,7 +130,19 @@ export class Device {
       trouble: uploader.trouble,
     });
 
-  async open({ paused = false } = {}): Promise<Tab> {
+  /** Someone presses the button in the panel. */
+  pause(isPausedNow: boolean): void {
+    setPaused(this.#storage, isPausedNow);
+    for (const uploader of this.#uploaders) uploader.set({ active: true, paused: isPausedNow });
+  }
+
+  async goOnline(): Promise<void> {
+    this.cloud.isOnline = true;
+    for (const work of this.#onOnline) work();
+    await this.settle();
+  }
+
+  async open(): Promise<Tab> {
     let isOpen = true;
     const watchers = new Set<(isLeaving: boolean) => void>();
     /** Nothing goes on in a tab that is closed. */
@@ -152,11 +174,8 @@ export class Device {
       digest: whileOpen((bytes) => this.digest(bytes)),
       tryApi: <T>(path: string, init?: RequestInit) => whileOpen(() => tryApi<T>(path, init))(),
       isOnline: whileOpen(async () => (await trySend('/api/login')).ok),
-      storage: {
-        getItem: (key) => this.storage.get(key) ?? null,
-        setItem: (key, value) => void this.storage.set(key, value),
-        removeItem: (key) => void this.storage.delete(key),
-      },
+      storage: this.#storage,
+      onOnline: (work) => void this.#onOnline.add(() => isOpen && work()),
       watchLeaving: (onChange) => {
         watchers.add(onChange);
         return () => watchers.delete(onChange);
@@ -169,7 +188,7 @@ export class Device {
     const uploader = new Uploader(around, () => {});
     this.#uploaders.add(uploader);
     await uploader.start();
-    uploader.set({ active: true, paused });
+    uploader.set({ active: true, paused: isPaused(this.#storage) });
     const crash = () => {
       isOpen = false;
       this.#uploaders.delete(uploader);
@@ -183,6 +202,7 @@ export class Device {
 
   /** What the queue does, without a tab. */
   change({ put = [], images = [], remove = [] }: Changes): Result<null> {
+    if (this.queueProblem) return problem(this.queueProblem);
     for (const file of put) this.files.set(file.id, file);
     for (const [id, value] of images) {
       if (value) this.images.set(id, value);

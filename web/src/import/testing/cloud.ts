@@ -11,7 +11,7 @@ import {
   partCount,
   partSize,
 } from '../../../../shared/library.ts';
-import { findPhoto } from '../../../../shared/photos.ts';
+import { findPhoto, nameOf, shotOf, startOfSecond } from '../../../../shared/photos.ts';
 
 interface CloudFile {
   photoId: string;
@@ -36,6 +36,9 @@ export const refusal = (code: ErrorCode, status: number): Response =>
 
 const bytesOf = async (body: BodyInit | null | undefined) =>
   new Uint8Array(await new Response(body ?? null).arrayBuffer());
+
+const isSameSecond = (one: number | null, other: number | null) =>
+  one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
 
 type Answer = (init: RequestInit) => Response | Promise<Response>;
 
@@ -124,13 +127,25 @@ export class FakeCloud {
         ? this.files.get(file.hash)
         : [...this.files.values()].find(
             ({ name, size, capturedAt }) =>
-              name === file.name && size === file.size && capturedAt === file.capturedAt,
+              name === nameOf(file.name) &&
+              size === file.size &&
+              isSameSecond(capturedAt, file.capturedAt),
           ),
     );
+    // For content that nobody has sent, the same shot in the same second.
+    const photos = files.map((file, index) => {
+      if (known[index] || !('hash' in file)) return known[index]?.photoId ?? null;
+      const { name = '', capturedAt = null } = file;
+      const partner = [...this.files.values()].find(
+        (other) =>
+          shotOf(other.name) === shotOf(name) && isSameSecond(other.capturedAt, capturedAt),
+      );
+      return partner?.photoId ?? null;
+    });
     const states = known.map((file): FileState =>
       file ? (file.stored ? 'stored' : 'waiting') : 'new',
     );
-    return Response.json({ files: states, photos: known.map((file) => file?.photoId ?? null) });
+    return Response.json({ files: states, photos });
   }
 
   #add({ importId, files }: AddFiles): Response {

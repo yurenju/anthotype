@@ -495,11 +495,10 @@ test('the page can be scrolled while files are read, hashed and decoded', async 
   await fillCloud({ photos: 1200 });
   await logIn(page);
   await open(page);
-  const files: Files = {};
-  for (let index = 0; index < 2; index++) {
-    files[`P${index}.dng`] = makeDng({ capturedAt: `2026:12:24 18:30:0${index}` }, 15 * MB);
-  }
-  files['T.tif'] = Buffer.from(makeTiff(3000, 2000, { capturedAt: LATER }));
+  const files: Files = {
+    'P1.dng': makeDng({ capturedAt: EVENING }, 60 * MB),
+    'T.tif': Buffer.from(makeTiff(3000, 2000, { capturedAt: LATER })),
+  };
   await choose(page, info, files);
   await page.evaluate(() => {
     const tasks: number[] = [];
@@ -512,7 +511,7 @@ test('the page can be scrolled while files are read, hashed and decoded', async 
   const steps = await page.evaluate(async () => {
     const main = document.querySelector('main') as HTMLElement;
     let steps = 0;
-    while (window.__library.getState().imports.uploading?.photosDone !== 3) {
+    while (window.__library.getState().imports.uploading?.photosDone !== 2) {
       main.scrollTop += 40;
       steps++;
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -522,9 +521,9 @@ test('the page can be scrolled while files are read, hashed and decoded', async 
   await waitUntilSafe(page);
   const tasks = await page.evaluate(() => (window as unknown as { __tasks: number[] }).__tasks);
   console.log(`${info.project.name}: ${steps} frames, long tasks: ${tasks.join(', ')} ms`);
-  // Hashing and decoding here would hold it for much longer. What
-  // is left on the page is drawing, which is slow without a graphics card.
-  expect(Math.max(0, ...tasks)).toBeLessThan(250);
+  // Hashing 60 MB takes about 200 ms, and a decoder even longer. What is
+  // left on the page is drawing, which is slow without a graphics card.
+  expect(Math.max(0, ...tasks)).toBeLessThan(150);
   expect(steps).toBeGreaterThan(20);
 });
 

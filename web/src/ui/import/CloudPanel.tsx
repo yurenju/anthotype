@@ -64,8 +64,9 @@ function Progress() {
 function Row({ section }: { section: Section }) {
   const { icon, title, bar, lines, status, isAlert, actions } = section;
   const Icon = icon && ICONS[icon];
-  const buttons = actions.map((action) => (
-    <button key={action} type="button" onClick={() => void RUN[action]()}>
+  // By their place, so that the focus stays when `pause` becomes `resume`.
+  const buttons = actions.map((action, index) => (
+    <button key={index} type="button" onClick={() => void RUN[action]()}>
       {ACTION_NAMES[action]}
     </button>
   ));

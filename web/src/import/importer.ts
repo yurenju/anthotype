@@ -11,6 +11,7 @@ import type { ChosenPhoto } from './chosen.ts';
 import { Copier } from './copier.ts';
 import { describeCopied, UPLOADED } from './describe.ts';
 import { areEqual, localPhotosOf } from './local-photos.ts';
+import { isPaused, PAUSED, setPaused } from './pause.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
 import { isFinished } from './rules.ts';
 import { announce, imports } from './status.ts';
@@ -18,8 +19,6 @@ import { summarize } from './summary.ts';
 import { browser } from './surroundings.ts';
 import { Uploader } from './uploader.ts';
 
-/** Another tab, or the last visit. */
-const PAUSED = 'uploads-paused';
 const RETRY = 'retry';
 /** The list of the library is asked for at most this often. */
 const REFRESH_MS = 2000;
@@ -75,7 +74,7 @@ class Importer {
     addEventListener('storage', ({ key }) => {
       if (key === PAUSED) this.#readPaused();
     });
-    addEventListener('online', () => this.#uploader.wake());
+    addEventListener('online', () => this.#update());
     addEventListener('offline', () => this.#update());
     // Someone may have made room in the meantime.
     addEventListener('focus', () => {
@@ -151,16 +150,16 @@ class Importer {
   // -- Uploading --
 
   #readPaused(): void {
-    imports.set({ paused: localStorage.getItem(PAUSED) !== null });
+    imports.set({ paused: isPaused(localStorage) });
     this.#update();
   }
 
   pause = (): void => {
-    localStorage.setItem(PAUSED, '1');
+    setPaused(localStorage, true);
     this.#readPaused();
   };
   resume = (): void => {
-    localStorage.removeItem(PAUSED);
+    setPaused(localStorage, false);
     this.#readPaused();
   };
   retry = (): void => {
