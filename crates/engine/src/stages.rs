@@ -16,6 +16,7 @@ pub enum Stage {
     Resize,
     Rec2020,
     LocalGain,
+    Dehaze,
     Exposure,
     HighlightsShadows,
     /// Texture and clarity.
@@ -43,15 +44,16 @@ impl Stage {
             Self::Resize => "06-resize",
             Self::Rec2020 => "07-rec2020",
             Self::LocalGain => "08-local-gain",
-            Self::Exposure => "09-exposure",
-            Self::HighlightsShadows => "10-highlights-shadows",
-            Self::Details => "11-details",
-            Self::LookTable => "12-look-table",
-            Self::ToneCurve => "13-tone-curve",
-            Self::Contrast => "14-contrast",
-            Self::Saturation => "15-saturation",
-            Self::Display => "16-display",
-            Self::Curve => "17-curve",
+            Self::Dehaze => "09-dehaze",
+            Self::Exposure => "10-exposure",
+            Self::HighlightsShadows => "11-highlights-shadows",
+            Self::Details => "12-details",
+            Self::LookTable => "13-look-table",
+            Self::ToneCurve => "14-tone-curve",
+            Self::Contrast => "15-contrast",
+            Self::Saturation => "16-saturation",
+            Self::Display => "17-display",
+            Self::Curve => "18-curve",
         }
     }
 }

@@ -61,7 +61,7 @@ test('effects come after the colors and before the curve', async ({ page, hasTou
   const effects = hasTouch
     ? page.getByRole('group', { name: '調整項目' }).getByRole('button')
     : page.getByRole('region', { name: '效果' }).getByRole('slider');
-  await expect(effects).toHaveText([/^紋理/, /^清晰度/]);
+  await expect(effects).toHaveText([/^紋理/, /^清晰度/, /^去朦朧/]);
 });
 
 test('the panel only scrolls up and down', async ({ page, hasTouch }) => {

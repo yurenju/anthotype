@@ -37,13 +37,9 @@ impl Surroundings {
 
     /// From linear Rec.2020 pixels before the exposure.
     pub fn new(gpu: &Gpu, pixels: &[[f16; 4]], size: (u32, u32)) -> Result<Self> {
-        let luminance = color::rec2020_luminance();
         let stops: Vec<f64> = pixels
             .iter()
-            .map(|pixel| {
-                let brightness: f64 = (0..3).map(|c| luminance[c] * pixel[c].to_f64()).sum();
-                brightness.max(DARKEST).log2()
-            })
+            .map(|pixel| luminance(pixel).max(DARKEST).log2())
             .collect();
         let lines: Vec<_> = guided_filter(&stops, size.0 as usize)
             .into_iter()
@@ -64,6 +60,12 @@ impl Surroundings {
             brightness,
         })
     }
+}
+
+/// Of a linear Rec.2020 pixel.
+pub(crate) fn luminance(pixel: &[f16; 4]) -> f64 {
+    let shares = color::rec2020_luminance();
+    (0..3).map(|c| shares[c] * pixel[c].to_f64()).sum()
 }
 
 /// Slope and offset for each value.
@@ -95,7 +97,7 @@ fn guided_filter(values: &[f64], width: usize) -> Vec<[f64; 2]> {
 }
 
 /// Mean of the square around each value. At the borders, of what is there.
-fn box_mean(values: &[f64], width: usize, radius: usize) -> Vec<f64> {
+pub(crate) fn box_mean(values: &[f64], width: usize, radius: usize) -> Vec<f64> {
     let height = values.len() / width;
     let mut rows = vec![0.0; values.len()];
     for y in 0..height {

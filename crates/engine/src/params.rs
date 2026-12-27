@@ -32,6 +32,8 @@ pub struct Params {
     #[serde(default)]
     pub clarity: f64,
     #[serde(default)]
+    pub dehaze: f64,
+    #[serde(default)]
     pub vibrance: f64,
     #[serde(default)]
     pub saturation: f64,
@@ -63,6 +65,7 @@ impl Default for Params {
             blacks: 0.0,
             texture: 0.0,
             clarity: 0.0,
+            dehaze: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
             curve: Curves::default(),
@@ -106,6 +109,7 @@ impl Params {
             ("blacks", params.blacks),
             ("texture", params.texture),
             ("clarity", params.clarity),
+            ("dehaze", params.dehaze),
             ("vibrance", params.vibrance),
             ("saturation", params.saturation),
         ] {
@@ -161,6 +165,10 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"clarity":-101}"#,
                 "clarity",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"dehaze":100.5}"#,
+                "dehaze",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"texture":"x"}"#,

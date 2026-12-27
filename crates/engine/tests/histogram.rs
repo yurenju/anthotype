@@ -177,6 +177,7 @@ fn edits_that_look_around_are_the_same_as_in_the_picture() {
     let params = Params {
         texture: 100.0,
         clarity: 100.0,
+        dehaze: 100.0,
         ..Default::default()
     };
     engine.set_params(params).unwrap();

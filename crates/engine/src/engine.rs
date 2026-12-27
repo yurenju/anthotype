@@ -3,6 +3,7 @@ use crate::curve::Curves;
 use crate::details::{self, DetailPasses, Details};
 use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources, is_sideways};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
+use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::{Prepare, scaled_size};
@@ -35,6 +36,7 @@ struct Photo {
     look: LookTextures,
     surroundings: Surroundings,
     details: Details,
+    haze: Haze,
 }
 
 impl Photo {
@@ -167,6 +169,7 @@ impl Engine {
             look,
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
+            haze: Haze::none(&self.gpu)?,
         });
         self.gpu.check()
     }
@@ -195,6 +198,7 @@ impl Engine {
         for stage in [
             Stage::Rec2020,
             Stage::LocalGain,
+            Stage::Dehaze,
             Stage::Exposure,
             Stage::HighlightsShadows,
             Stage::Details,
@@ -234,6 +238,7 @@ impl Engine {
             look,
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
+            haze: Haze::none(&self.gpu)?,
         };
         self.measure(&mut photo).await?;
         self.photo = Some(photo);
@@ -252,6 +257,8 @@ impl Engine {
         let size = (small.width(), small.height());
         let pixels = self.gpu.read(&small, size).await?;
         photo.surroundings = Surroundings::new(&self.gpu, &pixels, size)?;
+        let baseline_gain = as_shot.baseline_exposure.exp2();
+        photo.haze = Haze::new(&self.gpu, &pixels, size, baseline_gain)?;
         let small = self.draw_unedited(photo, &as_shot, details::LONG_EDGE)?;
         photo.details = self
             .detail_passes
@@ -284,6 +291,7 @@ impl Engine {
             look: &photo.look,
             surroundings: &photo.surroundings,
             details: &photo.details,
+            haze: &photo.haze,
             curves: &self.curves,
         };
         let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
@@ -438,6 +446,7 @@ impl Engine {
                 look: &photo.look,
                 surroundings: &photo.surroundings,
                 details: &photo.details,
+                haze: &photo.haze,
                 curves: &self.curves,
             },
             &settings,

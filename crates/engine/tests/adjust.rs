@@ -363,7 +363,8 @@ fn brighter_places_stay_brighter() {
         clarity: -100.0 * sign,
         ..Default::default()
     };
-    for params in extremes().into_iter().chain([all(1.0), all(-1.0)]) {
+    let edits = [all(1.0), all(-1.0), dehaze(100.0), dehaze(-100.0)];
+    for params in extremes().into_iter().chain(edits) {
         let row = lightness(&mut engine, params.clone());
         for x in 8..row.len() - 8 {
             // Half a step of 8 bits, for rounding.
@@ -508,6 +509,7 @@ fn details_do_not_depend_on_the_size_of_the_picture() {
     let params = Params {
         texture: 100.0,
         clarity: 100.0,
+        dehaze: 100.0,
         ..Default::default()
     };
     let large = lightness(&mut scaled_gray_scene(scene, None), params.clone());
@@ -551,6 +553,120 @@ fn texture_and_clarity_change_only_the_brightness() {
     assert!(most > 0.05, "only {most}");
 }
 
+fn dehaze(dehaze: f64) -> Params {
+    Params {
+        dehaze,
+        ..Default::default()
+    }
+}
+
+/// The synthetic photo behind haze: 40% of the light comes from neutral haze
+/// that is 80% as bright as white.
+fn hazy_engine() -> Engine {
+    let mut frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
+    let info = &frame.info;
+    let (width, active) = (info.width as usize, info.active_area);
+    for (i, sample) in frame.samples.iter_mut().enumerate() {
+        let (x, y) = (i % width, i / width);
+        let (Some(x), Some(y)) = (
+            x.checked_sub(active.x as usize),
+            y.checked_sub(active.y as usize),
+        ) else {
+            continue;
+        };
+        let place = y % 2 * 2 + x % 2;
+        let channel = match info.cfa.as_bytes()[place] {
+            b'R' => 0,
+            b'G' => 1,
+            _ => 2,
+        };
+        let black = f64::from(info.black[place]);
+        let range = f64::from(info.white[place]) - black;
+        let haze = 0.8 * info.as_shot.neutral[channel] * range;
+        *sample = (black + 0.6 * (f64::from(*sample) - black) + 0.4 * haze).round() as u16;
+    }
+    let mut engine = block_on(Engine::headless()).unwrap();
+    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    engine
+}
+
+#[test]
+fn dehaze_brings_the_clear_photo_back() {
+    let clear = patches(&mut sample_engine(), Params::default());
+    let mut hazy = hazy_engine();
+    let mut difference = |amount: f64| {
+        let image = patches(&mut hazy, dehaze(amount));
+        let sum: f64 = image
+            .iter()
+            .zip(&clear)
+            .map(|(a, b)| color::delta_e_2000(color::srgb8_to_lab(*a), color::srgb8_to_lab(*b)))
+            .sum();
+        sum / clear.len() as f64
+    };
+    let [none, half, full] = [0.0, 50.0, 100.0].map(&mut difference);
+    // Not everything: a pale patch looks the same as a dark one behind haze.
+    assert!(
+        half < 0.8 * none && full < 0.6 * none,
+        "{none:.1} became {half:.1} and {full:.1}"
+    );
+}
+
+#[test]
+fn negative_dehaze_adds_haze() {
+    let mut engine = sample_engine();
+    let mut ends = |amount: f64| {
+        let image = patches(&mut engine, dehaze(amount));
+        // Nearly white and dark gray.
+        [18, 23].map(|i| color::srgb8_to_lab(image[i])[0])
+    };
+    let [bright, dark] = ends(0.0);
+    let [hazy_bright, hazy_dark] = ends(-100.0);
+    assert!(hazy_dark > dark + 10.0, "{dark} became {hazy_dark}");
+    assert!((hazy_bright - bright).abs() < 2.0);
+}
+
+#[test]
+fn dehaze_does_not_tint_gray() {
+    for mut engine in [sample_engine(), hazy_engine()] {
+        for amount in [-100.0, -50.0, 50.0, 100.0] {
+            let image = patches(&mut engine, dehaze(amount));
+            for (actual, patch) in image.iter().zip(PATCHES) {
+                if patch[0] != patch[1] || patch[1] != patch[2] {
+                    continue;
+                }
+                let [r, g, b] = *actual;
+                // A step of rounding in the sample, which 100 makes larger, and
+                // one here.
+                assert!(
+                    r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2,
+                    "{amount}: {patch:?} became {actual:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The haze next to a ridge must not look thinner than in the rest of the sky.
+#[test]
+fn dehaze_leaves_no_halo() {
+    for (dark, bright) in [(0.03, 0.4), (0.08, 0.4), (0.15, 0.6)] {
+        let edge = WIDTH as usize / 2;
+        let mut engine = gray_scene(|x| if x < WIDTH / 2 { dark } else { bright });
+        let row = lightness(&mut engine, dehaze(100.0));
+        let (left, right) = row.split_at(edge);
+        let near = 4;
+        let sides = [&left[..edge - near], &right[near..]];
+        for (side, far) in sides.into_iter().zip([left[0], right[right.len() - 1]]) {
+            let worst = side.iter().map(|v| (v - far).abs()).fold(0.0, f64::max);
+            // Same as for highlights and shadows.
+            assert!(
+                worst < 2.5,
+                "{dark} to {bright}: {worst:.2} off from {far:.1}"
+            );
+        }
+    }
+}
+
 /// Dumps are for finding the step where a picture goes wrong.
 #[test]
 fn every_edit_shows_in_its_own_stage_first() {
@@ -567,6 +683,8 @@ fn every_edit_shows_in_its_own_stage_first() {
         params
     };
     for (params, stage) in [
+        (set(|p| p.dehaze = 50.0), Stage::Dehaze),
+        (set(|p| p.dehaze = -50.0), Stage::Dehaze),
         (set(|p| p.exposure = 0.5), Stage::Exposure),
         (set(|p| p.highlights = 50.0), Stage::HighlightsShadows),
         (set(|p| p.shadows = 50.0), Stage::HighlightsShadows),

@@ -113,6 +113,7 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       blacks: -15,
       texture: 60,
       clarity: 80,
+      dehaze: 50,
       vibrance: 40,
       saturation: -10,
       curve: {

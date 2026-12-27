@@ -102,6 +102,7 @@ for (const [name, field] of [
   ['黑色', 'blacks'],
   ['紋理', 'texture'],
   ['清晰度', 'clarity'],
+  ['去朦朧', 'dehaze'],
   ['鮮豔度', 'vibrance'],
   ['飽和度', 'saturation'],
 ] as const) {

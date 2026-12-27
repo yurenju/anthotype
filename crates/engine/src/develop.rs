@@ -1,6 +1,7 @@
 use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::details::Details;
 use crate::gpu::Gpu;
+use crate::haze::Haze;
 use crate::params::Params;
 use crate::pass::Pass;
 use crate::stages::Stage;
@@ -39,6 +40,7 @@ pub(crate) struct Sources<'a> {
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
     pub details: &'a Details,
+    pub haze: &'a Haze,
     pub curves: &'a CurveTexture,
 }
 
@@ -203,7 +205,8 @@ struct Uniforms {
     exposure_stops: f32,
     texture: f32,
     clarity: f32,
-    padding: [u32; 2],
+    dehaze: f32,
+    haze_light: f32,
 }
 
 pub(crate) struct Develop {
@@ -233,6 +236,7 @@ impl Develop {
             look,
             surroundings,
             details,
+            haze,
             curves,
         } = sources;
         let params = &settings.params;
@@ -261,15 +265,16 @@ impl Develop {
             last_stage: match stage {
                 Stage::Rec2020 => 0,
                 Stage::LocalGain => 1,
-                Stage::Exposure => 2,
-                Stage::HighlightsShadows => 3,
-                Stage::Details => 4,
-                Stage::LookTable => 5,
-                Stage::ToneCurve => 6,
-                Stage::Contrast => 7,
-                Stage::Saturation => 8,
-                Stage::Display => 9,
-                _ => 10,
+                Stage::Dehaze => 2,
+                Stage::Exposure => 3,
+                Stage::HighlightsShadows => 4,
+                Stage::Details => 5,
+                Stage::LookTable => 6,
+                Stage::ToneCurve => 7,
+                Stage::Contrast => 8,
+                Stage::Saturation => 9,
+                Stage::Display => 10,
+                _ => 11,
             },
             baseline_gain: settings.baseline_exposure.exp2() as f32,
             exposure_gain: exposure_stops.exp2() as f32,
@@ -303,7 +308,8 @@ impl Develop {
             exposure_stops: exposure_stops as f32,
             texture: amount(params.texture),
             clarity: amount(params.clarity),
-            padding: [0; 2],
+            dehaze: amount(params.dehaze),
+            haze_light: haze.light,
         };
         let inputs = [
             preview,
@@ -313,6 +319,7 @@ impl Develop {
             &surroundings.texture,
             &curves.texture,
             &details.texture,
+            &haze.texture,
         ];
         self.pass.draw(gpu, &uniforms, &inputs, target, None);
         gpu.check()

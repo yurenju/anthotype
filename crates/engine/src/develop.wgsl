@@ -1,4 +1,4 @@
-// Balanced camera color to the screen: color matrix, local gain, exposure,
+// Balanced camera color to the screen: color matrix, local gain, dehaze, exposure,
 // highlights and shadows, texture and clarity, look table, tone curve, contrast, saturation, sRGB,
 // curves. Runs on every slider change, so it reads only the prepared preview.
 // The look follows chapter 6 of the DNG specification.
@@ -26,10 +26,10 @@ struct Uniforms {
     origin: vec2i,
     step_x: vec2i,
     step_y: vec2i,
-    // 0: Rec.2020, 1: + local gain, 2: + exposure, 3: + highlights and shadows,
-    // 4: + texture and clarity, 5: + look table, 6: + tone curve,
-    // 7: + contrast, whites and blacks, 8: + vibrance and saturation,
-    // 9: + sRGB display, 10: + curves.
+    // 0: Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
+    // 4: + highlights and shadows, 5: + texture and clarity, 6: + look table,
+    // 7: + tone curve, 8: + contrast, whites and blacks,
+    // 9: + vibrance and saturation, 10: + sRGB display, 11: + curves.
     last_stage: u32,
     // Exposure factor of an unedited photo, and with the edit.
     baseline_gain: f32,
@@ -57,6 +57,9 @@ struct Uniforms {
     exposure_stops: f32,
     texture: f32,
     clarity: f32,
+    dehaze: f32,
+    // Brightness of the haze, before the exposure.
+    haze_light: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -71,6 +74,8 @@ struct Uniforms {
 @group(0) @binding(6) var curves: texture_2d<f32>;
 // See details.rs.
 @group(0) @binding(7) var details: texture_2d<f32>;
+// See haze.rs.
+@group(0) @binding(8) var haze: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -232,6 +237,35 @@ fn brightness_around(color: vec3f, at: vec2f) -> f32 {
 // Same as in surroundings.rs.
 const DARKEST: f32 = 0.000244140625;
 
+// Share of the haze that is taken away at 100, and of the light that comes from
+// new haze at -100.
+const DEHAZE_MOST: f32 = 0.75;
+const HAZE_MOST: f32 = 0.2;
+// Without haze, colors are stronger. This is the share of that which comes back.
+// All of it would turn clouds blue and pale walls yellow, because their faint
+// tint is mostly the light of the haze.
+const DEHAZE_COLOR: f32 = 0.5;
+
+// Factor for all channels, and what to add to them. The haze is gray, so gray
+// stays gray.
+fn dehaze_line(color: vec3f, at: vec2f) -> vec2f {
+    if u.dehaze < 0.0 {
+        let veil = -u.dehaze * HAZE_MOST;
+        return vec2f(1.0 - veil, veil * u.haze_light);
+    }
+    let line = map_at(haze, at);
+    let brightness = dot(u.luminance.rgb, color);
+    // There cannot be more haze than light in any channel.
+    let most = clamp(smallest(color) / u.haze_light, 0.0, 1.0);
+    let root = line.x * sqrt(clamp(brightness / u.haze_light, 0.0, 1.0)) + line.y;
+    let seen = min(root * max(root, 0.0), most);
+    let veil = u.dehaze * DEHAZE_MOST * seen;
+    let clear = (brightness - veil * u.haze_light) / (1.0 - veil);
+    // Between keeping how colorful it is and taking the haze from each channel.
+    let factor = mix(clear / max(brightness, 1e-6), 1.0 / (1.0 - veil), DEHAZE_COLOR);
+    return vec2f(factor, clear - factor * brightness);
+}
+
 // Moves whole areas by up to this many stops. The slopes are gentle enough that
 // a brighter area always stays brighter, also with both edits at their ends.
 const HIGHLIGHT_STOPS: f32 = 1.5;
@@ -348,11 +382,19 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         color *= local_gain(color, at);
     }
     // Every edit that is at 0 is left out, so that it changes no bit.
-    let has_light = u.last_stage >= 3u && (u.highlights != 0.0 || u.shadows != 0.0);
-    let has_details = u.last_stage >= 4u && (u.texture != 0.0 || u.clarity != 0.0);
+    var dehazed = vec2f(1.0, 0.0);
+    if u.last_stage >= 2u && u.dehaze != 0.0 {
+        dehazed = dehaze_line(color, at);
+    }
+    let has_light = u.last_stage >= 4u && (u.highlights != 0.0 || u.shadows != 0.0);
+    let has_details = u.last_stage >= 5u && (u.texture != 0.0 || u.clarity != 0.0);
     if has_light || has_details {
         // Before the exposure, because the surroundings are measured there.
-        let around = brightness_around(color, at) + u.exposure_stops;
+        var around = brightness_around(color, at);
+        if u.dehaze != 0.0 {
+            around = log2(max(exp2(around) * dehazed.x + dehazed.y, DARKEST));
+        }
+        around += u.exposure_stops;
         var stops = 0.0;
         if has_light {
             stops = highlights_and_shadows(around);
@@ -360,13 +402,16 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         if has_details {
             stops += texture_and_clarity(around + stops, at);
         }
-        color *= exp2(stops);
+        dehazed *= exp2(stops);
     }
     if u.last_stage >= 2u {
+        color = color * dehazed.x + dehazed.y;
+    }
+    if u.last_stage >= 3u {
         color *= u.exposure_gain;
     }
-    let has_table = u.last_stage >= 5u && u.table_size.x > 0u;
-    let has_tone = u.last_stage >= 6u && u.tone_samples > 0u;
+    let has_table = u.last_stage >= 6u && u.table_size.x > 0u;
+    let has_tone = u.last_stage >= 7u && u.tone_samples > 0u;
     if has_table || has_tone {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         if has_table {
@@ -377,17 +422,17 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         color = transform(u.from_prophoto, color);
     }
-    if u.last_stage >= 7u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
+    if u.last_stage >= 8u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         color = transform(u.from_prophoto, apply_contrast(color));
     }
-    if u.last_stage >= 8u && (u.vibrance != 0.0 || u.saturation != 0.0) {
+    if u.last_stage >= 9u && (u.vibrance != 0.0 || u.saturation != 0.0) {
         color = saturate_colors(color);
     }
-    if u.last_stage >= 9u {
+    if u.last_stage >= 10u {
         color = srgb_encode(transform(u.to_srgb, color));
     }
-    if u.last_stage >= 10u && u.curve_samples > 0u {
+    if u.last_stage >= 11u && u.curve_samples > 0u {
         color = apply_curves(color);
     }
     return vec4f(color, 1.0);
