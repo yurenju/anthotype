@@ -21,7 +21,7 @@
 | 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 使用中 |
 | 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 使用中 |
 | 圖示 | lucide-react | 使用中 |
-| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 圖庫的清單使用中，其他等做到時再用 |
+| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 圖庫的清單和匯入使用中，修圖步驟等做到時再用 |
 | 錯誤處理 | 自己寫的小型 `Result`（`shared/result.ts`） | 使用中 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 使用中 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2（[ADR 0006](adr/0006-content-hash.md)） | 使用中 |
@@ -50,6 +50,30 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 - **還沒傳完的照片**：用 `library.setLocal()` 放進清單，會和雲端的照片一起排列，並顯示裝置上的縮圖和狀態圖示。
 - **打開的照片寫在網址**：`address.ts` 用 `#photo=<編號>`，所以系統的返回鍵可以關掉它。圖庫留在後面，關掉時回到同一張並取得 focus。
 - **登出會清掉裝置上的清單和快取的縮圖**，其他分頁也一起登出。只用 `Clear-Site-Data: "cache"`，不用 `"storage"`，因為等待上傳的檔案在 OPFS，那是唯一的一份。還有照片沒上傳時會先提醒。
+
+### 匯入和備份
+
+程式在 `web/src/import`，畫面在 `web/src/ui/import`。使用者會因為這裡說「可以拔掉記憶卡了」而清空記憶卡，所以沒有確定的事不能先說。
+
+一個檔案依序經過：
+
+1. **看檔頭**（`scan.worker.ts`、`exif.ts`）：只讀開頭的一小段，找拍攝時間、方向和內嵌的小圖，再問雲端有沒有同名、同大小、同時間的檔案。邊讀邊顯示。
+2. **量空間**（`space.worker.ts`）：把一個暫存檔拉長到需要的大小，看瀏覽器給不給，馬上刪掉。不用 `navigator.storage.estimate()`，因為 Chrome 為了隱私固定回報「已用的加 10 GB」，和實際能用的無關。
+3. **存到裝置**（`copier.ts`、`save.worker.ts`）：一邊寫進 OPFS 一邊算 SHA-256。`flush()` 之後才寫進 IndexedDB 的佇列（`queue.ts`），寫進佇列才算存好。內容和佇列裡相同的檔案不會再留一份。
+4. **做縮圖和預覽圖**（`images.worker.ts`）：JPG 由瀏覽器解碼，TIFF 用 `crates/raw`，RAW 用解碼器和引擎，看起來和修圖頁剛打開時一樣。一次一張，解碼器和引擎到這時候才載入。畫不出來時照樣備份。
+5. **上傳**（`uploader.ts`）：登記、縮圖、原檔、預覽圖，一次三個檔案。每做完一步就記下來，重新整理後從那裡接著做。
+
+要遵守的規則：
+
+- **雲端回答 `stored` 之後才刪裝置上的檔案**，而且先記錄再刪。
+- **清理只刪佇列裡沒有的檔案**，並用 Web Locks 確定沒有分頁正在複製。
+- **一次只有一個分頁上傳**，也用 Web Locks。它關掉後由下一個分頁接手，其他分頁用 `BroadcastChannel` 看到一樣的進度。
+- **雲端的問題不算檔案的錯**：離線、每日用量用完時全部等待，間隔越來越長。只有一個檔案一直失敗才標成失敗，其他的繼續。
+- **登出不刪佇列**，下次登入後接著傳。
+
+雜湊用 Rust 的 `sha2`（`crates/web-hash`），因為瀏覽器內建的 `crypto.subtle` 不能分段算，大檔案會整個放進記憶體。它和解碼器分開，只有幾十 KB。
+
+已知的限制：不能寫 WebP 的瀏覽器做不出縮圖，因為雲端的縮圖只收 WebP，這時顯示圖示和檔名。HEIC 會備份，但不能顯示。
 
 ### 修圖
 
