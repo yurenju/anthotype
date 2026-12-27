@@ -126,6 +126,13 @@ export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): F
     let ratio = form < 0.7 ? landscape : 1 / landscape;
     if (form > 0.99) ratio = 3.2;
     else if (form > 0.98) ratio = 0.45;
+    if (!isHeic) {
+      const long = isPhone ? 4080 : 6000;
+      const [width, height] = ratio > 1 ? [long, long / ratio] : [long * ratio, long];
+      const size = { width: Math.round(width), height: Math.round(height) };
+      const lens = isPhone ? { focalLength: 6.9, focalLength35: 25 } : { focalLength: 23 };
+      for (const file of files.slice(first)) Object.assign(file.details, lens, size);
+    }
     const month = monthOf(takenAt);
     months.set(month, (months.get(month) ?? 0) + 1);
     return {

@@ -1,0 +1,271 @@
+// The large images of the open photo and of the ones next to it, and what else
+// is only needed once a photo is open. Everything else is let go at once: a
+// phone cannot keep many images of this size.
+import { AppError } from '../../../shared/errors.ts';
+import { type Photo, previewPath } from '../../../shared/library.ts';
+import { tryApi } from '../cloud/api.ts';
+import { queue, type QueuedFile } from '../import/queue.ts';
+import { imports } from '../import/status.ts';
+import { Store, useStore } from '../store.ts';
+import { address, switchPhoto } from './address.ts';
+import { mergeFiles, type ShownFile } from './files.ts';
+import { library } from './library.ts';
+import { newIdOf, queuedFilesOf, queuedPreviewOf } from './queued.ts';
+
+export interface Opened {
+  /** `done` without an image: there is none. */
+  state: 'loading' | 'done' | 'failed' | 'gone';
+  /** Loaded and decoded, so it can replace the thumbnail without a gap. */
+  image: HTMLImageElement | null;
+  error: AppError | null;
+  /** From the cloud. Null while it has not answered or does not know the photo. */
+  photo: Photo | null;
+  /** Null until they are known. */
+  files: ShownFile[] | null;
+}
+
+interface Entry extends Opened {
+  id: string;
+  /** Which preview `image` is. */
+  source: string | null;
+  queued: QueuedFile[];
+  /** How the library shows it. When that changes, there may be more to know. */
+  seen: string;
+  isLoading: boolean;
+  /** Something has changed while it was loading. */
+  isStale: boolean;
+  controller: AbortController;
+}
+
+/** Someone who holds a key passes many photos. Nothing is asked for them. */
+const QUICK_MS = 150;
+/** For what waits on this device. It is read after the first thumbnails. */
+const LONGEST_WAIT_MS = 5000;
+
+async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageElement | null> {
+  const image = new Image();
+  image.alt = '';
+  image.draggable = false;
+  // Without an address, the browser stops loading it.
+  signal.addEventListener('abort', () => image.removeAttribute('src'));
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    return null;
+  }
+  // It is decoded already. This only makes sure that it is drawn with the
+  // same frame that hides the thumbnail.
+  image.decoding = 'sync';
+  return image;
+}
+
+const describeRow = (id: string): string => {
+  const { list, local } = library.state;
+  const index = list?.indexOf(id) ?? -1;
+  return JSON.stringify([index >= 0 && list?.at(index), local.has(id)]);
+};
+
+const whenQueueIsKnown = (): Promise<unknown> =>
+  Promise.race([
+    new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT_MS)),
+    new Promise<void>((resolve) => {
+      if (imports.get().uploading) return resolve();
+      const stop = imports.subscribe(() => {
+        if (!imports.get().uploading) return;
+        stop();
+        resolve();
+      });
+    }),
+  ]);
+
+class Previews {
+  readonly store = new Store<{ opened: ReadonlyMap<string, Opened> }>({ opened: new Map() });
+  readonly #entries = new Map<string, Entry>();
+  #wanted: string[] = [];
+  #lastWant = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    library.store.subscribe(() => this.#look());
+    queue.subscribe(() => this.#look());
+    addEventListener('online', this.retry);
+  }
+
+  /** The open photo first, then the ones next to it. All others are let go. */
+  want(ids: string[]): void {
+    for (const [id, entry] of this.#entries) {
+      if (ids.includes(id)) continue;
+      this.#entries.delete(id);
+      entry.controller.abort();
+    }
+    const now = performance.now();
+    const isSame = ids[0] === this.#wanted[0];
+    const isQuick = now - this.#lastWant < QUICK_MS;
+    this.#wanted = ids;
+    if (!isSame) {
+      this.#lastWant = now;
+      clearTimeout(this.#timer);
+      this.#timer = setTimeout(this.#advance, isQuick ? QUICK_MS : 0);
+    } else {
+      this.#advance();
+    }
+    this.#publish();
+  }
+
+  /** What failed, or was not there yet. */
+  retry = (): void => {
+    for (const entry of this.#entries.values()) {
+      if (entry.state === 'failed' || !entry.image) void this.#load(entry);
+    }
+  };
+
+  /** The open photo does not share the network with the others. */
+  readonly #advance = (): void => {
+    for (const id of this.#wanted) {
+      let entry = this.#entries.get(id);
+      if (!entry) {
+        entry = {
+          ...{ id, state: 'loading', image: null, error: null, photo: null, files: null },
+          ...{ source: null, queued: [], seen: '', isLoading: false, isStale: false },
+          controller: new AbortController(),
+        };
+        this.#entries.set(id, entry);
+        void this.#load(entry);
+      }
+      if (id === this.#wanted[0] && entry.isLoading) return;
+    }
+  };
+
+  async #load(entry: Entry): Promise<void> {
+    if (entry.isLoading) {
+      entry.isStale = true;
+      return;
+    }
+    const { signal } = entry.controller;
+    entry.isLoading = true;
+    entry.state = 'loading';
+    this.#publish();
+    do {
+      entry.isStale = false;
+      entry.seen = describeRow(entry.id);
+      entry.error = null;
+      entry.state = await this.#loadOnce(entry, signal);
+      if (signal.aborted) return;
+    } while (entry.isStale);
+    entry.isLoading = false;
+    this.#publish();
+    this.#advance();
+  }
+
+  async #loadOnce(entry: Entry, signal: AbortSignal): Promise<Opened['state']> {
+    const { id } = entry;
+    entry.queued = queuedFilesOf(id);
+    const blob = entry.image ? null : queuedPreviewOf(entry.queued);
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      entry.image = await loadImage(url, signal);
+      URL.revokeObjectURL(url);
+      if (signal.aborted) return 'done';
+      entry.source = 'device';
+      this.#publish();
+    }
+    // Nobody else knows it yet.
+    if (entry.queued.length && entry.queued.every(({ photoId }) => !photoId)) return 'done';
+
+    for (let isSecond = false; ; isSecond = true) {
+      // This also brings back the login. An image cannot say that it needs one.
+      const photo = await tryApi<Photo>(`/api/photos/${id}`, { signal });
+      if (signal.aborted) return 'done';
+      if (!photo.ok) {
+        if (photo.error.code === 'NOT_FOUND') return this.#searchDevice(entry, signal);
+        entry.error = photo.error;
+        return 'failed';
+      }
+      entry.photo = photo.value;
+      this.#publish();
+      const { preview } = photo.value;
+      if (!preview) return 'done';
+      // The one of this device shows the same.
+      if (entry.image && (entry.source === 'device' || entry.source === preview)) return 'done';
+      const image = await loadImage(previewPath(id, preview), signal);
+      if (signal.aborted) return 'done';
+      if (image) {
+        entry.image = image;
+        entry.source = preview;
+        return 'done';
+      }
+      if (isSecond) {
+        const message = `the preview ${preview} did not load`;
+        entry.error = new AppError({ code: 'STORAGE_FAILED', stage: 'preview', message });
+        return 'failed';
+      }
+    }
+  }
+
+  /** The cloud does not know it. After a reload, this device may only find it now. */
+  async #searchDevice(entry: Entry, signal: AbortSignal): Promise<Opened['state']> {
+    const wasKnown = entry.queued.length > 0;
+    await whenQueueIsKnown();
+    if (signal.aborted) return 'done';
+    if (this.#rename(entry)) return 'done';
+    if (library.state.local.has(entry.id)) {
+      if (!wasKnown && queuedFilesOf(entry.id).length) entry.isStale = true;
+      return 'done';
+    }
+    entry.photo = null;
+    return 'gone';
+  }
+
+  /** Something in the library or in the queue has changed. */
+  #look(): void {
+    if (!this.#entries.size) return;
+    let hasNews = false;
+    for (const entry of this.#entries.values()) {
+      if (this.#rename(entry)) return;
+      const queued = queuedFilesOf(entry.id);
+      const isSame =
+        queued.length === entry.queued.length &&
+        queued.every((file, i) => file === entry.queued[i]);
+      if (!isSame) {
+        entry.queued = queued;
+        hasNews = true;
+      }
+      if (describeRow(entry.id) !== entry.seen) void this.#load(entry);
+    }
+    if (hasNews) this.#publish();
+  }
+
+  /** As soon as the library calls it something else, so does the address. */
+  #rename(entry: Entry): boolean {
+    const { id } = entry;
+    const { list } = library.state;
+    if (list && list.indexOf(id) >= 0) return false;
+    const next = newIdOf(id);
+    if (!next || !list || list.indexOf(next) < 0) return false;
+    this.#entries.delete(id);
+    this.#entries.get(next)?.controller.abort();
+    entry.id = next;
+    this.#entries.set(next, entry);
+    this.#wanted = this.#wanted.map((wanted) => (wanted === id ? next : wanted));
+    void this.#load(entry);
+    this.#publish();
+    if (address.get().photo === id) switchPhoto(next);
+    return true;
+  }
+
+  #publish(): void {
+    const opened = [...this.#entries.values()].map(
+      ({ id, state, image, error, photo, queued }): [string, Opened] => {
+        const files = photo || queued.length ? mergeFiles(photo?.files ?? [], queued) : null;
+        return [id, { state, image, error, photo, files }];
+      },
+    );
+    this.store.set({ opened: new Map(opened) });
+  }
+}
+
+/** There is one for the page. */
+export const previews = new Previews();
+export const useOpened = (): ReadonlyMap<string, Opened> =>
+  useStore(previews.store, ({ opened }) => opened);

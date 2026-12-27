@@ -26,7 +26,7 @@
 | `pnpm fix`                              | 自動修正格式                                           |
 | `pnpm dev`                              | 開發伺服器，沒有 Worker，修圖頁在 `/edit`              |
 | `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，設定碼會印出來 |
-| `pnpm dev:fill`                         | 把兩萬兩千張假照片和縮圖放進 `pnpm dev:cloud` 的圖庫，只會改這台電腦上的檔案。`--photos <張數>` 改張數，已經有照片時要加 `--replace` |
+| `pnpm dev:fill`                         | 把兩萬兩千張假照片、縮圖和預覽圖放進 `pnpm dev:cloud` 的圖庫，沒有原檔可以下載，只會改這台電腦上的檔案。`--photos <張數>` 改張數，已經有照片時要加 `--replace` |
 | `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
 | `worker/node_modules/.bin/vitest run --root worker <檔名>` | 只跑某個 Worker 測試 |

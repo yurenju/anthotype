@@ -51,11 +51,18 @@ export function PhotoGrid({ size, isDesktop, isCovered }: Props) {
 
   // Whichever photo was open last, it is where someone wants to go on.
   const open = useOpenPhoto();
-  const last = useRef<string | null>(null);
+  const last = useRef<{ id: string; index: number } | null>(null);
   useEffect(() => {
-    if (!open && last.current) grid?.reveal(last.current);
-    last.current = open;
-  }, [grid, open]);
+    const index = open === null ? -1 : (list?.indexOf(open) ?? -1);
+    if (open) {
+      // Where it was, when someone has deleted it in the meantime.
+      last.current = { id: open, index: index < 0 ? (last.current?.index ?? 0) : index };
+    } else if (last.current && list?.length) {
+      const { id, index } = last.current;
+      last.current = null;
+      grid?.reveal(list.indexOf(id) < 0 ? list.id(Math.min(index, list.length - 1)) : id);
+    }
+  }, [grid, open, list]);
 
   return (
     <div className={styles.photos} inert={isCovered}>
