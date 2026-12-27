@@ -46,8 +46,8 @@ export const openMenu = (page: Page): Promise<void> =>
   page.getByRole('button', { name: '選單' }).click();
 
 const TABS: Record<string, string[]> = {
-  亮度: ['曝光'],
-  顏色: ['色溫', '色調'],
+  亮度: ['曝光', '對比', '亮部', '陰影', '白色', '黑色'],
+  顏色: ['色溫', '色調', '鮮豔度', '飽和度'],
 };
 
 const isPhone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 900;

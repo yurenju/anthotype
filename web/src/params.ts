@@ -4,6 +4,14 @@ export interface Params {
   /** Stops. */
   exposure: number;
   whiteBalance: { mode: 'asShot' } | { mode: 'custom'; temperature: number; tint: number };
+  // From -100 to 100. The engine takes a missing one as 0.
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  vibrance: number;
+  saturation: number;
 }
 
 /** Color of the light in a photo. */
@@ -33,8 +41,21 @@ export const defaultParams = (): Params => ({
   version: 1,
   exposure: 0,
   whiteBalance: { mode: 'asShot' },
+  contrast: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  vibrance: 0,
+  saturation: 0,
 });
 
-/** Both must come from `defaultParams`, so that the fields have one order. */
+/** Adds what may be missing in parameters from outside, such as diagnostics. */
+export const completeParams = (params: Partial<Params>): Params => ({
+  ...defaultParams(),
+  ...params,
+});
+
+/** Both must start from `defaultParams`, so that the fields have one order. */
 export const sameParams = (a: Params, b: Params): boolean =>
   a === b || JSON.stringify(a) === JSON.stringify(b);

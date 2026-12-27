@@ -90,6 +90,13 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       version: 1,
       exposure: -1,
       whiteBalance: { mode: 'custom', temperature: 4500, tint: 10 },
+      contrast: 30,
+      highlights: -80,
+      shadows: 70,
+      whites: 20,
+      blacks: -15,
+      vibrance: 40,
+      saturation: -10,
     } as const;
     const png = await page.evaluate(async (params) => {
       window.__anthotype.setParams(params);

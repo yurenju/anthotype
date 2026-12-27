@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { defaultParams } from '../../src/params.ts';
 import {
   choose,
   drag,
@@ -7,6 +8,7 @@ import {
   middleOf,
   open,
   params,
+  readColors,
   slider,
   test,
   waitUntilIdle,
@@ -87,6 +89,37 @@ test('sliders work with the keyboard', async ({ page }) => {
   const { whiteBalance } = await params(page);
   expect(whiteBalance.mode === 'custom' && Number.isInteger(whiteBalance.tint)).toBe(true);
 });
+
+for (const [name, field] of [
+  ['對比', 'contrast'],
+  ['亮部', 'highlights'],
+  ['陰影', 'shadows'],
+  ['白色', 'whites'],
+  ['黑色', 'blacks'],
+  ['鮮豔度', 'vibrance'],
+  ['飽和度', 'saturation'],
+] as const) {
+  test(`${name} changes the photo`, async ({ page }) => {
+    await open(page);
+    await choose(page, 'white-xy.dng');
+    // Skin, green, yellow, light gray and dark gray.
+    const places: [number, number][] = [8, 40, 56, 72, 88].flatMap((x) => [
+      [x, 8],
+      [x, 56],
+    ]);
+    const before = await readColors(page, places);
+    const control = await slider(page, name);
+    await control.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await expect(control).toHaveAttribute('aria-valuetext', '-60');
+    expect(await params(page)).toEqual({ ...defaultParams(), [field]: -60 });
+    expect(await readColors(page, places)).not.toEqual(before);
+
+    await control.dblclick();
+    expect(await params(page)).toEqual(defaultParams());
+    expect(await readColors(page, places)).toEqual(before);
+  });
+}
 
 test('bad files show a reason and the next file still works', async ({ page }) => {
   await open(page);

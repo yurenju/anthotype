@@ -36,6 +36,27 @@ const light = (id: keyof Light): Pick<Adjustment, 'id' | 'initial' | 'get' | 'se
   },
 });
 
+type Amount =
+  | 'contrast'
+  | 'highlights'
+  | 'shadows'
+  | 'whites'
+  | 'blacks'
+  | 'vibrance'
+  | 'saturation';
+
+const amount = (id: Amount, label: string): Adjustment => ({
+  id,
+  label,
+  min: -100,
+  max: 100,
+  step: 1,
+  initial: () => 0,
+  get: (params) => params[id],
+  set: (params, value) => ({ ...params, [id]: value }),
+  format: signed(0),
+});
+
 export const LIGHT: Adjustment[] = [
   {
     id: 'exposure',
@@ -48,6 +69,11 @@ export const LIGHT: Adjustment[] = [
     set: (params, exposure) => ({ ...params, exposure }),
     format: signed(2),
   },
+  amount('contrast', '對比'),
+  amount('highlights', '亮部'),
+  amount('shadows', '陰影'),
+  amount('whites', '白色'),
+  amount('blacks', '黑色'),
 ];
 
 export const COLOR: Adjustment[] = [
@@ -69,6 +95,8 @@ export const COLOR: Adjustment[] = [
     gradient: 'tint',
     format: signed(0),
   },
+  amount('vibrance', '鮮豔度'),
+  amount('saturation', '飽和度'),
 ];
 
 /** The closest value that the slider can have. */

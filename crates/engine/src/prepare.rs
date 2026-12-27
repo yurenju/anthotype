@@ -95,13 +95,18 @@ impl Tiles {
 
 /// Size of the preview when its long edge may be at most `long_edge`.
 fn preview_size(crop: Rect, long_edge: Option<u32>) -> (u32, u32) {
-    let long = crop.width.max(crop.height);
+    scaled_size((crop.width, crop.height), long_edge)
+}
+
+/// The same shape with a long edge of at most `long_edge`.
+pub(crate) fn scaled_size((width, height): (u32, u32), long_edge: Option<u32>) -> (u32, u32) {
+    let long = width.max(height);
     let limit = long_edge.unwrap_or(long).clamp(1, long);
     let side = |length: u32| {
         let scaled = f64::from(length) * f64::from(limit) / f64::from(long);
         (scaled.round() as u32).max(1)
     };
-    (side(crop.width), side(crop.height))
+    (side(width), side(height))
 }
 
 impl Prepare {
@@ -179,6 +184,23 @@ impl Prepare {
             sink.add_whole(gpu, Stage::Resize, &preview).await?;
         }
         Ok(preview)
+    }
+
+    /// A smaller copy of a prepared photo. Each pixel is the mean of its area.
+    pub fn shrink(&mut self, gpu: &Gpu, photo: &Texture, size: (u32, u32)) -> Result<Texture> {
+        let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+        let target = gpu.texture("shrunk", size, TextureFormat::Rgba16Float, usage)?;
+        let uniforms = ResizeUniforms {
+            crop_origin: [0.0; 2],
+            scale: [
+                photo.width() as f32 / size.0 as f32,
+                photo.height() as f32 / size.1 as f32,
+            ],
+            source_origin: [0; 2],
+            padding: [0; 2],
+        };
+        self.resize.draw(gpu, &uniforms, &[photo], &target, None);
+        Ok(target)
     }
 
     /// Fills `tiles.rgb` with this area of the sensor.

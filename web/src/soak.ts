@@ -101,14 +101,23 @@ async function runSoak(
     }
     // Slow waves with different periods, so the combinations keep changing.
     const seconds = result.elapsedMs / 1000;
+    const wave = (speed: number) => Math.sin(seconds * speed);
     editor.setParams({
       version: 1,
-      exposure: 2 * Math.sin(seconds * 1.3),
+      exposure: 2 * wave(1.3),
       whiteBalance: {
         mode: 'custom',
-        temperature: 6000 + 3000 * Math.sin(seconds * 0.9),
-        tint: 50 * Math.sin(seconds * 0.7),
+        temperature: 6000 + 3000 * wave(0.9),
+        tint: 50 * wave(0.7),
       },
+      // Whole numbers, like the sliders. All of them are rarely 0.
+      contrast: Math.round(60 * wave(1.1)),
+      highlights: Math.round(100 * wave(0.8)),
+      shadows: Math.round(100 * wave(0.6)),
+      whites: Math.round(80 * wave(1.2)),
+      blacks: Math.round(80 * wave(1.4)),
+      vibrance: Math.round(60 * wave(0.5)),
+      saturation: Math.round(40 * wave(1)),
     });
     if (now - partStart >= WINDOW_MS) {
       const speed = part.rate?.perSecond ?? 0;

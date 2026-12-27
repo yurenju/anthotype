@@ -104,6 +104,11 @@ pub fn rec2020_to_srgb() -> Mat3 {
     invert(&srgb_to_rec2020()).expect("sRGB is invertible")
 }
 
+/// Shares of linear red, green and blue in the brightness of a color.
+pub fn rec2020_luminance() -> Vec3 {
+    invert(&xyz_to_rec2020()).expect("Rec.2020 is invertible")[1]
+}
+
 pub fn rec2020_to_prophoto() -> Mat3 {
     invert(&prophoto_to_rec2020()).expect("Rec.2020 is invertible")
 }
@@ -202,6 +207,16 @@ mod tests {
             for col in 0..3 {
                 assert_close(actual[row][col], expected[row][col], 1e-4);
             }
+        }
+    }
+
+    #[test]
+    fn rec2020_luminance_matches_itu_bt2020() {
+        for (actual, expected) in rec2020_luminance()
+            .into_iter()
+            .zip([0.2627, 0.6780, 0.0593])
+        {
+            assert_close(actual, expected, 1e-4);
         }
     }
 

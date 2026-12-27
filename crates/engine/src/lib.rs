@@ -12,6 +12,7 @@ mod pass;
 mod platform;
 mod prepare;
 mod stages;
+mod surroundings;
 
 pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use engine::{Engine, Rgba8Image};

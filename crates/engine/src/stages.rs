@@ -17,8 +17,13 @@ pub enum Stage {
     Rec2020,
     LocalGain,
     Exposure,
+    HighlightsShadows,
     LookTable,
     ToneCurve,
+    /// Contrast, whites and blacks.
+    Contrast,
+    /// Vibrance and saturation.
+    Saturation,
     Display,
 }
 
@@ -35,9 +40,12 @@ impl Stage {
             Self::Rec2020 => "07-rec2020",
             Self::LocalGain => "08-local-gain",
             Self::Exposure => "09-exposure",
-            Self::LookTable => "10-look-table",
-            Self::ToneCurve => "11-tone-curve",
-            Self::Display => "12-display",
+            Self::HighlightsShadows => "10-highlights-shadows",
+            Self::LookTable => "11-look-table",
+            Self::ToneCurve => "12-tone-curve",
+            Self::Contrast => "13-contrast",
+            Self::Saturation => "14-saturation",
+            Self::Display => "15-display",
         }
     }
 }

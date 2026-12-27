@@ -316,7 +316,15 @@ export class Editor {
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {
-      await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
+      try {
+        await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
+      } catch (thrown) {
+        // A lost device breaks what runs on it first and is reported a moment
+        // later. The loss is the error that matters.
+        await new Promise((resolve) => setTimeout(resolve));
+        engine.check();
+        throw thrown;
+      }
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
       this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
     }

@@ -1,10 +1,11 @@
 use crate::chart::Chart;
-use crate::develop::{Develop, DevelopSettings, LookTextures, is_sideways};
+use crate::develop::{Develop, DevelopSettings, LookTextures, Sources, is_sideways};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::histogram::{self, Histogram};
 use crate::params::{Params, WhiteBalance};
-use crate::prepare::Prepare;
+use crate::prepare::{Prepare, scaled_size};
 use crate::stages::{Stage, StageImage, StageSink};
+use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{Error, ErrorCode, RawInfo, Result, temperature};
 use wgpu::{TextureFormat, TextureUsages};
@@ -25,6 +26,7 @@ struct Photo {
     /// `None` for the chart, which is linear Rec.2020 already.
     raw: Option<RawInfo>,
     look: LookTextures,
+    surroundings: Surroundings,
 }
 
 impl Photo {
@@ -35,7 +37,7 @@ impl Photo {
                 to_rec2020: color::diagonal([1.0; 3]),
                 orientation: 1,
                 baseline_exposure: 0.0,
-                exposure: params.exposure,
+                params: params.clone(),
                 has_tone_curve: false,
             });
         };
@@ -53,7 +55,7 @@ impl Photo {
                 to_rec2020: raw.color.balanced_to_rec2020(xy, neutral)?,
                 orientation: raw.orientation,
                 baseline_exposure: raw.baseline_exposure,
-                exposure: params.exposure,
+                params: params.clone(),
                 has_tone_curve: true,
             })
         });
@@ -147,6 +149,7 @@ impl Engine {
             preview,
             raw: None,
             look,
+            surroundings: Surroundings::none(&self.gpu)?,
         });
         self.gpu.check()
     }
@@ -176,8 +179,11 @@ impl Engine {
             Stage::Rec2020,
             Stage::LocalGain,
             Stage::Exposure,
+            Stage::HighlightsShadows,
             Stage::LookTable,
             Stage::ToneCurve,
+            Stage::Contrast,
+            Stage::Saturation,
             Stage::Display,
         ] {
             let target = self.target(TextureFormat::Rgba16Float)?;
@@ -202,10 +208,48 @@ impl Engine {
             .run(&self.gpu, &info, samples, long_edge, sink)
             .await?;
         let look = LookTextures::new(&self.gpu, &info)?;
-        self.gpu.finish().await?;
-        let raw = Some(info);
-        self.photo = Some(Photo { preview, raw, look });
+        let mut photo = Photo {
+            preview,
+            raw: Some(info),
+            look,
+            surroundings: Surroundings::none(&self.gpu)?,
+        };
+        photo.surroundings = self.measure_surroundings(&photo).await?;
+        self.photo = Some(photo);
         Ok(())
+    }
+
+    /// Reads a small copy of the unedited photo back, which also waits until
+    /// the GPU is done with everything before.
+    async fn measure_surroundings(&mut self, photo: &Photo) -> Result<Surroundings> {
+        let preview = &photo.preview;
+        let size = (preview.width(), preview.height());
+        let size = scaled_size(size, Some(surroundings::LONG_EDGE));
+        let small = self.prepare.shrink(&self.gpu, preview, size)?;
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let target = self
+            .gpu
+            .texture("surroundings", size, TextureFormat::Rgba16Float, usage)?;
+        let settings = DevelopSettings {
+            orientation: 1,
+            ..photo.settings(&Params::default())?
+        };
+        let sources = Sources {
+            preview: &small,
+            look: &photo.look,
+            surroundings: &photo.surroundings,
+        };
+        let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
+        self.develop.draw(
+            &self.gpu,
+            sources,
+            &settings,
+            Stage::LocalGain,
+            area,
+            &target,
+        )?;
+        let pixels = self.gpu.read(&target, size).await?;
+        Surroundings::new(&self.gpu, &pixels, size)
     }
 
     /// Temperature and tint of the shot, to start custom white balance from.
@@ -276,10 +320,7 @@ impl Engine {
     /// Starts to count the current picture. `take_histogram` has the result
     /// once the GPU is done, so drawing goes on in the meantime.
     pub fn start_histogram(&mut self) -> Result<()> {
-        let (width, height) = self.output_size()?;
-        let scale = f64::from(HISTOGRAM_LONG_EDGE) / f64::from(width.max(height));
-        let side = |v: u32| ((f64::from(v) * scale.min(1.0)).round() as u32).max(1);
-        let size = (side(width), side(height));
+        let size = scaled_size(self.output_size()?, Some(HISTOGRAM_LONG_EDGE));
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         let target = self
             .gpu
@@ -309,8 +350,11 @@ impl Engine {
         let settings = photo.settings(&self.params)?;
         self.develop.draw(
             &self.gpu,
-            &photo.preview,
-            &photo.look,
+            Sources {
+                preview: &photo.preview,
+                look: &photo.look,
+                surroundings: &photo.surroundings,
+            },
             &settings,
             stage,
             [0.0, 0.0, width as f32, height as f32],
