@@ -7,7 +7,7 @@ import { cloud as login, tryApi, trySend } from '../../cloud/api.ts';
 import type { Images, ImagesRequest } from '../images.worker.ts';
 import type { Changes, QueuedFile, QueuedImages } from '../queue.ts';
 import { summarize } from '../summary.ts';
-import { type Clock, type Surroundings, Uploader } from '../uploader.ts';
+import { type Clock, type UploaderSurroundings, Uploader } from '../uploader.ts';
 import { FakeCloud, sha256 } from './cloud.ts';
 
 export const EVENING = Date.UTC(2026, 11, 24, 18, 30, 5);
@@ -66,7 +66,12 @@ export class Device {
   readonly images = new Map<string, QueuedImages>();
   /** The originals on the device. */
   readonly copies = new Map<string, File>();
-  readonly #storage = new Map<string, string>();
+  /** `localStorage`. */
+  readonly storage = new Map<string, string>();
+  /** Of the tabs that are open. */
+  readonly #uploaders = new Set<Uploader>();
+  /** Tabs that hold their lock. */
+  readonly tabs = new Set<string>();
   /** What becomes of a file that has to be drawn. */
   draw: (request: ImagesRequest) => Promise<Result<Images>> = async () => drawn();
   draws = 0;
@@ -129,11 +134,11 @@ export class Device {
         this.#activity++;
         return isOpen ? result : never;
       };
-    const around: Surroundings = {
+    const around: UploaderSurroundings = {
       queue: {
         files: this.files,
         images: this.images,
-        tryChange: whileOpen(async (changes) => this.#change(changes)),
+        tryChange: whileOpen(async (changes) => this.change(changes)),
       },
       tryOpenCopy: whileOpen(async (id) => {
         const copy = this.copies.get(id);
@@ -148,9 +153,9 @@ export class Device {
       tryApi: <T>(path: string, init?: RequestInit) => whileOpen(() => tryApi<T>(path, init))(),
       isOnline: whileOpen(async () => (await trySend('/api/login')).ok),
       storage: {
-        getItem: (key) => this.#storage.get(key) ?? null,
-        setItem: (key, value) => void this.#storage.set(key, value),
-        removeItem: (key) => void this.#storage.delete(key),
+        getItem: (key) => this.storage.get(key) ?? null,
+        setItem: (key, value) => void this.storage.set(key, value),
+        removeItem: (key) => void this.storage.delete(key),
       },
       watchLeaving: (onChange) => {
         watchers.add(onChange);
@@ -162,10 +167,12 @@ export class Device {
       },
     };
     const uploader = new Uploader(around, () => {});
+    this.#uploaders.add(uploader);
     await uploader.start();
     uploader.set({ active: true, paused });
     const crash = () => {
       isOpen = false;
+      this.#uploaders.delete(uploader);
     };
     const close = () => {
       for (const watcher of watchers) watcher(true);
@@ -174,7 +181,8 @@ export class Device {
     return { uploader, close, crash };
   }
 
-  #change({ put = [], images = [], remove = [] }: Changes): Result<null> {
+  /** What the queue does, without a tab. */
+  change({ put = [], images = [], remove = [] }: Changes): Result<null> {
     for (const file of put) this.files.set(file.id, file);
     for (const [id, value] of images) {
       if (value) this.images.set(id, value);
@@ -185,6 +193,16 @@ export class Device {
       this.images.delete(id);
     }
     return ok(null);
+  }
+
+  /** What the page does after every change of the queue. */
+  tick(): void {
+    for (const uploader of this.#uploaders) uploader.tick();
+  }
+
+  /** Something has happened that `settle` cannot see. */
+  noteActivity(): void {
+    this.#activity++;
   }
 
   /** Until everything that needs no time has happened. */

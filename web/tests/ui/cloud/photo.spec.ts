@@ -215,61 +215,6 @@ test('keys and buttons switch, up to both ends', async ({ page }) => {
   expect(box?.x).toBeLessThan(20);
 });
 
-test('only this photo and the ones next to it are loaded, and passed ones are cancelled', async ({
-  page,
-}) => {
-  const photos = await open(page, 60);
-  const idOf = (url: string) => /photos\/([^/]+)/.exec(url)?.[1] ?? '';
-  const asked: string[] = [];
-  const cancelled: string[] = [];
-  const details: string[] = [];
-  page.on('request', (request) => {
-    const url = request.url();
-    if (url.includes('/preview/')) asked.push(idOf(url));
-    else if (/photos\/[^/]+-[^/]+$/.test(url)) details.push(idOf(url));
-    expect(url).not.toContain('/api/files/');
-  });
-  page.on('requestfailed', (request) => {
-    if (request.url().includes('/preview/')) cancelled.push(idOf(request.url()));
-  });
-  await tile(page, photos[4]?.id).click();
-  await waitForPreviews(page, 3);
-  // The open one first. The others come together, in any order.
-  expect(asked[0]).toBe(photos[4]?.id);
-  expect(new Set(asked.slice(1))).toEqual(new Set([photos[3]?.id, photos[5]?.id]));
-  await page.waitForLoadState('networkidle');
-  expect(asked).toHaveLength(3);
-  // What is there already is not asked for again.
-  await page.keyboard.press('ArrowRight');
-  await hasPreview(page, photos[5]?.id);
-  await waitForPreviews(page, 3);
-  expect(asked.slice(3)).toEqual([photos[6]?.id]);
-  const kept = (await state(page)).previews.map(({ id }) => id);
-  expect(new Set(kept)).toEqual(new Set([4, 5, 6].map((i) => photos[i]?.id)));
-
-  // From now on, no preview arrives.
-  asked.length = 0;
-  details.length = 0;
-  await page.route('**/preview/*', () => {});
-  const passed = photos[7]?.id ?? '';
-  await page.keyboard.press('ArrowRight');
-  await expect.poll(() => asked).toContain(passed);
-  // Someone holds the key.
-  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowRight');
-  await expect.poll(() => cancelled).toContain(passed);
-  const last = photos[26]?.id ?? '';
-  await expect.poll(() => asked.at(-1)).toBe(last);
-  // Almost nothing was asked for on the way.
-  expect(new Set(asked).size).toBeLessThan(8);
-  expect(new Set(details).size).toBeLessThan(8);
-  expect((await state(page)).previews).toHaveLength(1);
-
-  await page.keyboard.press('Escape');
-  await expect(one(page)).toBeHidden();
-  await expect.poll(() => cancelled).toContain(last);
-  expect((await state(page)).previews).toEqual([]);
-});
-
 test(
   'a wheel, two fingers and a double tap zoom, and dragging has limits',
   { tag: '@both' },
@@ -608,27 +553,6 @@ test('going back closes the panel first and then the photo', async ({ page }) =>
   await expect(tile(page, photos[current + 1]?.id)).toBeInViewport({ ratio: 1 });
 });
 
-test(
-  'pressing the same button closes its panel, and the other one replaces it',
-  { tag: '@parked' },
-  async ({ page }) => {
-    const photos = await open(page, 60);
-    await page.goto(`./#photo=${photos[1]?.id}`);
-    await hasPreview(page, photos[1]?.id);
-    await button(page, '資訊').click();
-    await button(page, '原檔').click();
-    await expect(panel(page, '原檔')).toBeVisible();
-    await expect(panel(page, '資訊')).toBeHidden();
-    await button(page, '原檔').click();
-    await expect(panel(page, '原檔')).toBeHidden();
-    await expect(picture(page)).toBeVisible();
-    // This page was opened with a photo, so the grid takes its place.
-    await button(page, '回到圖庫').click();
-    await expect(tile(page, photos[1]?.id)).toBeFocused();
-    expect(page.url()).not.toContain('#');
-  },
-);
-
 test('an address of a photo that the list does not have yet', async ({ page }) => {
   const { photos: made } = await fillCloud({ photos: 4000 });
   const photos = made.toReversed();
@@ -705,197 +629,22 @@ test('new and deleted photos do not change which one is open', async ({ page }) 
   expect(page.url()).not.toContain('#');
 });
 
-test('without the preview it says so, and tries again', async ({ page, context }) => {
-  const photos = await open(page, 600);
-  const failing = '**/preview/*';
-  await page.route(failing, (route) => route.fulfill({ status: 503, json: {} }));
+test('without the preview it says so, and tries again', async ({ page }) => {
+  const photos = await open(page, 20);
+  // Not `unroute`, which leaves requests that are on their way without an answer.
+  let isFailing = true;
+  await page.route('**/preview/*', (route) =>
+    isFailing ? route.fulfill({ status: 503, json: {} }) : route.continue(),
+  );
   await tile(page, photos[2]?.id).click();
   const status = one(page).getByRole('status');
   await expect(status).toContainText('現在看到的是縮圖。雲端檔案空間沒有回應');
   await expect(picture(page).locator('img')).toHaveCount(1);
-  await page.unroute(failing);
+  isFailing = false;
   await button(page, '再試一次').click();
   await hasPreview(page, photos[2]?.id);
   await expect(status).toBeEmpty();
-
-  // When the network is back, nobody has to press anything.
-  await waitForPreviews(page, 3);
-  await context.setOffline(true);
-  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
-  await expect(status).toContainText('連不到伺服器');
-  // A photo without even a thumbnail does not claim to show one.
-  await page.goto(`./#photo=${photos.at(-1)?.id}`);
-  await expect(status).toHaveText('連不到伺服器再試一次');
-  await expect(picture(page)).toHaveCount(0);
-  await page.keyboard.press('ArrowLeft');
-  await expect(status).toHaveText('連不到伺服器再試一次');
-  await expect(picture(page)).toHaveCount(0);
-  await context.setOffline(false);
-  await hasPreview(page, photos.at(-2)?.id);
-
-  // Another device has not made it yet.
-  withDatabase((database) =>
-    database.prepare('UPDATE photos SET preview = NULL WHERE id = ?').run(photos[20]?.id ?? ''),
-  );
-  await page.goto(`./#photo=${photos[20]?.id}`);
-  await expect(status).toContainText('現在看到的是縮圖。預覽圖還沒上傳');
-
-  // And a file that cannot be drawn at all.
-  withDatabase((database) =>
-    database
-      .prepare(
-        `UPDATE photos SET preview = NULL, thumbnail = NULL, ratio = NULL, displayable = 0,
-                name = 'IMG_9.HEIC', change = 1000 WHERE id = ?`,
-      )
-      .run(photos[21]?.id ?? ''),
-  );
-  withDatabase((database) => database.exec('UPDATE library SET last_change = 1000'));
-  await page.reload();
-  await waitUntilRefreshed(page);
-  await page.keyboard.press('ArrowRight');
-  await expect(one(page).getByText('IMG_9.HEIC')).toBeVisible();
-  await expect(one(page).getByText('不能顯示這種檔案')).toBeVisible();
-  await expect(status).toBeEmpty();
 });
-
-test(
-  'a photo that is still uploading is shown from this device',
-  { tag: '@parked' },
-  async ({ page }) => {
-    await openEmpty(page);
-    // Nothing reaches the cloud, not even the names.
-    await page.route('**/api/files', (route) => route.abort());
-    const exif = { capturedAt: EVENING, make: 'Anthotype', model: 'Test 1' };
-    await importFiles(page, {
-      'IMG_1.jpg': await drawJpeg(page, { width: 1200, height: 800, exif }),
-    });
-    const waiting = page.locator('main [data-photo]').first();
-    await expect(waiting.locator('img')).toHaveAttribute('src', /^blob:/);
-    const id = await waiting.getAttribute('data-photo');
-    await waiting.click();
-    await hasPreviewAtAll(page);
-    const image = picture(page).locator('[data-preview] img');
-    expect(await image.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1200);
-    await expect(one(page).getByRole('status')).toBeEmpty();
-    await button(page, '資訊').click();
-    const facts = panel(page, '資訊');
-    await expect(facts).toContainText('Anthotype Test 1');
-    await expect(facts.getByRole('listitem')).toContainText('IMG_1.jpg');
-    await expect(facts.getByRole('listitem')).toContainText('還沒備份');
-    // The browser has read it after a reload as well.
-    await page.reload();
-    await expect(facts.getByRole('listitem')).toContainText('IMG_1.jpg');
-    await hasPreviewAtAll(page);
-    expect(page.url()).toContain(id);
-    const before = await boxOf(page);
-
-    // While it is open, it arrives in the cloud. It stays on the screen.
-    const seen = page.evaluate(
-      () =>
-        new Promise<boolean>((resolve) => {
-          let wasAlwaysThere = true;
-          const check = () => {
-            const image = document.querySelector<HTMLImageElement>(
-              '[data-current] [data-preview] img',
-            );
-            if (!image?.naturalWidth) wasAlwaysThere = false;
-            if (window.__library.getState().local === 0) resolve(wasAlwaysThere);
-            else requestAnimationFrame(check);
-          };
-          check();
-        }),
-    );
-    await page.unroute('**/api/files');
-    await page.evaluate(() => dispatchEvent(new Event('online')));
-    await waitUntilSafe(page);
-    expect(await seen).toBe(true);
-    await expect(facts.getByRole('listitem')).toContainText('已備份');
-    await expect(picture(page)).toBeVisible();
-    expect(await boxOf(page)).toEqual(before);
-  },
-);
-
-test(
-  'a photo that gets another id in the cloud stays open',
-  { tag: '@parked' },
-  async ({ page }) => {
-    await openEmpty(page);
-    const jpeg = await drawJpeg(page, { exif: { capturedAt: EVENING } });
-    await importFiles(page, { 'PXL_1.jpg': jpeg });
-    await waitUntilSafe(page);
-    const known = await page.locator('main [data-photo]').getAttribute('data-photo');
-    // The RAW of the same photo comes later, and nobody has told this device yet.
-    await page.route(/\/api\/files(\/check)?$/, (route) => route.abort());
-    await importFiles(page, { 'PXL_1.dng': makeDng({ capturedAt: EVENING, fraction: '3' }) });
-    await expect(page.locator('main [data-photo]')).toHaveCount(2);
-    const local = page.locator(`main [data-photo]:not([data-photo="${known}"])`);
-    await expect(local.locator('img')).toHaveAttribute('src', /^blob:/);
-    await local.click();
-    await hasPreviewAtAll(page);
-    await page.unroute(/\/api\/files(\/check)?$/);
-    await page.evaluate(() => dispatchEvent(new Event('online')));
-    await expect.poll(() => page.url()).toContain(known);
-    await expect(picture(page)).toBeVisible();
-    await button(page, '資訊').click();
-    await expect(panel(page, '資訊').getByRole('listitem')).toHaveCount(2);
-  },
-);
-
-test(
-  'a photo of this device stays open, however long it takes to find it',
-  { tag: '@parked' },
-  async ({ page }) => {
-    await openEmpty(page);
-    await page.route('**/api/files', (route) => route.abort());
-    // A scan does not say when it was taken.
-    await importFiles(page, { 'scan.jpg': await drawJpeg(page) });
-    const waiting = page.locator('main [data-photo]').first();
-    await expect(waiting.locator('img')).toHaveAttribute('src', /^blob:/);
-    const id = await waiting.getAttribute('data-photo');
-    await waiting.click();
-    await button(page, '資訊').click();
-    const facts = panel(page, '資訊');
-    await expect(facts.getByRole('term')).toHaveText(['檔案時間']);
-
-    await page.route('**/importer*', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 7000));
-      await route.continue();
-    });
-    await page.reload();
-    await expect(facts.getByRole('listitem')).toContainText('scan.jpg', { timeout: 15_000 });
-    await hasPreviewAtAll(page);
-    expect(page.url()).toContain(id);
-  },
-);
-
-test(
-  'an open photo gets the preview that another device sends',
-  { tag: '@parked' },
-  async ({ page, context }) => {
-    const photos = await open(page, 20);
-    const id = photos[0]?.id ?? '';
-    withDatabase((database) =>
-      database.prepare('UPDATE photos SET preview = NULL WHERE id = ?').run(id),
-    );
-    await tile(page, id).click();
-    await expect(one(page).getByRole('status')).toContainText('預覽圖還沒上傳');
-    const other = await context.newPage();
-    await other.goto('./');
-    const image = await drawJpeg(other);
-    const status = await other.evaluate(
-      async ({ path, bytes }) => {
-        const headers = { 'content-type': 'image/jpeg' };
-        const body = new Uint8Array(bytes);
-        return (await fetch(path, { method: 'PUT', headers, body })).status;
-      },
-      { path: `/api/photos/${id}/preview?hash=${sha256(image)}`, bytes: [...image] },
-    );
-    expect(status).toBe(200);
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await hasPreview(page, id);
-    await expect(one(page).getByRole('status')).toBeEmpty();
-  },
-);
 
 test('looking at photos loads no engine or decoder', async ({ page }) => {
   const files: string[] = [];

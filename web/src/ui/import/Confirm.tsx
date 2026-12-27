@@ -1,8 +1,9 @@
 import { Check, CircleAlert, Image as ImageIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { describeError } from '../../errors.ts';
+import { bytesNeeded, type Choice, useChoice } from '../../import/chooser.ts';
 import { type ChosenPhoto, filesToImport, takenAtOf } from '../../import/chosen.ts';
-import { bytesNeeded, type Choice, importer, useChoice } from '../../import/importer.ts';
+import { importer } from '../../import/importer.ts';
 import { describeAmount, describeDay, describeTime } from '../../library/dates.ts';
 import { ICON } from '../icon.ts';
 import { useIsDesktop } from '../use-is-desktop.ts';

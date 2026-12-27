@@ -22,27 +22,40 @@ type FileOfCard = Pick<NotImported, 'name' | 'size' | 'modifiedAt'>;
 const KEY = 'not-imported:';
 /** A long list takes some milliseconds, and small files are copied fast. */
 const SAVE_MS = 1000;
-const lockOf = (tab: string) => `anthotype-tab:${tab}`;
 
-function read(key: string): NotImported[] {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? '[]') as NotImported[];
-  } catch {
-    return [];
-  }
+/** What tabs know about each other. The real one is in surroundings.ts. */
+export interface Tabs {
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  /** All keys in the storage. */
+  keys(): string[];
+  /** Lets others know that this tab lives, until it is closed. */
+  join(tab: string): void;
+  /** While this runs, no other tab does the same. It gets the tabs that are open. */
+  whileAlone(work: (open: ReadonlySet<string>) => void): Promise<void>;
+  /** The last moment to save something. */
+  onLeave(work: () => void): void;
 }
 
 export class NotImportedList {
   readonly #tab = crypto.randomUUID();
   #files: readonly NotImported[] = [];
   #timer: ReturnType<typeof setTimeout> | undefined;
+  readonly #tabs: Tabs;
   readonly #onChange: (files: readonly NotImported[]) => void;
 
-  constructor(onChange: (files: readonly NotImported[]) => void) {
+  constructor(tabs: Tabs, onChange: (files: readonly NotImported[]) => void) {
+    this.#tabs = tabs;
     this.#onChange = onChange;
-    addEventListener('pagehide', () => this.#timer && this.#save());
-    // Until the tab is closed.
-    void navigator.locks.request(lockOf(this.#tab), () => new Promise(() => {}));
+    tabs.onLeave(() => this.#timer && this.#save());
+    tabs.join(this.#tab);
+  }
+
+  #read(tab: string): NotImported[] {
+    try {
+      return JSON.parse(this.#tabs.storage.getItem(KEY + tab) ?? '[]') as NotImported[];
+    } catch {
+      return [];
+    }
   }
 
   get files(): readonly NotImported[] {
@@ -51,7 +64,7 @@ export class NotImportedList {
 
   /** What still has to be copied, also by other tabs. */
   get bytesWaiting(): number {
-    const others = this.#otherTabs().flatMap((tab) => read(KEY + tab));
+    const others = this.#otherTabs().flatMap((tab) => this.#read(tab));
     return [...this.#files, ...others]
       .filter(({ code }) => code === null)
       .reduce((sum, { size }) => sum + size, 0);
@@ -93,12 +106,10 @@ export class NotImportedList {
 
   /** Takes over the lists of tabs that are gone. */
   adopt(): Promise<void> {
-    return navigator.locks.request('anthotype-adopt', async () => {
-      const { held = [], pending = [] } = await navigator.locks.query();
-      const alive = new Set([...held, ...pending].map(({ name }) => name));
-      const gone = this.#otherTabs().filter((tab) => !alive.has(lockOf(tab)));
+    return this.#tabs.whileAlone((open) => {
+      const gone = this.#otherTabs().filter((tab) => !open.has(tab));
       if (!gone.length) return;
-      const files = gone.flatMap((tab) => read(KEY + tab));
+      const files = gone.flatMap((tab) => this.#read(tab));
       const mine = new Set(this.#files.map(keyOf));
       const isSaved = this.#set([
         ...this.#files,
@@ -106,12 +117,13 @@ export class NotImportedList {
           .filter((file) => !mine.has(keyOf(file)))
           .map((file) => ({ ...file, code: file.code ?? ('IMPORT_INTERRUPTED' as const) })),
       ]);
-      if (isSaved) for (const tab of gone) localStorage.removeItem(KEY + tab);
+      if (isSaved) for (const tab of gone) this.#tabs.storage.removeItem(KEY + tab);
     });
   }
 
   #otherTabs(): string[] {
-    return Object.keys(localStorage)
+    return this.#tabs
+      .keys()
       .filter((key) => key.startsWith(KEY))
       .map((key) => key.slice(KEY.length))
       .filter((tab) => tab !== this.#tab);
@@ -129,8 +141,8 @@ export class NotImportedList {
     this.#timer = undefined;
     try {
       const key = KEY + this.#tab;
-      if (this.#files.length) localStorage.setItem(key, JSON.stringify(this.#files));
-      else localStorage.removeItem(key);
+      if (this.#files.length) this.#tabs.storage.setItem(key, JSON.stringify(this.#files));
+      else this.#tabs.storage.removeItem(key);
       return true;
     } catch (thrown) {
       // The page itself still knows.

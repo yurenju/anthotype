@@ -1,17 +1,30 @@
 // Copies what someone has chosen to this device, one file after the other.
 // Until a file has its record in the queue, the only copy is the one on the
 // card, so this never counts it earlier than that.
-import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
+import { type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { workerError } from '../program.ts';
 import { type ChosenFile, type ChosenPhoto, filesToImport, ratioOf } from './chosen.ts';
-import { removeCopy, whileCopying } from './copies.ts';
-import { NotImportedList } from './not-imported.ts';
-import { queue, type QueuedFile } from './queue.ts';
-import type { SaveReply, SaveRequest } from './save.worker.ts';
+import { NotImportedList, type Tabs } from './not-imported.ts';
+import type { Changes, QueuedFile } from './queue.ts';
+import { Saver, type SaveWorker } from './saver.ts';
 import { type Copying, imports } from './status.ts';
+
+/** Everything around it that a test replaces, like the one of the uploader. */
+export interface CopierSurroundings {
+  queue: {
+    readonly files: ReadonlyMap<string, QueuedFile>;
+    tryChange(changes: Changes): Promise<Result<null>>;
+  };
+  startSaveWorker(): SaveWorker;
+  removeCopy(id: string): Promise<void>;
+  /** While this runs, no file without a record is removed. */
+  whileCopying<T>(work: () => Promise<T>): Promise<T>;
+  /** Whether the browser has to ask before it closes the page. */
+  holdPage(isHeld: boolean): void;
+  tabs: Tabs;
+}
 
 interface Job {
   /** In the list of what is not imported. */
@@ -31,48 +44,6 @@ interface Job {
   };
 }
 
-/** One worker for many files, until it breaks. */
-class Saver {
-  readonly #worker = new Worker(new URL('./save.worker.ts', import.meta.url), { type: 'module' });
-  /** From the start, because the worker may fail before anyone asks for a file. */
-  readonly #broken: Promise<never>;
-  isBroken = false;
-
-  constructor() {
-    this.#broken = new Promise((_, reject) => {
-      this.#worker.addEventListener('error', (event) => {
-        this.isBroken = true;
-        reject(workerError(event, 'copy'));
-      });
-    });
-    // It counts when a file is saved.
-    this.#broken.catch(() => {});
-  }
-
-  /** Resolves to the hash when the file is on the disk. */
-  async trySave(request: SaveRequest, onBytes: (bytes: number) => void): Promise<Result<string>> {
-    const worker = this.#worker;
-    const saved = new Promise<string>((resolve, reject) => {
-      worker.onmessage = ({ data }: MessageEvent<SaveReply>) => {
-        if ('bytes' in data) onBytes(data.bytes);
-        else if ('hash' in data) resolve(data.hash);
-        else reject(new AppError(data.error));
-      };
-      worker.postMessage(request);
-    });
-    try {
-      return ok(await Promise.race([saved, this.#broken]));
-    } catch (thrown) {
-      const error = toAppError(thrown, 'copy');
-      // It would not load its other half again.
-      if (error.code === 'PROGRAM_NOT_LOADED') this.isBroken = true;
-      return failed(error);
-    }
-  }
-
-  close = () => this.#worker.terminate();
-}
-
 /** The next files would fail as well. */
 const STOPS_ALL = new Set<ErrorCode>([
   'DEVICE_FULL',
@@ -80,7 +51,6 @@ const STOPS_ALL = new Set<ErrorCode>([
   'PROGRAM_NOT_LOADED',
 ]);
 
-const holdPage = (event: BeforeUnloadEvent) => event.preventDefault();
 const keyOf = ({ name, capturedAt }: Pick<QueuedFile, 'name' | 'capturedAt'>) =>
   capturedAt === null ? null : `${startOfSecond(capturedAt)} ${shotOf(name)}`;
 const NOTHING: Copying = { running: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 };
@@ -91,19 +61,22 @@ export class Copier {
   #waiting: Job[] = [];
   /** What did not work and may be tried again, by the ids in the list. */
   readonly #missed = new Map<string, Job>();
-  readonly #notImported = new NotImportedList((files) =>
-    imports.set({
-      missed: files.flatMap(({ name, code }) => (code ? [{ name, code }] : [])),
-      canRetry: files.some(({ id, code }) => code && this.#missed.has(id)),
-    }),
-  );
+  readonly #notImported: NotImportedList;
   #saver: Saver | null = null;
   /** Files of the last import whose content was in the queue before. */
   duplicates: { name: string; hash: string }[] = [];
+  readonly #around: CopierSurroundings;
   readonly #onDone: (isComplete: boolean) => void;
 
-  constructor(onDone: (isComplete: boolean) => void) {
+  constructor(around: CopierSurroundings, onDone: (isComplete: boolean) => void) {
+    this.#around = around;
     this.#onDone = onDone;
+    this.#notImported = new NotImportedList(around.tabs, (files) =>
+      imports.set({
+        missed: files.flatMap(({ name, code }) => (code ? [{ name, code }] : [])),
+        canRetry: files.some(({ id, code }) => code && this.#missed.has(id)),
+      }),
+    );
   }
 
   get isRunning(): boolean {
@@ -131,7 +104,7 @@ export class Copier {
   prepare(): Saver {
     if (!this.#saver || this.#saver.isBroken) {
       this.#saver?.close();
-      this.#saver = new Saver();
+      this.#saver = new Saver(this.#around.startSaveWorker());
     }
     return this.#saver;
   }
@@ -145,7 +118,7 @@ export class Copier {
   add(photos: readonly ChosenPhoto[]): void {
     // The other file of a photo may still be waiting from an earlier import.
     const known = new Map<string, string>();
-    for (const file of queue.files.values()) {
+    for (const file of this.#around.queue.files.values()) {
       const key = keyOf(file);
       if (key && !file.stored) known.set(key, file.photo);
     }
@@ -206,13 +179,13 @@ export class Copier {
     this.#report({ running: true });
     // Files that are already copied are safe. The others are only on the card,
     // and the page would have to ask for them again.
-    addEventListener('beforeunload', holdPage);
+    this.#around.holdPage(true);
     for (let job = this.#waiting.shift(); job; job = this.#waiting.shift()) {
       const current = job;
       // One at a time, so that whoever measures the space gets a turn.
-      const saved = await whileCopying(() => this.#trySave(this.prepare(), current)).catch(
-        (thrown) => failed(toAppError(thrown, 'copy')),
-      );
+      const saved = await this.#around
+        .whileCopying(() => this.#trySave(this.prepare(), current))
+        .catch((thrown) => failed(toAppError(thrown, 'copy')));
       if (saved.ok) {
         job.photo.left--;
         const { photosDone } = imports.get().copying ?? NOTHING;
@@ -228,7 +201,7 @@ export class Copier {
     }
     // No `await` since the last look at `#waiting`, or files that are added in
     // between would never be copied.
-    removeEventListener('beforeunload', holdPage);
+    this.#around.holdPage(false);
     this.#report({ running: false });
     this.release();
     this.#onDone(this.#notImported.files.length === 0);
@@ -242,10 +215,10 @@ export class Copier {
     );
     if (!hash.ok) {
       this.#report({ bytesDone: start });
-      await removeCopy(id);
+      await this.#around.removeCopy(id);
       return hash;
     }
-    const same = [...queue.files.values()].find((other) => other.hash === hash.value);
+    const same = [...this.#around.queue.files.values()].find((other) => other.hash === hash.value);
     if (same) {
       photo.id ??= same.photo;
       // The library has seen it there, so its other files belong there too.
@@ -254,7 +227,7 @@ export class Copier {
     // A copy that has failed may be lost or damaged. The new one is not.
     const isReplaced = same && !same.stored && (same.failure !== null || same.refusals > 0);
     if (same && !isReplaced) {
-      await removeCopy(id);
+      await this.#around.removeCopy(id);
       this.duplicates.push({ name: file.name, hash: hash.value });
       return ok(null);
     }
@@ -268,13 +241,16 @@ export class Copier {
       ...(same && { photo: same.photo, photoId: same.photoId, importId: same.importId }),
     };
     if (photo.hasPicture && (file.known || file.kind === 'raw')) record.needsImages = false;
-    const recorded = await queue.tryChange({ put: [record], ...(same && { remove: [same.id] }) });
+    const recorded = await this.#around.queue.tryChange({
+      put: [record],
+      ...(same && { remove: [same.id] }),
+    });
     if (!recorded.ok) {
-      await removeCopy(id);
+      await this.#around.removeCopy(id);
       this.#report({ bytesDone: start });
       return recorded;
     }
-    if (same) await removeCopy(same.id);
+    if (same) await this.#around.removeCopy(same.id);
     photo.id ??= record.photo;
     return ok(null);
   }

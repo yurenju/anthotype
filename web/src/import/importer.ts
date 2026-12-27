@@ -4,31 +4,15 @@
 // Every tab shows what waits. The one that holds the lock also uploads, until
 // it is closed, and then the next one goes on.
 import type { ErrorCode } from '../../../shared/errors.ts';
-import {
-  type CheckedFiles,
-  type CheckFiles,
-  type FileState,
-  MAX_FILES_PER_CHECK,
-} from '../../../shared/library.ts';
-import { ok, type Result } from '../../../shared/result.ts';
-import { cloud, json, tryApi } from '../cloud/api.ts';
+import { cloud, maySeePhotos } from '../cloud/api.ts';
 import { library, type LocalPhoto } from '../library/library.ts';
-import { workerError } from '../program.ts';
-import { Store, useStore } from '../store.ts';
-import {
-  type Chosen,
-  type ChosenFile,
-  type ChosenPhoto,
-  filesToImport,
-  groupFiles,
-  sortFiles,
-} from './chosen.ts';
+import { Chooser } from './chooser.ts';
+import type { ChosenPhoto } from './chosen.ts';
 import { Copier } from './copier.ts';
-import { prepareImages } from './image-maker.ts';
+import { describeCopied, UPLOADED } from './describe.ts';
+import { areEqual, localPhotosOf } from './local-photos.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
-import { isFinished, photoIds } from './rules.ts';
-import type { ScanReply } from './scan.worker.ts';
-import { measureSpace } from './space.ts';
+import { isFinished } from './rules.ts';
 import { announce, imports } from './status.ts';
 import { summarize } from './summary.ts';
 import { browser } from './surroundings.ts';
@@ -37,50 +21,18 @@ import { Uploader } from './uploader.ts';
 /** Another tab, or the last visit. */
 const PAUSED = 'uploads-paused';
 const RETRY = 'retry';
-/** Thumbnails, previews and what the browser itself needs, for each photo. */
-const EXTRA_PER_PHOTO = 2_000_000;
-/** Nobody likes a disk without any room. */
-const SPARE = 100_000_000;
 /** The list of the library is asked for at most this often. */
 const REFRESH_MS = 2000;
 const REFRESH_AGAIN_MS = 30_000;
-/** Not that all photos are, because others may wait on another device. */
-const UPLOADED = '等著上傳的照片都備份好了';
 /** Thousands of files take a few milliseconds each time. */
 const SHOW_MS = 100;
 
 const isPhone = matchMedia('(pointer: coarse)');
 
-export interface Choice {
-  photos: ChosenPhoto[];
-  /** Files whose start has been read and that the library was asked about. */
-  filesDone: number;
-  files: number;
-  videos: number;
-  others: ReadonlyMap<string, number>;
-  /** Null when the browser does not say, and also `isMeasuring`. */
-  freeBytes: number | null;
-  isMeasuring: boolean;
-  /** The library could not be asked, so all photos look new. */
-  checkFailed: ErrorCode | null;
-  /** This device cannot keep files at all. */
-  problem: ErrorCode | null;
-}
-/** What was chosen, before it is imported. */
-export const choice = new Store<{ value: Choice | null }>({ value: null });
-export const useChoice = (): Choice | null => useStore(choice, ({ value }) => value);
-
-/** How much room an import needs. */
-export const bytesNeeded = (photos: readonly ChosenPhoto[]): number =>
-  photos.length === 0
-    ? 0
-    : photos.flatMap(filesToImport).reduce((sum, { file }) => sum + file.size, 0) +
-      photos.length * EXTRA_PER_PHOTO +
-      SPARE;
-
 class Importer {
   readonly #uploader = new Uploader(browser, () => this.#update());
-  readonly #copier = new Copier((isComplete) => this.#copied(isComplete));
+  readonly #copier = new Copier(browser, (isComplete) => this.#copied(isComplete));
+  readonly #chooser = new Chooser(browser, this.#copier, () => this.start());
   readonly #commands = new BroadcastChannel('anthotype-upload-commands');
   #starting: Promise<ErrorCode | null> | null = null;
   #isReady = false;
@@ -89,11 +41,6 @@ class Importer {
   /** Files that the list of the library shows as safe by now. */
   readonly #settled = new Set<string>();
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
-  #scan: Worker | null = null;
-  /** The browser goes back a moment later. Going back again would leave the page. */
-  #closing: PromiseWithResolvers<void> | null = null;
-  #chosenFiles: readonly ChosenFile[] = [];
-  #measuring: AbortController | null = null;
   #wakeLock: WakeLockSentinel | null = null;
   #isAskingForLock = false;
   #wasBusy = false;
@@ -132,7 +79,7 @@ class Importer {
     addEventListener('offline', () => this.#update());
     // Someone may have made room in the meantime.
     addEventListener('focus', () => {
-      if (choice.get().value) void this.#measure();
+      void this.#chooser.measure();
       // Another tab may have been closed.
       void this.#copier.adopt();
     });
@@ -171,154 +118,13 @@ class Importer {
     if (!result.ok) console.warn(result.error);
   }
 
-  // -- Choosing --
+  // -- Choosing and copying --
 
-  /** Shows what is new among these files while it still looks at them. */
-  async choose(files: readonly File[]): Promise<void> {
-    const chosen = sortFiles(files);
-    if (chosen.files.length === 0 && chosen.videos === 0 && chosen.others.size === 0) {
-      announce('裡面沒有照片');
-      return;
-    }
-    // The rest of the page may still be loading.
-    const problem = await this.start();
-    // Or what closes now would take these files along.
-    await this.#closing?.promise;
-    this.#scan?.terminate();
-    const state: Choice = {
-      photos: [],
-      filesDone: 0,
-      files: chosen.files.length,
-      videos: chosen.videos,
-      others: chosen.others,
-      freeBytes: null,
-      isMeasuring: true,
-      checkFailed: null,
-      problem,
-    };
-    choice.set({ value: state });
-    if (!imports.get().confirming) {
-      imports.set({ confirming: true });
-      // Going back closes it, instead of leaving the page and the selection.
-      history.pushState({ ...history.state, importing: true }, '');
-      addEventListener('popstate', this.#cancelled);
-    }
-    this.#chosenFiles = chosen.files;
-    void this.#measure();
-    // Without a network later, it would be too late to load it.
-    this.#copier.prepare();
-    prepareImages();
-    if (chosen.files.length) this.#look(chosen);
-  }
-
-  readonly #cancelled = (): void => {
-    removeEventListener('popstate', this.#cancelled);
-    this.#scan?.terminate();
-    this.#scan = null;
-    this.#chosenFiles = [];
-    this.#measuring?.abort();
-    choice.set({ value: null });
-    imports.set({ confirming: false });
-    this.#copier.release();
-    this.#closing?.resolve();
-    this.#closing = null;
-  };
-  cancel = (): void => {
-    if (!imports.get().confirming || this.#closing) return;
-    this.#closing = Promise.withResolvers();
-    history.back();
-  };
-
-  #change(change: Partial<Choice>): void {
-    const { value } = choice.get();
-    if (value) choice.set({ value: { ...value, ...change } });
-  }
-
-  async #measure(): Promise<void> {
-    this.#measuring?.abort();
-    const { signal } = (this.#measuring = new AbortController());
-    const bytes = this.#chosenFiles.reduce((sum, { file }) => sum + file.size, 0);
-    const most = bytes + this.#chosenFiles.length * EXTRA_PER_PHOTO + SPARE;
-    // Files that are still waiting to be copied come first.
-    const room = await measureSpace(most + this.#copier.bytesLeft, signal);
-    if (signal.aborted) return;
-    const freeBytes = room === null ? null : Math.max(0, room - this.#copier.bytesLeft);
-    this.#change({ freeBytes, isMeasuring: false });
-  }
-
-  #look({ files }: Chosen): void {
-    const worker = new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' });
-    this.#scan = worker;
-    const isCurrent = () => this.#scan === worker;
-    const looked: ChosenFile[] = [];
-    let unchecked: ChosenFile[] = [];
-    let isAsking = false;
-    const ask = async (): Promise<void> => {
-      isAsking = true;
-      while (unchecked.length > 0 && isCurrent()) {
-        const batch = unchecked.slice(0, MAX_FILES_PER_CHECK);
-        unchecked = unchecked.slice(MAX_FILES_PER_CHECK);
-        const states = await this.#tryCheck(batch);
-        if (!isCurrent()) return;
-        if (states.ok) {
-          for (const [index, state] of states.value.entries()) {
-            const file = batch[index];
-            // `waiting` is on another device, which may be gone.
-            if (file) file.known = state === 'stored';
-          }
-          this.#copier.forget(batch.filter(({ known }) => known));
-        } else {
-          this.#change({ checkFailed: states.error.code });
-        }
-        looked.push(...batch);
-        this.#change({ photos: groupFiles(looked), filesDone: looked.length });
-      }
-      isAsking = false;
-    };
-    worker.addEventListener('message', ({ data }: MessageEvent<ScanReply>) => {
-      for (const { index, metadata } of data) {
-        const file = files[index];
-        if (!file) continue;
-        file.metadata = metadata;
-        unchecked.push(file);
-      }
-      if (!isAsking) void ask();
-    });
-    worker.addEventListener('error', (event) => {
-      const error = workerError(event, 'scan');
-      console.warn(error);
-      // Without it, all photos would lose the time when they were taken.
-      if (error.code === 'PROGRAM_NOT_LOADED') this.#change({ problem: error.code });
-      // The names and sizes are known, and the hash decides anyway.
-      unchecked.push(...files.filter(({ metadata }) => !metadata));
-      if (!isAsking) void ask();
-    });
-    worker.postMessage(files.map(({ file }) => file));
-  }
-
-  async #tryCheck(files: readonly ChosenFile[]): Promise<Result<FileState[]>> {
-    // It cannot recognize files without a capture time.
-    const asked = files.filter(({ metadata }) => metadata?.capturedAt != null);
-    if (choice.get().value?.checkFailed || asked.length === 0) return ok(files.map(() => 'new'));
-    const request: CheckFiles = {
-      files: asked.map(({ name, file, metadata }) => ({
-        name,
-        size: file.size,
-        capturedAt: metadata?.capturedAt ?? null,
-      })),
-    };
-    const checked = await tryApi<CheckedFiles>('/api/files/check', json(request));
-    if (!checked.ok) return checked;
-    const states = new Map(asked.map((file, index) => [file, checked.value.files[index] ?? 'new']));
-    return ok(files.map((file) => states.get(file) ?? 'new'));
-  }
-
-  // -- Copying --
+  choose = (files: readonly File[]): Promise<void> => this.#chooser.choose(files);
+  cancel = (): void => this.#chooser.cancel();
 
   import(photos: readonly ChosenPhoto[]): void {
-    if (this.#closing) return;
-    this.cancel();
-    if (photos.length === 0) return;
+    if (!this.#chooser.take(photos)) return;
     // Makes it less likely that the browser removes the files when the disk is
     // full. It decides without asking, and an import goes on either way.
     void navigator.storage.persist().catch(() => {});
@@ -335,18 +141,11 @@ class Importer {
     // At once, or for a moment it would look as if all were in the cloud.
     this.#show();
     if (!isComplete) announce(`有 ${imports.get().missed.length} 個檔案沒有匯入`);
-    else announce(isPhone.matches ? this.#describeNext() : '可以拔掉記憶卡了');
-  }
-
-  /** What happens to the files that are on the phone now. */
-  #describeNext(): string {
-    const { uploading, paused } = imports.get();
-    const { state, expired } = cloud.get();
-    if (!uploading?.busy) return UPLOADED;
-    if (paused) return '已經存好，上傳暫停中';
-    if (uploading.trouble === 'OFFLINE') return '已經存好，連上網路後會上傳';
-    if (state !== 'logged-in' || expired) return '已經存好，登入後會上傳';
-    return uploading.trouble ? '已經存好，之後會自動上傳' : '已經存好，開始上傳';
+    else {
+      const { state, expired } = cloud.get();
+      const isLoggedIn = state === 'logged-in' && !expired;
+      announce(describeCopied(imports.get(), isLoggedIn, isPhone.matches));
+    }
   }
 
   // -- Uploading --
@@ -382,10 +181,7 @@ class Importer {
   #show(): void {
     const { state } = cloud.get();
     const isLoggedIn = state === 'logged-in';
-    // After a logout, nobody may see the photos. They stay on the device. But
-    // when the login has only expired, the list is still there, see `LoginGate`.
-    const mayShow =
-      isLoggedIn || (library.state.list !== null && (state === null || state === 'login'));
+    const mayShow = maySeePhotos(state, library.state.list !== null);
     this.#uploader.set({
       active: isLoggedIn && this.#isLeader,
       paused: imports.get().paused,
@@ -399,42 +195,15 @@ class Importer {
 
   #photos: LocalPhoto[] = [];
   #showPhotos(files: readonly QueuedFile[]): void {
-    const photos = new Map<string, LocalPhoto>();
-    const idOf = photoIds(files);
-    // Once the original is safe, the list of the library is right, even when
-    // the images are still missing.
-    const isShown = ({ id, stored }: QueuedFile) => !stored || !this.#settled.has(id);
-    // The first file with a picture decides how it looks.
-    const hasPicture = ({ id }: QueuedFile) => (queue.images.has(id) ? 0 : 1);
-    for (const file of files.toSorted((a, b) => hasPicture(a) - hasPicture(b))) {
-      if (!isShown(file)) continue;
-      const id = idOf(file);
-      const known = photos.get(id);
-      if (known) {
-        if (hasFailed(file)) known.state = 'failed';
-        known.displayable ||= file.displayable;
-        continue;
-      }
-      const { modifiedAt, modifiedOffset, ratio, color, name, displayable } = file;
-      photos.set(id, {
-        id,
-        takenAt: file.capturedAt ?? modifiedAt + modifiedOffset * 60_000,
-        ...{ ratio, color, name, displayable },
-        thumbnail: queue.images.get(file.id)?.thumbnail ?? null,
-        state: hasFailed(file) ? 'failed' : 'waiting',
-      });
-    }
-    if (files.some((file) => file.stored && isShown(file))) this.#refreshSoon(REFRESH_MS);
+    if (files.some(({ id, stored }) => stored && !this.#settled.has(id)))
+      this.#refreshSoon(REFRESH_MS);
     // One that is running may have started before the news. It looks here again.
     if (this.#uploader.hasNews && !this.#refreshTimer) {
       this.#uploader.hasNews = false;
       this.#refreshSoon(REFRESH_MS);
     }
-    const next = [...photos.values()];
-    const isSame =
-      next.length === this.#photos.length &&
-      next.every((photo, index) => isEqual(photo, this.#photos[index]));
-    if (isSame) return;
+    const next = localPhotosOf(files, queue.images, this.#settled);
+    if (areEqual(next, this.#photos)) return;
     this.#photos = next;
     library.setLocal(next);
   }
@@ -504,12 +273,6 @@ class Importer {
     }
   }
 }
-
-/** Its original is not in the cloud. */
-const hasFailed = ({ stored, failure }: QueuedFile): boolean => failure !== null && !stored;
-
-const isEqual = (a: LocalPhoto, b: LocalPhoto | undefined): boolean =>
-  b !== undefined && (Object.keys(a) as (keyof LocalPhoto)[]).every((key) => a[key] === b[key]);
 
 /** There is one for the page. */
 export const importer = new Importer();

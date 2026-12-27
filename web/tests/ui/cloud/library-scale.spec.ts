@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test';
 import { fillCloud, logIn, test } from '../../cloud.ts';
 import { expect } from '../../fixtures.ts';
+import { waitForList, waitForThumbnails } from '../../large-library.ts';
 
 const THUMBNAIL = /\/api\/photos\/[^/]+\/thumbnail\//;
 
@@ -10,28 +11,6 @@ test.beforeEach(async ({ page }) => {
   await fillCloud();
   await logIn(page);
 });
-
-/** Every thumbnail on the screen has been drawn, and there are some. */
-const waitForThumbnails = (page: Page) =>
-  page.waitForFunction(() => {
-    const scroller = document.querySelector('main');
-    if (!scroller?.querySelector('img')) return false;
-    const { top, bottom } = scroller.getBoundingClientRect();
-    const visible = [...scroller.querySelectorAll<HTMLImageElement>('img:not([hidden])')].filter(
-      (image) => {
-        const box = image.getBoundingClientRect();
-        return box.bottom > top && box.top < bottom;
-      },
-    );
-    // Before that, the page has only colors.
-    return visible.length > 5 && visible.every((image) => image.complete && image.naturalWidth > 0);
-  });
-
-const waitForList = (page: Page) =>
-  page.waitForFunction(() => {
-    const state = window.__library?.getState();
-    return state?.photos === 22_000 && !state.isRefreshing;
-  });
 
 const tiles = (page: Page) => page.locator('main button[data-photo]').count();
 
@@ -151,30 +130,4 @@ test('opening it again without changes does not fetch the list again', async ({ 
   expect(lists).toHaveLength(1);
   expect(lists[0]?.url).toContain('/api/photos/changes?');
   expect(lists[0]?.bytes).toBeLessThan(500);
-});
-
-test('prints how smooth scrolling is', { tag: '@parked' }, async ({ page }, info) => {
-  await page.goto('./');
-  await waitForList(page);
-  await waitForThumbnails(page);
-  const report = await page.evaluate(async () => {
-    const scroller = document.querySelector('main') as HTMLElement;
-    const gaps: number[] = [];
-    let last = performance.now();
-    const start = last;
-    while (last - start < 3000) {
-      // About as fast as a strong swipe.
-      scroller.scrollTop += 60;
-      const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
-      gaps.push(now - last);
-      last = now;
-    }
-    gaps.sort((a, b) => a - b);
-    const at = (part: number) => Math.round(gaps[Math.floor(gaps.length * part)] as number);
-    return { frames: Math.round((gaps.length / 3000) * 1000), median: at(0.5), slow: at(0.95) };
-  });
-  console.log(
-    `${info.project.name}, scrolling: ${report.frames} frames a second, ` +
-      `median ${report.median} ms, 95% below ${report.slow} ms`,
-  );
 });

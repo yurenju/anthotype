@@ -10,17 +10,14 @@ export interface Options {
   backend: Backend;
 }
 
-// Tests with `@parked` do not run for now, because all of them together took too
-// long. Issue #49 decides what happens to them.
-const parked = process.env.ANTHOTYPE_PARKED ? [] : [/@parked/];
-
 export default defineConfig<Options>({
   testDir: 'web/tests',
   globalSetup: './web/tests/global-setup.ts',
   outputDir: 'test-results',
   // Software rendering uses every core, so parallel tests only slow each other.
   workers: 1,
-  grepInvert: parked,
+  // Not tests, see playwright.measure.config.ts.
+  testIgnore: '**/*.measure.ts',
   timeout: 60_000,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'line',
   use: {
@@ -47,7 +44,7 @@ export default defineConfig<Options>({
     {
       name: 'desktop',
       testMatch: 'ui/**',
-      grepInvert: [...parked, /@phone/],
+      grepInvert: /@phone/,
       use: { viewport: { width: 1366, height: 820 } },
     },
   ],

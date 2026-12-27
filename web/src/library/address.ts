@@ -123,6 +123,10 @@ export function closeNext(): void {
   else closePhoto();
 }
 
+/** The same button closes it, and the other one replaces it. */
+export const togglePanel = (panel: Panel): void =>
+  address.get().panel === panel ? closeNext() : openPanel(panel);
+
 /** Together with the panel. */
 export function closePhoto(): void {
   if (isGoingBack) return;

@@ -4,7 +4,8 @@ import { ERROR_TEXTS } from '../../errors.ts';
 import { loadImporter } from '../../import/load.ts';
 import { announce } from '../../import/status.ts';
 import { ICON } from '../icon.ts';
-import { Later, laterPart } from '../Later.tsx';
+import { laterPart } from '../later-part.ts';
+import { Later } from '../Later.tsx';
 import barStyles from '../TopBar.module.css';
 
 const Sources = laterPart(async () => (await import('./Sources.tsx')).Sources);

@@ -72,7 +72,7 @@ const IMAGE_REFUSED = new Set<ErrorCode>(['REQUEST_INVALID', 'REQUEST_TOO_LARGE'
  * Everything around it that a test replaces: `browser` in surroundings.ts is
  * the real one, and testing/device.ts has another one in memory.
  */
-export interface Surroundings {
+export interface UploaderSurroundings {
   queue: {
     readonly files: ReadonlyMap<string, QueuedFile>;
     readonly images: ReadonlyMap<string, QueuedImages>;
@@ -141,10 +141,10 @@ export class Uploader {
   readonly #sent: { at: number; bytes: number }[] = [];
   /** Bytes of files that are only partly there. */
   readonly #partly = new Map<string, number>();
-  readonly #around: Surroundings;
+  readonly #around: UploaderSurroundings;
   readonly #onChange: () => void;
 
-  constructor(around: Surroundings, onChange: () => void) {
+  constructor(around: UploaderSurroundings, onChange: () => void) {
     this.#around = around;
     this.#onChange = onChange;
   }

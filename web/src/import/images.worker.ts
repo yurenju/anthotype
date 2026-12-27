@@ -7,6 +7,7 @@ import { tryDecodeRaw, tryDecodeTiff } from '../decoder.ts';
 import { defaultParams } from '../params.ts';
 import { whenLoaded } from '../program.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
+import { openPicture, type Picture, type SmallTiff } from './picture.ts';
 
 export interface ImagesRequest {
   kind: FileKind;
@@ -28,12 +29,6 @@ export type ImagesReply = { ready: true } | Images | { error: ErrorInfo };
 
 const THUMBNAIL = 400;
 const PREVIEW = 2560;
-
-interface Picture {
-  image: ImageBitmap;
-  width: number;
-  height: number;
-}
 
 let engine: WebEngine | null = null;
 
@@ -83,18 +78,11 @@ async function read(file: Blob): Promise<ImageBitmap> {
   }
 }
 
-async function open({ kind, file }: ImagesRequest): Promise<Picture> {
-  if (kind === 'raw') return develop(file);
-  if (kind === 'tiff') {
-    const small = await tryDecodeTiff(file, PREVIEW, ready);
-    if (!small.ok) throw small.error;
-    const { png, width, height } = small.value;
-    return { image: await read(new Blob([png], { type: 'image/png' })), width, height };
-  }
-  ready();
-  const image = await read(file);
-  return { image, width: image.width, height: image.height };
-}
+const decodeTiff = async (file: Blob): Promise<SmallTiff> => {
+  const small = await tryDecodeTiff(file, PREVIEW, ready);
+  if (!small.ok) throw small.error;
+  return small.value;
+};
 
 function draw(image: ImageBitmap | OffscreenCanvas, longEdge: number) {
   const scale = Math.min(1, longEdge / Math.max(image.width, image.height));
@@ -119,7 +107,7 @@ function averageOf({ canvas, context }: ReturnType<typeof draw>): number {
 }
 
 async function make(request: ImagesRequest): Promise<Images> {
-  const { image, width, height } = await open(request);
+  const { image, width, height } = await openPicture(request, { develop, decodeTiff, read, ready });
   try {
     const preview = draw(image, PREVIEW);
     const thumbnail = draw(preview.canvas, THUMBNAIL);

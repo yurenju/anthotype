@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Image as ImageIcon, ImageOff } from 'lucide-react';
 import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import type { ListedPhoto } from '../../../../shared/library.ts';
-import type { Opened } from '../../library/previews.ts';
+import type { Opened } from '../../library/preview-loader.ts';
 import { Stage } from '../../library/stage.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';

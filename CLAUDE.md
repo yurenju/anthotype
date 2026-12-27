@@ -28,6 +28,7 @@
 | `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，設定碼會印出來 |
 | `pnpm dev:fill`                         | 把兩萬兩千張假照片、縮圖和預覽圖放進 `pnpm dev:cloud` 的圖庫，沒有原檔可以下載，只會改這台電腦上的檔案。`--photos <張數>` 改張數，已經有照片時要加 `--replace` |
 | `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
+| `pnpm measure:scrolling` | 印出兩萬兩千張照片時捲動有多順，不是測試，不會自動跑 |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
 | `worker/node_modules/.bin/vitest run --root worker <檔名>` | 只跑某個 Worker 測試 |
 

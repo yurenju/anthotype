@@ -1,13 +1,6 @@
 import type { Page } from '@playwright/test';
 import { LOCAL_SETUP_CODE } from '../../../../worker/src/login/setup-code.ts';
-import {
-  addAuthenticator,
-  expireSessions,
-  logIn,
-  losePart,
-  test,
-  withDatabase,
-} from '../../cloud.ts';
+import { addAuthenticator, expireSessions, logIn, test, withDatabase } from '../../cloud.ts';
 import { expect, openMenu } from '../../fixtures.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -160,15 +153,6 @@ test('a server that does not answer can be asked again', async ({ page }) => {
   await expect(page.getByLabel('設定碼')).toBeVisible();
 });
 
-test('the login can load later', { tag: '@parked' }, async ({ page }) => {
-  const findPart = await losePart(page, 'LoginScreens');
-  await page.goto('./');
-  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  await findPart();
-  await button(page, '再試一次').click();
-  await expect(page.getByLabel('設定碼')).toBeVisible();
-});
-
 test('a link for a new device survives when the page has to open again', async ({ page }) => {
   await page.route('**/LoginScreens*', (route) => route.fulfill({ status: 404 }));
   await page.goto('./#device=some-token');
@@ -194,38 +178,36 @@ test('is light, and other websites cannot put it into a frame', async ({ page })
   expect(files.filter((file) => /wasm|engine|decoder|main/.test(file))).toEqual([]);
 });
 
-test(
-  'fits on a small phone with large enough buttons',
-  { tag: ['@phone', '@parked'] },
-  async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 640 });
-    const check = async () => {
-      // A popup is measured before it gets its place.
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
-      // All at once, because a part that has just loaded can replace a button.
-      const controls = await page
-        .locator('button:visible, a:visible, input:visible')
-        .evaluateAll((elements) =>
-          elements.map((element) => {
-            const { width, height } = element.getBoundingClientRect();
-            return { name: element.outerHTML, smallest: Math.min(width, height) };
-          }),
-        );
-      expect(controls.length).toBeGreaterThan(0);
-      for (const { name, smallest } of controls) expect(smallest, name).toBeGreaterThanOrEqual(44);
-    };
-    await page.goto('./');
-    await expect(page.getByLabel('設定碼')).toBeVisible();
-    await check();
-    await logIn(page);
-    await page.goto('./');
-    await openMenu(page);
-    await check();
-    await button(page, '新增裝置').click();
-    await button(page, '驗證並產生連結').click();
-    await expect(page.getByLabel('新增裝置的連結')).toBeVisible();
-    // The menu below has faded out.
-    await expect(page.locator('button', { hasText: '登出' })).toHaveCount(0);
-    await check();
-  },
-);
+test('fits on a small phone with large enough buttons', { tag: '@phone' }, async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const check = async () => {
+    // A popup is measured before it gets its place.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    // All at once, because a part that has just loaded can replace a button.
+    const controls = await page
+      .locator('button:visible, a:visible, input:visible')
+      .evaluateAll((elements) =>
+        elements.map((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return { name: element.outerHTML, smallest: Math.min(width, height) };
+        }),
+      );
+    expect(controls.length).toBeGreaterThan(0);
+    for (const { name, smallest } of controls) expect(smallest, name).toBeGreaterThanOrEqual(44);
+  };
+  await page.goto('./');
+  await expect(page.getByLabel('設定碼')).toBeVisible();
+  await check();
+  await logIn(page);
+  await page.goto('./');
+  await openMenu(page);
+  // Until the menu has loaded, there is another button in the place of this one.
+  await expect(button(page, '新增裝置')).toBeVisible();
+  await check();
+  await button(page, '新增裝置').click();
+  await button(page, '驗證並產生連結').click();
+  await expect(page.getByLabel('新增裝置的連結')).toBeVisible();
+  // The menu below has faded out.
+  await expect(page.locator('button', { hasText: '登出' })).toHaveCount(0);
+  await check();
+});

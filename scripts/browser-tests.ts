@@ -3,7 +3,7 @@
 import { run } from './tools.ts';
 
 /** Only ever goes down. Ask the owner before raising it. */
-export const LIMIT = 200;
+export const LIMIT = 192;
 
 /** What to do when this is too much. `list` is what `playwright test --list` prints. */
 export function describeExcess(list: string, limit = LIMIT): string | undefined {
