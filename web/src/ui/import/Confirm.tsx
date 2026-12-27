@@ -1,7 +1,7 @@
 import { Check, CircleAlert, Image as ImageIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ERROR_TEXTS } from '../../errors.ts';
-import { type ChosenPhoto, newFiles, takenAtOf } from '../../import/chosen.ts';
+import { type ChosenPhoto, filesToImport, takenAtOf } from '../../import/chosen.ts';
 import { bytesNeeded, type Choice, importer, useChoice } from '../../import/importer.ts';
 import { describeAmount, describeDay, describeTime } from '../../library/dates.ts';
 import { ICON } from '../icon.ts';
@@ -11,7 +11,7 @@ import barStyles from '../TopBar.module.css';
 import styles from './import.module.css';
 
 type Tab = 'new' | 'known';
-const isNew = (photo: ChosenPhoto) => newFiles(photo).length > 0;
+const isNew = (photo: ChosenPhoto) => filesToImport(photo).length > 0;
 
 /** Rounded up, because this is about whether something fits. */
 function describeBytes(bytes: number): string {
@@ -26,7 +26,7 @@ export function Confirm() {
 }
 
 function Screen({ choice }: { choice: Choice }) {
-  const { photos, files, filesDone, freeBytes, problem } = choice;
+  const { photos, files, filesDone, freeBytes, isMeasuring, problem } = choice;
   const [tab, setTab] = useState<Tab>('new');
   const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
   const isReading = filesDone < files;
@@ -35,7 +35,7 @@ function Screen({ choice }: { choice: Choice }) {
     [photos],
   );
   const chosen = useMemo(() => fresh.filter(({ key }) => !left.has(key)), [fresh, left]);
-  const bytes = chosen.flatMap(newFiles).reduce((sum, { file }) => sum + file.size, 0);
+  const bytes = chosen.flatMap(filesToImport).reduce((sum, { file }) => sum + file.size, 0);
   const missing = freeBytes === null ? 0 : Math.max(0, bytesNeeded(chosen) - freeBytes);
   const close = useRef<HTMLButtonElement>(null);
 
@@ -108,12 +108,17 @@ function Screen({ choice }: { choice: Choice }) {
             </span>
           </p>
         ) : (
-          <p>{chosen.length ? `約 ${describeBytes(bytes)}` : '沒有選照片'}</p>
+          <p>
+            {chosen.length ? `約 ${describeBytes(bytes)}` : '沒有選照片'}
+            {isMeasuring && '，正在確認空間夠不夠'}
+          </p>
         )}
         <button
           type="button"
           className={libraryStyles.primary}
-          disabled={isReading || chosen.length === 0 || problem !== null || missing > 0}
+          disabled={
+            isReading || isMeasuring || chosen.length === 0 || problem !== null || missing > 0
+          }
           onClick={() => importer.import(chosen)}
         >
           匯入 {describeAmount(chosen.length)}

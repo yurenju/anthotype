@@ -62,6 +62,10 @@ export type ErrorCode =
   | 'DEVICE_STORAGE_FAILED'
   /** A file that waited for its upload is not on this device anymore. */
   | 'DEVICE_FILE_MISSING'
+  /** The page was closed before it had copied this file. */
+  | 'IMPORT_INTERRUPTED'
+  /** A part of the page could not be loaded: no network, or there is a newer version. */
+  | 'PROGRAM_NOT_LOADED'
   /** The browser cannot draw it. */
   | 'IMAGE_UNREADABLE'
   /** A bug in the page or the Worker itself. */

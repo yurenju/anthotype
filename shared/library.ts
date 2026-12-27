@@ -28,6 +28,17 @@ export const MAX_FILES_PER_REQUEST = 100;
 export const MAX_THUMBNAIL_SIZE = 512 * 1024;
 export const MAX_PREVIEW_SIZE = 16 * 1024 * 1024;
 
+// Files say strange things. A device sends null instead of what the Worker
+// would refuse, because such a photo must be backed up all the same.
+/** Milliseconds since 1970. Four digits for the year, which is what `monthOf` can sort. */
+export const isTime = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= Date.UTC(1000, 0) &&
+  (value as number) <= Date.UTC(9999, 0);
+/** Width / height. */
+export const isRatio = (value: unknown): value is number =>
+  typeof value === 'number' && value >= 0.001 && value <= 1000;
+
 /** How many bytes a part must have, or 0 when there is no such part. Counts from 1. */
 export const partSize = (fileSize: number, number: number): number =>
   Math.max(0, Math.min(PART_SIZE, fileSize - (number - 1) * PART_SIZE));

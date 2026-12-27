@@ -1,9 +1,14 @@
-import { CircleAlert, CircleCheck, CloudAlert, CloudUpload, Import } from 'lucide-react';
+import { CircleAlert, CircleCheck, CloudAlert, CloudUpload, ImageOff, Import } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { ErrorCode } from '../../../../shared/errors.ts';
 import { ERROR_TEXTS } from '../../errors.ts';
 import { importer } from '../../import/importer.ts';
-import { type Copying, type Uploading, useImports } from '../../import/status.ts';
+import {
+  type Copying,
+  type ImportStatus as Status,
+  type Uploading,
+  useImports,
+} from '../../import/status.ts';
 import { useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
 import { Popup } from '../Popup.tsx';
@@ -32,41 +37,100 @@ export function CloudPanel({ trigger }: { trigger: ReactNode }) {
 
 function Progress() {
   const copying = useImports((status) => status.copying);
+  const missed = useImports((status) => status.missed);
+  const problem = useImports((status) => status.problem);
   const uploading = useImports((status) => status.uploading);
   const isWaiting = uploading !== null && uploading.photosDone < uploading.photos;
-  const duplicates = [...(copying?.duplicates ?? []), ...(uploading?.duplicates ?? [])];
+  const isCopying = copying?.running ?? false;
   return (
     <>
-      {copying && (copying.running || isWaiting || copying.missed.length > 0) && (
-        <Copy copying={copying} />
+      {problem && (
+        <Problem
+          icon={<CloudAlert {...ICON} />}
+          title="不知道這台裝置上還有沒有照片等著上傳"
+          files={[{ name: '', code: problem }]}
+          actions={[['再試一次', () => void importer.start()]]}
+        />
       )}
-      {uploading?.busy && <Upload uploading={uploading} isCopying={copying?.running ?? false} />}
+      {!isCopying && missed.length > 0 && <Missed missed={missed} />}
+      {copying && (isCopying || (isWaiting && missed.length === 0)) && <Copy copying={copying} />}
+      {uploading?.busy && <Upload uploading={uploading} isCopying={isCopying} />}
       {uploading?.failed.length ? (
         <Problem
           icon={<CloudAlert {...ICON} />}
           title={`${uploading.failed.length} 個檔案沒有傳上去`}
           files={uploading.failed}
           note={describePlace(uploading.failed)}
-          action="重試"
-          onAction={importer.retry}
+          actions={[['重試', importer.retry]]}
         />
       ) : null}
-      {!copying?.running && !copying?.missed.length && uploading && !isWaiting && <Done />}
-      {duplicates.length > 0 && (
-        <p className={styles.note}>
-          {duplicates.length} 個檔案的內容已經在圖庫，沒有再傳一次：{nameSome(duplicates)}
-        </p>
-      )}
-      {copying?.running || uploading?.busy ? (
+      {!isCopying && !missed.length && uploading && !isWaiting && <Done />}
+      {uploading?.withoutImages.length ? (
+        <Problem
+          icon={<ImageOff {...ICON} />}
+          title={`${uploading.withoutImages.length} 張照片缺縮圖或預覽圖`}
+          files={uploading.withoutImages}
+          note="它們的原檔已經在雲端，不受影響。"
+          actions={[['重試', importer.retry]]}
+        />
+      ) : null}
+      {uploading && <Notes uploading={uploading} />}
+      {isCopying || uploading?.busy ? (
         <p className={styles.note}>
           {isPhone
             ? '上傳時請讓這一頁開著。關掉的話，下次打開會接著傳。'
-            : copying?.running
+            : isCopying
               ? '匯入完之前，請不要關掉這一頁。'
               : '關掉這一頁也沒關係，下次打開會接著傳。'}
         </p>
       ) : null}
     </>
+  );
+}
+
+/** What someone may wonder about, but nothing is wrong. */
+function Notes({ uploading }: { uploading: Uploading }) {
+  const { duplicates, waitingDuplicates, imagesLater } = uploading;
+  return (
+    <>
+      {duplicates.length > 0 && (
+        <p className={styles.note}>
+          {duplicates.length} 個檔案的內容已經在圖庫，沒有再傳一次：{nameSome(duplicates)}
+        </p>
+      )}
+      {waitingDuplicates.length > 0 && (
+        <p className={styles.note}>
+          {waitingDuplicates.length} 個檔案的內容已經在這台裝置上，還沒上傳，沒有再存一次：
+          {nameSome(waitingDuplicates)}
+        </p>
+      )}
+      {imagesLater > 0 && (
+        <p className={styles.note}>
+          {imagesLater}{' '}
+          個檔案的縮圖和預覽圖還沒做，因為程式沒有載入。原檔照樣會備份，圖之後會自動再做，也可以重新整理頁面。
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Only the card has them, so nothing here may sound as if it could be erased. */
+function Missed({ missed }: { missed: Status['missed'] }) {
+  const canRetry = useImports((status) => status.canRetry);
+  const place = isPhone
+    ? '它們只在原本的地方，先不要刪。'
+    : '它們只在原本的地方，先不要清空記憶卡。';
+  return (
+    <Problem
+      icon={<CircleAlert {...ICON} />}
+      title={`${missed.length} 個檔案沒有匯入`}
+      files={missed}
+      note={canRetry ? place : `${place}要匯入的話，請再選一次這些檔案。`}
+      actions={[
+        ...(canRetry ? [['再試一次', importer.retryCopying] satisfies Action] : []),
+        ['知道了', importer.dismissMissed],
+      ]}
+    />
   );
 }
 
@@ -110,7 +174,7 @@ function Bar({ name, done, all }: { name: string; done: number; all: number }) {
 
 /** From where the files were to this device. */
 function Copy({ copying }: { copying: Copying }) {
-  const { running, photos, photosDone, bytes, bytesDone, missed } = copying;
+  const { running, photos, photosDone, bytes, bytesDone } = copying;
   const name = isPhone ? '存到這支手機' : '複製到這台電腦';
   if (running) {
     return (
@@ -124,18 +188,6 @@ function Copy({ copying }: { copying: Copying }) {
           </p>
         </div>
       </Row>
-    );
-  }
-  if (missed.length > 0) {
-    return (
-      <Problem
-        icon={<CircleAlert {...ICON} />}
-        title={`${missed.length} 個檔案沒有匯入`}
-        files={missed}
-        note={isPhone ? '它們只在原本的地方，先不要刪。' : '它們只在原本的地方，先不要清空記憶卡。'}
-        action="再試一次"
-        onAction={importer.retryCopying}
-      />
     );
   }
   return (
@@ -174,24 +226,25 @@ function Upload({ uploading, isCopying }: { uploading: Uploading; isCopying: boo
 
 const describeTrouble = (code: ErrorCode): string =>
   code === 'OFFLINE'
-    ? '連不到伺服器，連上後會接著傳。檔案都還在這台裝置上。'
-    : `${ERROR_TEXTS[code].title}，之後會自動再試。檔案都還在這台裝置上。`;
+    ? '連不到伺服器，連上後會接著傳。等著上傳的檔案還在這台裝置上。'
+    : `${ERROR_TEXTS[code].title}，之後會自動再試。等著上傳的檔案還在這台裝置上。`;
 
+type Action = [name: string, run: () => void];
 interface ProblemProps {
   icon: ReactNode;
   title: string;
   files: readonly { name: string; code: ErrorCode }[];
-  note: string | null;
-  action: string;
-  onAction: () => void;
+  note?: string | null;
+  actions: Action[];
 }
-function Problem({ icon, title, files, note, action, onAction }: ProblemProps) {
+function Problem({ icon, title, files, note, actions }: ProblemProps) {
+  const names = files.map(({ name }) => name).filter(Boolean);
   const reasons = [...new Set(files.map(({ code }) => code))];
   return (
     <Row icon={icon}>
       <div role="alert">
         {title}
-        <p>{nameSome(files.map(({ name }) => name))}</p>
+        {names.length > 0 && <p>{nameSome(names)}</p>}
         {reasons.map((code) => (
           <p key={code}>
             {ERROR_TEXTS[code].title}。{ERROR_TEXTS[code].text}
@@ -199,9 +252,13 @@ function Problem({ icon, title, files, note, action, onAction }: ProblemProps) {
         ))}
         {note && <p>{note}</p>}
       </div>
-      <button type="button" onClick={onAction}>
-        {action}
-      </button>
+      <div className={styles.actions}>
+        {actions.map(([name, run]) => (
+          <button key={name} type="button" onClick={run}>
+            {name}
+          </button>
+        ))}
+      </div>
     </Row>
   );
 }

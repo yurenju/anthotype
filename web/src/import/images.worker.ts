@@ -5,6 +5,7 @@ import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts'
 import type { FileKind } from '../../../shared/library.ts';
 import { tryDecodeRaw, tryDecodeTiff } from '../decoder.ts';
 import { defaultParams } from '../params.ts';
+import { whenLoaded } from '../program.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
 
 export interface ImagesRequest {
@@ -24,7 +25,8 @@ export interface Images {
   width: number;
   height: number;
 }
-export type ImagesReply = Images | { error: ErrorInfo };
+/** `ready` comes first, when everything is loaded that this file needs. */
+export type ImagesReply = { ready: true } | Images | { error: ErrorInfo };
 
 const THUMBNAIL = 400;
 const PREVIEW = 2560;
@@ -37,22 +39,29 @@ interface Picture {
 
 let engine: WebEngine | null = null;
 
-async function openEngine(): Promise<WebEngine> {
+async function loadEngine(): Promise<typeof WebEngine> {
   const [{ default: init, WebEngine }, { default: url }] = await Promise.all([
     import('../wasm/web-engine.js'),
     import('../wasm/web-engine_bg.wasm?url'),
   ]);
   await init({ module_or_path: url });
-  const open = (backend: string) => WebEngine.createInWorker(new OffscreenCanvas(1, 1), backend);
+  return WebEngine;
+}
+
+function openEngine(Engine: typeof WebEngine): Promise<WebEngine> {
+  const open = (backend: string) => Engine.createInWorker(new OffscreenCanvas(1, 1), backend);
   // Only some browsers have WebGPU in a worker.
   return open('webgpu').catch(() => open('webgl2'));
 }
 
+const ready = () => self.postMessage({ ready: true } satisfies ImagesReply);
+
 async function develop(file: Blob): Promise<Picture> {
-  const raw = await tryDecodeRaw(file);
+  const Engine = await whenLoaded(loadEngine(), 'images');
+  const raw = await tryDecodeRaw(file, ready);
   if (!raw.ok) throw raw.error;
   const { info, infoJson, samples } = raw.value;
-  engine ??= await openEngine();
+  engine ??= await openEngine(Engine);
   await engine.loadRaw(infoJson, samples, PREVIEW);
   engine.setParams(JSON.stringify(defaultParams()));
   const pixels = await engine.readPixels();
@@ -79,11 +88,12 @@ async function read(file: Blob): Promise<ImageBitmap> {
 async function open({ kind, file }: ImagesRequest): Promise<Picture> {
   if (kind === 'raw') return develop(file);
   if (kind === 'tiff') {
-    const small = await tryDecodeTiff(file, PREVIEW);
+    const small = await tryDecodeTiff(file, PREVIEW, ready);
     if (!small.ok) throw small.error;
     const { png, width, height } = small.value;
     return { image: await read(new Blob([png], { type: 'image/png' })), width, height };
   }
+  ready();
   const image = await read(file);
   return { image, width: image.width, height: image.height };
 }

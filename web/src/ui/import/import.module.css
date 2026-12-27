@@ -17,6 +17,12 @@
   min-width: 0;
 }
 
+.row > .actions {
+  display: grid;
+  flex: none;
+  gap: 4px;
+}
+
 .row p,
 .note {
   margin: 0;

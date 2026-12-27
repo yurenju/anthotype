@@ -177,25 +177,45 @@ const box = (type: string, ...content: Uint8Array[]): Uint8Array<ArrayBuffer> =>
   return join(new Uint8Array(size.buffer), new TextEncoder().encode(type), inside);
 };
 
-/** The boxes of a HEIC around its EXIF data. There is no picture inside. */
-export function makeHeic(exif: Exif): Uint8Array<ArrayBuffer> {
+/**
+ * The boxes of a HEIC around its EXIF data. There is no picture inside, but it
+ * can say that there are `tiles`, which come before the EXIF data.
+ */
+export function makeHeic(exif: Exif, tiles = 0): Uint8Array<ArrayBuffer> {
+  const big = (bits: 16 | 32, ...values: number[]) => {
+    const swapped = (bits === 16 ? short : long)(values);
+    for (let at = 0; at < swapped.length; at += bits / 8)
+      swapped.subarray(at, at + bits / 8).reverse();
+    return swapped;
+  };
   const bytes = (...values: number[]) => new Uint8Array(values);
   const content = join(bytes(0, 0, 0, 6), new TextEncoder().encode('Exif\0\0'), exifBlock(exif));
   const start = box('ftyp', new TextEncoder().encode('heic'), bytes(0, 0, 0, 0));
+  // Everything but number 7, the EXIF data, is a tile.
+  const numbered = Array.from({ length: tiles }, (_, index) => index + 8);
+  const item = (id: number, type: string) =>
+    box('infe', bytes(2, 0, 0, 0), big(16, id, 0), new TextEncoder().encode(`${type}\0`));
+  // One item in one piece.
+  const place = (id: number, at: number, length: number) =>
+    join(big(16, id, 0, 1), big(32, at, length));
   const meta = (at: number) =>
     box(
       'meta',
       bytes(0, 0, 0, 0),
       box(
         'iinf',
-        bytes(0, 0, 0, 0, 0, 1),
-        box('infe', bytes(2, 0, 0, 0, 0, 7, 0, 0), new TextEncoder().encode('Exif\0')),
+        bytes(0, 0, 0, 0),
+        big(16, tiles + 1),
+        ...numbered.map((id) => item(id, 'hvc1')),
+        item(7, 'Exif'),
       ),
       box(
         'iloc',
-        // Offsets and lengths with 4 bytes; one item, number 7, in one piece.
-        bytes(0, 0, 0, 0, 0x44, 0, 0, 1, 0, 7, 0, 0, 0, 1),
-        bytes(0, 0, at >> 8, at & 255, 0, 0, content.length >> 8, content.length & 255),
+        // Offsets and lengths with 4 bytes.
+        bytes(0, 0, 0, 0, 0x44, 0),
+        big(16, tiles + 1),
+        ...numbered.map((id) => place(id, 0, 1)),
+        place(7, at, content.length),
       ),
     );
   const at = start.length + meta(0).length + 8;

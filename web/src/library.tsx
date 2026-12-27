@@ -43,7 +43,12 @@ const whenEmpty = new Promise<void>((resolve) => {
     resolve();
   });
 });
-void Promise.race([library.afterFirstScreen, whenEmpty]).then(startImporter);
+void Promise.race([library.afterFirstScreen, whenEmpty])
+  .then(startImporter)
+  .catch((thrown) => {
+    console.warn(thrown);
+    imports.set({ problem: 'PROGRAM_NOT_LOADED' });
+  });
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

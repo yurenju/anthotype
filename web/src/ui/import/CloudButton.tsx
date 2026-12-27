@@ -16,21 +16,25 @@ export function useWaitingElsewhere(): number {
 /** Always says the worst first, and `已備份` only when that is known to be true. */
 function Label() {
   const uploading = useImports((status) => status.uploading);
-  const copying = useImports((status) => status.copying);
+  const isCopying = useImports((status) => status.copying?.running);
+  const missed = useImports((status) => status.missed.length);
+  const problem = useImports((status) => status.problem);
   const paused = useImports((status) => status.paused);
   const isKnown = useLibrary(({ list, missing }) => list !== null && missing.length === 0);
   const elsewhere = useWaitingElsewhere();
   const [Icon, text] = ((): [typeof Cloud, string] => {
-    if (copying?.running) return [CloudUpload, '匯入中'];
-    if (copying?.missed.length) return [CloudAlert, `${copying.missed.length} 個沒匯入`];
+    if (isCopying) return [CloudUpload, '匯入中'];
+    if (missed) return [CloudAlert, `${missed} 個沒匯入`];
+    if (problem) return [CloudAlert, '備份有問題'];
     if (!uploading || !isKnown) return [Cloud, '備份'];
-    const { busy, photos, photosDone, failed } = uploading;
+    const { busy, photos, photosDone, failed, withoutImages } = uploading;
     if (busy) {
       if (paused) return [Pause, '暫停'];
       return [CloudUpload, `${photosDone} / ${photos}`];
     }
     if (failed.length) return [CloudAlert, `${failed.length} 個失敗`];
     if (elsewhere) return [CloudUpload, `${elsewhere} 張未備份`];
+    if (withoutImages.length) return [CloudAlert, `${withoutImages.length} 張缺預覽`];
     return [CloudCheck, '已備份'];
   })();
   return (
@@ -45,8 +49,8 @@ function Label() {
 export function CloudButton() {
   const [wanted, setWanted] = useState(false);
   const hasPhotos = useLibrary(({ list }) => Boolean(list?.length));
-  const isActive = useImports(({ copying, uploading }) =>
-    Boolean(copying?.running || copying?.missed.length || uploading?.photos),
+  const isActive = useImports(({ copying, uploading, missed, problem }) =>
+    Boolean(copying?.running || missed.length || problem || uploading?.photos),
   );
   const isConfirming = useImports(({ confirming }) => confirming);
   const isNeededSoon = isActive || isConfirming;

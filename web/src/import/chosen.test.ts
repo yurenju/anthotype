@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChosenFile, groupFiles, newFiles, sortFiles } from './chosen.ts';
+import { type ChosenFile, filesToImport, groupFiles, ratioOf, sortFiles } from './chosen.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18);
 
@@ -69,12 +69,33 @@ test('a photo is new while one of its files is', () => {
   const files = takenAt(choose('P1.JPG', 'P1.ORF'), EVENING, EVENING);
   const [photo] = groupFiles(files);
   assert.ok(photo);
-  assert.equal(newFiles(photo).length, 2);
+  assert.equal(filesToImport(photo).length, 2);
   (files[0] as ChosenFile).known = true;
   assert.deepEqual(
-    newFiles(photo).map(({ name }) => name),
+    filesToImport(photo).map(({ name }) => name),
     ['P1.ORF'],
   );
+});
+
+test('a file without a capture time brings the others of its photo along', () => {
+  const files = takenAt(choose('P1.JPG', 'P1.ORF'), EVENING, null);
+  const [photo] = groupFiles(files);
+  assert.ok(photo);
+  (files[0] as ChosenFile).known = true;
+  assert.deepEqual(
+    filesToImport(photo).map(({ name }) => name),
+    ['P1.JPG', 'P1.ORF'],
+  );
+  (files[1] as ChosenFile).known = true;
+  assert.deepEqual(filesToImport(photo), []);
+});
+
+test('a shape that the library refuses is no shape', () => {
+  assert.equal(ratioOf(3, 2), 1.5);
+  assert.equal(ratioOf(3000, 1), null);
+  assert.equal(ratioOf(1, 3000), null);
+  assert.equal(ratioOf(0, 0), null);
+  assert.equal(ratioOf(undefined, undefined), null);
 });
 
 test('thousands of files are grouped at once', () => {

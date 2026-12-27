@@ -13,18 +13,20 @@ import {
 import { ok, type Result } from '../../../shared/result.ts';
 import { cloud, json, tryApi } from '../cloud/api.ts';
 import { library, type LocalPhoto } from '../library/library.ts';
+import { workerError } from '../program.ts';
 import { Store, useStore } from '../store.ts';
 import {
   type Chosen,
   type ChosenFile,
   type ChosenPhoto,
+  filesToImport,
   groupFiles,
-  newFiles,
   sortFiles,
 } from './chosen.ts';
 import { Copier } from './copier.ts';
 import { prepareImages } from './image-maker.ts';
-import { isFinished, queue, type QueuedFile, removeLeftovers } from './queue.ts';
+import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
+import { isFinished, sortDuplicates } from './rules.ts';
 import type { ScanReply } from './scan.worker.ts';
 import { measureSpace } from './space.ts';
 import { announce, imports } from './status.ts';
@@ -52,8 +54,9 @@ export interface Choice {
   files: number;
   videos: number;
   others: ReadonlyMap<string, number>;
-  /** Null while nobody knows. */
+  /** Null when the browser does not say, and also `isMeasuring`. */
   freeBytes: number | null;
+  isMeasuring: boolean;
   /** The library could not be asked, so all photos look new. */
   checkFailed: ErrorCode | null;
   /** This device cannot keep files at all. */
@@ -67,7 +70,7 @@ export const useChoice = (): Choice | null => useStore(choice, ({ value }) => va
 export const bytesNeeded = (photos: readonly ChosenPhoto[]): number =>
   photos.length === 0
     ? 0
-    : photos.flatMap(newFiles).reduce((sum, { file }) => sum + file.size, 0) +
+    : photos.flatMap(filesToImport).reduce((sum, { file }) => sum + file.size, 0) +
       photos.length * EXTRA_PER_PHOTO +
       SPARE;
 
@@ -75,10 +78,11 @@ class Importer {
   readonly #uploader = new Uploader(() => this.#update());
   readonly #copier = new Copier((isComplete) => this.#copied(isComplete));
   readonly #commands = new BroadcastChannel('anthotype-upload-commands');
+  #starting: Promise<ErrorCode | null> | null = null;
   #isReady = false;
   #isLeader = false;
   #isScheduled = false;
-  /** Finished files whose photo the list of the library shows as safe by now. */
+  /** Files that the list of the library shows as safe by now. */
   readonly #settled = new Set<string>();
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
   #scan: Worker | null = null;
@@ -88,18 +92,29 @@ class Importer {
   #isAskingForLock = false;
   #wasBusy = false;
 
-  /** Call it once. */
-  async start(): Promise<void> {
+  /** Call it as often as you like. Resolves to why nothing can be imported. */
+  start = (): Promise<ErrorCode | null> => {
+    this.#starting ??= this.#start().then((problem) => {
+      // Someone may have opened a private window, or the disk had no room.
+      if (problem) this.#starting = null;
+      imports.set({ problem });
+      return problem;
+    });
+    return this.#starting;
+  };
+
+  async #start(): Promise<ErrorCode | null> {
+    const adopted = this.#copier.adopt();
     const read = await queue.tryRead();
+    await adopted;
     if (!read.ok) {
-      // For example in a private window. Without imports, nothing waits.
       console.warn(read.error);
-      return;
+      return read.error.code;
     }
     this.#isReady = true;
     this.#readPaused();
     for (const file of queue.files.values()) {
-      if (isFinished(file)) this.#settled.add(file.id);
+      if (file.stored) this.#settled.add(file.id);
     }
     queue.subscribe(() => this.#update());
     cloud.subscribe(() => this.#update());
@@ -112,6 +127,8 @@ class Importer {
     // Someone may have made room in the meantime.
     addEventListener('focus', () => {
       if (choice.get().value) void this.#measure();
+      // Another tab may have been closed.
+      void this.#copier.adopt();
     });
     this.#commands.addEventListener('message', ({ data }) => {
       if (data === RETRY && this.#isLeader) void this.#uploader.retry();
@@ -124,18 +141,25 @@ class Importer {
     // Never returns, so the lock stays until the tab is closed.
     void navigator.locks.request('anthotype-uploading', async () => {
       await removeLeftovers();
-      this.#isLeader = true;
       await this.#cleanRecords();
-      await this.#uploader.retry();
+      await this.#uploader.start();
+      this.#isLeader = true;
       this.#update();
       return new Promise(() => {});
     });
+    return null;
   }
 
   /** Records of finished files only count them, and that is over. */
   async #cleanRecords(): Promise<void> {
-    const remove = [...this.#settled].filter((id) => queue.files.has(id));
-    this.#settled.clear();
+    const files = [...queue.files.values()];
+    // As long as one file of a photo needs its images, the others tell whether
+    // the photo has some already.
+    const open = new Set(files.filter((file) => !isFinished(file)).map(({ photo }) => photo));
+    const remove = files
+      .filter(({ id, photo }) => this.#settled.has(id) && !open.has(photo))
+      .map(({ id }) => id);
+    for (const id of remove) this.#settled.delete(id);
     if (!remove.length) return;
     const result = await queue.tryChange({ remove });
     if (!result.ok) console.warn(result.error);
@@ -150,6 +174,8 @@ class Importer {
       announce('裡面沒有照片');
       return;
     }
+    // The rest of the page may still be loading.
+    const problem = await this.start();
     this.#scan?.terminate();
     const state: Choice = {
       photos: [],
@@ -158,8 +184,9 @@ class Importer {
       videos: chosen.videos,
       others: chosen.others,
       freeBytes: null,
+      isMeasuring: true,
       checkFailed: null,
-      problem: this.#isReady ? null : 'DEVICE_STORAGE_FAILED',
+      problem,
     };
     choice.set({ value: state });
     if (!imports.get().confirming) {
@@ -199,11 +226,10 @@ class Importer {
     const bytes = this.#chosenFiles.reduce((sum, { file }) => sum + file.size, 0);
     const most = bytes + this.#chosenFiles.length * EXTRA_PER_PHOTO + SPARE;
     // Files that are still waiting to be copied come first.
-    const wanted = most + this.#copier.bytesLeft;
-    const room = await measureSpace(wanted, signal);
+    const room = await measureSpace(most + this.#copier.bytesLeft, signal);
     if (signal.aborted) return;
     const freeBytes = room === null ? null : Math.max(0, room - this.#copier.bytesLeft);
-    this.#change({ freeBytes });
+    this.#change({ freeBytes, isMeasuring: false });
   }
 
   #look({ files }: Chosen): void {
@@ -226,6 +252,7 @@ class Importer {
             // `waiting` is on another device, which may be gone.
             if (file) file.known = state === 'stored';
           }
+          this.#copier.forget(batch.filter(({ known }) => known));
         } else {
           this.#change({ checkFailed: states.error.code });
         }
@@ -243,8 +270,11 @@ class Importer {
       }
       if (!isAsking) void ask();
     });
-    worker.addEventListener('error', ({ message }) => {
-      console.warn(message);
+    worker.addEventListener('error', (event) => {
+      const error = workerError(event, 'scan');
+      console.warn(error);
+      // Without it, all photos would lose the time when they were taken.
+      if (error.code === 'PROGRAM_NOT_LOADED') this.#change({ problem: error.code });
       // The names and sizes are known, and the hash decides anyway.
       unchecked.push(...files.filter(({ metadata }) => !metadata));
       if (!isAsking) void ask();
@@ -284,9 +314,11 @@ class Importer {
   }
 
   retryCopying = (): void => this.#copier.retry();
+  dismissMissed = (): void => this.#copier.dismiss();
 
   #copied(isComplete: boolean): void {
     if (isComplete) announce(isPhone.matches ? '已經存好，開始上傳' : '可以拔掉記憶卡了');
+    else announce(`有 ${imports.get().missed.length} 個檔案沒有匯入`);
     // At once, or for a moment it would look as if all were in the cloud.
     this.#show();
   }
@@ -342,7 +374,9 @@ class Importer {
     // One file of a photo may be announced and the other one not yet.
     const ids = new Map<string, string>();
     for (const { photo, photoId } of files) if (photoId) ids.set(photo, photoId);
-    const isShown = (file: QueuedFile) => !isFinished(file) || !this.#settled.has(file.id);
+    // Once the original is safe, the list of the library is right, even when
+    // the images are still missing.
+    const isShown = ({ id, stored }: QueuedFile) => !stored || !this.#settled.has(id);
     // The first file with a picture decides how it looks.
     const hasPicture = ({ id }: QueuedFile) => (queue.images.has(id) ? 0 : 1);
     for (const file of files.toSorted((a, b) => hasPicture(a) - hasPicture(b))) {
@@ -350,7 +384,7 @@ class Importer {
       const id = file.photoId ?? ids.get(file.photo) ?? file.photo;
       const known = photos.get(id);
       if (known) {
-        if (file.failure) known.state = 'failed';
+        if (hasFailed(file)) known.state = 'failed';
         known.displayable ||= file.displayable;
         continue;
       }
@@ -360,10 +394,10 @@ class Importer {
         takenAt: file.capturedAt ?? modifiedAt + modifiedOffset * 60_000,
         ...{ ratio, color, name, displayable },
         thumbnail: queue.images.get(file.id)?.thumbnail ?? null,
-        state: file.failure ? 'failed' : 'waiting',
+        state: hasFailed(file) ? 'failed' : 'waiting',
       });
     }
-    if (files.some((file) => isFinished(file) && isShown(file))) this.#refreshSoon(REFRESH_MS);
+    if (files.some((file) => file.stored && isShown(file))) this.#refreshSoon(REFRESH_MS);
     const next = [...photos.values()];
     const isSame =
       next.length === this.#photos.length &&
@@ -377,7 +411,7 @@ class Importer {
   #refreshSoon(ms: number): void {
     if (this.#refreshTimer) return;
     this.#refreshTimer = setTimeout(async () => {
-      const finished = [...queue.files.values()].filter(isFinished).map(({ id }) => id);
+      const safe = [...queue.files.values()].filter(({ stored }) => stored).map(({ id }) => id);
       // The one that is running may have started too early.
       if (library.isRefreshing) await library.refresh();
       await library.refresh();
@@ -385,10 +419,12 @@ class Importer {
       if (library.state.error || cloud.get().state !== 'logged-in') {
         return this.#refreshSoon(REFRESH_AGAIN_MS);
       }
-      for (const id of finished) this.#settled.add(id);
+      for (const id of safe) this.#settled.add(id);
       if (this.#isLeader) {
-        const images = finished.filter((id) => queue.images.has(id)).map((id) => [id, null]);
-        const result = await queue.tryChange({ images: images as [string, null][] });
+        const images = [...queue.files.values()]
+          .filter((file) => isFinished(file) && queue.images.has(file.id))
+          .map(({ id }): [string, null] => [id, null]);
+        const result = await queue.tryChange({ images });
         if (!result.ok) console.warn(result.error);
       }
       this.#update();
@@ -405,7 +441,13 @@ class Importer {
       bytesDone += file.stored ? file.size : this.#uploader.bytesSentOf(file.id);
     }
     const speed = this.#uploader.bytesPerSecond;
-    const failed = files.flatMap(({ name, failure }) => (failure ? [{ name, code: failure }] : []));
+    const problems = (isStored: boolean) =>
+      files.flatMap(({ name, stored, failure }) =>
+        failure && stored === isStored ? [{ name, code: failure }] : [],
+      );
+    const failed = problems(false);
+    const { inLibrary, waiting } = sortDuplicates(this.#copier.duplicates, files);
+    const names = files.filter(({ duplicate }) => duplicate).map(({ name }) => name);
     const isBusy = files.some((file) => !file.stored && !file.failure);
     const photosDone = [...photos.values()].filter(Boolean).length;
     imports.set({
@@ -416,13 +458,18 @@ class Importer {
         bytes,
         bytesDone,
         failed,
-        duplicates: files.filter(({ duplicate }) => duplicate).map(({ name }) => name),
+        withoutImages: problems(true),
+        imagesLater: this.#uploader.cannotDraw
+          ? files.filter(({ needsImages }) => needsImages).length
+          : 0,
+        duplicates: [...inLibrary, ...names],
+        waitingDuplicates: waiting,
         minutesLeft: speed && Math.max(1, Math.ceil((bytes - bytesDone) / speed / 60)),
         trouble: navigator.onLine ? this.#uploader.trouble : 'OFFLINE',
       },
     });
     const isCopying = this.#copier.isRunning;
-    if (this.#wasBusy && !isBusy && !isCopying && !imports.get().copying?.missed.length) {
+    if (this.#wasBusy && !isBusy && !isCopying && !imports.get().missed.length) {
       announce(failed.length ? `有 ${failed.length} 個檔案沒有傳上去` : '全部備份好了');
     }
     this.#wasBusy = isBusy || isCopying;
@@ -452,6 +499,9 @@ class Importer {
     }
   }
 }
+
+/** Its original is not in the cloud. */
+const hasFailed = ({ stored, failure }: QueuedFile): boolean => failure !== null && !stored;
 
 const isEqual = (a: LocalPhoto, b: LocalPhoto | undefined): boolean =>
   b !== undefined && (Object.keys(a) as (keyof LocalPhoto)[]).every((key) => a[key] === b[key]);

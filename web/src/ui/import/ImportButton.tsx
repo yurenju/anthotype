@@ -1,5 +1,7 @@
 import { Import } from 'lucide-react';
 import { lazy, Suspense, useRef, useState } from 'react';
+import { ERROR_TEXTS } from '../../errors.ts';
+import { announce } from '../../import/status.ts';
 import { ICON } from '../icon.ts';
 import barStyles from '../TopBar.module.css';
 
@@ -22,7 +24,11 @@ export function ImportButton({ isMain, className }: { isMain?: boolean; classNam
     const chosen = [...(input.files ?? [])];
     // Otherwise nothing happens when someone chooses the same files again.
     input.value = '';
-    if (chosen.length) await (await loadImporter()).importer.choose(chosen);
+    if (!chosen.length) return;
+    const program = await loadImporter().catch(() => null);
+    if (program) return program.importer.choose(chosen);
+    const { title, text } = ERROR_TEXTS.PROGRAM_NOT_LOADED;
+    announce(`${title}，沒有匯入。${text}`);
   };
   const trigger = isMain ? (
     '選擇照片'

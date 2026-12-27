@@ -1,6 +1,7 @@
 // Copies chosen files to this device and calculates their hashes on the way,
 // so a file is only read once.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
+import { whenLoaded } from '../program.ts';
 import init, { Hasher } from '../wasm/web-hash.js';
 import wasmUrl from '../wasm/web-hash_bg.wasm?url';
 import { openFolder, removeCopy } from './copies.ts';
@@ -34,7 +35,7 @@ function toDeviceError(thrown: unknown): AppError {
   return new AppError({ code, stage: 'copy', message: String(thrown) });
 }
 
-const loaded = init({ module_or_path: wasmUrl });
+const loaded = whenLoaded(init({ module_or_path: wasmUrl }), 'copy');
 // Its error counts when it is awaited.
 loaded.catch(() => {});
 

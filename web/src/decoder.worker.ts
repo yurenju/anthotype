@@ -1,4 +1,5 @@
 import { type ErrorInfo, toAppError } from '../../shared/errors.ts';
+import { whenLoaded } from './program.ts';
 import init, { decode, decodeTiff } from './wasm/web-decoder.js';
 import wasmUrl from './wasm/web-decoder_bg.wasm?url';
 
@@ -14,14 +15,16 @@ export interface RawReply {
   info: string;
   samples: Uint16Array<ArrayBuffer>;
 }
-export type Reply = RawReply | SmallPicture | { error: ErrorInfo };
+/** `ready` comes first, when the decoder is there and starts to read the file. */
+export type Reply = { ready: true } | RawReply | SmallPicture | { error: ErrorInfo };
 
 const reply = (message: Reply, transfer: Transferable[] = []) =>
   self.postMessage(message, { transfer });
 
 self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
   try {
-    await init({ module_or_path: wasmUrl });
+    await whenLoaded(init({ module_or_path: wasmUrl }), 'decode');
+    reply({ ready: true });
     const bytes = new Uint8Array(await data.file.arrayBuffer());
     if (data.longEdge !== undefined) {
       const small = decodeTiff(bytes, data.longEdge);

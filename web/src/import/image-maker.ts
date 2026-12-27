@@ -1,11 +1,12 @@
 // Asks a worker for the thumbnail and the preview, one photo at a time: a
 // decoded RAW needs hundreds of MB. A crash or a file that never ends only
 // costs its own pictures.
-import { AppError, toAppError } from '../../../shared/errors.ts';
+import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
+import { workerError } from '../program.ts';
 import type { Images, ImagesReply, ImagesRequest } from './images.worker.ts';
 
-/** A large RAW takes some seconds on a phone. */
+/** A large RAW takes some seconds on a phone, and so does loading the engine. */
 const LONGEST_MS = 90_000;
 /** Then the memory of the engine is worth more than its start. */
 const IDLE_MS = 15_000;
@@ -18,8 +19,16 @@ function stop(): void {
   worker = null;
 }
 
-const start = (): Worker =>
-  (worker ??= new Worker(new URL('./images.worker.ts', import.meta.url), { type: 'module' }));
+function start(): Worker {
+  if (worker) return worker;
+  const started = new Worker(new URL('./images.worker.ts', import.meta.url), { type: 'module' });
+  // When it did not load, nobody may be asking for a picture yet. The next one
+  // that does needs another worker, because this one never answers.
+  started.addEventListener('error', () => {
+    if (worker === started) worker = null;
+  });
+  return (worker = started);
+}
 
 /** Loads what a JPEG needs, before the network may be gone. */
 export function prepareImages(): void {
@@ -31,14 +40,19 @@ export async function tryMakeImages(request: ImagesRequest): Promise<Result<Imag
   const current = start();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const reply = await new Promise<ImagesReply>((resolve, reject) => {
-      const giveUp = (message: string) =>
-        reject(new AppError({ code: 'IMAGE_UNREADABLE', stage: 'images', message }));
-      timer = setTimeout(() => giveUp('it took too long'), LONGEST_MS);
-      // This also happens when the worker could not be loaded, so it says
-      // nothing about the photo.
-      current.onmessage = ({ data }) => resolve(data);
-      current.onerror = ({ message }) => reject(new Error(message || 'the worker has crashed'));
+    const reply = await new Promise<Exclude<ImagesReply, { ready: true }>>((resolve, reject) => {
+      const wait = (code: ErrorCode, message: string) => {
+        clearTimeout(timer);
+        const giveUp = () => reject(new AppError({ code, stage: 'images', message }));
+        timer = setTimeout(giveUp, LONGEST_MS);
+      };
+      // Until everything is loaded, a slow network says nothing about the photo.
+      wait('PROGRAM_NOT_LOADED', 'loading took too long');
+      current.onmessage = ({ data }: MessageEvent<ImagesReply>) => {
+        if ('ready' in data) wait('IMAGE_UNREADABLE', 'it took too long');
+        else resolve(data);
+      };
+      current.onerror = (event) => reject(workerError(event, 'images'));
       current.postMessage(request);
     });
     if ('error' in reply) throw new AppError(reply.error);

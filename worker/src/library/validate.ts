@@ -3,6 +3,8 @@ import {
   type CheckFiles,
   type FileDetails,
   type FileKind,
+  isRatio,
+  isTime,
   MAX_FILE_SIZE,
   MAX_FILES_PER_CHECK,
   MAX_FILES_PER_REQUEST,
@@ -23,15 +25,10 @@ export const isHash = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const isInteger = (value: unknown, min: number, max: number): value is number =>
   Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
-// Four digits for the year, which is what `monthOf` can sort.
-const isTime = (value: unknown): value is number =>
-  isInteger(value, Date.UTC(1000, 0), Date.UTC(9999, 0));
 const isOffset = (value: unknown): value is number => isInteger(value, -1440, 1440);
 const isSize = (value: unknown): value is number => isInteger(value, 0, MAX_FILE_SIZE);
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= 1000 && !value.includes('\0');
-export const isRatio = (value: unknown): value is number =>
-  typeof value === 'number' && value >= 0.001 && value <= 1000;
 /** As the database keeps it. */
 export const toThousandths = (ratio: number): number => Math.max(1, Math.round(ratio * 1000));
 

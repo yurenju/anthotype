@@ -1,7 +1,7 @@
 // What a photo says about itself, from a few small reads. Choosing 300 photos
 // must not mean reading 5 GB. Whatever is strange in a file only makes this
 // know less.
-import type { FileDetails } from '../../../shared/library.ts';
+import { type FileDetails, isTime } from '../../../shared/library.ts';
 
 export interface Metadata {
   /** Local time, see shared/library.ts. Null when the file does not say it. */
@@ -23,6 +23,9 @@ const MAX_READS = 40;
 const MAX_ENTRIES = 1000;
 const MAX_DIRECTORIES = 24;
 const MAX_VALUE = 64 * 1024;
+/** A HEIC with 48 megapixels has a few hundred tiles, and each is an item. */
+const MAX_BOXES = 10_000;
+const MAX_ITEM_PLACES = 1024 * 1024;
 const MAX_THUMBNAIL = 3 * 1024 * 1024;
 
 class Reader {
@@ -155,7 +158,8 @@ export function readTime(time: string | undefined, fraction: string | undefined)
   if (hour > 23 || minute > 59 || second > 60) return null;
   // `Date.UTC` reads the years 0 to 99 differently, but those are out already.
   const ms = Math.floor(Number(`0.${fraction?.match(/^\d+/)?.[0] ?? 0}`) * 1000);
-  return Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  const local = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  return isTime(local) ? local : null;
 }
 
 export function readOffset(offset: string | undefined): number | null {
@@ -371,7 +375,7 @@ interface Box {
 
 async function readBoxes(reader: Reader, start: number, end: number): Promise<Box[]> {
   const boxes: Box[] = [];
-  for (let at = start; at + 8 <= end && boxes.length < 200;) {
+  for (let at = start; at + 8 <= end && boxes.length < MAX_BOXES;) {
     const head = await reader.read(at, 8);
     if (!head) break;
     let size = head.getUint32(0);
@@ -407,7 +411,7 @@ async function findExif(reader: Reader, meta: Box): Promise<number | null> {
     id = isLong ? view.getUint32(4) : view.getUint16(4);
     break;
   }
-  if (id === null || iloc.end - iloc.start > MAX_VALUE) return null;
+  if (id === null || iloc.end - iloc.start > MAX_ITEM_PLACES) return null;
   const view = await reader.read(iloc.start, iloc.end - iloc.start);
   if (!view) return null;
   const version = view.getUint8(0);

@@ -6,13 +6,15 @@ import type { ErrorCode } from '../../../shared/errors.ts';
 //   IndexedDB, and only then the page may say that it is here.
 // - Whatever is in OPFS without a record is what a crash has left behind. It
 //   is removed, but only while no tab is in the middle of copying.
-// - It is deleted when the Worker has said `stored` for its hash.
+// - It is deleted when the Worker has said `stored` for its hash, and its
+//   thumbnail and preview are made or given up.
 //
 // Every tab has all records in memory and hears what the others change.
 import type { FileDetails, FileKind } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import { COPYING, listCopies, removeCopy } from './copies.ts';
+import { needsCopy } from './rules.ts';
 
 export interface QueuedFile {
   /** A UUID: its name in OPFS, and the one that its photo gets if it is a new one. */
@@ -43,21 +45,19 @@ export interface QueuedFile {
   imagesToSend: ('thumbnail' | 'preview')[];
   /** Of a large file. The server knows which parts it has. */
   uploadId: string | null;
-  /** The original is safe in the cloud. The copy on this device is gone. */
+  /** How often everything that was sent had to be sent again. The copy may be damaged. */
+  refusals: number;
+  /** The original is safe in the cloud. The copy here only stays while `needsImages`. */
   stored: boolean;
   /** The library had the same content before. */
   duplicate: boolean;
-  /** Why it did not work several times. */
+  /** Why it did not work several times. If it is `stored`, only its images are missing. */
   failure: ErrorCode | null;
 }
 export interface QueuedImages {
   thumbnail: Blob;
   preview: Blob;
 }
-
-/** Nothing left to do. The record only stays to count it. */
-export const isFinished = (file: QueuedFile): boolean =>
-  file.stored && file.imagesToSend.length === 0;
 
 const FILES = 'files';
 const IMAGES = 'images';
@@ -174,7 +174,7 @@ export const removeLeftovers = (): Promise<void> =>
     // Not from memory: another tab may have finished one a moment ago.
     const waiting = await tryUse<Set<string>>(DATABASE, 'readonly', (transaction, done) =>
       readAll<QueuedFile>(transaction.objectStore(FILES), (files) =>
-        done(new Set(files.filter(({ stored }) => !stored).map(({ id }) => id))),
+        done(new Set(files.filter(needsCopy).map(({ id }) => id))),
       ),
     );
     if (!waiting.ok) return console.warn(waiting.error);

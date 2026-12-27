@@ -10,10 +10,10 @@ export interface Copying {
   photosDone: number;
   bytes: number;
   bytesDone: number;
-  /** Chosen files that are not on this device, and why. They are still where they were. */
-  missed: { name: string; code: ErrorCode }[];
-  /** The names of files that wait on this device already, perhaps under another name. */
-  duplicates: string[];
+}
+export interface Problem {
+  name: string;
+  code: ErrorCode;
 }
 
 /** From this device to the cloud. */
@@ -24,10 +24,16 @@ export interface Uploading {
   photosDone: number;
   bytes: number;
   bytesDone: number;
-  /** The names of files that were tried several times. */
-  failed: { name: string; code: ErrorCode }[];
-  /** The names of files that were in the library already. */
+  /** Originals that were tried several times. */
+  failed: Problem[];
+  /** Files whose original is safe, but not their thumbnail or preview. */
+  withoutImages: Problem[];
+  /** Files whose pictures cannot be made now, because the decoder has not loaded. */
+  imagesLater: number;
+  /** The names of files whose content the library had already. */
   duplicates: string[];
+  /** The same, but the content only waits on this device. */
+  waitingDuplicates: string[];
   minutesLeft: number | null;
   /** Nothing gets through at the moment. It is tried again without being asked. */
   trouble: ErrorCode | null;
@@ -36,8 +42,14 @@ export interface Uploading {
 export interface ImportStatus {
   /** Null until it is known what waits on this device. */
   uploading: Uploading | null;
+  /** Why nobody knows that. */
+  problem: ErrorCode | null;
   /** The last import in this tab. */
   copying: Copying | null;
+  /** Chosen files that are not on this device, until someone has dealt with them. */
+  missed: Problem[];
+  /** Whether this page can still read some of them. */
+  canRetry: boolean;
   paused: boolean;
   /** The screen that asks what to import. */
   confirming: boolean;
@@ -47,7 +59,10 @@ export interface ImportStatus {
 
 export const imports = new Store<ImportStatus>({
   uploading: null,
+  problem: null,
   copying: null,
+  missed: [],
+  canRetry: false,
   paused: false,
   confirming: false,
   message: null,

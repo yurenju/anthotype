@@ -97,6 +97,21 @@ test('only reads a little of a large file', async () => {
   assert.ok(bytes < 300_000, `${bytes} bytes`);
 });
 
+test('finds the time of a HEIC with thousands of tiles', async () => {
+  // 48 megapixels of an iPhone are a few hundred; other cameras use smaller ones.
+  for (const tiles of [400, 5000]) {
+    const { capturedAt } = await readMetadata(new Blob([makeHeic(EVENING, tiles)]));
+    assert.equal(capturedAt, TIME, `${tiles} tiles`);
+  }
+});
+
+test('a time that the library cannot keep is no capture time', async () => {
+  const time = async (capturedAt: string) =>
+    (await readMetadata(new Blob([jpegWithExif(JPEG, { capturedAt })]))).capturedAt;
+  assert.equal(await time('9999:12:31 23:59:59'), null);
+  assert.equal(await time('9998:12:31 23:59:59'), Date.UTC(9998, 11, 31, 23, 59, 59));
+});
+
 test('a camera without a clock, and damaged files, have no capture time', async () => {
   const time = async (file: Uint8Array<ArrayBuffer>) =>
     (await readMetadata(new Blob([file]))).capturedAt;

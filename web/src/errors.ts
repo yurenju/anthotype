@@ -70,7 +70,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   UPLOAD_INCOMPLETE: { title: '檔案還沒傳完', text: '請再試一次，會接著傳剩下的部分。' },
   UPLOAD_CORRUPT: {
     title: '上傳的內容不完整',
-    text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次。',
+    text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次，或從原本的地方再匯入一次。',
   },
   LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
   CLOUD_UNAVAILABLE: {
@@ -89,6 +89,14 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   DEVICE_FILE_MISSING: {
     title: '裝置上的檔案不見了',
     text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
+  },
+  IMPORT_INTERRUPTED: {
+    title: '匯入到一半頁面就關掉了',
+    text: '請從原本的地方再匯入一次。',
+  },
+  PROGRAM_NOT_LOADED: {
+    title: '程式沒有載入',
+    text: '請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
   },
   IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },

@@ -1,5 +1,5 @@
 // The files that someone has chosen, as photos.
-import type { FileKind } from '../../../shared/library.ts';
+import { type FileKind, isRatio } from '../../../shared/library.ts';
 import { findPhoto, nameOf, type PhotoOfShot, shotOf } from '../../../shared/photos.ts';
 import type { Metadata } from './exif.ts';
 import { sortFile } from './format.ts';
@@ -98,6 +98,21 @@ export function groupFiles(files: readonly ChosenFile[]): ChosenPhoto[] {
   return photos.sort((a, b) => time(b) - time(a));
 }
 
-/** What is not in the library yet. A photo can have a RAW that is new and a JPEG that is not. */
-export const newFiles = ({ files }: ChosenPhoto): ChosenFile[] =>
-  files.filter(({ known }) => !known);
+const isNew = ({ known }: ChosenFile): boolean => !known;
+
+/**
+ * What an import has to send. Usually only what is not in the library yet: a
+ * photo can have a RAW that is new and a JPEG that is not. But without a
+ * capture time, the library only puts files of one import together, so then
+ * the others have to come along, see `AddFiles`.
+ */
+export const filesToImport = ({ files }: ChosenPhoto): ChosenFile[] =>
+  files.some((file) => isNew(file) && file.metadata?.capturedAt == null)
+    ? files
+    : files.filter(isNew);
+
+/** The library refuses other values, and then the photo would not be backed up. */
+export function ratioOf(width: number | undefined, height: number | undefined): number | null {
+  const ratio = (width ?? 0) / (height ?? 0);
+  return isRatio(ratio) ? ratio : null;
+}

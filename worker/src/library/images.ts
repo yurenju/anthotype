@@ -1,11 +1,16 @@
 // Thumbnails and previews. Devices make them, the Worker only keeps them.
-import { MAX_PREVIEW_SIZE, MAX_THUMBNAIL_SIZE, type StoredImage } from '../../../shared/library.ts';
+import {
+  isRatio,
+  MAX_PREVIEW_SIZE,
+  MAX_THUMBNAIL_SIZE,
+  type StoredImage,
+} from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import type { AppContext } from '../app.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
 import { failure, invalid } from './failure.ts';
 import { imageKey, type ImageKind, tryStorage } from './storage.ts';
-import { isHash, isId, isRatio, toThousandths } from './validate.ts';
+import { isHash, isId, toThousandths } from './validate.ts';
 
 const LIMITS = {
   thumbnail: { types: ['image/webp'], size: MAX_THUMBNAIL_SIZE },
