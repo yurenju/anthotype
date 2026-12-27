@@ -251,7 +251,7 @@ fn stages_match_the_generator() {
     let names: Vec<_> = images.iter().map(|image| image.stage.file_stem()).collect();
     let mut sorted = names.clone();
     sorted.sort();
-    assert_eq!((names.len(), &names), (15, &sorted));
+    assert_eq!((names.len(), &names), (16, &sorted));
 
     // Neutral gray (160) at a green photosite. Green is the strongest channel
     // in daylight, so its balance is 1.
@@ -274,6 +274,7 @@ fn stages_match_the_generator() {
         (Stage::Contrast, gray),
         (Stage::Saturation, gray),
         (Stage::Display, 160.0 / 255.0),
+        (Stage::Curve, 160.0 / 255.0),
     ] {
         let image = stage(&images, name);
         let i = (y * image.width + x) as usize * image.channels as usize;

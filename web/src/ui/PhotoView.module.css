@@ -5,6 +5,10 @@
   touch-action: none;
 }
 
+.pulling {
+  cursor: ns-resize;
+}
+
 .photo {
   position: absolute;
   top: 50%;

@@ -1,6 +1,6 @@
 //! Counts the patches of the synthetic photo, whose colors are known.
 
-use anthotype_engine::{Engine, HISTOGRAM_BINS, Histogram};
+use anthotype_engine::{Curves, Engine, HISTOGRAM_BINS, Histogram, Params, Tones};
 use anthotype_samples::{PATCHES, Sample};
 use pollster::block_on;
 
@@ -53,6 +53,93 @@ fn counts_the_colors_of_the_picture() {
     for channel in 0..3 {
         let values = PATCHES.iter().map(|patch| f64::from(patch[channel]));
         assert_similar(&histogram.display[channel], &expected(values), "display");
+    }
+}
+
+/// Brightness of display values, from Rec.709.
+fn luma([r, g, b]: [u8; 3]) -> f64 {
+    0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)
+}
+
+fn with_curves(change: impl Fn(&mut Curves)) -> Params {
+    let mut params = Params::default();
+    change(&mut params.curve);
+    params
+}
+
+const INVERTED: [[f64; 2]; 2] = [[0.0, 1.0], [1.0, 0.0]];
+
+#[test]
+fn both_sides_of_the_curves_are_counted() {
+    let mut engine = engine();
+    let params = with_curves(|curve| {
+        curve.all = INVERTED.into();
+        curve.red = INVERTED.into();
+    });
+    engine.set_params(params).unwrap();
+    let Histogram {
+        display,
+        curve_input,
+    } = histogram(&mut engine);
+    assert_similar(
+        &curve_input.all,
+        &expected(PATCHES.into_iter().map(luma)),
+        "all",
+    );
+    for channel in 0..3 {
+        let value = |patch: [u8; 3]| f64::from(patch[channel]);
+        let inverted = expected(PATCHES.into_iter().map(|patch| 255.0 - value(patch)));
+        // After the curve for all, and before the one for the channel.
+        assert_similar(&curve_input.channels[channel], &inverted, "input");
+        if channel == 0 {
+            let twice = expected(PATCHES.into_iter().map(value));
+            assert_similar(&display[channel], &twice, "red");
+        } else {
+            assert_similar(&display[channel], &inverted, "display");
+        }
+    }
+}
+
+#[test]
+fn a_place_has_the_tones_that_the_curves_get() {
+    let mut engine = engine();
+    let mut pick = |params: Params, column: usize, row: usize| {
+        engine.set_params(params).unwrap();
+        let center = |i: usize, count: f64| (i as f64 + 0.5) / count;
+        engine
+            .start_pick(center(column, 6.0), center(row, 4.0))
+            .unwrap();
+        loop {
+            if let Some(tones) = engine.take_pick().unwrap() {
+                return tones;
+            }
+        }
+    };
+    for (column, row) in [(0, 0), (5, 0), (2, 1), (3, 2), (4, 3)] {
+        let patch = PATCHES[row * 6 + column];
+        for is_inverted in [false, true] {
+            let params = with_curves(|curve| {
+                if is_inverted {
+                    curve.all = INVERTED.into();
+                }
+                // Comes later, so it makes no difference.
+                curve.green = INVERTED.into();
+            });
+            let Tones { all, channels } = pick(params, column, row);
+            let after = |v: f64| if is_inverted { 1.0 - v } else { v };
+            let expected = patch.map(|v| after(f64::from(v) / 255.0));
+            for (actual, expected) in channels.into_iter().zip(expected) {
+                // One step of the display.
+                assert!(
+                    (f64::from(actual) - expected).abs() < 0.004,
+                    "{patch:?}: {actual}"
+                );
+            }
+            assert!(
+                (f64::from(all) - luma(patch) / 255.0).abs() < 0.004,
+                "{patch:?}: {all}"
+            );
+        }
     }
 }
 

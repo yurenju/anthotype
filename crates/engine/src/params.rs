@@ -1,3 +1,4 @@
+use crate::curve::Curves;
 use anthotype_frame::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,8 @@ pub struct Params {
     pub vibrance: f64,
     #[serde(default)]
     pub saturation: f64,
+    #[serde(default)]
+    pub curve: Curves,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,6 +59,7 @@ impl Default for Params {
             blacks: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
+            curve: Curves::default(),
         }
     }
 }
@@ -96,6 +100,7 @@ impl Params {
         ] {
             check(name, amount, &AMOUNT_RANGE)?;
         }
+        params.curve.check()?;
         Ok(params)
     }
 }
@@ -145,6 +150,14 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"shadows":101}"#,
                 "shadows",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"red":[[0,0]]}}"#,
+                "curve.red",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"cyan":[]}}"#,
+                "cyan",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"custom","temperature":10,"tint":0}}"#,

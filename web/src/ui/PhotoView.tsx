@@ -1,6 +1,7 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { editor, useEditor, useToast } from '../app.ts';
+import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { ICON } from './icon.ts';
 import { usePhotoGestures } from './use-photo-gestures.ts';
@@ -14,8 +15,9 @@ export function PhotoView({ padding, onChoose }: { padding: number; onChoose: ()
     if (photo.current) editor.attach(photo.current);
   }, []);
   const toast = useToast();
+  const pulling = useCurveEditing(isPulling);
   return (
-    <main ref={stage} id="view" className={styles.stage}>
+    <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
       <div ref={photo} className={styles.photo} />
       <Message onChoose={onChoose} />
       <div role="status">{toast && <span className={styles.toast}>{toast}</span>}</div>

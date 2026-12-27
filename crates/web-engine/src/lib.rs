@@ -2,7 +2,7 @@
 //! `anthotype_frame::Error`; `web/src/errors.ts` turns them into objects.
 #![cfg(target_arch = "wasm32")]
 
-use anthotype_engine::{Backend, DeviceHandle, Engine, Params};
+use anthotype_engine::{Backend, Curve, CurvePoint, DeviceHandle, Engine, Params, Tones};
 use anthotype_frame::{Error, ErrorCode};
 use wasm_bindgen::prelude::*;
 
@@ -34,6 +34,15 @@ impl WebDevice {
     pub fn mark_lost(&self, reason: &str) {
         self.0.mark_lost(reason);
     }
+}
+
+/// The outputs of a curve, so that the page draws what the engine applies.
+/// `points` are inputs and outputs in turn.
+#[wasm_bindgen(js_name = evaluateCurve)]
+pub fn evaluate_curve(points: &[f64], inputs: &[f64]) -> Result<Vec<f64>, JsValue> {
+    let points: &[CurvePoint] = points.as_chunks().0;
+    let curve = Curve::new(points).map_err(throw)?;
+    Ok(inputs.iter().map(|input| curve.at(*input)).collect())
 }
 
 #[wasm_bindgen]
@@ -136,12 +145,35 @@ impl WebEngine {
         self.0.start_histogram().map_err(throw)
     }
 
-    /// The bins of red, green and blue one after the other, or nothing while
-    /// the GPU still works.
+    /// The bins of red, green and blue in the picture and then the inputs of the
+    /// curves (all, red, green, blue), one after the other. Nothing while the
+    /// GPU still works.
     #[wasm_bindgen(js_name = takeHistogram)]
     pub fn take_histogram(&mut self) -> Result<Option<Vec<u32>>, JsValue> {
         let histogram = self.0.take_histogram().map_err(throw)?;
-        Ok(histogram.map(|h| h.display.concat()))
+        Ok(histogram.map(|h| {
+            let Tones { all, channels } = h.curve_input;
+            [h.display.as_flattened(), &all, channels.as_flattened()].concat()
+        }))
+    }
+
+    /// `x` and `y` are a place on the picture, from 0 to 1.
+    #[wasm_bindgen(js_name = startPick)]
+    pub fn start_pick(&mut self, x: f64, y: f64) -> Result<(), JsValue> {
+        self.0.start_pick(x, y).map_err(throw)
+    }
+
+    /// The inputs of the curves there (all, red, green, blue), or nothing while
+    /// the GPU still works.
+    #[wasm_bindgen(js_name = takePick)]
+    pub fn take_pick(&mut self) -> Result<Option<Vec<f32>>, JsValue> {
+        let tones = self.0.take_pick().map_err(throw)?;
+        Ok(tones.map(
+            |Tones {
+                 all,
+                 channels: [r, g, b],
+             }| vec![all, r, g, b],
+        ))
     }
 
     #[wasm_bindgen(js_name = setParams)]

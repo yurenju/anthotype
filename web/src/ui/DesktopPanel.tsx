@@ -1,6 +1,7 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import { type ReactNode, useState } from 'react';
 import { COLOR, LIGHT } from '../adjustments.ts';
+import { CurvePanel } from './CurvePanel.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
 import { Slider } from './Slider.tsx';
 import styles from './DesktopPanel.module.css';
@@ -18,6 +19,9 @@ export function DesktopPanel() {
         {COLOR.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
+      </Group>
+      <Group title="曲線">
+        <CurvePanel />
       </Group>
     </aside>
   );

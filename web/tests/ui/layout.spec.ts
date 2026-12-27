@@ -13,6 +13,10 @@ test('everything fits on a small phone', async ({ page, hasTouch }) => {
   // The photo gets more than half of the height.
   const stage = await page.locator('#view').boundingBox();
   expect(stage?.height).toBeGreaterThan(320);
+  await page.getByRole('tab', { name: '曲線' }).click();
+  await expect(page.getByRole('group', { name: '色調曲線' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: '在照片上拉' })).toBeInViewport({ ratio: 1 });
+  expect(await width()).toBeLessThanOrEqual(360);
   await openMenu(page);
   expect(await width()).toBeLessThanOrEqual(360);
 });
@@ -21,6 +25,7 @@ test('controls are large enough for a finger', async ({ page, hasTouch }) => {
   test.skip(!hasTouch, 'only for phones');
   await open(page);
   await choose(page, 'white-xy.dng');
+  await page.getByRole('tab', { name: '曲線' }).click();
   await openMenu(page);
   for (const control of await page.locator('button:visible, a:visible').all()) {
     const box = await control.boundingBox();

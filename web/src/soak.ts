@@ -1,6 +1,7 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { UpdateMeter } from './meter.ts';
+import type { CurvePoint } from './params.ts';
 import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
@@ -34,6 +35,13 @@ function savedSoak(): SoakResult | null {
   const json = localStorage.getItem(STORAGE_KEY);
   return json ? JSON.parse(json) : null;
 }
+
+/** A curve with its middle moved up or down. */
+const bent = (by: number): CurvePoint[] => [
+  [0, 0],
+  [0.5, 0.5 + by],
+  [1, 1],
+];
 
 /** Changes the parameters on every frame and saves the progress. */
 async function runSoak(
@@ -118,6 +126,12 @@ async function runSoak(
       blacks: Math.round(80 * wave(1.4)),
       vibrance: Math.round(60 * wave(0.5)),
       saturation: Math.round(40 * wave(1)),
+      curve: {
+        all: bent(0.15 * wave(0.4)),
+        red: bent(0.05 * wave(0.3)),
+        green: bent(0.05 * wave(0.35)),
+        blue: bent(0.05 * wave(0.45)),
+      },
     });
     if (now - partStart >= WINDOW_MS) {
       const speed = part.rate?.perSecond ?? 0;

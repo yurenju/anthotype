@@ -1,7 +1,7 @@
 //! Every adjustment against its formula, and what it does to places next to
 //! each other.
 
-use anthotype_engine::{Engine, Params, Rgba8Image};
+use anthotype_engine::{Curves, Engine, Params, Rgba8Image};
 use anthotype_frame::Rect;
 use anthotype_frame::color::{self, Vec3};
 use anthotype_samples::{PATCH, PATCHES, Sample};
@@ -114,6 +114,45 @@ fn contrast_whites_and_blacks_match_their_formulas() {
             keep_hue(v, |v| (v + amount * 0.1 * (1.0 - v).powi(3)).max(0.0))
         });
     }
+}
+
+/// Straight lines, whose values are easy to tell.
+#[test]
+fn curves_apply_to_all_channels_and_then_to_each() {
+    let params = Params {
+        curve: Curves {
+            all: vec![[0.0, 0.1], [1.0, 0.7]],
+            red: vec![[0.0, 1.0], [1.0, 0.0]],
+            green: vec![[0.2, 0.0], [0.6, 1.0]],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for (actual, patch) in patches(&mut sample_engine(), params).iter().zip(PATCHES) {
+        let [r, g, b] = patch.map(|v| 0.1 + 0.6 * f64::from(v) / 255.0);
+        let expected = [1.0 - r, ((g - 0.2) / 0.4).clamp(0.0, 1.0), b];
+        for (actual, expected) in actual.iter().zip(expected) {
+            // The green one is steep: a step of its input is 1.5 of the output.
+            let difference = f64::from(*actual) - expected * 255.0;
+            assert!(difference.abs() < 2.0, "{patch:?}: {actual}, {expected}");
+        }
+    }
+}
+
+/// Points on the diagonal are straight too, so they change no pixel.
+#[test]
+fn straight_curves_change_nothing() {
+    let mut engine = sample_engine();
+    let before = render(&mut engine, Params::default());
+    let curve = Curves {
+        all: vec![[0.0, 0.0], [0.31, 0.31], [1.0, 1.0]],
+        ..Default::default()
+    };
+    let params = Params {
+        curve,
+        ..Default::default()
+    };
+    assert!(render(&mut engine, params).pixels == before.pixels);
 }
 
 #[test]

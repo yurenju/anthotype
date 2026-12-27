@@ -25,6 +25,8 @@ pub enum Stage {
     /// Vibrance and saturation.
     Saturation,
     Display,
+    /// The curves. This is the finished picture.
+    Curve,
 }
 
 impl Stage {
@@ -46,11 +48,12 @@ impl Stage {
             Self::Contrast => "13-contrast",
             Self::Saturation => "14-saturation",
             Self::Display => "15-display",
+            Self::Curve => "16-curve",
         }
     }
 }
 
-/// The result of one step. Everything but `Display` is linear.
+/// The result of one step. Everything before `Display` is linear.
 pub struct StageImage {
     pub stage: Stage,
     pub width: u32,

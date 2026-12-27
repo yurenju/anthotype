@@ -1,3 +1,4 @@
+use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::gpu::Gpu;
 use crate::params::Params;
 use crate::pass::Pass;
@@ -36,6 +37,7 @@ pub(crate) struct Sources<'a> {
     pub preview: &'a Texture,
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
+    pub curves: &'a CurveTexture,
 }
 
 /// The look of one photo on the GPU.
@@ -115,6 +117,33 @@ impl LookTextures {
     }
 }
 
+/// The user's curves on the GPU.
+pub(crate) struct CurveTexture {
+    texture: Texture,
+    /// `None` when all curves are straight.
+    pub table: Option<CurveTable>,
+}
+
+impl CurveTexture {
+    pub fn new(gpu: &Gpu, curves: &Curves) -> Result<Self> {
+        let table = if curves.is_straight() {
+            None
+        } else {
+            Some(CurveTable::new(curves)?)
+        };
+        let texels: Vec<_> = match &table {
+            Some(table) => table
+                .samples()
+                .iter()
+                .map(|v| v.map(f16::from_f32))
+                .collect(),
+            None => vec![[f16::ONE; 4]],
+        };
+        let texture = list(gpu, "curves", TextureFormat::Rgba16Float, &texels)?;
+        Ok(Self { texture, table })
+    }
+}
+
 /// A texture with these values, `LIST_WIDTH` per row.
 fn list<T: bytemuck::Pod>(
     gpu: &Gpu,
@@ -156,7 +185,7 @@ struct Uniforms {
     /// Share of the largest channel.
     local_gain_weight_max: f32,
     tone_samples: u32,
-    padding: u32,
+    curve_samples: u32,
     area_origin: [f32; 2],
     area_scale: [f32; 2],
     /// Shares of linear red, green and blue in the brightness.
@@ -198,6 +227,7 @@ impl Develop {
             preview,
             look,
             surroundings,
+            curves,
         } = sources;
         let params = &settings.params;
         let amount = |v: f64| (v / 100.0) as f32;
@@ -231,7 +261,8 @@ impl Develop {
                 Stage::ToneCurve => 5,
                 Stage::Contrast => 6,
                 Stage::Saturation => 7,
-                _ => 8,
+                Stage::Display => 8,
+                _ => 9,
             },
             baseline_gain: settings.baseline_exposure.exp2() as f32,
             exposure_gain: exposure_stops.exp2() as f32,
@@ -241,7 +272,11 @@ impl Develop {
             } else {
                 0
             },
-            padding: 0,
+            curve_samples: if curves.table.is_some() {
+                CURVE_SAMPLES as u32
+            } else {
+                0
+            },
             area_origin: [area[0], area[1]],
             area_scale: [
                 area[2] / target.width() as f32,
@@ -266,6 +301,7 @@ impl Develop {
             &look.table,
             &look.tone,
             &surroundings.texture,
+            &curves.texture,
         ];
         self.pass.draw(gpu, &uniforms, &inputs, target, None);
         gpu.check()

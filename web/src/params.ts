@@ -1,3 +1,9 @@
+/** From 0 to 1, like the display shows it. */
+export type CurvePoint = readonly [input: number, output: number];
+/** `all` applies to every channel first, and then each channel has its own. */
+export type Channel = 'all' | 'red' | 'green' | 'blue';
+export type Curves = Record<Channel, readonly CurvePoint[]>;
+
 /** Same format as `Params` in crates/engine/src/params.rs, which checks it. */
 export interface Params {
   version: 1;
@@ -12,6 +18,8 @@ export interface Params {
   blacks: number;
   vibrance: number;
   saturation: number;
+  /** Points from left to right. A curve is flat outside of them. */
+  curve: Curves;
 }
 
 /** Color of the light in a photo. */
@@ -37,6 +45,11 @@ export const customLight = (params: Params, asShot: Light): Light =>
     ? { temperature: params.whiteBalance.temperature, tint: params.whiteBalance.tint }
     : usableLight(asShot);
 
+const STRAIGHT: readonly CurvePoint[] = [
+  [0, 0],
+  [1, 1],
+];
+
 export const defaultParams = (): Params => ({
   version: 1,
   exposure: 0,
@@ -48,13 +61,16 @@ export const defaultParams = (): Params => ({
   blacks: 0,
   vibrance: 0,
   saturation: 0,
+  curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },
 });
 
 /** Adds what may be missing in parameters from outside, such as diagnostics. */
-export const completeParams = (params: Partial<Params>): Params => ({
-  ...defaultParams(),
-  ...params,
-});
+export const completeParams = (
+  params: Partial<Omit<Params, 'curve'>> & { curve?: Partial<Curves> },
+): Params => {
+  const defaults = defaultParams();
+  return { ...defaults, ...params, curve: { ...defaults.curve, ...params.curve } };
+};
 
 /** Both must start from `defaultParams`, so that the fields have one order. */
 export const sameParams = (a: Params, b: Params): boolean =>

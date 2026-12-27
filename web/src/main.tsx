@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { editor, soak } from './app.ts';
 import { createDiagnostics } from './diagnostics.ts';
 import type { Backend } from './engine.ts';
-import { completeParams, type Params } from './params.ts';
+import { completeParams } from './params.ts';
 import { App } from './ui/App.tsx';
 import { CrashGuard } from './ui/CrashGuard.tsx';
 
@@ -13,7 +13,7 @@ const api = {
   loadFile: (file: Blob) => editor.loadFile(file),
   loadChart: () => editor.loadChart(),
   /** Counts as a step, like letting go of a slider. Missing fields are at their default. */
-  setParams: (params: Partial<Params>) => {
+  setParams: (params: Parameters<typeof completeParams>[0]) => {
     editor.setParams(completeParams(params));
     editor.commit('設定參數');
   },

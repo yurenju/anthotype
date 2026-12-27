@@ -1,6 +1,7 @@
 // Balanced camera color to the screen: color matrix, local gain, exposure,
-// highlights and shadows, look table, tone curve, contrast, saturation, sRGB. Runs on every slider change, so it reads only the
-// prepared preview. The look follows chapter 6 of the DNG specification.
+// highlights and shadows, look table, tone curve, contrast, saturation, sRGB,
+// curves. Runs on every slider change, so it reads only the prepared preview.
+// The look follows chapter 6 of the DNG specification.
 
 struct Uniforms {
     // Custom white balance relative to the one in the preview.
@@ -27,7 +28,7 @@ struct Uniforms {
     step_y: vec2i,
     // 0: Rec.2020, 1: + local gain, 2: + exposure, 3: + highlights and shadows,
     // 4: + look table, 5: + tone curve, 6: + contrast, whites and blacks,
-    // 7: + vibrance and saturation, 8: + sRGB display.
+    // 7: + vibrance and saturation, 8: + sRGB display, 9: + curves.
     last_stage: u32,
     // Exposure factor of an unedited photo, and with the edit.
     baseline_gain: f32,
@@ -36,6 +37,8 @@ struct Uniforms {
     local_gain_weight_max: f32,
     // 0: no tone curve.
     tone_samples: u32,
+    // 0 when all curves are straight.
+    curve_samples: u32,
     // Target pixel to output pixel. (0, 0) and (1, 1) for the whole picture.
     area_origin: vec2f,
     area_scale: vec2f,
@@ -61,6 +64,8 @@ struct Uniforms {
 @group(0) @binding(4) var tone: texture_2d<f32>;
 // See surroundings.rs.
 @group(0) @binding(5) var surroundings: texture_2d<f32>;
+// Red, green and blue after the curves, for display values from 0 to 1.
+@group(0) @binding(6) var curves: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -282,6 +287,20 @@ fn apply_contrast(color: vec3f) -> vec3f {
     return between(color, contrast_at(smallest(color)), contrast_at(largest(color)));
 }
 
+fn apply_curves(color: vec3f) -> vec3f {
+    let last = u.curve_samples - 1u;
+    let at = clamp(color, vec3f(0.0), vec3f(1.0)) * f32(last);
+    let low = vec3u(at);
+    let high = min(low + 1u, vec3u(last));
+    let lower = vec3f(curve(low.r).r, curve(low.g).g, curve(low.b).b);
+    let upper = vec3f(curve(high.r).r, curve(high.g).g, curve(high.b).b);
+    return mix(lower, upper, at - vec3f(low));
+}
+
+fn curve(index: u32) -> vec3f {
+    return textureLoad(curves, vec2u(index, 0u), 0).rgb;
+}
+
 @fragment
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let p = vec2i(u.area_origin + position.xy * u.area_scale);
@@ -323,6 +342,9 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     }
     if u.last_stage >= 8u {
         color = srgb_encode(transform(u.to_srgb, color));
+    }
+    if u.last_stage >= 9u && u.curve_samples > 0u {
+        color = apply_curves(color);
     }
     return vec4f(color, 1.0);
 }

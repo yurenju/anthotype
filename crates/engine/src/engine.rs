@@ -1,18 +1,24 @@
 use crate::chart::Chart;
-use crate::develop::{Develop, DevelopSettings, LookTextures, Sources, is_sideways};
+use crate::curve::Curves;
+use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources, is_sideways};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
-use crate::histogram::{self, Histogram};
+use crate::histogram::{self, Histogram, Tones};
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::{Prepare, scaled_size};
 use crate::stages::{Stage, StageImage, StageSink};
 use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{Error, ErrorCode, RawInfo, Result, temperature};
+use half::f16;
 use wgpu::{TextureFormat, TextureUsages};
 
 /// Longest side of the sampled picture that histograms are counted from. Enough
 /// for a smooth shape, and small enough to read back while dragging.
 const HISTOGRAM_LONG_EDGE: u32 = 192;
+
+/// Side of the square that a tone is picked from, in pixels of the preview.
+/// Evens out noise.
+const PICK_SIZE: u32 = 8;
 
 pub struct Rgba8Image {
     pub width: u32,
@@ -84,11 +90,15 @@ pub struct Engine {
     params: Params,
     /// The histogram that is on its way back from the GPU.
     histogram: Option<Readback>,
+    /// The same for the place whose tones someone wants to know.
+    pick: Option<Readback>,
+    /// Those of `params`.
+    curves: CurveTexture,
 }
 
 impl Engine {
     pub async fn headless() -> Result<Self> {
-        Ok(Self::new(Gpu::headless().await?, None))
+        Self::new(Gpu::headless().await?, None)
     }
 
     /// Draws to a surface that `instance` created.
@@ -106,11 +116,12 @@ impl Engine {
         })?;
         // The shader encodes sRGB itself, so all backends round the same way.
         config.format = config.format.remove_srgb_suffix();
-        Ok(Self::new(gpu, Some(Screen { surface, config })))
+        Self::new(gpu, Some(Screen { surface, config }))
     }
 
-    fn new(gpu: Gpu, screen: Option<Screen>) -> Self {
-        Self {
+    fn new(gpu: Gpu, screen: Option<Screen>) -> Result<Self> {
+        Ok(Self {
+            curves: CurveTexture::new(&gpu, &Curves::default())?,
             prepare: Prepare::new(&gpu),
             develop: Develop::new(&gpu),
             gpu,
@@ -118,7 +129,8 @@ impl Engine {
             photo: None,
             params: Params::default(),
             histogram: None,
-        }
+            pick: None,
+        })
     }
 
     pub fn info(&self) -> &GpuInfo {
@@ -185,6 +197,7 @@ impl Engine {
             Stage::Contrast,
             Stage::Saturation,
             Stage::Display,
+            Stage::Curve,
         ] {
             let target = self.target(TextureFormat::Rgba16Float)?;
             self.draw(stage, &target)?;
@@ -203,6 +216,7 @@ impl Engine {
         // Frees the old photo first, so two never share the memory.
         self.photo = None;
         self.histogram = None;
+        self.pick = None;
         let preview = self
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
@@ -238,6 +252,7 @@ impl Engine {
             preview: &small,
             look: &photo.look,
             surroundings: &photo.surroundings,
+            curves: &self.curves,
         };
         let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
         self.develop.draw(
@@ -262,6 +277,9 @@ impl Engine {
     pub fn set_params(&mut self, params: Params) -> Result<()> {
         if let Some(photo) = &self.photo {
             photo.settings(&params)?;
+        }
+        if params.curve != self.params.curve {
+            self.curves = CurveTexture::new(&self.gpu, &params.curve)?;
         }
         self.params = params;
         Ok(())
@@ -300,7 +318,7 @@ impl Engine {
                 return Err(Error::new(ErrorCode::GpuDeviceLost, "present", message));
             }
         };
-        self.draw(Stage::Display, &frame.texture)?;
+        self.draw(Stage::Curve, &frame.texture)?;
         self.gpu.queue.present(frame);
         self.gpu.check()
     }
@@ -309,7 +327,7 @@ impl Engine {
     pub async fn read_pixels(&mut self) -> Result<Rgba8Image> {
         let size = self.output_size()?;
         let target = self.target(TextureFormat::Rgba8Unorm)?;
-        self.draw(Stage::Display, &target)?;
+        self.draw(Stage::Curve, &target)?;
         Ok(Rgba8Image {
             width: size.0,
             height: size.1,
@@ -324,7 +342,7 @@ impl Engine {
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         let target = self
             .gpu
-            .texture("histogram", size, TextureFormat::Rgba8Unorm, usage)?;
+            .texture("histogram", size, TextureFormat::Rgba16Float, usage)?;
         self.draw(Stage::Display, &target)?;
         self.histogram = Some(self.gpu.start_read(&target, size));
         Ok(())
@@ -332,20 +350,54 @@ impl Engine {
 
     /// `None` while the GPU still works, or when nothing was started.
     pub fn take_histogram(&mut self) -> Result<Option<Histogram>> {
-        let Some(readback) = self.histogram.take() else {
-            return Ok(None);
+        let pixels = take(&self.gpu, &mut self.histogram)?;
+        Ok(pixels.map(|pixels| histogram::count(&pixels, self.curves.table.as_ref())))
+    }
+
+    /// Starts to look up how bright the picture is around a place, from 0 to 1
+    /// in both directions. `take_pick` has the result, like a histogram.
+    pub fn start_pick(&mut self, x: f64, y: f64) -> Result<()> {
+        let (width, height) = self.output_size()?;
+        let size = (PICK_SIZE.min(width), PICK_SIZE.min(height));
+        let start = |at: f64, length: u32, size: u32| {
+            let first = (at * f64::from(length) - f64::from(size) / 2.0).round();
+            first.clamp(0.0, f64::from(length - size)) as f32
         };
-        let Some(pixels) = self.gpu.try_finish_read::<u8>(&readback)? else {
-            self.histogram = Some(readback);
-            return Ok(None);
-        };
-        Ok(Some(Histogram {
-            display: [0, 1, 2].map(|channel| histogram::count(&pixels, channel)),
+        let area = [
+            start(x, width, size.0),
+            start(y, height, size.1),
+            size.0 as f32,
+            size.1 as f32,
+        ];
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let target = self
+            .gpu
+            .texture("pick", size, TextureFormat::Rgba16Float, usage)?;
+        self.draw_area(Stage::Display, area, &target)?;
+        self.pick = Some(self.gpu.start_read(&target, size));
+        Ok(())
+    }
+
+    /// The input that each curve has there. `None` like `take_histogram`.
+    pub fn take_pick(&mut self) -> Result<Option<Tones<f32>>> {
+        let pixels = take(&self.gpu, &mut self.pick)?;
+        Ok(pixels.map(|pixels| {
+            let mean = [0, 1, 2].map(|channel: usize| {
+                let sum: f32 = pixels.iter().map(|pixel| pixel[channel].to_f32()).sum();
+                sum / pixels.len() as f32
+            });
+            Tones::new(mean, self.curves.table.as_ref())
         }))
     }
 
     fn draw(&mut self, stage: Stage, target: &wgpu::Texture) -> Result<()> {
         let (width, height) = self.output_size()?;
+        let area = [0.0, 0.0, width as f32, height as f32];
+        self.draw_area(stage, area, target)
+    }
+
+    /// Fills the target with a part of the picture (x, y, width, height).
+    fn draw_area(&mut self, stage: Stage, area: [f32; 4], target: &wgpu::Texture) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
         let settings = photo.settings(&self.params)?;
         self.develop.draw(
@@ -354,10 +406,11 @@ impl Engine {
                 preview: &photo.preview,
                 look: &photo.look,
                 surroundings: &photo.surroundings,
+                curves: &self.curves,
             },
             &settings,
             stage,
-            [0.0, 0.0, width as f32, height as f32],
+            area,
             target,
         )
     }
@@ -368,6 +421,18 @@ impl Engine {
         self.gpu
             .texture("output", self.output_size()?, format, usage)
     }
+}
+
+/// The pixels of a read that is done. Otherwise it stays for the next time.
+fn take(gpu: &Gpu, readback: &mut Option<Readback>) -> Result<Option<Vec<[f16; 4]>>> {
+    let Some(running) = readback.take() else {
+        return Ok(None);
+    };
+    let pixels = gpu.try_finish_read(&running)?;
+    if pixels.is_none() {
+        *readback = Some(running);
+    }
+    Ok(pixels)
 }
 
 fn no_image() -> Error {

@@ -3,7 +3,7 @@ import { type Backend, type GpuInfo, Screen } from './engine.ts';
 import { type AppError, type ErrorInfo, toAppError } from './errors.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
-import { defaultParams, type Params, sameParams } from './params.ts';
+import { type Channel, defaultParams, type Params, sameParams } from './params.ts';
 import { Store } from './store.ts';
 
 /** Longest side of the picture. Keeps the original off a phone's GPU. */
@@ -23,6 +23,8 @@ export interface Timings {
 /** Counts of pixels, 64 bins from dark to bright. */
 export interface Histogram {
   display: [red: Bins, green: Bins, blue: Bins];
+  /** What goes into each curve. */
+  curveInput: Record<Channel, Bins>;
 }
 export type Bins = Uint32Array;
 const BINS = 64;
@@ -84,6 +86,8 @@ export class Editor {
   #frame: number | null = null;
   #lastLoss = Number.NEGATIVE_INFINITY;
   #histogram = { watchers: 0, outdated: true, running: false, scheduled: false };
+  /** How many times tones were asked for. Only the last one gets an answer. */
+  #picks = 0;
   /** How many times the photo was drawn to the screen. */
   draws = 0;
   #host: HTMLElement | null = null;
@@ -203,6 +207,31 @@ export class Editor {
     return () => {
       this.#histogram.watchers--;
     };
+  }
+
+  /**
+   * The input of each curve at a place on the picture, from 0 to 1. Null when
+   * something else, such as a new photo, came first.
+   */
+  async pickTones(x: number, y: number): Promise<Record<Channel, number> | null> {
+    const screen = this.#screen;
+    const isUsable = () => !this.state.busy && this.#loaded && this.#screen === screen;
+    if (!screen || !isUsable()) return null;
+    const pick = ++this.#picks;
+    try {
+      screen.engine.startPick(x, y);
+      while (isUsable() && pick === this.#picks) {
+        const tones = screen.engine.takePick();
+        if (tones) {
+          const [all = 0, red = 0, green = 0, blue = 0] = tones;
+          return { all, red, green, blue };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 4));
+      }
+    } catch (thrown) {
+      this.#recoverOrFail(toAppError(thrown, 'pick'));
+    }
+    return null;
   }
 
   switchBackend(backend: Backend): Promise<void> {
@@ -401,7 +430,9 @@ export class Editor {
         if (bins) {
           status.running = false;
           const part = (i: number) => bins.subarray(i * BINS, (i + 1) * BINS);
-          this.store.set({ histogram: { display: [part(0), part(1), part(2)] } });
+          const display: Histogram['display'] = [part(0), part(1), part(2)];
+          const curveInput = { all: part(3), red: part(4), green: part(5), blue: part(6) };
+          this.store.set({ histogram: { display, curveInput } });
         }
       } else if (status.outdated) {
         engine.startHistogram();

@@ -4,6 +4,9 @@
   --color-canvas: #1b1b1b; /* 照片周圍 */
   --color-panel: #262626; /* 上方列、面板、選單 */
   --color-well: #1b1b1b; /* 曲線和分布圖的底 */
+  --color-chart-fill: rgb(255 255 255 / 14%); /* 曲線後面的分布圖 */
+  --color-chart-line: rgb(255 255 255 / 12%); /* 曲線的格線 */
+  --color-chart-diagonal: rgb(255 255 255 / 25%); /* 曲線的對角線，表示沒有改變 */
   --color-selected: #3d3d3d; /* 選到的項目 */
   --color-line: #3b3b3b; /* 分隔線 */
   --color-track: #565656; /* 滑桿軌道 */

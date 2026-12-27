@@ -1,8 +1,9 @@
 import { Tabs } from '@base-ui/react/tabs';
-import { Droplet, Sun } from 'lucide-react';
+import { Droplet, Spline, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Adjustment, COLOR, LIGHT } from '../adjustments.ts';
 import { asShotLight, useCanEdit, useEditor } from '../app.ts';
+import { CurvePanel } from './CurvePanel.tsx';
 import { ICON } from './icon.ts';
 import { Ruler } from './Ruler.tsx';
 import styles from './PhonePanel.module.css';
@@ -10,6 +11,7 @@ import styles from './PhonePanel.module.css';
 const TABS = [
   { id: 'light', label: '亮度', Icon: Sun },
   { id: 'color', label: '顏色', Icon: Droplet },
+  { id: 'curve', label: '曲線', Icon: Spline },
 ];
 
 export function PhonePanel() {
@@ -20,6 +22,10 @@ export function PhonePanel() {
       </Tabs.Panel>
       <Tabs.Panel value="color" keepMounted>
         <OneAtATime adjustments={COLOR} />
+      </Tabs.Panel>
+      {/* Not kept, because dragging on the photo depends on it being open. */}
+      <Tabs.Panel value="curve">
+        <CurvePanel />
       </Tabs.Panel>
       <Tabs.List className={styles.tabs}>
         {TABS.map(({ id, label, Icon }) => (

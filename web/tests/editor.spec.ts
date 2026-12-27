@@ -97,6 +97,19 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       blacks: -15,
       vibrance: 40,
       saturation: -10,
+      curve: {
+        all: [
+          [0, 0.02],
+          [0.3, 0.25],
+          [0.7, 0.8],
+          [1, 1],
+        ],
+        red: [
+          [0, 0],
+          [0.5, 0.55],
+          [1, 0.95],
+        ],
+      },
     } as const;
     const png = await page.evaluate(async (params) => {
       window.__anthotype.setParams(params);

@@ -1,6 +1,16 @@
 import { type RefObject, useEffect } from 'react';
 import { editor } from '../app.ts';
-import { DETAIL_SCALE, FITTED, fit, keepInside, type Point, type View, zoom } from '../view.ts';
+import { isPulling, type Pull, startPull } from '../curve-editing.ts';
+import {
+  DETAIL_SCALE,
+  FITTED,
+  fit,
+  keepInside,
+  type Point,
+  toPhoto,
+  type View,
+  zoom,
+} from '../view.ts';
 
 const TAP_DISTANCE = 6;
 const DOUBLE_TAP_MS = 350;
@@ -10,10 +20,11 @@ const WHEEL_SPEED = 0.0015;
 
 type Gesture =
   | { kind: 'pan'; from: Point; view: View; moved: boolean }
+  | { kind: 'pull'; from: Point; pull: Pull }
   | { kind: 'pinch'; distance: number; middle: Point; view: View };
 
 /**
- * Zooms and moves the photo. Works on the elements directly, so that the photo
+ * Zooms and moves the photo, or pulls the curve on it. Works on the elements directly, so that the photo
  * follows a finger without waiting for React.
  */
 export function usePhotoGestures(
@@ -64,8 +75,15 @@ export function usePhotoGestures(
       stage.setPointerCapture(event.pointerId);
       const point = place(event);
       pointers.set(event.pointerId, point);
-      if (pointers.size === 1) startPan(point, false);
+      if (pointers.size === 1) {
+        const at = isPulling() && editor.state.size && toPhoto(point, view, fittedSize());
+        const pull = at && startPull(at.x, at.y);
+        if (pull) gesture = { kind: 'pull', from: point, pull };
+        else startPan(point, false);
+      }
       const pinch = pointers.size === 2 && startPinch();
+      // A second finger means zooming, also when the first one pulled already.
+      if (pinch && gesture?.kind === 'pull') gesture.pull.cancel();
       if (pinch) gesture = { kind: 'pinch', view, ...pinch };
     };
     const onMove = (event: PointerEvent) => {
@@ -82,6 +100,8 @@ export function usePhotoGestures(
           y: gesture.view.y + now.middle.y - gesture.middle.y,
         };
         show(zoom(moved, (gesture.view.scale * now.distance) / gesture.distance, now.middle));
+      } else if (gesture?.kind === 'pull') {
+        gesture.pull.move(gesture.from.y - point.y);
       } else if (gesture?.kind === 'pan') {
         const [dx, dy] = [point.x - gesture.from.x, point.y - gesture.from.y];
         if (Math.hypot(dx, dy) > TAP_DISTANCE) gesture.moved = true;
@@ -95,6 +115,10 @@ export function usePhotoGestures(
         // One finger of a pinch is still there and goes on moving the photo.
         startPan(left, true);
         return;
+      }
+      if (gesture?.kind === 'pull') {
+        if (event.type === 'pointerup') gesture.pull.end();
+        else gesture.pull.cancel();
       }
       const isTap = gesture?.kind === 'pan' && !gesture.moved && event.type === 'pointerup';
       gesture = null;
