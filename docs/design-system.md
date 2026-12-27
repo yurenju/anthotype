@@ -22,11 +22,16 @@
   --color-canvas: #1b1b1b; /* 照片周圍 */
   --color-panel: #262626; /* 上方列、面板、選單 */
   --color-well: #1b1b1b; /* 曲線和分布圖的底 */
+  --color-chart-fill: rgb(255 255 255 / 14%); /* 曲線後面的分布圖 */
+  --color-chart-line: rgb(255 255 255 / 12%); /* 曲線的格線 */
+  --color-chart-diagonal: rgb(255 255 255 / 25%); /* 曲線的對角線，表示沒有改變 */
   --color-selected: #3d3d3d; /* 選到的項目 */
   --color-line: #3b3b3b; /* 分隔線 */
   --color-track: #565656; /* 滑桿軌道 */
   --color-fill: #d6d6d6; /* 滑桿從預設值到目前值的那一段 */
   --color-thumb: #ffffff; /* 滑桿圓點、刻度尺指針、focus 外框 */
+  --color-overlay: rgb(0 0 0 / 70%); /* 提示訊息的底，蓋在照片上 */
+  --color-shadow: rgb(0 0 0 / 60%); /* 選單的陰影 */
   --color-text: #ececec;
   --color-text-muted: #aaaaaa; /* 次要文字、沒改過的數值 */
   --color-on-primary: #111111; /* 主要按鈕上的字，底色是 --color-text */

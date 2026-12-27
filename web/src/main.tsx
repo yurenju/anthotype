@@ -1,0 +1,48 @@
+import './global.css';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { editor, soak } from './app.ts';
+import { createDiagnostics } from './diagnostics.ts';
+import type { Backend } from './engine.ts';
+import { completeParams } from './params.ts';
+import { App } from './ui/App.tsx';
+import { CrashGuard } from './ui/CrashGuard.tsx';
+
+/** For browser tests and `pnpm debug:browser`. */
+const api = {
+  loadFile: (file: Blob) => editor.loadFile(file),
+  loadChart: () => editor.loadChart(),
+  /** Counts as a step, like letting go of a slider. Missing fields are at their default. */
+  setParams: (params: Parameters<typeof completeParams>[0]) => {
+    editor.setParams(completeParams(params));
+    editor.commit('設定參數');
+  },
+  switchBackend: (backend: Backend) => editor.switchBackend(backend),
+  getState: () => editor.state,
+  getDraws: () => editor.draws,
+  readPixels: () => editor.readPixels(),
+  simulateDeviceLoss: () => editor.simulateDeviceLoss(),
+  runSoak: (durationMs?: number) => soak.start(durationMs),
+  getDiagnostics: () => createDiagnostics(editor.state, soak.store.get().result),
+};
+declare global {
+  interface Window {
+    __anthotype: typeof api;
+  }
+}
+window.__anthotype = api;
+
+const root = document.getElementById('root');
+if (!root) throw new Error('#root is missing in index.html');
+createRoot(root).render(
+  <StrictMode>
+    <CrashGuard>
+      <App />
+    </CrashGuard>
+  </StrictMode>,
+);
+addEventListener('error', (event) => editor.recordBug(event.error ?? event.message));
+addEventListener('unhandledrejection', (event) => editor.recordBug(event.reason));
+
+const requested = new URLSearchParams(location.search).get('backend');
+await editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);

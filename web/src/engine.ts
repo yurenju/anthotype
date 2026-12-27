@@ -1,4 +1,5 @@
-import init, { type WebDevice, WebEngine } from './wasm/web-engine.js';
+import type { CurvePoint } from './params.ts';
+import init, { evaluateCurve, type WebDevice, WebEngine } from './wasm/web-engine.js';
 import wasmUrl from './wasm/web-engine_bg.wasm?url';
 
 export type Backend = 'webgpu' | 'webgl2';
@@ -70,6 +71,14 @@ export class Screen {
       console.warn('closing the engine failed', error);
     }
   }
+}
+
+/** Outputs of a curve. Needs an engine to have been opened, unless the curve is straight. */
+export function curveOutputs(points: readonly CurvePoint[], inputs: number[]): number[] {
+  const isStraight =
+    points[0]?.[0] === 0 && points.at(-1)?.[0] === 1 && points.every(([x, y]) => x === y);
+  if (isStraight) return inputs;
+  return [...evaluateCurve(new Float64Array(points.flat()), new Float64Array(inputs))];
 }
 
 /** wgpu leaves the name empty in browsers. Asks for the adapter that gpu.rs gets. */

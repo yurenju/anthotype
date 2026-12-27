@@ -16,7 +16,7 @@ self.addEventListener('message', async ({ data: file }: MessageEvent<Blob>) => {
   } catch (thrown) {
     // A crash in the decoder surfaces as a WebAssembly trap, and only damaged
     // files are known to cause one.
-    const error =
+    const error: ErrorInfo =
       thrown instanceof WebAssembly.RuntimeError
         ? { code: 'RAW_CORRUPT', stage: 'decode', message: `decoder crashed: ${thrown.message}` }
         : toAppError(thrown, 'decode').toJSON();

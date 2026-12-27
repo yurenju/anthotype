@@ -3,17 +3,20 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { State } from '../src/editor.ts';
 import type { Backend } from '../src/engine.ts';
+import type { Params } from '../src/params.ts';
 import {
   choose,
   expect,
   getState,
   open,
+  openMenu,
   readColors,
   samplePath,
   test,
   waitUntilIdle,
 } from './fixtures.ts';
 
+const BACKEND_NAMES: Record<Backend, string> = { webgpu: 'WebGPU', webgl2: 'WebGL2' };
 const otherThan = (backend: string): Backend => (backend === 'webgpu' ? 'webgl2' : 'webgpu');
 
 /** Center of the neutral patch 160 in the synthetic samples. */
@@ -21,32 +24,34 @@ const GRAY: [number, number] = [40, 56];
 
 const gray = async (page: Page) => (await readColors(page, [GRAY]))[0] as [number, number, number];
 
-test('choose, edit, reset and switch the backend', async ({ page, backend }) => {
+const setParams = (page: Page, change: Partial<Params>) =>
+  page.evaluate((change) => {
+    const { getState, setParams } = window.__anthotype;
+    setParams({ ...getState().params, ...change });
+  }, change);
+
+test('edits survive a switch of the backend', async ({ page, backend }) => {
   await open(page, backend);
-  await expect(page.locator('#hint')).toBeVisible();
   const { photo, error, timings } = await choose(page, 'white-xy.dng');
   expect(error).toBeNull();
   expect(photo?.model).toBe('Synthetic');
   expect(timings).not.toBeNull();
-  await expect(page.locator('#hint')).toBeHidden();
   for (const value of await gray(page)) expect(Math.abs(value - 160)).toBeLessThanOrEqual(1);
 
   // One stop doubles linear light: sRGB 160 is 0.3515, and 0.7029 is 218.
-  await page.locator('#exposure').fill('1');
-  await expect(page.locator('#exposure-value')).toHaveText('+1.00');
+  await setParams(page, { exposure: 1 });
   for (const value of await gray(page)) expect(Math.abs(value - 218)).toBeLessThanOrEqual(1);
 
   // Telling the engine that the light was bluer makes the photo warmer.
-  await page.locator('#temperature').fill('9000');
-  await expect(page.locator('#temperature-value')).toHaveText('9000 K');
+  await setParams(page, { whiteBalance: { mode: 'custom', temperature: 9000, tint: 0 } });
   const [red, , blue] = await gray(page);
   expect(red).toBeGreaterThan(blue + 20);
   const edited = (await getState(page)).params;
   const editedGray = await gray(page);
 
-  await page.locator('#details summary').click();
-  const other = backend === 'webgpu' ? 'webgl2' : 'webgpu';
-  await page.locator(`input[value=${other}]`).check();
+  await openMenu(page);
+  const other = otherThan(backend);
+  await page.getByRole('button', { name: BACKEND_NAMES[other] }).click();
   await waitUntilIdle(page);
   const switched = await getState(page);
   expect(switched.gpu?.backend).toBe(other);
@@ -55,10 +60,42 @@ test('choose, edit, reset and switch the backend', async ({ page, backend }) => 
   (await gray(page)).forEach((value, i) => {
     expect(Math.abs(value - (editedGray[i] as number))).toBeLessThanOrEqual(1);
   });
+});
 
-  await page.locator('#reset').click();
-  await expect(page.locator('#exposure-value')).toHaveText('0.00');
-  for (const value of await gray(page)) expect(Math.abs(value - 160)).toBeLessThanOrEqual(1);
+test('the histogram follows the picture', async ({ page, backend }) => {
+  // Only the desktop panel shows it.
+  await page.setViewportSize({ width: 1366, height: 820 });
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  const brightest = () =>
+    page.evaluate(() => {
+      const green = window.__anthotype.getState().histogram?.display[1];
+      if (!green) return -1;
+      const total = green.reduce((sum, count) => sum + count);
+      // Every patch is 4% of the picture. Its edges can be a bit brighter.
+      return green.findLastIndex((count) => count > 0.02 * total);
+    });
+  // The brightest patch is 243, in bin 60 of 64.
+  await expect.poll(brightest).toBe(60);
+  // Four stops less is 1/16 of the light: 0.0562, which is sRGB 67, in bin 16.
+  await setParams(page, { exposure: -4 });
+  await expect.poll(brightest).toBe(16);
+});
+
+test('pulling on the photo finds the brightness there', async ({ page, backend }) => {
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  await page.getByRole('tab', { name: '曲線' }).click();
+  await page.getByRole('button', { name: '在照片上拉' }).click();
+  const box = await page.locator('#view canvas').boundingBox();
+  if (!box) throw new Error('no photo');
+  // The patch with the gray 122.
+  await page.mouse.move(box.x + (3.5 / 6) * box.width, box.y + (3.5 / 4) * box.height);
+  await page.mouse.down();
+  await page.mouse.up();
+  const points = async () => (await getState(page)).params.curve.all;
+  await expect.poll(points).toHaveLength(3);
+  expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(122);
 });
 
 for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.dng', 'look.dng']) {
@@ -69,6 +106,26 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       version: 1,
       exposure: -1,
       whiteBalance: { mode: 'custom', temperature: 4500, tint: 10 },
+      contrast: 30,
+      highlights: -80,
+      shadows: 70,
+      whites: 20,
+      blacks: -15,
+      vibrance: 40,
+      saturation: -10,
+      curve: {
+        all: [
+          [0, 0.02],
+          [0.3, 0.25],
+          [0.7, 0.8],
+          [1, 1],
+        ],
+        red: [
+          [0, 0],
+          [0.5, 0.55],
+          [1, 0.95],
+        ],
+      },
     } as const;
     const png = await page.evaluate(async (params) => {
       window.__anthotype.setParams(params);
@@ -94,23 +151,6 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
     cli('compare', browser, native, '--max', '1.5', '--mean', '0.2', '--diff', diff);
   });
 }
-
-test('bad files show a reason and the next file still works', async ({ page, backend }) => {
-  await open(page, backend);
-  for (const [name, code, text] of [
-    ['damaged.dng', 'RAW_CORRUPT', '損壞'],
-    ['x-trans.dng', 'RAW_SENSOR_UNSUPPORTED', 'X-Trans'],
-    ['../README.md', 'RAW_UNSUPPORTED', '不支援'],
-  ] as const) {
-    const state = await choose(page, name);
-    expect(state.error).toMatchObject({ code, stage: 'decode' });
-    await expect(page.locator('#message')).toContainText(text);
-  }
-  const { error, photo } = await choose(page, 'neutral.dng');
-  expect(error).toBeNull();
-  expect(photo?.model).toBe('Synthetic');
-  await expect(page.locator('#message')).toBeHidden();
-});
 
 test('a file that crashes the decoder is only an error', async ({ page, backend }) => {
   await open(page, backend);
@@ -141,7 +181,7 @@ test('a file that crashes the decoder is only an error', async ({ page, backend 
 test('the photo and edits survive a lost device', async ({ page, backend }) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await page.locator('#exposure').fill('1');
+  await setParams(page, { exposure: 1 });
   const before = await gray(page);
 
   const lose = async () => {
@@ -177,7 +217,7 @@ test('the photo and edits survive a lost device', async ({ page, backend }) => {
 test('losing the device in the middle of an action keeps the photo', async ({ page, backend }) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await page.locator('#exposure').fill('1');
+  await setParams(page, { exposure: 1 });
   const before = await gray(page);
 
   const readBack = await page.evaluate(async () => {
@@ -229,6 +269,7 @@ test('the photo survives a switch to a backend that cannot show it', async ({ pa
   await page.evaluate((other) => {
     if (other === 'webgl2') {
       // Too small for the photo, so the switch fails after the engine started.
+      // oxlint-disable-next-line typescript/unbound-method -- called with its own `this` below
       const { getParameter } = WebGL2RenderingContext.prototype;
       WebGL2RenderingContext.prototype.getParameter = function (name) {
         return name === this.MAX_TEXTURE_SIZE ? 64 : getParameter.call(this, name);
@@ -245,70 +286,13 @@ test('the photo survives a switch to a backend that cannot show it', async ({ pa
   for (const value of await gray(page)) expect(Math.abs(value - 160)).toBeLessThanOrEqual(1);
 });
 
-test('an impossible white balance explains itself until it is changed', async ({
-  page,
-  backend,
-}) => {
-  await open(page, backend);
-  await choose(page, 'neutral.dng');
-  // The matrix of this camera gives less than no blue for such a light.
-  await page.locator('#temperature').fill('2000');
-  await page.locator('#tint').fill('150');
-  await expect(page.locator('#message')).toContainText('不能用這組色溫和色調');
-  await page.locator('#tint').fill('0');
-  await expect(page.locator('#message')).toBeHidden();
-});
-
-test('copied diagnostics have no private data', async ({ page, backend, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  await choose(page, 'damaged.dng');
-  await page.locator('#details summary').click();
-  await page.locator('#copy').click();
-  await expect(page.locator('#copy')).toHaveText('已複製');
-  const text = await page.evaluate(() => navigator.clipboard.readText());
-  const diagnostics = JSON.parse(text);
-  expect(diagnostics.gpu.backend).toBe(backend);
-  expect(diagnostics.photo.model).toBe('Synthetic');
-  expect(diagnostics.params.version).toBe(1);
-  expect(diagnostics.recentErrors[0].code).toBe('RAW_CORRUPT');
-
-  expect(text).not.toContain('.dng');
-  // Every field that describes the photo. Adding one means checking that it
-  // tells nothing about the picture, the place or the file.
-  expect(Object.keys(diagnostics.photo).sort()).toEqual([
-    'baselineExposure',
-    'height',
-    'make',
-    'model',
-    'warnings',
-    'whiteBalanceSource',
-    'width',
-  ]);
-  expect(Object.keys(diagnostics).sort()).toEqual([
-    'browser',
-    'commit',
-    'deviceLosses',
-    'diagnosticsVersion',
-    'gpu',
-    'params',
-    'photo',
-    'recentErrors',
-    'screen',
-    'soak',
-    'timings',
-    'updateRate',
-  ]);
-});
-
 test('debug:browser repeats pasted diagnostics and names the real error', async ({
   page,
   backend,
 }, testInfo) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await page.locator('#exposure').fill('1.5');
+  await setParams(page, { exposure: 1.5 });
   const diagnostics = await page.evaluate(() => window.__anthotype.getDiagnostics());
   const debug = (file: string) => {
     const out = testInfo.outputPath(file);
@@ -326,49 +310,4 @@ test('debug:browser repeats pasted diagnostics and names the real error', async 
   expect(state.params).toEqual(diagnostics.params);
   expect(state.photo?.model).toBe('Synthetic');
   expect(debug('damaged.dng').error?.code).toBe('RAW_CORRUPT');
-});
-
-test('the soak test reports its result and remembers an interruption', async ({
-  page,
-  backend,
-}) => {
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  const result = await page.evaluate(() => window.__anthotype.runSoak(1500));
-  expect(result).toMatchObject({ outcome: 'finished', backend, deviceLosses: 0, errors: [] });
-  expect(result.updates).toBeGreaterThan(5);
-  expect(result.elapsedMs).toBeGreaterThanOrEqual(1500);
-  // The edits from before the test are back.
-  expect((await getState(page)).params.exposure).toBe(0);
-
-  await page.locator('#details summary').click();
-  await page.locator('#soak').click();
-  await expect(page.locator('#soak-status')).toContainText('測試中：0:01');
-  await page.reload();
-  await waitUntilIdle(page);
-  await page.locator('#details summary').click();
-  await expect(page.locator('#soak-status')).toContainText('沒有跑完');
-  const { soak } = await page.evaluate(() => window.__anthotype.getDiagnostics());
-  expect(soak?.elapsedMs).toBeGreaterThanOrEqual(1000);
-});
-
-test('everything fits on a phone', async ({ page, backend }) => {
-  await page.setViewportSize({ width: 360, height: 640 });
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
-  expect(await width()).toBeLessThanOrEqual(360);
-  for (const id of ['#exposure', '#temperature', '#tint', '#reset']) {
-    await expect(page.locator(id)).toBeInViewport({ ratio: 1 });
-  }
-  await page.locator('#details summary').click();
-  expect(await width()).toBeLessThanOrEqual(360);
-  await expect(page.locator('#view canvas')).toBeInViewport({ ratio: 0.9 });
-});
-
-test('the published page comes with its licenses', async ({ request }) => {
-  test.skip(!process.env.ANTHOTYPE_TEST_BUILD, 'only the build has them');
-  const text = await (await request.get('./licenses.txt')).text();
-  expect(text).toContain('rawler');
-  expect(text).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
 });

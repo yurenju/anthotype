@@ -1,0 +1,85 @@
+import { Tabs } from '@base-ui/react/tabs';
+import { Droplet, Spline, Sun } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { type Adjustment, COLOR, LIGHT } from '../adjustments.ts';
+import { asShotLight, useCanEdit, useEditor } from '../app.ts';
+import { CurvePanel } from './CurvePanel.tsx';
+import { ICON } from './icon.ts';
+import { Ruler } from './Ruler.tsx';
+import styles from './PhonePanel.module.css';
+
+const TABS = [
+  { id: 'light', label: '亮度', Icon: Sun },
+  { id: 'color', label: '顏色', Icon: Droplet },
+  { id: 'curve', label: '曲線', Icon: Spline },
+];
+
+export function PhonePanel() {
+  return (
+    <Tabs.Root className={styles.panel} defaultValue="light" aria-label="調整">
+      <Tabs.Panel value="light" keepMounted>
+        <OneAtATime adjustments={LIGHT} />
+      </Tabs.Panel>
+      <Tabs.Panel value="color" keepMounted>
+        <OneAtATime adjustments={COLOR} />
+      </Tabs.Panel>
+      {/* Not kept, because dragging on the photo depends on it being open. */}
+      <Tabs.Panel value="curve">
+        <CurvePanel />
+      </Tabs.Panel>
+      <Tabs.List className={styles.tabs}>
+        {TABS.map(({ id, label, Icon }) => (
+          <Tabs.Tab key={id} value={id} className={styles.tab}>
+            <Icon {...ICON} />
+            {label}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+    </Tabs.Root>
+  );
+}
+
+/** A row to pick an adjustment from, and a ruler for the picked one. */
+function OneAtATime({ adjustments }: { adjustments: Adjustment[] }) {
+  const [picked, setPicked] = useState(adjustments[0]);
+  return (
+    <div className={styles.content}>
+      <div className={styles.items} role="group" aria-label="調整項目">
+        {adjustments.map((adjustment) => (
+          <Item
+            key={adjustment.id}
+            adjustment={adjustment}
+            isPicked={adjustment === picked}
+            onPick={() => setPicked(adjustment)}
+          />
+        ))}
+      </div>
+      {/* The key drops what is left of a drag on the last one. */}
+      {picked && <Ruler key={picked.id} adjustment={picked} />}
+    </div>
+  );
+}
+
+function Item(props: { adjustment: Adjustment; isPicked: boolean; onPick: () => void }) {
+  const { adjustment, isPicked, onPick } = props;
+  const button = useRef<HTMLButtonElement>(null);
+  const disabled = !useCanEdit();
+  const value = useEditor((state) => adjustment.get(state.params, asShotLight(state)));
+  const initial = useEditor((state) => adjustment.initial(asShotLight(state)));
+  useEffect(() => {
+    if (isPicked) button.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [isPicked]);
+  return (
+    <button
+      ref={button}
+      type="button"
+      className={`${styles.item} ${value === initial ? '' : styles.changed}`}
+      aria-pressed={isPicked}
+      disabled={disabled}
+      onClick={onPick}
+    >
+      {adjustment.label}
+      <small>{adjustment.format(value)}</small>
+    </button>
+  );
+}

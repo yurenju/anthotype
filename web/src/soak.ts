@@ -1,6 +1,8 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { UpdateMeter } from './meter.ts';
+import type { CurvePoint } from './params.ts';
+import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
 export const SOAK_MS = 5 * 60_000;
@@ -29,13 +31,20 @@ export interface SoakResult {
  * The last test. One that is still "running" after the page was opened again
  * shows how far it got before the system closed the page.
  */
-export function savedSoak(): SoakResult | null {
+function savedSoak(): SoakResult | null {
   const json = localStorage.getItem(STORAGE_KEY);
   return json ? JSON.parse(json) : null;
 }
 
+/** A curve with its middle moved up or down. */
+const bent = (by: number): CurvePoint[] => [
+  [0, 0],
+  [0.5, 0.5 + by],
+  [1, 1],
+];
+
 /** Changes the parameters on every frame and saves the progress. */
-export async function runSoak(
+async function runSoak(
   editor: Editor,
   durationMs: number,
   signal: AbortSignal,
@@ -100,13 +109,28 @@ export async function runSoak(
     }
     // Slow waves with different periods, so the combinations keep changing.
     const seconds = result.elapsedMs / 1000;
+    const wave = (speed: number) => Math.sin(seconds * speed);
     editor.setParams({
       version: 1,
-      exposure: 2 * Math.sin(seconds * 1.3),
+      exposure: 2 * wave(1.3),
       whiteBalance: {
         mode: 'custom',
-        temperature: 6000 + 3000 * Math.sin(seconds * 0.9),
-        tint: 50 * Math.sin(seconds * 0.7),
+        temperature: 6000 + 3000 * wave(0.9),
+        tint: 50 * wave(0.7),
+      },
+      // Whole numbers, like the sliders. All of them are rarely 0.
+      contrast: Math.round(60 * wave(1.1)),
+      highlights: Math.round(100 * wave(0.8)),
+      shadows: Math.round(100 * wave(0.6)),
+      whites: Math.round(80 * wave(1.2)),
+      blacks: Math.round(80 * wave(1.4)),
+      vibrance: Math.round(60 * wave(0.5)),
+      saturation: Math.round(40 * wave(1)),
+      curve: {
+        all: bent(0.15 * wave(0.4)),
+        red: bent(0.05 * wave(0.3)),
+        green: bent(0.05 * wave(0.35)),
+        blue: bent(0.05 * wave(0.45)),
       },
     });
     if (now - partStart >= WINDOW_MS) {
@@ -140,5 +164,33 @@ export async function runSoak(
     const fresh = state.recentErrors.filter((error) => error.at > seenErrors);
     result.errors = [...result.errors, ...fresh.map((e) => e.code)].slice(-20);
     seenErrors = fresh[0]?.at ?? seenErrors;
+  }
+}
+
+/** The test as the page shows it. */
+export class Soak {
+  readonly store = new Store({ running: false, result: savedSoak() });
+  #control: AbortController | null = null;
+  readonly #editor: Editor;
+
+  constructor(editor: Editor) {
+    this.#editor = editor;
+  }
+
+  async start(durationMs = SOAK_MS): Promise<SoakResult> {
+    const control = new AbortController();
+    this.#control = control;
+    this.store.set({ running: true });
+    try {
+      return await runSoak(this.#editor, durationMs, control.signal, (result) =>
+        this.store.set({ result: { ...result } }),
+      );
+    } finally {
+      this.store.set({ running: false });
+    }
+  }
+
+  stop(): void {
+    this.#control?.abort();
   }
 }

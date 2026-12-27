@@ -1,0 +1,256 @@
+import type { Page } from '@playwright/test';
+import { defaultParams } from '../../src/params.ts';
+import {
+  choose,
+  drag,
+  expect,
+  getState,
+  middleOf,
+  open,
+  params,
+  readColors,
+  slider,
+  test,
+  waitUntilIdle,
+} from '../fixtures.ts';
+
+test('without a photo, the page asks for one and nothing can be changed', async ({ page }) => {
+  await open(page);
+  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  for (const control of await page.getByRole('slider').all()) {
+    await expect(control).toHaveAttribute('aria-disabled', 'true');
+  }
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '選擇 RAW' }).click();
+  await (await chooser).setFiles([]);
+
+  await choose(page, 'white-xy.dng');
+  await expect(page.getByText('選一張 RAW 開始')).toBeHidden();
+});
+
+test('sliders move from where they are, not to the finger', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const exposure = await slider(page, '曝光');
+  const at = await middleOf(exposure);
+
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  expect((await params(page)).exposure).toBe(0);
+
+  const isPhone = page.viewportSize()?.width === 390;
+  // Pushing the ruler of a phone to the left brings higher values.
+  await drag(page, at, isPhone ? -46 : 30);
+  const { exposure: first } = await params(page);
+  // 43 pixels of the ruler at 4.2 per step of 0.05.
+  if (isPhone) expect(first).toBe(0.5);
+  expect(first).toBeGreaterThan(0.3);
+  await expect(exposure).toHaveAttribute('aria-valuetext', `+${first.toFixed(2)}`);
+  await expect(exposure).toContainText(`+${first.toFixed(2)}`);
+
+  // The second drag goes on from there, and further than the end is the end.
+  await drag(page, at, isPhone ? -46 : 30);
+  expect((await params(page)).exposure).toBeCloseTo(2 * first, 5);
+});
+
+test('sliders end at their range', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const exposure = await slider(page, '曝光');
+  const at = await middleOf(exposure);
+  const side = page.viewportSize()?.width === 390 ? -1 : 1;
+  for (let i = 0; i < 6; i++) await drag(page, at, side * 100);
+  expect((await params(page)).exposure).toBe(5);
+});
+
+test('a double tap goes back to the default', async ({ page }) => {
+  await open(page);
+  const { photo } = await choose(page, 'white-xy.dng');
+  const temperature = await slider(page, '色溫');
+  await drag(page, await middleOf(temperature), 40);
+  expect((await params(page)).whiteBalance.mode).toBe('custom');
+  await temperature.dblclick();
+  expect((await params(page)).whiteBalance).toEqual({ mode: 'asShot' });
+  await expect(temperature).toContainText(`${Math.round(photo?.asShotTemperature ?? 0)} K`);
+});
+
+test('sliders work with the keyboard', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  expect((await params(page)).exposure).toBe(0.1);
+  await page.keyboard.press('Shift+ArrowLeft');
+  expect((await params(page)).exposure).toBe(-0.4);
+  await page.keyboard.press('End');
+  expect((await params(page)).exposure).toBe(5);
+  await page.keyboard.press('Home');
+  expect((await params(page)).exposure).toBe(-5);
+  await (await slider(page, '色調')).focus();
+  await page.keyboard.press('ArrowLeft');
+  const { whiteBalance } = await params(page);
+  expect(whiteBalance.mode === 'custom' && Number.isInteger(whiteBalance.tint)).toBe(true);
+});
+
+for (const [name, field] of [
+  ['對比', 'contrast'],
+  ['亮部', 'highlights'],
+  ['陰影', 'shadows'],
+  ['白色', 'whites'],
+  ['黑色', 'blacks'],
+  ['鮮豔度', 'vibrance'],
+  ['飽和度', 'saturation'],
+] as const) {
+  test(`${name} changes the photo`, async ({ page }) => {
+    await open(page);
+    await choose(page, 'white-xy.dng');
+    // Skin, green, yellow, light gray and dark gray.
+    const places: [number, number][] = [8, 40, 56, 72, 88].flatMap((x) => [
+      [x, 8],
+      [x, 56],
+    ]);
+    const before = await readColors(page, places);
+    const control = await slider(page, name);
+    await control.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await expect(control).toHaveAttribute('aria-valuetext', '-60');
+    expect(await params(page)).toEqual({ ...defaultParams(), [field]: -60 });
+    expect(await readColors(page, places)).not.toEqual(before);
+
+    await control.dblclick();
+    expect(await params(page)).toEqual(defaultParams());
+    expect(await readColors(page, places)).toEqual(before);
+  });
+}
+
+test('bad files show a reason and the next file still works', async ({ page }) => {
+  await open(page);
+  for (const [name, code, text] of [
+    ['damaged.dng', 'RAW_CORRUPT', '損壞'],
+    ['x-trans.dng', 'RAW_SENSOR_UNSUPPORTED', 'X-Trans'],
+    ['../README.md', 'RAW_UNSUPPORTED', '不支援'],
+  ] as const) {
+    const state = await choose(page, name);
+    expect(state.error).toMatchObject({ code, stage: 'decode' });
+    await expect(page.getByRole('alert')).toContainText(text);
+    await expect(page.getByRole('alert').getByRole('button')).toHaveText('選擇 RAW');
+  }
+  await choose(page, 'neutral.dng');
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  // The next bad file does not take the photo and its edits away.
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('ArrowRight');
+  await choose(page, 'damaged.dng');
+  await page.getByRole('button', { name: '回到照片' }).click();
+  await expect(page.getByRole('alert')).toBeHidden();
+  const { photo, params: kept } = await getState(page);
+  expect(photo?.model).toBe('Synthetic');
+  expect(kept.exposure).toBe(0.05);
+});
+
+test('an impossible white balance explains itself until it is changed', async ({ page }) => {
+  await open(page);
+  await choose(page, 'neutral.dng');
+  const impossible = () =>
+    page.evaluate(() => {
+      const { getState, setParams } = window.__anthotype;
+      // The matrix of this camera gives less than no blue for such a light.
+      const whiteBalance = { mode: 'custom', temperature: 2000, tint: 150 } as const;
+      setParams({ ...getState().params, exposure: 1, whiteBalance });
+    });
+  await impossible();
+  await expect(page.getByRole('alert')).toContainText('不能用這組色溫和色調');
+  await (await slider(page, '色調')).dblclick();
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  await impossible();
+  await page.getByRole('button', { name: '改回照片的白平衡' }).click();
+  await expect(page.getByRole('alert')).toBeHidden();
+  expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
+});
+
+test('when no backend is left, the page says so and can try again', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => {
+    const prototype = HTMLCanvasElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'getContext');
+    prototype.getContext = () => null;
+    Object.assign(window, {
+      repair: () => Object.defineProperty(prototype, 'getContext', original ?? {}),
+    });
+    window.__anthotype.simulateDeviceLoss();
+  });
+  await expect(page.getByRole('alert')).toContainText('顯示卡中斷');
+  await expect(page.getByRole('slider').first()).toHaveAttribute('aria-disabled', 'true');
+  await page.evaluate(() => (window as unknown as { repair: () => void }).repair());
+  await page.getByRole('button', { name: '再試一次' }).click();
+  await waitUntilIdle(page);
+  await expect(page.getByRole('alert')).toBeHidden();
+  const state = await getState(page);
+  expect(state.photo?.model).toBe('Synthetic');
+  expect(state.params.exposure).toBe(0.05);
+});
+
+/** Size and center of the photo on the screen. */
+async function placeOf(page: Page) {
+  const box = await page.locator('#view canvas').boundingBox();
+  if (!box) throw new Error('no photo');
+  return { width: box.width, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test('the photo zooms and moves', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const fitted = await placeOf(page);
+  const at = { x: fitted.x + fitted.width / 4, y: fitted.y };
+
+  await page.mouse.dblclick(at.x, at.y);
+  const near = await placeOf(page);
+  expect(near.width).toBeCloseTo(fitted.width * 3, 0);
+  // The place under the pointer stays: it was a quarter right of the center.
+  expect(near.x + near.width / 4).toBeCloseTo(at.x, 0);
+
+  await drag(page, at, 50);
+  expect((await placeOf(page)).x).toBeCloseTo(near.x + 50, 0);
+
+  // Zooming out ends with the whole photo in the middle.
+  await page.mouse.wheel(0, 5000);
+  await expect.poll(async () => (await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
+  expect((await placeOf(page)).x).toBeCloseTo(fitted.x, 0);
+
+  await page.mouse.wheel(0, -500);
+  await expect.poll(async () => (await placeOf(page)).width).toBeGreaterThan(fitted.width * 1.2);
+  // Edits keep the place, a new photo starts over.
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('ArrowRight');
+  expect((await placeOf(page)).width).toBeGreaterThan(fitted.width * 1.2);
+  await choose(page, 'neutral.dng');
+  expect((await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
+});
+
+test('two fingers zoom', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'needs a touch screen');
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const fitted = await placeOf(page);
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', distance?: number) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: distance
+        ? [-1, 1].map((side, id) => ({ id, x: fitted.x + (side * distance) / 2, y: fitted.y }))
+        : [],
+    });
+  await touch('touchStart', 80);
+  for (const distance of [100, 130, 160]) await touch('touchMove', distance);
+  await touch('touchEnd');
+  const zoomed = await placeOf(page);
+  expect(zoomed.width).toBeCloseTo(fitted.width * 2, 0);
+  expect(zoomed.x).toBeCloseTo(fitted.x, 0);
+});

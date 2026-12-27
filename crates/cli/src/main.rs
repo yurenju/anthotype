@@ -240,7 +240,7 @@ async fn survey(path: &Path) -> CliResult<()> {
 fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
     let path = folder.join(format!("{}.npy", image.stage.file_stem()));
     write_file(&path, &npy::encode(image))?;
-    let is_linear = image.stage != Stage::Display;
+    let is_linear = !matches!(image.stage, Stage::Display | Stage::Curve);
     let to_byte = |v: f32| {
         // A plain gamma is enough to look at linear values.
         let v = v.clamp(0.0, 1.0);

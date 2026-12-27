@@ -1,0 +1,96 @@
+import { CircleAlert } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { editor, useEditor, useToast } from '../app.ts';
+import { isPulling, useCurveEditing } from '../curve-editing.ts';
+import { ERROR_TEXTS } from '../errors.ts';
+import { ICON } from './icon.ts';
+import { usePhotoGestures } from './use-photo-gestures.ts';
+import styles from './PhotoView.module.css';
+
+export function PhotoView({ padding, onChoose }: { padding: number; onChoose: () => void }) {
+  const stage = useRef<HTMLElement>(null);
+  const photo = useRef<HTMLDivElement>(null);
+  usePhotoGestures(stage, photo, padding);
+  useEffect(() => {
+    if (photo.current) editor.attach(photo.current);
+  }, []);
+  const toast = useToast();
+  const pulling = useCurveEditing(isPulling);
+  return (
+    <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
+      <div ref={photo} className={styles.photo} />
+      <Message onChoose={onChoose} />
+      <div role="status">{toast && <span className={styles.toast}>{toast}</span>}</div>
+    </main>
+  );
+}
+
+/** What is shown when there is no photo, or a problem with it. */
+function Message({ onChoose }: { onChoose: () => void }) {
+  const error = useEditor((state) => state.error);
+  const busy = useEditor((state) => state.busy);
+  const hasPicture = useEditor((state) => state.size !== null);
+  if (busy) {
+    return (
+      <div className={styles.message}>
+        <p className={`${styles.card} ${styles.overPhoto}`} role="status">
+          處理中…
+        </p>
+      </div>
+    );
+  }
+  if (!error && hasPicture) return null;
+  if (!error) {
+    return (
+      <div className={styles.message}>
+        <div className={styles.card}>
+          <h2>選一張 RAW 開始</h2>
+          <p>照片只在這台裝置上處理，重新整理就會清空。</p>
+          <button type="button" className={styles.primary} onClick={onChoose}>
+            選擇 RAW
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const { title, text } = ERROR_TEXTS[error.code];
+  return (
+    <div className={styles.message}>
+      <div className={`${styles.card} ${hasPicture ? styles.overPhoto : ''}`} role="alert">
+        <CircleAlert {...ICON} />
+        <h2>{title}</h2>
+        <p>{text}</p>
+        <p className={styles.detail}>
+          {error.code}：{error.message}
+        </p>
+        <ErrorAction hasPicture={hasPicture} onChoose={onChoose} />
+      </div>
+    </div>
+  );
+}
+
+function ErrorAction({ hasPicture, onChoose }: { hasPicture: boolean; onChoose: () => void }) {
+  const code = useEditor((state) => state.error?.code);
+  const hasGpu = useEditor((state) => state.gpu !== null);
+  const [label, act] = (() => {
+    if (code === 'PARAMS_INVALID') {
+      const { params } = editor.state;
+      return [
+        '改回照片的白平衡',
+        () => {
+          editor.setParams({ ...params, whiteBalance: { mode: 'asShot' } });
+          editor.commit('照片的白平衡');
+        },
+      ] as const;
+    }
+    if (!hasGpu) return ['再試一次', () => editor.retry()] as const;
+    // The photo from before is still there.
+    if (hasPicture) return ['回到照片', () => editor.dismissError()] as const;
+    return ['選擇 RAW', onChoose] as const;
+  })();
+  return (
+    <button type="button" className={styles.primary} onClick={act}>
+      {label}
+    </button>
+  );
+}

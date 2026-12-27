@@ -6,7 +6,9 @@ const shot = 'PXL_20261226_010203456';
 /** Writes files into the private folder that stands in for the camera folder. */
 const shoot = (page: Page, names: string[]) =>
   page.evaluate(async (names) => {
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('Camera', {
+    const folder = await (
+      await navigator.storage.getDirectory()
+    ).getDirectoryHandle('Camera', {
       create: true,
     });
     for (const name of names) {

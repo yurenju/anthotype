@@ -1,0 +1,24 @@
+.app {
+  display: grid;
+  height: 100%;
+}
+
+.phone {
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+.desktop {
+  grid-template: auto minmax(0, 1fr) / 200px minmax(0, 1fr) 330px;
+}
+
+.desktop > :first-child {
+  grid-column: 1 / -1;
+}
+
+.file {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

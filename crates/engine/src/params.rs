@@ -1,11 +1,15 @@
+use crate::curve::Curves;
 use anthotype_frame::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 
 pub const EXPOSURE_RANGE: std::ops::RangeInclusive<f64> = -5.0..=5.0;
 pub const TEMPERATURE_RANGE: std::ops::RangeInclusive<f64> = 2000.0..=50_000.0;
 pub const TINT_RANGE: std::ops::RangeInclusive<f64> = -150.0..=150.0;
+/// For everything that has no unit.
+pub const AMOUNT_RANGE: std::ops::RangeInclusive<f64> = -100.0..=100.0;
 
 /// All edits of one photo. Holds no pixels and nothing tied to a resolution.
+/// 0 or a missing field means no change.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Params {
@@ -13,6 +17,22 @@ pub struct Params {
     /// Stops.
     pub exposure: f64,
     pub white_balance: WhiteBalance,
+    #[serde(default)]
+    pub contrast: f64,
+    #[serde(default)]
+    pub highlights: f64,
+    #[serde(default)]
+    pub shadows: f64,
+    #[serde(default)]
+    pub whites: f64,
+    #[serde(default)]
+    pub blacks: f64,
+    #[serde(default)]
+    pub vibrance: f64,
+    #[serde(default)]
+    pub saturation: f64,
+    #[serde(default)]
+    pub curve: Curves,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +52,14 @@ impl Default for Params {
             version: 1,
             exposure: 0.0,
             white_balance: WhiteBalance::AsShot,
+            contrast: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
+            vibrance: 0.0,
+            saturation: 0.0,
+            curve: Curves::default(),
         }
     }
 }
@@ -39,7 +67,10 @@ impl Default for Params {
 impl Params {
     pub fn from_json(json: &str) -> Result<Self> {
         let invalid = |message: String| Error::new(ErrorCode::ParamsInvalid, "params", message);
-        let params: Self = serde_json::from_str(json).map_err(|e| invalid(e.to_string()))?;
+        let mut json = serde_json::Deserializer::from_str(json);
+        let params: Self = serde_path_to_error::deserialize(&mut json)
+            .map_err(|e| invalid(format!("{}: {}", e.path(), e.inner())))?;
+        json.end().map_err(|e| invalid(e.to_string()))?;
         let check = |name: &str, value: f64, range: &std::ops::RangeInclusive<f64>| {
             if range.contains(&value) {
                 Ok(())
@@ -61,6 +92,18 @@ impl Params {
             check("temperature", temperature, &TEMPERATURE_RANGE)?;
             check("tint", tint, &TINT_RANGE)?;
         }
+        for (name, amount) in [
+            ("contrast", params.contrast),
+            ("highlights", params.highlights),
+            ("shadows", params.shadows),
+            ("whites", params.whites),
+            ("blacks", params.blacks),
+            ("vibrance", params.vibrance),
+            ("saturation", params.saturation),
+        ] {
+            check(name, amount, &AMOUNT_RANGE)?;
+        }
+        params.curve.check()?;
         Ok(params)
     }
 }
@@ -87,6 +130,7 @@ mod tests {
                     temperature: 5000.0,
                     tint: 0.0
                 },
+                ..Default::default()
             })
         );
     }
@@ -103,8 +147,28 @@ mod tests {
                 "exposure",
             ),
             (
-                r#"{"version":1,"exposure":0,"contrast":1,"whiteBalance":{"mode":"asShot"}}"#,
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"clarity":1}"#,
+                "clarity",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"shadows":101}"#,
+                "shadows",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"red":[[0,0]]}}"#,
+                "curve.red",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"contrast":"x"}"#,
                 "contrast",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"blue":[[0,0],[1]]}}"#,
+                "curve.blue[1]",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"curve":{"cyan":[]}}"#,
+                "cyan",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"custom","temperature":10,"tint":0}}"#,

@@ -1,0 +1,43 @@
+.ruler {
+  position: relative;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.value {
+  position: absolute;
+  inset: 6px 0 auto;
+  font-size: var(--text-value);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.scale {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  overflow: visible;
+  width: 1px;
+  height: 40px;
+}
+
+.scale path {
+  stroke: var(--color-track);
+  stroke-width: 1.5;
+}
+
+.scale .major {
+  stroke: var(--color-text-muted);
+}
+
+.scale .needle {
+  stroke: var(--color-thumb);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.initial {
+  fill: var(--color-thumb);
+}

@@ -1,0 +1,44 @@
+.panel {
+  overflow-y: auto;
+  padding: 12px 8px;
+  background: var(--color-panel);
+}
+
+.panel h2 {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.step span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step small {
+  flex: none;
+  font-size: var(--text-small);
+}
+
+.step[aria-current] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}

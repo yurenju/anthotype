@@ -1,6 +1,7 @@
-// Balanced camera color to the screen: color matrix, local gain, exposure, look
-// table, tone curve, sRGB. Runs on every slider change, so it reads only the
-// prepared preview. The look follows chapter 6 of the DNG specification.
+// Balanced camera color to the screen: color matrix, local gain, exposure,
+// highlights and shadows, look table, tone curve, contrast, saturation, sRGB,
+// curves. Runs on every slider change, so it reads only the prepared preview.
+// The look follows chapter 6 of the DNG specification.
 
 struct Uniforms {
     // Custom white balance relative to the one in the preview.
@@ -25,8 +26,9 @@ struct Uniforms {
     origin: vec2i,
     step_x: vec2i,
     step_y: vec2i,
-    // 0: Rec.2020, 1: + local gain, 2: + exposure, 3: + look table,
-    // 4: + tone curve, 5: + sRGB display.
+    // 0: Rec.2020, 1: + local gain, 2: + exposure, 3: + highlights and shadows,
+    // 4: + look table, 5: + tone curve, 6: + contrast, whites and blacks,
+    // 7: + vibrance and saturation, 8: + sRGB display, 9: + curves.
     last_stage: u32,
     // Exposure factor of an unedited photo, and with the edit.
     baseline_gain: f32,
@@ -35,6 +37,23 @@ struct Uniforms {
     local_gain_weight_max: f32,
     // 0: no tone curve.
     tone_samples: u32,
+    // 0 when all curves are straight.
+    curve_samples: u32,
+    // Target pixel to output pixel. (0, 0) and (1, 1) for the whole picture.
+    area_origin: vec2f,
+    area_scale: vec2f,
+    // Shares of linear red, green and blue in the brightness.
+    luminance: vec4f,
+    // Edits, from -1 to 1.
+    highlights: f32,
+    shadows: f32,
+    contrast: f32,
+    whites: f32,
+    blacks: f32,
+    vibrance: f32,
+    saturation: f32,
+    // Of the photo and the edit.
+    exposure_stops: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -43,6 +62,10 @@ struct Uniforms {
 @group(0) @binding(2) var local_gains: texture_2d<f32>;
 @group(0) @binding(3) var table: texture_2d<f32>;
 @group(0) @binding(4) var tone: texture_2d<f32>;
+// See surroundings.rs.
+@group(0) @binding(5) var surroundings: texture_2d<f32>;
+// Red, green and blue after the curves, for display values from 0 to 1.
+@group(0) @binding(6) var curves: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -174,6 +197,69 @@ fn apply_table(color: vec3f) -> vec3f {
     return from_hsv(vec3f(hue, clamp(hsv.y * change.y, 0.0, 1.0), value));
 }
 
+// Brightness around a pixel in stops below white, before the exposure. `at` is
+// the position in the preview, from 0 to 1.
+fn brightness_around(color: vec3f, at: vec2f) -> f32 {
+    let own = log2(max(dot(u.luminance.rgb, color), DARKEST));
+    let size = vec2f(textureDimensions(surroundings));
+    let grid = clamp(at * size - 0.5, vec2f(0.0), size - 1.0);
+    let low = vec2u(grid);
+    let high = min(low + 1u, vec2u(size) - 1u);
+    let f = grid - vec2f(low);
+    let top = mix(
+        textureLoad(surroundings, low, 0).rg,
+        textureLoad(surroundings, vec2u(high.x, low.y), 0).rg,
+        f.x,
+    );
+    let bottom = mix(
+        textureLoad(surroundings, vec2u(low.x, high.y), 0).rg,
+        textureLoad(surroundings, high, 0).rg,
+        f.x,
+    );
+    let line = mix(top, bottom, f.y);
+    return line.x * own + line.y;
+}
+
+// Same as in surroundings.rs.
+const DARKEST: f32 = 0.000244140625;
+
+// Moves whole areas by up to this many stops. The slopes are gentle enough that
+// a brighter area always stays brighter, also with both edits at their ends.
+const HIGHLIGHT_STOPS: f32 = 1.5;
+const SHADOW_STOPS: f32 = 2.0;
+
+fn highlights_and_shadows(color: vec3f, at: vec2f) -> vec3f {
+    let around = brightness_around(color, at) + u.exposure_stops;
+    let bright = smoothstep(-4.0, 0.5, around);
+    let dark = 1.0 - smoothstep(-7.0, -2.0, around);
+    let stops = u.highlights * HIGHLIGHT_STOPS * bright + u.shadows * SHADOW_STOPS * dark;
+    return color * exp2(stops);
+}
+
+// How far whites and blacks move the ends, and how much contrast bends the
+// middle. All work on sRGB encoded values, where steps look even.
+const WHITES_REACH: f32 = 0.15;
+const BLACKS_REACH: f32 = 0.1;
+const CONTRAST_BEND: f32 = 1.6;
+
+fn contrast_at(linear: f32) -> f32 {
+    var v = srgb_encode(vec3f(linear)).r;
+    let d = 1.0 - v;
+    v += u.blacks * BLACKS_REACH * d * d * d;
+    v += u.whites * WHITES_REACH * v * v * v;
+    v = clamp(v, 0.0, 1.0);
+    v += u.contrast * CONTRAST_BEND * v * (1.0 - v) * (v - 0.5);
+    return srgb_decode(v);
+}
+
+// Keeps the brightness. Vibrance leaves colors alone that are strong already.
+fn saturate_colors(color: vec3f) -> vec3f {
+    let high = largest(color);
+    let strength = clamp((high - smallest(color)) / max(high, 1e-6), 0.0, 1.0);
+    let factor = (1.0 + u.saturation) * (1.0 + u.vibrance * (1.0 - strength));
+    return mix(vec3f(dot(u.luminance.rgb, color)), color, factor);
+}
+
 fn tone_at(v: f32) -> f32 {
     let at = v * f32(u.tone_samples - 1u);
     let low = min(u32(at), u.tone_samples - 2u);
@@ -182,35 +268,61 @@ fn tone_at(v: f32) -> f32 {
     return mix(a, b, at - f32(low));
 }
 
-// The curve applies to the largest and the smallest channel. The third keeps
-// its relative place between them, which keeps the hue.
-fn apply_tone(color: vec3f) -> vec3f {
+// A curve applies to the largest and the smallest channel. The third keeps its
+// relative place between them, which keeps the hue.
+fn between(color: vec3f, new_low: f32, new_high: f32) -> vec3f {
     let low = smallest(color);
     let high = largest(color);
-    let new_low = tone_at(low);
     if high <= low {
         return vec3f(new_low);
     }
-    return new_low + (tone_at(high) - new_low) * (color - low) / (high - low);
+    return new_low + (new_high - new_low) * (color - low) / (high - low);
+}
+
+fn apply_tone(color: vec3f) -> vec3f {
+    return between(color, tone_at(smallest(color)), tone_at(largest(color)));
+}
+
+fn apply_contrast(color: vec3f) -> vec3f {
+    return between(color, contrast_at(smallest(color)), contrast_at(largest(color)));
+}
+
+fn apply_curves(color: vec3f) -> vec3f {
+    let last = u.curve_samples - 1u;
+    let at = clamp(color, vec3f(0.0), vec3f(1.0)) * f32(last);
+    let low = vec3u(at);
+    let high = min(low + 1u, vec3u(last));
+    let lower = vec3f(curve(low.r).r, curve(low.g).g, curve(low.b).b);
+    let upper = vec3f(curve(high.r).r, curve(high.g).g, curve(high.b).b);
+    return mix(lower, upper, at - vec3f(low));
+}
+
+fn curve(index: u32) -> vec3f {
+    return textureLoad(curves, vec2u(index, 0u), 0).rgb;
 }
 
 @fragment
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let p = vec2i(position.xy);
+    let p = vec2i(u.area_origin + position.xy * u.area_scale);
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
     let camera = textureLoad(preview, source, 0);
     // Blown areas are already neutral and have no color to correct.
     let balanced = camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
     var color = transform(u.to_rec2020, balanced);
+    let at = (vec2f(source) + 0.5) / vec2f(textureDimensions(preview));
     if u.last_stage >= 1u && u.local_gain_size.z > 0u {
-        let at = (vec2f(source) + 0.5) / vec2f(textureDimensions(preview));
         color *= local_gain(color, at);
+    }
+    // Every edit that is at 0 is left out, so that it changes no bit.
+    if u.last_stage >= 3u && (u.highlights != 0.0 || u.shadows != 0.0) {
+        // Before the exposure, because the surroundings are measured there.
+        color = highlights_and_shadows(color, at);
     }
     if u.last_stage >= 2u {
         color *= u.exposure_gain;
     }
-    let has_table = u.last_stage >= 3u && u.table_size.x > 0u;
-    let has_tone = u.last_stage >= 4u && u.tone_samples > 0u;
+    let has_table = u.last_stage >= 4u && u.table_size.x > 0u;
+    let has_tone = u.last_stage >= 5u && u.tone_samples > 0u;
     if has_table || has_tone {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         if has_table {
@@ -221,8 +333,18 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         color = transform(u.from_prophoto, color);
     }
-    if u.last_stage >= 5u {
+    if u.last_stage >= 6u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
+        color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
+        color = transform(u.from_prophoto, apply_contrast(color));
+    }
+    if u.last_stage >= 7u && (u.vibrance != 0.0 || u.saturation != 0.0) {
+        color = saturate_colors(color);
+    }
+    if u.last_stage >= 8u {
         color = srgb_encode(transform(u.to_srgb, color));
+    }
+    if u.last_stage >= 9u && u.curve_samples > 0u {
+        color = apply_curves(color);
     }
     return vec4f(color, 1.0);
 }

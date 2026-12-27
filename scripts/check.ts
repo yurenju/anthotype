@@ -42,7 +42,8 @@ if (await check(['wasm', 'node', 'scripts/build-wasm.ts', ...(verify ? ['--optim
       ['rust tests', 'cargo', 'test', '--quiet', '--workspace', '--', '--nocapture'],
     ]),
     check(['types', 'node_modules/.bin/tsc']),
-    check(['lint and format', 'node_modules/.bin/biome', 'check', '.']),
+    check(['lint', 'node_modules/.bin/oxlint', '--deny-warnings']),
+    check(['format', 'node_modules/.bin/oxfmt', '--check']),
     check(['unit tests', 'node', '--test', '{web/src,scripts}/**/*.test.ts']),
   ]);
 }

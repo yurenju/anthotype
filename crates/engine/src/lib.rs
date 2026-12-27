@@ -3,17 +3,22 @@
 
 pub mod chart;
 mod compare;
+mod curve;
 mod develop;
 mod engine;
 mod gpu;
+mod histogram;
 mod params;
 mod pass;
 mod platform;
 mod prepare;
 mod stages;
+mod surroundings;
 
 pub use compare::{Comparison, color_cast, compare_rgba8};
+pub use curve::{Curve, CurvePoint, Curves};
 pub use engine::{Engine, Rgba8Image};
 pub use gpu::{Backend, DeviceHandle, GpuInfo};
+pub use histogram::{HISTOGRAM_BINS, Histogram, Tones};
 pub use params::{Params, WhiteBalance};
 pub use stages::{Stage, StageImage};

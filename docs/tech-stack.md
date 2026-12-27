@@ -18,16 +18,16 @@
 |---|---|---|
 | 解碼和引擎 | Rust、rawler、wgpu | 使用中 |
 | 建置 | Vite、pnpm | 使用中 |
-| 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 單張修圖開始用 |
-| 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 單張修圖開始用 |
-| 圖示 | lucide-react | 單張修圖開始用 |
-| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖開始用 |
-| 錯誤處理 | 自己寫的小型 `Result` | 單張修圖開始用 |
+| 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 使用中 |
+| 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 使用中 |
+| 圖示 | lucide-react | 使用中 |
+| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖做到儲存時開始用 |
+| 錯誤處理 | 自己寫的小型 `Result`（`web/src/result.ts`） | 使用中 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2 | 方向，做雲端與圖庫時確認 |
 | 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
 | Rust 的格式和 lint | rustfmt、Clippy | 使用中 |
-| TypeScript 的格式和 lint | Oxfmt、Oxlint | 單張修圖開始用，取代 Biome |
+| TypeScript 的格式和 lint | Oxfmt、Oxlint | 使用中 |
 | 測試 | `cargo test`、Node 內建測試、Playwright | 使用中 |
 | 後端測試 | Vitest 加上 `@cloudflare/vitest-plugin` | 方向，做雲端與圖庫時確認 |
 
@@ -83,14 +83,14 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
 
-跟算圖無關的瀏覽器測試只跑一次，不用 WebGPU 和 WebGL2 都跑。
+跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 
-開始寫 React 時，加上這些檢查：
+Oxlint 和型別檢查會擋下這些錯：
 
-- 呼叫 `try` 開頭的函式卻丟掉結果，就報錯（Oxlint 自訂規則）。
+- 呼叫 `try` 開頭的函式卻丟掉結果，就報錯（自訂規則在 `scripts/lint-rules.ts`）。
 - 錯誤代碼對應的顯示文字用完整的型別，漏一種就不能編譯。
 - 忘了 `await`、`switch` 漏掉情況、React Hook 用錯、檔案互相匯入（Oxlint 內建規則）。
 
-選 Oxlint 是因為 agent 常犯的錯多半要有型別資訊才抓得到，而它直接用 TypeScript 7 的編譯器檢查，這部分在 2026 年 7 月[成為正式功能](https://oxc.rs/blog/2026-07-22-type-aware-linting-stable)。原本用的 Biome，同類規則還在試驗區。typescript-eslint 還不支援 TypeScript 7（2026-12 查證）。Oxfmt 跟 Oxlint 是同一套工具，排出來的格式和現在幾乎一樣。
+選 Oxlint 是因為 agent 常犯的錯多半要有型別資訊才抓得到，而它直接用 TypeScript 7 的編譯器檢查，這部分在 2026 年 7 月[成為正式功能](https://oxc.rs/blog/2026-07-22-type-aware-linting-stable)。typescript-eslint 還不支援 TypeScript 7（2026-12 查證）。Oxfmt 跟 Oxlint 是同一套工具，排出來的格式和現在幾乎一樣。
 
 Oxlint 的自訂規則還是 alpha，Oxfmt 也還沒出 1.0，所以兩個都鎖定版本，升級時要重新確認。

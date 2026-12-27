@@ -1,8 +1,10 @@
-import { decodeRaw, type Raw, type RawInfo } from './decoder.ts';
+import { tryDecodeRaw, type Raw, type RawInfo } from './decoder.ts';
 import { type Backend, type GpuInfo, Screen } from './engine.ts';
 import { type AppError, type ErrorInfo, toAppError } from './errors.ts';
+import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
-import { defaultParams, type Params } from './params.ts';
+import { type Channel, defaultParams, type Params, sameParams } from './params.ts';
+import { Store } from './store.ts';
 
 /** Longest side of the picture. Keeps the original off a phone's GPU. */
 const PREVIEW_LONG_EDGE = 2560;
@@ -10,18 +12,39 @@ const PREVIEW_LONG_EDGE = 2560;
 const RELAPSE_MS = 10_000;
 const KEPT_ERRORS = 10;
 
+export type Photo = RawInfo & { asShotTemperature: number; asShotTint: number };
+
 export interface Timings {
   decodeMs: number;
   /** Everything between the decoder and the first picture. */
   prepareMs: number;
 }
 
+/** Counts of pixels, 64 bins from dark to bright. */
+export interface Histogram {
+  display: [red: Bins, green: Bins, blue: Bins];
+  /** What goes into each curve. */
+  curveInput: Record<Channel, Bins>;
+}
+export type Bins = Uint32Array;
+const BINS = 64;
+
 export interface State {
   /** Starting, loading or rebuilding. Other actions wait for it. */
   busy: boolean;
   gpu: GpuInfo | null;
-  photo: (RawInfo & { asShotTemperature: number; asShotTint: number }) | null;
+  photo: Photo | null;
+  /** Of the picture on the screen, also of the chart. */
+  size: { width: number; height: number } | null;
+  /** Goes up with every opened file. */
+  opened: number;
+  /** What is drawn. During a drag, this is ahead of the last step. */
   params: Params;
+  history: History;
+  /** Whether the unedited photo is shown for a moment instead of `params`. */
+  comparing: boolean;
+  /** Only kept up to date while someone calls `watchHistogram`. */
+  histogram: Histogram | null;
   timings: Timings | null;
   updateRate: UpdateRate | null;
   deviceLosses: number;
@@ -36,17 +59,23 @@ const isDeviceLost = (thrown: unknown): boolean =>
 
 /** Everything the page does, without its controls. */
 export class Editor {
-  #state: State = {
+  /** Holds a new object after every change. */
+  readonly store = new Store<State>({
     busy: false,
     gpu: null,
     photo: null,
+    size: null,
+    opened: 0,
     params: defaultParams(),
+    history: newHistory(defaultParams()),
+    comparing: false,
+    histogram: null,
     timings: null,
     updateRate: null,
     deviceLosses: 0,
     error: null,
     recentErrors: [],
-  };
+  });
   #screen: Screen | null = null;
   /** Kept to load again on another device. */
   #source: Raw | 'chart' | null = null;
@@ -56,21 +85,26 @@ export class Editor {
   #queue: Promise<unknown> = Promise.resolve();
   #frame: number | null = null;
   #lastLoss = Number.NEGATIVE_INFINITY;
+  #histogram = { watchers: 0, outdated: true, running: false, scheduled: false };
+  /** How many times tones were asked for. Only the last one gets an answer. */
+  #picks = 0;
   /** How many times the photo was drawn to the screen. */
   draws = 0;
-  readonly #host: HTMLElement;
-  readonly #onChange: (state: State) => void;
+  #host: HTMLElement | null = null;
 
-  /** Canvases go into `host`. `onChange` runs after every change of state. */
-  constructor(host: HTMLElement, onChange: (state: State) => void) {
-    this.#host = host;
-    this.#onChange = onChange;
+  constructor() {
     // The engine reports a loss only when asked.
     setInterval(() => this.#checkDevice(), 500);
   }
 
   get state(): State {
-    return structuredClone(this.#state);
+    return this.store.get();
+  }
+
+  /** Puts the canvas into `host`, now and whenever it is replaced. */
+  attach(host: HTMLElement): void {
+    this.#host = host;
+    if (this.#screen) host.append(this.#screen.canvas);
   }
 
   /** `backend` is never replaced by the other one. Without it, both are tried. */
@@ -92,17 +126,25 @@ export class Editor {
   loadFile(file: Blob): Promise<void> {
     return this.#run('load', async () => {
       const start = performance.now();
-      const raw = await decodeRaw(file);
+      const raw = await tryDecodeRaw(file);
+      if (!raw.ok) throw raw.error;
       const decoded = performance.now();
-      this.#state.params = defaultParams();
-      this.#state.timings = null;
-      this.#state.updateRate = null;
+      const params = defaultParams();
+      this.store.set({
+        params,
+        history: newHistory(params),
+        comparing: false,
+        opened: this.state.opened + 1,
+        timings: null,
+        updateRate: null,
+      });
       this.#meter = new UpdateMeter();
-      await this.#replaceSource(raw);
-      this.#state.timings = {
+      await this.#replaceSource(raw.value);
+      const timings = {
         decodeMs: Math.round(decoded - start),
         prepareMs: Math.round(performance.now() - decoded),
       };
+      this.store.set({ timings });
     });
   }
 
@@ -111,16 +153,90 @@ export class Editor {
     return this.#run('load', () => this.#replaceSource('chart'));
   }
 
-  /** Takes effect with the next frame. */
+  /**
+   * Takes effect with the next frame. The picture does not wait for React,
+   * which hears about it at the same time.
+   */
   setParams(params: Params): void {
-    this.#state.params = structuredClone(params);
     this.#requestDraw();
-    this.#onChange(this.#state);
+    this.store.set({ params });
+  }
+
+  /** Makes a step of what changed since the last one. Without a change, there is none. */
+  commit(name: string): void {
+    const history = addStep(this.state.history, name, this.state.params);
+    if (history !== this.state.history) this.store.set({ history });
+  }
+
+  /** Returns false when there is no such step, or a drag has not ended yet. */
+  goToStep(index: number): boolean {
+    const { params, history } = this.state;
+    if (!sameParams(params, currentParams(history))) return false;
+    const next = goTo(history, index);
+    if (next === history) return false;
+    this.store.set({ history: next });
+    this.setParams(currentParams(next));
+    return true;
+  }
+
+  /** Shows the unedited photo. Changes neither the parameters nor the steps. */
+  compare(comparing: boolean): void {
+    if (comparing === this.state.comparing) return;
+    this.store.set({ comparing });
+    this.#requestDraw();
+  }
+
+  /** Builds the engine again after an error, and keeps the photo and edits. */
+  retry(): Promise<void> {
+    return this.start(null);
+  }
+
+  /** Puts a bug of the page into the diagnostics. */
+  recordBug(thrown: unknown): void {
+    this.#remember(toAppError(thrown, 'page'));
+  }
+
+  dismissError(): void {
+    this.store.set({ error: null });
+  }
+
+  /** Keeps `State.histogram` up to date until the returned function is called. */
+  watchHistogram(): () => void {
+    this.#histogram.watchers++;
+    this.#scheduleHistogram();
+    return () => {
+      this.#histogram.watchers--;
+    };
+  }
+
+  /**
+   * The input of each curve at a place on the picture, from 0 to 1. Null when
+   * something else, such as a new photo, came first.
+   */
+  async pickTones(x: number, y: number): Promise<Record<Channel, number> | null> {
+    const screen = this.#screen;
+    const isUsable = () => !this.state.busy && this.#loaded && this.#screen === screen;
+    if (!screen || !isUsable()) return null;
+    const pick = ++this.#picks;
+    try {
+      screen.engine.startPick(x, y);
+      while (isUsable() && pick === this.#picks) {
+        const tones = screen.engine.takePick();
+        if (tones) {
+          const [all = 0, red = 0, green = 0, blue = 0] = tones;
+          return { all, red, green, blue };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 4));
+      }
+    } catch (thrown) {
+      this.#recoverOrFail(toAppError(thrown, 'pick'));
+    }
+    return null;
   }
 
   switchBackend(backend: Backend): Promise<void> {
     return this.#run('switch-backend', async () => {
-      const previous = this.#state.gpu?.backend;
+      const previous = this.state.gpu?.backend;
       try {
         await this.#open(backend);
       } catch (thrown) {
@@ -141,7 +257,7 @@ export class Editor {
     await this.#run('readback', async () => {
       try {
         const engine = this.#requireScreen().engine;
-        engine.setParams(JSON.stringify(this.#state.params));
+        engine.setParams(JSON.stringify(this.state.params));
         const pixels = await engine.readPixels();
         result = { width: pixels.width, height: pixels.height, rgba8: pixels.rgba8 };
         pixels.free();
@@ -160,18 +276,16 @@ export class Editor {
    */
   #run(stage: string, action: () => Promise<void>): Promise<void> {
     const result = this.#queue.then(async () => {
-      this.#state.busy = true;
-      this.#onChange(this.#state);
+      this.store.set({ busy: true });
       try {
         await action();
-        this.#state.error = null;
+        this.store.set({ error: null });
       } catch (thrown) {
         await this.#handleFailure(toAppError(thrown, stage));
       } finally {
-        this.#state.busy = false;
+        this.store.set({ busy: false });
         // The device may have been lost while the action did not use it.
         this.#checkDevice();
-        this.#onChange(this.#state);
         this.#requestDraw();
       }
     });
@@ -187,7 +301,7 @@ export class Editor {
     }
     try {
       await this.#rebuild(screen, error);
-      this.#state.error = null;
+      this.store.set({ error: null });
     } catch (thrown) {
       this.#fail(toAppError(thrown, 'recover'));
     }
@@ -197,7 +311,8 @@ export class Editor {
     this.#screen?.close();
     this.#screen = null;
     this.#loaded = false;
-    this.#state.gpu = null;
+    this.#histogram.running = false;
+    this.store.set({ gpu: null });
   }
 
   /** Replaces the engine and brings the photo back. */
@@ -205,8 +320,8 @@ export class Editor {
     this.#close();
     const screen = await Screen.open(backend);
     this.#screen = screen;
-    this.#state.gpu = screen.gpu;
-    this.#host.append(screen.canvas);
+    this.store.set({ gpu: screen.gpu });
+    this.#host?.append(screen.canvas);
     if (this.#source) await this.#loadSource();
   }
 
@@ -225,13 +340,26 @@ export class Editor {
     const { engine } = this.#requireScreen();
     const source = this.#source;
     this.#loaded = false;
-    this.#state.photo = null;
+    this.#histogram.running = false;
+    this.store.set({ photo: null, size: null, histogram: null });
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {
-      await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
+      try {
+        await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
+      } catch (thrown) {
+        // A lost device breaks what runs on it first and is reported a moment
+        // later. The loss is the error that matters.
+        await new Promise((resolve) => setTimeout(resolve));
+        engine.check();
+        throw thrown;
+      }
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
-      this.#state.photo = { ...source.info, asShotTemperature, asShotTint };
+      this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
+    }
+    if (source) {
+      const [width = 0, height = 0] = engine.outputSize();
+      this.store.set({ size: { width, height } });
     }
     this.#loaded = true;
     try {
@@ -251,36 +379,80 @@ export class Editor {
   }
 
   #requestDraw(): void {
-    this.#frame ??= requestAnimationFrame((now) => {
+    if (this.#frame !== null) return;
+    this.#frame = requestAnimationFrame((now) => {
       this.#frame = null;
       // The action that is running asks for a new frame when it ends.
-      if (this.#state.busy || !this.#loaded) return;
+      if (this.state.busy || !this.#loaded) return;
       try {
         this.#draw();
         this.#meter.record(now);
-        this.#state.updateRate = this.#meter.rate;
-        if (this.#state.error?.code === 'PARAMS_INVALID') this.#state.error = null;
+        const { error } = this.state;
+        this.store.set({
+          updateRate: this.#meter.rate,
+          error: error?.code === 'PARAMS_INVALID' ? null : error,
+        });
       } catch (thrown) {
         this.#recoverOrFail(toAppError(thrown, 'render'));
       }
-      this.#onChange(this.#state);
     });
   }
 
   #draw(): void {
     const { engine } = this.#requireScreen();
-    engine.setParams(JSON.stringify(this.#state.params));
+    const { comparing, params } = this.state;
+    engine.setParams(JSON.stringify(comparing ? defaultParams() : params));
     engine.present();
     this.draws++;
+    this.#histogram.outdated = true;
+    this.#scheduleHistogram();
+  }
+
+  #scheduleHistogram(): void {
+    const status = this.#histogram;
+    if (status.scheduled || status.watchers === 0) return;
+    status.scheduled = true;
+    requestAnimationFrame(() => {
+      status.scheduled = false;
+      this.#updateHistogram();
+    });
+  }
+
+  /** Asks the GPU for a new histogram, or whether the last one is done. */
+  #updateHistogram(): void {
+    const status = this.#histogram;
+    // Every action ends with a new frame, which comes back here.
+    if (this.state.busy || !this.#loaded) return;
+    try {
+      const { engine } = this.#requireScreen();
+      if (status.running) {
+        const bins = engine.takeHistogram();
+        if (bins) {
+          status.running = false;
+          const part = (i: number) => bins.subarray(i * BINS, (i + 1) * BINS);
+          const display: Histogram['display'] = [part(0), part(1), part(2)];
+          const curveInput = { all: part(3), red: part(4), green: part(5), blue: part(6) };
+          this.store.set({ histogram: { display, curveInput } });
+        }
+      } else if (status.outdated) {
+        engine.startHistogram();
+        status.outdated = false;
+        status.running = true;
+      }
+    } catch (thrown) {
+      status.running = false;
+      this.#recoverOrFail(toAppError(thrown, 'histogram'));
+      return;
+    }
+    if (status.running || status.outdated) this.#scheduleHistogram();
   }
 
   #checkDevice(): void {
-    if (this.#state.busy || !this.#screen) return;
+    if (this.state.busy || !this.#screen) return;
     try {
       this.#screen.engine.check();
     } catch (thrown) {
       this.#recoverOrFail(toAppError(thrown, 'gpu'));
-      this.#onChange(this.#state);
     }
   }
 
@@ -288,7 +460,7 @@ export class Editor {
   #recoverOrFail(error: AppError): void {
     const screen = this.#screen;
     if (error.code === 'GPU_DEVICE_LOST' && screen) {
-      this.#run('recover', () => this.#rebuild(screen, error));
+      void this.#run('recover', () => this.#rebuild(screen, error));
     } else {
       this.#fail(error);
     }
@@ -300,7 +472,7 @@ export class Editor {
     if (this.#screen !== lost) return;
     const relapsed = performance.now() - this.#lastLoss < RELAPSE_MS;
     this.#lastLoss = performance.now();
-    this.#state.deviceLosses++;
+    this.store.set({ deviceLosses: this.state.deviceLosses + 1 });
     this.#remember(error);
     try {
       try {
@@ -312,13 +484,15 @@ export class Editor {
     } catch (thrown) {
       // Without an engine, nothing tries again until the user does.
       this.#close();
-      throw thrown;
+      this.#remember(toAppError(thrown, 'recover'));
+      // That the device was lost says more than that no other one is there.
+      throw error;
     }
   }
 
   #fail(error: AppError): void {
-    const shown = this.#state.error;
-    this.#state.error = error.toJSON();
+    const shown = this.state.error;
+    this.store.set({ error: error.toJSON() });
     // Dragging a slider repeats the same error on every frame.
     if (shown?.code !== error.code || shown.message !== error.message) this.#remember(error);
   }
@@ -326,6 +500,7 @@ export class Editor {
   #remember(error: AppError): void {
     console.warn(error.code, error.stage, error.message);
     const entry = { ...error.toJSON(), at: new Date().toISOString() };
-    this.#state.recentErrors = [entry, ...this.#state.recentErrors].slice(0, KEPT_ERRORS);
+    const recentErrors = [entry, ...this.state.recentErrors].slice(0, KEPT_ERRORS);
+    this.store.set({ recentErrors });
   }
 }

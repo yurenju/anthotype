@@ -70,5 +70,5 @@ test('fails clearly when the requested backend is missing', async ({ page, backe
   const state = await getState(page);
   expect(state.error?.code).toBe('GPU_UNAVAILABLE');
   expect(state.gpu).toBeNull();
-  await expect(page.locator('#message')).toContainText('不能用這個後端');
+  await expect(page.getByRole('alert')).toContainText('不能用這個後端');
 });

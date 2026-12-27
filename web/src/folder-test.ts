@@ -382,7 +382,7 @@ element('copy').addEventListener('click', async () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') run('回到頁面', () => visit('return'));
+  if (document.visibilityState === 'visible') void run('回到頁面', () => visit('return'));
 });
 
 await run('打開頁面', async () => {
