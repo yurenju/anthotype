@@ -4,6 +4,25 @@
   background: var(--color-panel);
 }
 
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.modes button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+}
+
+.modes button[aria-pressed='true'] {
+  color: var(--color-text);
+}
+
 .group {
   border-top: 1px solid var(--color-line);
   padding: 4px 0 8px;

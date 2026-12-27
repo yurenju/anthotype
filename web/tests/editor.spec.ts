@@ -62,6 +62,19 @@ test('edits survive a switch of the backend', async ({ page, backend }) => {
   });
 });
 
+const WHOLE = { x: 0.5, y: 0.5, width: 1, height: 1 };
+const UNTURNED: Crop = {
+  flip: false,
+  turns: 0,
+  angle: 0,
+  ratio: 'free',
+  landscape: true,
+  frame: WHOLE,
+  chosen: WHOLE,
+};
+/** The samples have 6 x 4 patches of 16 pixels. This leaves out 3 at every edge. */
+const PATCH_122 = { x: 3.5 / 6, y: 3.5 / 4, width: 10 / 96, height: 10 / 64 };
+
 test('the histogram follows the picture', async ({ page, backend }) => {
   // Only the desktop panel shows it.
   await page.setViewportSize({ width: 1366, height: 820 });
@@ -80,6 +93,14 @@ test('the histogram follows the picture', async ({ page, backend }) => {
   // Four stops less is 1/16 of the light: 0.0562, which is sRGB 67, in bin 16.
   await setParams(page, { exposure: -4 });
   await expect.poll(brightest).toBe(16);
+  // Only the patch with the gray 122 is left, without its edges.
+  await setParams(page, { exposure: 0, crop: { ...UNTURNED, frame: PATCH_122 } });
+  const bins = () =>
+    page.evaluate(() => {
+      const green = window.__anthotype.getState().histogram?.display[1] ?? [];
+      return Array.from(green).flatMap((count, bin) => (count > 0 ? [bin] : []));
+    });
+  await expect.poll(bins).toEqual([30]);
 });
 
 test('pulling on the photo finds the brightness there', async ({ page, backend }) => {
@@ -96,6 +117,26 @@ test('pulling on the photo finds the brightness there', async ({ page, backend }
   const points = async () => (await getState(page)).params.curve.all;
   await expect.poll(points).toHaveLength(3);
   expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(122);
+});
+
+test('pulling on a cropped photo finds the brightness there', async ({ page, backend }) => {
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  // The patches with the grays 160, 122 and 85 are left, after a turn from top to bottom.
+  const frame = { x: 0.5 / 4, y: 3.5 / 6, width: 1 / 4, height: 3 / 6 };
+  await setParams(page, { crop: { ...UNTURNED, turns: 1, frame } });
+  await waitUntilIdle(page);
+  await page.getByRole('tab', { name: '曲線' }).click();
+  await page.getByRole('button', { name: '在照片上拉' }).click();
+  const box = await page.locator('#view canvas').boundingBox();
+  if (!box) throw new Error('no photo');
+  expect(box.width / box.height).toBeCloseTo(1 / 3, 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 6);
+  await page.mouse.down();
+  await page.mouse.up();
+  const points = async () => (await getState(page)).params.curve.all;
+  await expect.poll(points).toHaveLength(3);
+  expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(160);
 });
 
 const CROPS: Record<string, Partial<Crop>> = {
@@ -318,7 +359,7 @@ test('debug:browser repeats pasted diagnostics and names the real error', async 
 }, testInfo) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await setParams(page, { exposure: 1.5 });
+  await setParams(page, { exposure: 1.5, crop: { ...UNTURNED, angle: 5, frame: PATCH_122 } });
   const diagnostics = await page.evaluate(() => window.__anthotype.getDiagnostics());
   const debug = (file: string) => {
     const out = testInfo.outputPath(file);
@@ -334,6 +375,8 @@ test('debug:browser repeats pasted diagnostics and names the real error', async 
   expect(state.error).toBeNull();
   expect(state.gpu?.backend).toBe(backend);
   expect(state.params).toEqual(diagnostics.params);
+  // Ten pixels of the patch, and not the whole photo.
+  expect(state.size).toEqual({ width: 10, height: 10 });
   expect(state.photo?.model).toBe('Synthetic');
   expect(debug('damaged.dng').error?.code).toBe('RAW_CORRUPT');
 });

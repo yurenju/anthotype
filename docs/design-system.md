@@ -1,6 +1,6 @@
 # 介面樣式
 
-修圖介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前兩批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)）用得到的部分，之後用到新的再加。
+修圖介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前三批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)）用得到的部分，之後用到新的再加。
 
 樣子可以看[樣式比較頁](https://claude.ai/artifact/NWMyzGQuow8arrNo3HmKm7)（只有擁有者的帳號打得開），選「B 深灰、A 圓點、B 一行、B 加圖示」。頁面和這份文件不同時，以文件為準。
 
@@ -32,6 +32,8 @@
   --color-thumb: #ffffff; /* 滑桿圓點、刻度尺指針、focus 外框 */
   --color-overlay: rgb(0 0 0 / 70%); /* 提示訊息的底，蓋在照片上 */
   --color-shadow: rgb(0 0 0 / 60%); /* 選單的陰影 */
+  --color-crop-shade: rgb(27 27 27 / 68%); /* 裁切框外面，半透明的 canvas */
+  --color-crop-grid: rgb(255 255 255 / 38%); /* 裁切框裡的格線 */
   --color-text: #ececec;
   --color-text-muted: #aaaaaa; /* 次要文字、沒改過的數值 */
   --color-on-primary: #111111; /* 主要按鈕上的字，底色是 --color-text */
@@ -75,7 +77,7 @@
 | 鍵盤 focus | 2 px 的 `thumb` 外框，用 `:focus-visible` |
 | 停用 | 透明度 0.35，不能操作 |
 
-選單和提示訊息可以有 150 ms 以內的淡入淡出，`prefers-reduced-motion` 時關掉。滑桿、曲線和照片不加動畫，要直接跟著手指。
+選單和提示訊息可以有 150 ms 以內的淡入淡出，`prefers-reduced-motion` 時關掉。滑桿、曲線和照片不加動畫，要直接跟著手指。唯一的例外是裁切框：放手後回到畫面中間並放大，用約 180 ms 的動畫，不然會突然跳一下。`prefers-reduced-motion` 時一樣關掉。
 
 ## 元件
 
@@ -86,7 +88,9 @@
 - **項目列（手機）**：名稱在上，數值在下，可以左右捲動。選到的項目自動捲到看得到的位置。
 - **曲線**：底色 `well`，線寬 2.5 px，點的直徑 12 px，選到時 16 px 並填滿。「全部」用 `text`，其他用自己的顏色。背景的分布圖和格線用很淡的白色。
 - **面板分組（電腦）**：標題一行，右邊是箭頭圖示，往上表示可以收合，往下表示可以展開。組和組之間用分隔線，不用卡片或陰影。
-- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字。一個畫面最多一個主要按鈕，用 `text` 當底色。
+- **面板切換（電腦）**：右側面板最上面兩個並排的按鈕，圖示在左、文字在右，選到的用 `selected`。
+- **裁切框**：1 px 的白色細線，裡面用很淡的三等分線，四角和四邊中間有加粗的把手。框外用半透明的 `canvas` 色（`--color-crop-shade`）蓋住。
+- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字，裁切的工具例外，要加圖示。一個畫面最多一個主要按鈕，用 `text` 當底色。
 - **分頁（手機）**：圖示在上、文字在下，平均分配寬度。
 - **選單**：底色 `panel`，加 1 px 的 `line` 外框和陰影。每列至少 44 px，次要說明放右邊，用 `text-muted`。
 - **提示訊息**：放在照片上方中間，半透明黑底。只用來顯示拖拉中的數值和剛完成的動作，不用來顯示錯誤。
@@ -104,6 +108,8 @@
 | 重設 | `RotateCcw` |
 | 選單 | `Menu` |
 | 亮度、顏色、效果、曲線 | `Sun`、`Droplet`、`Aperture`、`Spline` |
+| 裁切、調整 | `Crop`、`SlidersVertical` |
+| 直橫互換 | `ArrowLeftRight` |
 | 收合、展開 | `ChevronUp`、`ChevronDown` |
 | 錯誤 | `CircleAlert` |
 

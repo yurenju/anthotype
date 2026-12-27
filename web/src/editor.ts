@@ -34,7 +34,7 @@ export interface State {
   busy: boolean;
   gpu: GpuInfo | null;
   photo: Photo | null;
-  /** Of the picture on the screen, also of the chart. */
+  /** Of the picture on the canvas, also of the chart. */
   size: { width: number; height: number } | null;
   /** Goes up with every opened file. */
   opened: number;
@@ -43,6 +43,8 @@ export interface State {
   history: History;
   /** Whether the unedited photo is shown for a moment instead of `params`. */
   comparing: boolean;
+  /** Whether the canvas has the whole photo, to choose a crop on it. */
+  cropping: boolean;
   /** Only kept up to date while someone calls `watchHistogram`. */
   histogram: Histogram | null;
   timings: Timings | null;
@@ -69,6 +71,7 @@ export class Editor {
     params: defaultParams(),
     history: newHistory(defaultParams()),
     comparing: false,
+    cropping: false,
     histogram: null,
     timings: null,
     updateRate: null,
@@ -81,6 +84,8 @@ export class Editor {
   #source: Raw | 'chart' | null = null;
   /** Whether the engine holds the source. */
   #loaded = false;
+  /** The parameters that the canvas shows, or null when it has to be drawn. */
+  #drawn: string | null = null;
   #meter = new UpdateMeter();
   #queue: Promise<unknown> = Promise.resolve();
   #frame: number | null = null;
@@ -179,10 +184,20 @@ export class Editor {
     return true;
   }
 
-  /** Shows the unedited photo. Changes neither the parameters nor the steps. */
+  /** Shows the unedited photo in its crop. Changes neither the parameters nor the steps. */
   compare(comparing: boolean): void {
     if (comparing === this.state.comparing) return;
     this.store.set({ comparing });
+    this.#requestDraw();
+  }
+
+  /**
+   * Shows the whole photo with its quarter turns, instead of what the crop
+   * leaves of it. Angle and frame are for the page to show.
+   */
+  setCropping(cropping: boolean): void {
+    if (cropping === this.state.cropping) return;
+    this.store.set({ cropping });
     this.#requestDraw();
   }
 
@@ -340,6 +355,7 @@ export class Editor {
     const { engine } = this.#requireScreen();
     const source = this.#source;
     this.#loaded = false;
+    this.#drawn = null;
     this.#histogram.running = false;
     this.store.set({ photo: null, size: null, histogram: null });
     if (source === 'chart') {
@@ -357,10 +373,8 @@ export class Editor {
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
       this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
     }
-    if (source) {
-      const [width = 0, height = 0] = engine.outputSize(false);
-      this.store.set({ size: { width, height } });
-    }
+    // Drawing needs parameters that fit the photo. This does not.
+    if (source) this.#showSize(true);
     this.#loaded = true;
     try {
       this.#draw();
@@ -400,12 +414,30 @@ export class Editor {
 
   #draw(): void {
     const { engine } = this.#requireScreen();
-    const { comparing, params } = this.state;
-    engine.setParams(JSON.stringify(comparing ? defaultParams() : params));
-    engine.present(false);
-    this.draws++;
+    const { comparing, cropping, photo } = this.state;
+    const { crop } = this.state.params;
+    const params = comparing ? { ...defaultParams(), crop } : this.state.params;
+    engine.setParams(JSON.stringify(params));
+    const whole = cropping && photo !== null;
+    // Of a crop, the whole photo only has what is left here. So it stays while
+    // the user drags the frame or turns the photo.
+    const flipAndTurns = { flip: crop?.flip ?? false, turns: crop?.turns ?? 0 };
+    const drawn = JSON.stringify(whole ? { ...params, crop: flipAndTurns, whole } : params);
+    if (drawn !== this.#drawn || !whole) {
+      engine.present(whole);
+      this.#drawn = drawn;
+      this.draws++;
+      this.#showSize(whole);
+    }
     this.#histogram.outdated = true;
     this.#scheduleHistogram();
+  }
+
+  #showSize(whole: boolean): void {
+    const [width = 0, height = 0] = this.#requireScreen().engine.outputSize(whole);
+    const { size } = this.state;
+    if (size?.width === width && size.height === height) return;
+    this.store.set({ size: { width, height } });
   }
 
   #scheduleHistogram(): void {

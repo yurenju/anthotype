@@ -1,16 +1,26 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { editor, useEditor, useToast } from '../app.ts';
+import { isCropping } from '../crop-editing.ts';
 import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
+import { CropFrame } from './CropFrame.tsx';
 import { ICON } from './icon.ts';
 import { usePhotoGestures } from './use-photo-gestures.ts';
 import styles from './PhotoView.module.css';
 
-export function PhotoView({ padding, onChoose }: { padding: number; onChoose: () => void }) {
+interface Props {
+  /** Around the photo, and around the frame of a crop. */
+  padding: number;
+  cropPadding: number;
+  onChoose: () => void;
+}
+
+export function PhotoView({ padding, cropPadding, onChoose }: Props) {
   const stage = useRef<HTMLElement>(null);
   const photo = useRef<HTMLDivElement>(null);
-  usePhotoGestures(stage, photo, padding);
+  const cropping = useEditor(isCropping);
+  usePhotoGestures(stage, photo, padding, !cropping);
   useEffect(() => {
     if (photo.current) editor.attach(photo.current);
   }, []);
@@ -19,6 +29,7 @@ export function PhotoView({ padding, onChoose }: { padding: number; onChoose: ()
   return (
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
       <div ref={photo} className={styles.photo} />
+      {cropping && <CropFrame stageRef={stage} photoRef={photo} padding={cropPadding} />}
       <Message onChoose={onChoose} />
       <div role="status">{toast && <span className={styles.toast}>{toast}</span>}</div>
     </main>

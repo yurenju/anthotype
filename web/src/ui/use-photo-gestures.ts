@@ -12,6 +12,7 @@ import {
   zoom,
 } from '../view.ts';
 import { DOUBLE_TAP_MS } from './drag.ts';
+import { wheelPixels } from './wheel.ts';
 
 const TAP_DISTANCE = 6;
 const DOUBLE_TAP_DISTANCE = 30;
@@ -31,12 +32,15 @@ export function usePhotoGestures(
   stageRef: RefObject<HTMLElement | null>,
   photoRef: RefObject<HTMLElement | null>,
   padding: number,
+  enabled: boolean,
 ): void {
   useEffect(() => {
     const [stage, photo] = [stageRef.current, photoRef.current];
-    if (!stage || !photo) return;
+    if (!stage || !photo || !enabled) return;
     let view = FITTED;
     let { opened, size } = editor.state;
+    /** Also known while the photo is prepared again. */
+    let lastSize = size;
     let gesture: Gesture | null = null;
     let lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
     const pointers = new Map<number, Point>();
@@ -141,9 +145,7 @@ export function usePhotoGestures(
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      // Some mice report lines instead of pixels.
-      const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1);
-      show(zoom(view, view.scale * Math.exp(-pixels * WHEEL_SPEED), place(event)));
+      show(zoom(view, view.scale * Math.exp(-wheelPixels(event) * WHEEL_SPEED), place(event)));
     };
 
     stage.addEventListener('pointerdown', onDown);
@@ -159,7 +161,11 @@ export function usePhotoGestures(
       if (state.size === size && state.opened === opened) return;
       const isNew = state.opened !== opened;
       ({ size, opened } = state);
-      show(isNew ? FITTED : view);
+      // A crop with another shape has other places to look at.
+      const isReshaped =
+        size && (size.width !== lastSize?.width || size.height !== lastSize.height);
+      lastSize = size ?? lastSize;
+      show(isNew || isReshaped ? FITTED : view);
     });
     show(view);
     return () => {
@@ -171,5 +177,5 @@ export function usePhotoGestures(
       observer.disconnect();
       unsubscribe();
     };
-  }, [stageRef, photoRef, padding]);
+  }, [stageRef, photoRef, padding, enabled]);
 }

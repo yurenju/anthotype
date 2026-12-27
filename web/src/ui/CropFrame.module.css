@@ -1,0 +1,33 @@
+/* Drawn from the center of the stage. */
+.frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.frame path,
+.frame rect {
+  fill: none;
+}
+
+.frame .shade {
+  fill: var(--color-crop-shade);
+  fill-rule: evenodd;
+}
+
+.grid {
+  stroke: var(--color-crop-grid);
+}
+
+.border {
+  stroke: var(--color-thumb);
+}
+
+.handles {
+  stroke: var(--color-thumb);
+  stroke-width: 4;
+}

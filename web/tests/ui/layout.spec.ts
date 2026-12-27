@@ -17,22 +17,51 @@ test('everything fits on a small phone', async ({ page, hasTouch }) => {
   await expect(page.getByRole('group', { name: '色調曲線' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: '在照片上拉' })).toBeInViewport({ ratio: 1 });
   expect(await width()).toBeLessThanOrEqual(360);
+  await page.getByRole('tab', { name: '裁切' }).click();
+  await expect(page.getByRole('button', { name: '原始' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: '還原' })).toBeInViewport({ ratio: 1 });
+  expect(await width()).toBeLessThanOrEqual(360);
   await openMenu(page);
   expect(await width()).toBeLessThanOrEqual(360);
+});
+
+test('another tab does not make the photo jump', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'only for phones');
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const heights = await page.evaluate(async () => {
+    const seen = new Set<number>();
+    const tabs = [...document.querySelectorAll<HTMLElement>('[role=tab]')];
+    // From light to color and back, which are equally high.
+    for (const tab of [tabs[1], tabs[0]]) {
+      tab?.click();
+      for (let i = 0; i < 5; i++) {
+        await new Promise(requestAnimationFrame);
+        seen.add(document.querySelector('#view')?.clientHeight ?? 0);
+      }
+    }
+    return [...seen];
+  });
+  expect(heights).toHaveLength(1);
 });
 
 test('controls are large enough for a finger', async ({ page, hasTouch }) => {
   test.skip(!hasTouch, 'only for phones');
   await open(page);
   await choose(page, 'white-xy.dng');
+  const expectLargeControls = async () => {
+    for (const control of await page.locator('button:visible, a:visible').all()) {
+      const box = await control.boundingBox();
+      const name = await control.textContent();
+      expect(box?.height, `${name}`).toBeGreaterThanOrEqual(44);
+      expect(box?.width, `${name}`).toBeGreaterThanOrEqual(44);
+    }
+  };
+  await page.getByRole('tab', { name: '裁切' }).click();
+  await expectLargeControls();
   await page.getByRole('tab', { name: '曲線' }).click();
   await openMenu(page);
-  for (const control of await page.locator('button:visible, a:visible').all()) {
-    const box = await control.boundingBox();
-    const name = await control.textContent();
-    expect(box?.height, `${name}`).toBeGreaterThanOrEqual(44);
-    expect(box?.width, `${name}`).toBeGreaterThanOrEqual(44);
-  }
+  await expectLargeControls();
 });
 
 test('groups of the panel can be closed', async ({ page, hasTouch }) => {
@@ -59,7 +88,9 @@ test('effects come after the colors and before the curve', async ({ page, hasTou
   const names = hasTouch
     ? page.getByRole('tab')
     : page.getByRole('complementary', { name: '調整' }).getByRole('heading');
-  await expect(names).toHaveText(['亮度', '顏色', '效果', '曲線']);
+  await expect(names).toHaveText(
+    hasTouch ? ['亮度', '顏色', '效果', '曲線', '裁切'] : ['亮度', '顏色', '效果', '曲線'],
+  );
   if (hasTouch) await page.getByRole('tab', { name: '效果' }).click();
   const effects = hasTouch
     ? page.getByRole('group', { name: '調整項目' }).getByRole('button')
