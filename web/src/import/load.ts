@@ -1,4 +1,5 @@
 // The program for imports is large, so it comes when someone needs it.
+import { reopenPage } from '../program.ts';
 import type { importer } from './importer.ts';
 import { imports } from './status.ts';
 
@@ -20,4 +21,10 @@ export async function withImporter(work: (importer: Importer) => unknown): Promi
     return imports.set({ problem: 'PROGRAM_NOT_LOADED' });
   }
   work(importer);
+}
+
+/** For someone who asks to try again. */
+export async function restartImporter(): Promise<void> {
+  await withImporter((importer) => importer.start());
+  if (!loaded) await reopenPage();
 }

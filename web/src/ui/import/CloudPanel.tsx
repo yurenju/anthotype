@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, CloudAlert, CloudUpload, ImageOff, Import } f
 import { type ReactNode, useState } from 'react';
 import type { ErrorCode } from '../../../../shared/errors.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
-import { withImporter } from '../../import/load.ts';
+import { restartImporter, withImporter } from '../../import/load.ts';
 import {
   type Copying,
   type ImportStatus as Status,
@@ -18,7 +18,6 @@ import styles from './import.module.css';
 const isPhone = matchMedia('(pointer: coarse)').matches;
 
 // The program for imports may be what did not load, so nothing here may need it.
-const startImporter = () => void withImporter((importer) => importer.start());
 const retryCopying = () => void withImporter((importer) => importer.retryCopying());
 const dismissMissed = () => void withImporter((importer) => importer.dismissMissed());
 const pause = () => void withImporter((importer) => importer.pause());
@@ -56,7 +55,7 @@ function Progress() {
           icon={<CloudAlert {...ICON} />}
           title="不知道這台裝置上還有沒有照片等著上傳"
           files={[{ name: '', code: problem }]}
-          actions={[['再試一次', startImporter]]}
+          actions={[['再試一次', () => void restartImporter()]]}
         />
       )}
       {!isCopying && missed.length > 0 && <Missed missed={missed} />}

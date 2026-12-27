@@ -192,6 +192,13 @@ test('pulling a small frame outwards shows more, up to the whole photo', async (
   // From the center, there is half of the photo in this direction, and the
   // eighth that was on the other side.
   await expect.poll(async () => (await crop(page))?.frame.width).toBeCloseTo(0.625, 2);
+  // Only let go at the end of the photo. What is missing here would also be
+  // missing from the whole photo below.
+  const right = async () => {
+    const { x, width } = (await crop(page))?.frame ?? { x: 0, width: 0 };
+    return x + width / 2;
+  };
+  await expect.poll(right).toBeGreaterThan(1 - 5e-7);
   await page.mouse.up();
   const next = await settledFrame(page);
   await drag(page, { x: next.left, y: next.top }, -25, -25, true);

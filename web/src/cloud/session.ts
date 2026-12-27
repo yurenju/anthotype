@@ -20,3 +20,7 @@ export function takeLinkToken(): string | null {
   history.replaceState(history.state, '', location.pathname + location.search);
   return token;
 }
+
+/** For a page that opens again before it could use the token. */
+export const putLinkTokenBack = (token: string): void =>
+  history.replaceState(history.state, '', LINK + token);

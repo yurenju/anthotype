@@ -1,6 +1,7 @@
 import { CircleAlert } from 'lucide-react';
 import { type ComponentType, type ReactNode, useLayoutEffect } from 'react';
 import { describeError } from '../errors.ts';
+import { reopenPage } from '../program.ts';
 import { Store, useStore } from '../store.ts';
 import { ICON } from './icon.ts';
 import styles from './Later.module.css';
@@ -45,16 +46,24 @@ interface Props<P extends object> {
   problem?: (retry: () => void) => ReactNode;
   /** Without it, the message stays. */
   onClose?: () => void;
+  /** Before the page opens again, to keep what it would forget. */
+  onReopen?: () => void;
 }
 
-export function Later<P extends object>({ part, props, fallback, problem, onClose }: Props<P>) {
+export function Later<P extends object>(all: Props<P>) {
+  const { part, props, fallback, problem, onClose, onReopen } = all;
   const { View, hasFailed } = useStore(part.store, (state) => state);
   // It may have failed before anyone wanted to see it.
   useLayoutEffect(() => void part.load(), [part]);
   if (View) return <View {...props} />;
   if (!hasFailed) return fallback;
-  const retry = () => void part.load();
-  if (problem) return problem(retry);
+  const retry = async () => {
+    await part.load();
+    if (!part.store.get().hasFailed) return;
+    onReopen?.();
+    await reopenPage();
+  };
+  if (problem) return problem(() => void retry());
   return (
     <>
       {fallback}
@@ -62,7 +71,7 @@ export function Later<P extends object>({ part, props, fallback, problem, onClos
         <CircleAlert {...ICON} />
         <p>{describeError('PROGRAM_NOT_LOADED')}</p>
         <div>
-          <button type="button" onClick={retry}>
+          <button type="button" onClick={() => void retry()}>
             再試一次
           </button>
           {onClose && (

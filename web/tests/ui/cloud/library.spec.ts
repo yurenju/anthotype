@@ -1,5 +1,13 @@
 import type { Page } from '@playwright/test';
-import { expireSessions, fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
+import {
+  expireSessions,
+  fillCloud,
+  logIn,
+  losePart,
+  retryInVain,
+  test,
+  withDatabase,
+} from '../../cloud.ts';
 import { expect, openMenu } from '../../fixtures.ts';
 
 const photos = (page: Page) => page.locator('main button[data-photo]');
@@ -492,37 +500,60 @@ for (const [chunk, button, dialog] of [
     await fillCloud({ photos: 60 });
     allBackedUp();
     await logIn(page);
-    // As if a new version had been deployed, or the network were gone.
-    await page.route(`**/${chunk}*`, (route) => route.abort());
+    const findPart = await losePart(page, chunk);
     await open(page);
     const problem = page.getByRole('alert');
     await page.getByRole('button', { name: button }).click();
     await expect(problem).toContainText('程式沒有載入');
-    await page.getByRole('button', { name: '再試一次' }).click();
+    await retryInVain(page, page.getByRole('button', { name: '再試一次' }));
     await expect(problem).toContainText('程式沒有載入');
     await expect(photos(page).first()).toBeVisible();
     await page.getByRole('button', { name: '關閉' }).click();
     await expect(problem).toHaveCount(0);
     await page.getByRole('button', { name: button }).click();
     await expect(problem).toBeVisible();
-    await page.unroute(`**/${chunk}*`);
+    await findPart();
     await page.getByRole('button', { name: '再試一次' }).click();
-    await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
+    // Some browsers can only load it after the page has opened again.
+    const opened = page.getByRole('dialog', { name: dialog });
+    await expect(async () => {
+      if (!(await opened.isVisible())) {
+        await page.getByRole('button', { name: button }).click({ timeout: 1000 });
+      }
+      await expect(opened).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await expect(problem).toHaveCount(0);
   });
 }
 
+test('trying again opens the page again when a part is gone for good', async ({ page }) => {
+  await fillCloud({ photos: 60 });
+  await logIn(page);
+  // As after a deployment, when the page has the names of the old files.
+  await page.route('**/LibraryMenu*', (route) => route.fulfill({ status: 404 }));
+  await open(page);
+  await page.getByRole('button', { name: '選單' }).click();
+  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
+  const opensAgain = page.waitForEvent('load');
+  await page.getByRole('button', { name: '再試一次' }).click();
+  await opensAgain;
+  await page.unroute('**/LibraryMenu*');
+  await expect(photos(page).first()).toBeVisible();
+});
+
 test('without the program for imports, the page still explains it', async ({ page }) => {
   await fillCloud({ photos: 60 });
   await logIn(page);
-  await page.route('**/importer*', (route) => route.abort());
+  const findPart = await losePart(page, 'importer');
   await page.goto('./');
   await page.getByRole('button', { name: '備份有問題' }).click();
   const panel = page.getByRole('dialog', { name: '備份' });
   await expect(panel.getByRole('alert')).toContainText('程式沒有載入');
-  await page.unroute('**/importer*');
+  await retryInVain(page, panel.getByRole('button', { name: '再試一次' }));
+  await expect(panel.getByRole('alert')).toContainText('程式沒有載入');
+  await findPart();
   await panel.getByRole('button', { name: '再試一次' }).click();
-  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => (await state(page)).imports.uploading).not.toBeNull();
 });
 

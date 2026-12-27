@@ -1,6 +1,13 @@
 import type { Page } from '@playwright/test';
 import { LOCAL_SETUP_CODE } from '../../../../worker/src/login/setup-code.ts';
-import { addAuthenticator, expireSessions, logIn, test, withDatabase } from '../../cloud.ts';
+import {
+  addAuthenticator,
+  expireSessions,
+  logIn,
+  losePart,
+  test,
+  withDatabase,
+} from '../../cloud.ts';
 import { expect, openMenu } from '../../fixtures.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -148,12 +155,27 @@ test('a server that does not answer can be asked again', async ({ page }) => {
 });
 
 test('the login can load later', async ({ page }) => {
-  await page.route('**/LoginScreens*', (route) => route.abort());
+  const findPart = await losePart(page, 'LoginScreens');
   await page.goto('./');
   await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  await page.unroute('**/LoginScreens*');
+  await findPart();
   await button(page, '再試一次').click();
   await expect(page.getByLabel('設定碼')).toBeVisible();
+});
+
+test('a link for a new device survives when the page has to open again', async ({ page }) => {
+  await page.route('**/LoginScreens*', (route) => route.fulfill({ status: 404 }));
+  await page.goto('./#device=some-token');
+  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
+  expect(page.url()).not.toContain('#');
+  const opensAgain = page.waitForEvent('load');
+  await button(page, '再試一次').click();
+  await opensAgain;
+  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
+  expect(page.url()).not.toContain('#');
+  await page.unroute('**/LoginScreens*');
+  await button(page, '再試一次').click();
+  await expect(page.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();
 });
 
 test('is light, and other websites cannot put it into a frame', async ({ page }) => {

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { CDPSession, Page } from '@playwright/test';
+import type { CDPSession, Locator, Page } from '@playwright/test';
 import { cloudUrl } from '../../playwright.config.ts';
 import {
   fillLocalCloud,
@@ -125,6 +125,25 @@ export async function logIn(page: Page) {
  * test starts with an empty database, and nobody has registered. Tests of what
  * is behind the login call `logIn(page)` first.
  */
+/** Like without a network: neither this part of the program nor the page arrives. */
+export async function losePart(page: Page, part: string): Promise<() => Promise<void>> {
+  await page.route(`**/${part}*`, (route) => route.abort());
+  await page.route('/', (route) =>
+    route.request().method() === 'HEAD' ? route.abort() : route.continue(),
+  );
+  return async () => {
+    await page.unroute(`**/${part}*`);
+    await page.unroute('/');
+  };
+}
+
+/** Tries again while the part is lost, until the page has also noticed that it cannot open again. */
+export async function retryInVain(page: Page, retry: Locator): Promise<void> {
+  const noticed = page.waitForEvent('requestfailed', (request) => request.method() === 'HEAD');
+  await retry.click();
+  await noticed;
+}
+
 export const test = base.extend<{ emptyCloud: void }>({
   baseURL: cloudUrl,
   emptyCloud: [

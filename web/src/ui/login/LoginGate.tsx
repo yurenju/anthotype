@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { AppError } from '../../../../shared/errors.ts';
 import { useCloud } from '../../cloud/api.ts';
-import { takeLinkToken } from '../../cloud/session.ts';
+import { putLinkTokenBack, takeLinkToken } from '../../cloud/session.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { Store, useStore } from '../../store.ts';
 import { Later, laterPart } from '../Later.tsx';
@@ -46,6 +46,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
       <Later
         part={Join}
         props={{ token, onDone: () => link.set({ token: null }) }}
+        onReopen={() => putLinkTokenBack(token)}
         fallback={<Waiting />}
         problem={(retry) => <Failed error={NOT_LOADED} onRetry={retry} />}
       />

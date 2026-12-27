@@ -4,7 +4,7 @@ import { readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { jpegWithExif, makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
-import { expireSessions, fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
+import { expireSessions, fillCloud, logIn, losePart, test, withDatabase } from '../../cloud.ts';
 import { expect, openMenu, samplePath } from '../../fixtures.ts';
 import { drawJpeg, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
 
@@ -1380,7 +1380,7 @@ test('a RAW that was announced before anyone could try it is corrected', async (
 test('the screen for the import can load later', async ({ page }, info) => {
   await logIn(page);
   await open(page);
-  await page.route('**/Confirm*', (route) => route.abort());
+  const findPart = await losePart(page, 'Confirm');
   const folder = writeFiles(info, {
     'P1.JPG': await drawJpeg(page, { exif: { capturedAt: EVENING } }),
   });
@@ -1390,8 +1390,15 @@ test('the screen for the import can load later', async ({ page }, info) => {
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByLabel('要匯入的檔案').first().setInputFiles(path.join(folder, 'P1.JPG'));
   await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  await page.unroute('**/Confirm*');
+  await findPart();
   await page.getByRole('button', { name: '再試一次' }).click();
+  // Some browsers can only load it after the page has opened again.
+  await expect(async () => {
+    if (!(await confirm(page).isVisible())) {
+      await page.getByLabel('要匯入的檔案').first().setInputFiles(path.join(folder, 'P1.JPG'));
+    }
+    await expect(importNow(page)).toBeEnabled({ timeout: 2000 });
+  }).toPass();
   await importNow(page).click();
   await waitUntilSafe(page);
 });
