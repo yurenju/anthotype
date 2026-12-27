@@ -222,7 +222,10 @@ test('photos that arrive later do not move the ones on the screen', async ({ pag
   await rail.focus();
   await page.keyboard.press('End');
   await expect(rail).toHaveAttribute('aria-valuetext', /^20(0\d|1\d) 年 \d+ 月$/);
+  const last = (await rail.getAttribute('aria-valuetext')) ?? '';
   await scrollTo(page, 0.5);
+  // The rail follows with the next frame.
+  await expect(rail).not.toHaveAttribute('aria-valuetext', last);
   const month = await rail.getAttribute('aria-valuetext');
   // It says so, even in the middle of a month that is higher than the screen.
   const texts = page.getByText(/張，載入中…$/);
