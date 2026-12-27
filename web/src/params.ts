@@ -5,6 +5,40 @@ export type CurvePoint = readonly [input: number, output: number];
 export type Channel = 'all' | 'red' | 'green' | 'blue';
 export type Curves = Record<Channel, readonly CurvePoint[]>;
 
+/**
+ * A rectangle on the photo after its quarter turns. Everything is a share of the
+ * width or height of that photo, and `x` and `y` are the center.
+ */
+export interface Frame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Named after the horizontal version. `Crop.landscape` says which one it is. */
+export type Ratio = 'original' | 'free' | '1:1' | '5:4' | '4:3' | '3:2' | '16:9';
+
+/** The photo is flipped first, then turned, and then the frame is cut out. */
+export interface Crop {
+  /** Left and right change places. */
+  flip: boolean;
+  /** Quarter turns clockwise. */
+  turns: number;
+  /** Degrees that the photo is turned clockwise, from -45 to 45. */
+  angle: number;
+  ratio: Ratio;
+  /** Whether the long side of the ratio is horizontal. */
+  landscape: boolean;
+  /** What is left of the photo. */
+  frame: Frame;
+  /**
+   * The last frame that the user chose. An angle may need a smaller one, which
+   * starts from here every time, so that turning back also brings the size back.
+   */
+  chosen: Frame;
+}
+
 /** Same format as `Params` in crates/engine/src/params.rs, which checks it. */
 export interface Params {
   version: 1;
@@ -24,6 +58,8 @@ export interface Params {
   saturation: number;
   /** Points from left to right. A curve is flat outside of them. */
   curve: Curves;
+  /** Null shows the whole photo. */
+  crop: Crop | null;
 }
 
 /** Color of the light in a photo. */
@@ -67,14 +103,35 @@ export const defaultParams = (): Params => ({
   vibrance: 0,
   saturation: 0,
   curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },
+  crop: null,
 });
+
+const WHOLE: Frame = { x: 0.5, y: 0.5, width: 1, height: 1 };
+/** What the engine takes for missing fields of a crop. */
+export const DEFAULT_CROP: Crop = {
+  flip: false,
+  turns: 0,
+  angle: 0,
+  ratio: 'original',
+  landscape: true,
+  frame: WHOLE,
+  chosen: WHOLE,
+};
 
 /** Adds what may be missing in parameters from outside, such as diagnostics. */
 export const completeParams = (
-  params: Partial<Omit<Params, 'curve'>> & { curve?: Partial<Curves> },
+  params: Partial<Omit<Params, 'curve' | 'crop'>> & {
+    curve?: Partial<Curves>;
+    crop?: Partial<Crop> | null;
+  },
 ): Params => {
   const defaults = defaultParams();
-  return { ...defaults, ...params, curve: { ...defaults.curve, ...params.curve } };
+  return {
+    ...defaults,
+    ...params,
+    curve: { ...defaults.curve, ...params.curve },
+    crop: params.crop ? { ...DEFAULT_CROP, ...params.crop } : null,
+  };
 };
 
 /** Both must start from `defaultParams`, so that the fields have one order. */

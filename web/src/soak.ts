@@ -135,6 +135,7 @@ async function runSoak(
         green: bent(0.05 * wave(0.35)),
         blue: bent(0.05 * wave(0.45)),
       },
+      crop: before.params.crop,
     });
     if (now - partStart >= WINDOW_MS) {
       const speed = part.rate?.perSecond ?? 0;

@@ -1,8 +1,9 @@
 import { Tabs } from '@base-ui/react/tabs';
-import { Aperture, Droplet, Spline, Sun } from 'lucide-react';
+import { Aperture, Crop, Droplet, Spline, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Adjustment, COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
-import { asShotLight, useCanEdit, useEditor } from '../app.ts';
+import { asShotLight, editor, useCanEdit, useEditor } from '../app.ts';
+import { PhoneCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { ICON } from './icon.ts';
 import { Ruler } from './Ruler.tsx';
@@ -13,11 +14,24 @@ const TABS = [
   { id: 'color', label: '顏色', Icon: Droplet },
   { id: 'effects', label: '效果', Icon: Aperture },
   { id: 'curve', label: '曲線', Icon: Spline },
+  { id: 'crop', label: '裁切', Icon: Crop },
 ];
 
 export function PhonePanel() {
+  const [tab, setTab] = useState('light');
+  // Not a tab of its own state, so that it stays open in another layout.
+  const cropping = useEditor((state) => state.cropping);
+  const open = (next: string) => {
+    if (next !== 'crop') setTab(next);
+    editor.setCropping(next === 'crop');
+  };
   return (
-    <Tabs.Root className={styles.panel} defaultValue="light" aria-label="調整">
+    <Tabs.Root
+      className={styles.panel}
+      value={cropping ? 'crop' : tab}
+      onValueChange={open}
+      aria-label="調整"
+    >
       <Tabs.Panel value="light" keepMounted>
         <OneAtATime adjustments={LIGHT} />
       </Tabs.Panel>
@@ -30,6 +44,9 @@ export function PhonePanel() {
       {/* Not kept, because dragging on the photo depends on it being open. */}
       <Tabs.Panel value="curve">
         <CurvePanel />
+      </Tabs.Panel>
+      <Tabs.Panel value="crop">
+        <PhoneCropPanel />
       </Tabs.Panel>
       <Tabs.List className={styles.tabs}>
         {TABS.map(({ id, label, Icon }) => (

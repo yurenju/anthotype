@@ -12,6 +12,8 @@ import {
   zoom,
 } from '../view.ts';
 import { DOUBLE_TAP_MS } from './drag.ts';
+import { pinchOf, placeOn } from './pointers.ts';
+import { wheelPixels } from './wheel.ts';
 
 const TAP_DISTANCE = 6;
 const DOUBLE_TAP_DISTANCE = 30;
@@ -31,12 +33,15 @@ export function usePhotoGestures(
   stageRef: RefObject<HTMLElement | null>,
   photoRef: RefObject<HTMLElement | null>,
   padding: number,
+  enabled: boolean,
 ): void {
   useEffect(() => {
     const [stage, photo] = [stageRef.current, photoRef.current];
-    if (!stage || !photo) return;
+    if (!stage || !photo || !enabled) return;
     let view = FITTED;
     let { opened, size } = editor.state;
+    /** Also known while the photo is prepared again. */
+    let lastSize = size;
     let gesture: Gesture | null = null;
     let lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
     const pointers = new Map<number, Point>();
@@ -53,19 +58,8 @@ export function usePhotoGestures(
       photo.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(-50%, -50%)`;
       photo.style.transformOrigin = '0 0';
     };
-    const place = (event: MouseEvent): Point => {
-      const box = stage.getBoundingClientRect();
-      return {
-        x: event.clientX - box.left - box.width / 2,
-        y: event.clientY - box.top - box.height / 2,
-      };
-    };
-    const startPinch = () => {
-      const [a, b] = [...pointers.values()];
-      if (!a || !b) return;
-      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      return { distance: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), middle };
-    };
+    const place = (event: MouseEvent) => placeOn(stage, event);
+    const startPinch = () => pinchOf(pointers);
     const startPan = (from: Point, moved: boolean) => {
       gesture = { kind: 'pan', from, view, moved };
     };
@@ -141,9 +135,7 @@ export function usePhotoGestures(
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      // Some mice report lines instead of pixels.
-      const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1);
-      show(zoom(view, view.scale * Math.exp(-pixels * WHEEL_SPEED), place(event)));
+      show(zoom(view, view.scale * Math.exp(-wheelPixels(event) * WHEEL_SPEED), place(event)));
     };
 
     stage.addEventListener('pointerdown', onDown);
@@ -159,7 +151,11 @@ export function usePhotoGestures(
       if (state.size === size && state.opened === opened) return;
       const isNew = state.opened !== opened;
       ({ size, opened } = state);
-      show(isNew ? FITTED : view);
+      // A crop with another shape has other places to look at.
+      const isReshaped =
+        size && (size.width !== lastSize?.width || size.height !== lastSize.height);
+      lastSize = size ?? lastSize;
+      show(isNew || isReshaped ? FITTED : view);
     });
     show(view);
     return () => {
@@ -171,5 +167,5 @@ export function usePhotoGestures(
       observer.disconnect();
       unsubscribe();
     };
-  }, [stageRef, photoRef, padding]);
+  }, [stageRef, photoRef, padding, enabled]);
 }

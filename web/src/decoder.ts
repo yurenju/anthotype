@@ -6,8 +6,13 @@ import { failed, ok, type Result } from './result.ts';
 export interface RawInfo {
   make: string;
   model: string;
+  /** Of the sensor, with borders that are not shown. */
   width: number;
   height: number;
+  /** The part to show, before `orientation` turns it. */
+  crop: { width: number; height: number };
+  /** EXIF, 1 to 8. */
+  orientation: number;
   asShot: { source: string; neutral: number[]; whiteXy: number[] };
   /** Stops the engine adds to the exposure. */
   baselineExposure: number;

@@ -38,7 +38,12 @@ export function App() {
     <div className={`${styles.app} ${isDesktop ? styles.desktop : styles.phone}`}>
       <TopBar isDesktop={isDesktop} canChoose={canChoose} onChoose={choose} />
       {isDesktop && <StepsPanel />}
-      <PhotoView padding={isDesktop ? 20 : 0} onChoose={choose} />
+      <PhotoView
+        padding={isDesktop ? 20 : 0}
+        // Android takes touches near the sides of the screen to go back.
+        cropPadding={isDesktop ? 36 : 32}
+        onChoose={choose}
+      />
       {isDesktop ? <DesktopPanel /> : <PhonePanel />}
       {/* No `accept`: Android hides RAW files when it is set. */}
       <input

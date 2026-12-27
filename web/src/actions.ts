@@ -1,4 +1,5 @@
 import { canEdit, editor, showToast } from './app.ts';
+import { finishWheel } from './crop-editing.ts';
 import { selectPoint } from './curve-editing.ts';
 import { defaultParams } from './params.ts';
 
@@ -6,6 +7,7 @@ const DONE_MS = 1200;
 
 /** Shows another step of the history. */
 export function showStep(index: number): void {
+  finishWheel();
   const { steps, current } = editor.state.history;
   if (!canEdit() || !editor.goToStep(index)) return;
   selectPoint(null);
@@ -13,11 +15,18 @@ export function showStep(index: number): void {
   if (index === current + 1) showToast(`重做：${steps[index]?.name}`, DONE_MS);
 }
 
-export const undo = () => showStep(editor.state.history.current - 1);
-export const redo = () => showStep(editor.state.history.current + 1);
+/** By this many steps. */
+function go(by: number): void {
+  // What the wheel did is a step of its own, also when it is not over yet.
+  finishWheel();
+  showStep(editor.state.history.current + by);
+}
+export const undo = () => go(-1);
+export const redo = () => go(1);
 
 export function reset(): void {
   if (!canEdit()) return;
+  finishWheel();
   editor.setParams(defaultParams());
   selectPoint(null);
   editor.commit('重設');
