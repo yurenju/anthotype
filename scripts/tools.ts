@@ -7,6 +7,8 @@ import path from 'node:path';
 
 export const root = path.resolve(import.meta.dirname, '..');
 export const wasmBindgen = path.join(root, '.tools/bin/wasm-bindgen');
+/** From `root`. */
+export const wrangler = 'worker/node_modules/.bin/wrangler';
 
 /** Runs a command and resolves to its exit code and combined output. */
 export function run(command: string, args: string[]): Promise<{ code: number; output: string }> {

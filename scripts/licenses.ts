@@ -1,5 +1,5 @@
 // Writes web/public/licenses.txt: the license of every Rust crate inside the
-// WebAssembly files and of every npm package inside the page. Fails when a
+// WebAssembly files and of every npm package inside the page or the Worker. Fails when a
 // license does not allow that.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -85,8 +85,9 @@ interface NpmPackage {
   license: string;
   homepage?: string;
 }
+const workspace = ['@anthotype/web', '@anthotype/worker'].flatMap((name) => ['--filter', name]);
 const npm: Record<string, NpmPackage[]> = JSON.parse(
-  await runOrExit('pnpm', ['licenses', 'list', '--prod', '--json', '--filter', '@anthotype/web']),
+  await runOrExit('pnpm', ['licenses', 'list', '--prod', '--json', ...workspace]),
 );
 for (const { name, versions, paths, license, homepage } of Object.values(npm).flat()) {
   // Types are gone after the build.

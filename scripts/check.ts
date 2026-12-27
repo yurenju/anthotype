@@ -1,6 +1,8 @@
 // `pnpm check` and, with `--verify`, `pnpm verify`. Prints one line per step
 // and the full output only of steps that failed.
-import { run } from './tools.ts';
+import { run, wrangler } from './tools.ts';
+
+process.env.WRANGLER_SEND_METRICS = 'false';
 
 const verify = process.argv.includes('--verify');
 
@@ -27,6 +29,7 @@ async function inOrder(steps: Step[]) {
   for (const step of steps) await check(step);
 }
 
+const workerConfig = 'worker/wrangler.jsonc';
 const clippy = ['clippy', '--quiet'];
 const wasmPackages = ['-p', 'anthotype-web-engine', '-p', 'anthotype-web-decoder'];
 const wasmTarget = ['--release', '--target', 'wasm32-unknown-unknown'];
@@ -42,9 +45,11 @@ if (await check(['wasm', 'node', 'scripts/build-wasm.ts', ...(verify ? ['--optim
       ['rust tests', 'cargo', 'test', '--quiet', '--workspace', '--', '--nocapture'],
     ]),
     check(['types', 'node_modules/.bin/tsc']),
+    check(['worker types', 'node_modules/.bin/tsc', '-p', 'worker']),
+    check(['worker tests', 'worker/node_modules/.bin/vitest', 'run', '--root', 'worker']),
     check(['lint', 'node_modules/.bin/oxlint', '--deny-warnings']),
     check(['format', 'node_modules/.bin/oxfmt', '--check']),
-    check(['unit tests', 'node', '--test', '{web/src,scripts}/**/*.test.ts']),
+    check(['unit tests', 'node', '--test', '{web/src,shared,scripts}/**/*.test.ts']),
   ]);
 }
 
@@ -52,7 +57,9 @@ if (verify && !failed) {
   process.env.ANTHOTYPE_TEST_BUILD = '1';
   if (
     (await check(['licenses', 'node', 'scripts/licenses.ts'])) &&
-    (await check(['build', 'node_modules/.bin/vite', 'build', 'web']))
+    (await check(['build', 'node_modules/.bin/vite', 'build', 'web'])) &&
+    // Everything a deployment does before it contacts Cloudflare.
+    (await check(['worker build', wrangler, 'deploy', '--dry-run', '--config', workerConfig]))
   ) {
     await check(['browser tests', 'node_modules/.bin/playwright', 'test', '--trace', 'off']);
   }

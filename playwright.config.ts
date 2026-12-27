@@ -2,6 +2,9 @@ import { defineConfig, devices } from '@playwright/test';
 import { type Backend, chromiumOptions } from './scripts/chromium.ts';
 
 const port = 4817;
+const cloudPort = 4818;
+/** The Worker with a local D1 and R2. */
+export const cloudUrl = `http://localhost:${cloudPort}/`;
 
 export interface Options {
   backend: Backend;
@@ -38,11 +41,18 @@ export default defineConfig<Options>({
       use: { viewport: { width: 1366, height: 820 } },
     },
   ],
-  webServer: {
-    // `pnpm verify` tests the build; `pnpm test:browser` tests the sources.
-    command: process.env.ANTHOTYPE_TEST_BUILD
-      ? `pnpm exec vite preview web --strictPort --port ${port}`
-      : `pnpm exec vite web --strictPort --port ${port}`,
-    url: `http://localhost:${port}/`,
-  },
+  webServer: [
+    {
+      // `pnpm verify` tests the build; `pnpm test:browser` tests the sources.
+      command: process.env.ANTHOTYPE_TEST_BUILD
+        ? `pnpm exec vite preview web --strictPort --port ${port}`
+        : `pnpm exec vite web --strictPort --port ${port}`,
+      url: `http://localhost:${port}/`,
+    },
+    {
+      command: `node scripts/cloud.ts --test --port ${cloudPort}`,
+      url: cloudUrl,
+      timeout: 120_000,
+    },
+  ],
 });
