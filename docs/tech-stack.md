@@ -91,6 +91,32 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 
 考慮過 Cloudflare Access。它不用自己寫登入，但架設時多一個步驟，也要定期重新登入。
 
+### 照片和檔案
+
+API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一張照片寫在 `shared/photos.ts`，網頁和 Worker 用同一份。
+
+- **先登記，再上傳**：檔案一登記，所有裝置都看得到照片，標成「還沒備份」。R2 收到完整的原檔並核對雜湊值之後，才寫進 D1 改成「已備份」。
+- **由 R2 核對雜湊值**：Worker 沒有足夠的 CPU 時間讀完大檔案，所以存原檔時把 SHA-256 交給 R2，內容不符它會拒絕。R2 只能核對一次送完的檔案，所以分段上傳的先在 `uploads/` 接起來，再複製到 `originals/`，複製時核對。
+- **R2 裡的位置**：原檔是 `originals/<雜湊值>`，縮圖和預覽圖是 `thumbnails/<照片編號>/<名稱>` 和 `previews/<照片編號>/<名稱>`。名稱是圖片雜湊值的前 8 個字，換了圖就換網址，所以可以永久快取。
+- **每個請求都可以重送**：做到一半中斷，重送會接著做。沒傳完的分段，六天後在下次上傳大檔案時清掉。
+- **變動編號**：寫入照片的同一個 D1 batch 裡，把 `library.last_change` 加一並寫進照片。為什麼不會漏掉，寫在 `worker/src/library/changes.ts`。之後會改到照片的功能都要這樣做，加減照片或改變日期時也要更新 `months`。
+- **刪除**：把 `photos.deleted` 設成 1 並給新的變動編號，那一列永遠留著。它的 `files` 在同一個 batch 刪掉。垃圾桶要另外加欄位，因為裡面的照片還救得回來。
+- **拍攝時間**：存當地時間，因為相機常常沒寫時區，而圖庫照當地的日期分組。
+- **清單**：JSON 由 SQLite 組好，Worker 直接轉送，不逐列處理。
+
+用兩萬兩千張假資料（`shared/testing/fake-library.ts`）在本機量到的數字，上限寫在 `worker/tests/scale.test.ts`：
+
+| 情況 | gzip 後 | 讀取列數 |
+|---|---|---|
+| 第一批，500 張和每月張數 | 20 KB | 約 1,400 |
+| 之後每批 2,500 張 | 95 KB | 約 5,000 |
+| 整份清單，10 個請求 | 835 KB | 約 44,000 |
+| 沒有變動時更新 | 不到 1 KB | 4 |
+
+整份清單比原本估計的 150 KB 大。照片編號是隨機的 UUID，幾乎壓不小，光是編號就約 450 KB。每台裝置只要下載一次，之後只拿變動。
+
+匯入一張照片，包括 JPG 和 24 MB 的 DNG，寫入約 25 列。免費方案每天可以寫 10 萬列，所以一天大約能匯入 4,000 張。
+
 ## 測試和 lint
 
 | 部分 | 怎麼測 |
@@ -101,7 +127,7 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
 
-需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。
+需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
 
 跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 

@@ -40,7 +40,7 @@
 - `crates/web-*`：給網頁用的 WebAssembly 介面。
 - `web/library.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。
-- `shared`：網頁和 Worker 共用的錯誤代碼、`Result` 和 API 型別。
+- `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料。
 - `web`：修圖頁和瀏覽器測試。`src/editor.ts` 管狀態和引擎，`src/ui` 是 React 元件。`folder-test.html` 是另外的測試頁，不用 React。
 
 ## 除錯
