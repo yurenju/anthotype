@@ -18,11 +18,11 @@
 |---|---|---|
 | 解碼和引擎 | Rust、rawler、wgpu | 使用中 |
 | 建置 | Vite、pnpm | 使用中 |
-| 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 單張修圖開始用 |
-| 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 單張修圖開始用 |
-| 圖示 | lucide-react | 單張修圖開始用 |
-| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖開始用 |
-| 錯誤處理 | 自己寫的小型 `Result` | 單張修圖開始用 |
+| 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 使用中 |
+| 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 使用中 |
+| 圖示 | lucide-react | 使用中 |
+| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖做到儲存時開始用 |
+| 錯誤處理 | 自己寫的小型 `Result`（`web/src/result.ts`） | 使用中 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2 | 方向，做雲端與圖庫時確認 |
 | 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
@@ -83,7 +83,7 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
 
-跟算圖無關的瀏覽器測試只跑一次，不用 WebGPU 和 WebGL2 都跑。
+跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 
 Oxlint 和型別檢查會擋下這些錯：
 

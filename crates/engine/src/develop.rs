@@ -147,6 +147,8 @@ struct Uniforms {
     local_gain_weight_max: f32,
     tone_samples: u32,
     padding: u32,
+    area_origin: [f32; 2],
+    area_scale: [f32; 2],
 }
 
 pub(crate) struct Develop {
@@ -160,6 +162,9 @@ impl Develop {
         }
     }
 
+    /// `area` is the part of the picture (x, y, width, height) that fills the
+    /// target. When it is larger than the target, pixels in between are left out.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -167,6 +172,7 @@ impl Develop {
         look: &LookTextures,
         settings: &DevelopSettings,
         stage: Stage,
+        area: [f32; 4],
         target: &wgpu::Texture,
     ) -> Result<()> {
         let [r, g, b] = settings.rebalance.map(|v| v as f32);
@@ -206,6 +212,11 @@ impl Develop {
                 0
             },
             padding: 0,
+            area_origin: [area[0], area[1]],
+            area_scale: [
+                area[2] / target.width() as f32,
+                area[3] / target.height() as f32,
+            ],
         };
         let inputs = [preview, &look.local_gains, &look.table, &look.tone];
         self.pass.draw(gpu, &uniforms, &inputs, target, None);

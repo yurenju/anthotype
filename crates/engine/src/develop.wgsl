@@ -35,6 +35,9 @@ struct Uniforms {
     local_gain_weight_max: f32,
     // 0: no tone curve.
     tone_samples: u32,
+    // Target pixel to output pixel. (0, 0) and (1, 1) for the whole picture.
+    area_origin: vec2f,
+    area_scale: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -196,7 +199,7 @@ fn apply_tone(color: vec3f) -> vec3f {
 
 @fragment
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let p = vec2i(position.xy);
+    let p = vec2i(u.area_origin + position.xy * u.area_scale);
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
     let camera = textureLoad(preview, source, 0);
     // Blown areas are already neutral and have no color to correct.

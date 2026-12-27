@@ -1,0 +1,23 @@
+.bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  background: var(--color-panel);
+}
+
+.gap {
+  flex: 1;
+}
+
+.button {
+  display: grid;
+  gap: 4px;
+  place-items: center;
+  align-content: center;
+  min-width: 52px;
+  min-height: 48px;
+  padding: 0 8px;
+  font-size: var(--text-small);
+  line-height: 1;
+}

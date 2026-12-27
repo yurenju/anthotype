@@ -1,5 +1,6 @@
 // Writes web/public/licenses.txt: the license of every Rust crate inside the
-// WebAssembly files. Fails when a license does not allow that.
+// WebAssembly files and of every npm package inside the page. Fails when a
+// license does not allow that.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { root, runOrExit } from './tools.ts';
@@ -37,11 +38,13 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function licenseTexts({ name, manifest_path }: Package): string[] {
-  const own = path.dirname(manifest_path);
-  const files = readdirSync(own, { withFileTypes: true })
+const licenseFiles = (folder: string): string[] =>
+  readdirSync(folder, { withFileTypes: true })
     .filter((entry) => entry.isFile() && /^(licen[cs]e|copying|notice)/i.test(entry.name))
-    .map((entry) => path.join(own, entry.name));
+    .map((entry) => path.join(folder, entry.name));
+
+function licenseTexts({ name, manifest_path }: Package): string[] {
+  const files = licenseFiles(path.dirname(manifest_path));
   const [crate, file] = textsOf[name] ?? [];
   const other = packages.find((candidate) => candidate.name === crate);
   if (files.length === 0 && other && file) {
@@ -74,6 +77,26 @@ for (const crate of packages) {
   const title = `${name} ${version} (${license})\n${repository ?? ''}`;
   sections.push([title, ...licenseTexts(crate)].join('\n\n'));
 }
+
+interface NpmPackage {
+  name: string;
+  versions: string[];
+  paths: string[];
+  license: string;
+  homepage?: string;
+}
+const npm: Record<string, NpmPackage[]> = JSON.parse(
+  await runOrExit('pnpm', ['licenses', 'list', '--prod', '--json', '--filter', '@anthotype/web']),
+);
+for (const { name, versions, paths, license, homepage } of Object.values(npm).flat()) {
+  // Types are gone after the build.
+  if (name.startsWith('@types/') || name === 'csstype') continue;
+  if (!mayShip(license)) fail(`${name} has the license ${license}, which may not be shipped`);
+  const texts = licenseFiles(paths[0] as string).map((file) => readFileSync(file, 'utf8').trim());
+  if (texts.length === 0) fail(`${name} has no license file.`);
+  sections.push([`${name} ${versions[0]} (${license})\n${homepage ?? ''}`, ...texts].join('\n\n'));
+}
+
 const folder = path.join(root, 'web/public');
 mkdirSync(folder, { recursive: true });
 writeFileSync(path.join(folder, 'licenses.txt'), sections.join(`\n\n${'='.repeat(78)}\n\n`));

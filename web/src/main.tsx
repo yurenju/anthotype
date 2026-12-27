@@ -1,0 +1,39 @@
+import './global.css';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { editor, soak } from './app.ts';
+import { createDiagnostics } from './diagnostics.ts';
+import type { Backend } from './engine.ts';
+import type { Params } from './params.ts';
+import { App } from './ui/App.tsx';
+
+/** For browser tests and `pnpm debug:browser`. */
+const api = {
+  loadFile: (file: Blob) => editor.loadFile(file),
+  loadChart: () => editor.loadChart(),
+  setParams: (params: Params) => editor.setParams(params),
+  switchBackend: (backend: Backend) => editor.switchBackend(backend),
+  getState: () => editor.state,
+  getDraws: () => editor.draws,
+  readPixels: () => editor.readPixels(),
+  simulateDeviceLoss: () => editor.simulateDeviceLoss(),
+  runSoak: (durationMs?: number) => soak.start(durationMs),
+  getDiagnostics: () => createDiagnostics(editor.state, soak.store.get().result),
+};
+declare global {
+  interface Window {
+    __anthotype: typeof api;
+  }
+}
+window.__anthotype = api;
+
+const root = document.getElementById('root');
+if (!root) throw new Error('#root is missing in index.html');
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+
+const requested = new URLSearchParams(location.search).get('backend');
+await editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);

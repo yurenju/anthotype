@@ -124,6 +124,26 @@ impl WebEngine {
         self.0.load_chart().map_err(throw)
     }
 
+    /// `[width, height]` of the picture.
+    #[wasm_bindgen(js_name = outputSize)]
+    pub fn output_size(&self) -> Result<Vec<u32>, JsValue> {
+        let (width, height) = self.0.output_size().map_err(throw)?;
+        Ok(vec![width, height])
+    }
+
+    #[wasm_bindgen(js_name = startHistogram)]
+    pub fn start_histogram(&mut self) -> Result<(), JsValue> {
+        self.0.start_histogram().map_err(throw)
+    }
+
+    /// The bins of red, green and blue one after the other, or nothing while
+    /// the GPU still works.
+    #[wasm_bindgen(js_name = takeHistogram)]
+    pub fn take_histogram(&mut self) -> Result<Option<Vec<u32>>, JsValue> {
+        let histogram = self.0.take_histogram().map_err(throw)?;
+        Ok(histogram.map(|h| h.display.concat()))
+    }
+
     #[wasm_bindgen(js_name = setParams)]
     pub fn set_params(&mut self, json: &str) -> Result<(), JsValue> {
         Params::from_json(json)

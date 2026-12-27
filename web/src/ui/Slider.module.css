@@ -1,0 +1,62 @@
+.slider {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 56px;
+  gap: 8px;
+  align-items: center;
+  height: 30px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  cursor: ew-resize;
+  /* Up and down scrolls the panel on a touch screen. */
+  touch-action: pan-y;
+}
+
+.value {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.changed .value {
+  color: var(--color-text);
+}
+
+.track {
+  position: relative;
+  height: 4px;
+  /* The thumb stays inside of its column at both ends. */
+  margin: 0 7px;
+  border-radius: 2px;
+  background: var(--color-track);
+}
+
+.temperature {
+  background: var(--gradient-temperature);
+}
+
+.tint {
+  background: var(--gradient-tint);
+}
+
+.fill {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 2px;
+  background: var(--color-fill);
+}
+
+.thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px;
+  border-radius: 50%;
+  background: var(--color-thumb);
+}
+
+@media (pointer: coarse) {
+  .slider {
+    height: 44px;
+  }
+}

@@ -1,0 +1,71 @@
+@import './tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font: var(--text-body) / 1.4 var(--font);
+  /* Controls are dragged and held, which must not select their labels. */
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#root {
+  /* Base UI puts its popups next to this. */
+  isolation: isolate;
+  height: 100%;
+}
+
+button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button[aria-pressed='true'],
+button[aria-selected='true'],
+button[aria-expanded='true'][aria-haspopup] {
+  background: var(--color-selected);
+}
+
+button:disabled,
+[role='slider'][aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    background: var(--color-selected);
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-thumb);
+  outline-offset: -2px;
+}
+
+@media (max-width: 899.98px), (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
+}

@@ -1,3 +1,4 @@
+/* Only for folder-test.html. The edit page has its styles in global.css and ui/. */
 /* Neutral grays only: colored controls would change how the photo looks. */
 :root {
   color-scheme: dark;

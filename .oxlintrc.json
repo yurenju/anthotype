@@ -7,6 +7,7 @@
   "rules": {
     "anthotype/no-unused-result": "error",
     "import/no-cycle": "error",
+    "jsx-a11y/prefer-tag-over-role": "off",
     "react/exhaustive-deps": "error",
     "react/rules-of-hooks": "error",
     "typescript/no-floating-promises": [

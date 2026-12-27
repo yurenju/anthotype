@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import type { Options } from '../../playwright.config.ts';
 import type { State } from '../src/editor.ts';
 
@@ -10,7 +10,7 @@ export const getState = (page: Page): Promise<State> =>
   page.evaluate(() => window.__anthotype.getState());
 
 /** Opens the page on one backend and waits until it can be used. */
-export async function open(page: Page, backend: string): Promise<void> {
+export async function open(page: Page, backend = 'webgpu'): Promise<void> {
   await page.goto(`./?backend=${backend}`);
   await waitUntilIdle(page);
   expect((await getState(page)).gpu?.backend).toBe(backend);
@@ -41,3 +41,47 @@ export const readColors = (page: Page, positions: [number, number][]): Promise<n
       ...rgba8.slice((y * width + x) * 4, (y * width + x) * 4 + 3),
     ]);
   }, positions);
+
+export const openMenu = (page: Page): Promise<void> =>
+  page.getByRole('button', { name: '選單' }).click();
+
+const TABS: Record<string, string[]> = {
+  亮度: ['曝光'],
+  顏色: ['色溫', '色調'],
+};
+
+const isPhone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 900;
+
+/** The control of an adjustment. A phone shows one at a time, so this goes there. */
+export async function slider(page: Page, name: string): Promise<Locator> {
+  if (isPhone(page)) {
+    const [tab] = Object.entries(TABS).find(([, items]) => items.includes(name)) ?? [];
+    if (!tab) throw new Error(`no tab has ${name}`);
+    await page.getByRole('tab', { name: tab }).click();
+    await page.getByRole('button', { name }).click();
+  }
+  return page.getByRole('slider', { name, exact: true });
+}
+
+/** Where on a slider a finger lands. Nothing may depend on it. */
+export async function middleOf(target: Locator): Promise<{ x: number; y: number }> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('not on the screen');
+  return { x: box.x + box.width * 0.6, y: box.y + box.height * 0.6 };
+}
+
+/** Presses, moves in small steps and lets go, unless `hold` is set. */
+export async function drag(
+  page: Page,
+  from: { x: number; y: number },
+  dx: number,
+  dy = 0,
+  hold = false,
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + dx, from.y + dy, { steps: 8 });
+  if (!hold) await page.mouse.up();
+}
+
+export const params = async (page: Page) => (await getState(page)).params;

@@ -19,10 +19,25 @@ export default defineConfig<Options>({
     screenshot: 'only-on-failure',
     launchOptions: chromiumOptions(),
   },
-  projects: (['webgpu', 'webgl2'] as const).map((backend) => ({
-    name: backend,
-    use: { ...devices['Pixel 7'], backend },
-  })),
+  projects: [
+    // What depends on drawing runs on both backends.
+    ...(['webgpu', 'webgl2'] as const).map((backend) => ({
+      name: backend,
+      testIgnore: 'ui/**',
+      use: { ...devices['Pixel 7'], backend },
+    })),
+    // What only depends on the layout runs in both layouts, on one backend.
+    {
+      name: 'phone',
+      testMatch: 'ui/**',
+      use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } },
+    },
+    {
+      name: 'desktop',
+      testMatch: 'ui/**',
+      use: { viewport: { width: 1366, height: 820 } },
+    },
+  ],
   webServer: {
     // `pnpm verify` tests the build; `pnpm test:browser` tests the sources.
     command: process.env.ANTHOTYPE_TEST_BUILD

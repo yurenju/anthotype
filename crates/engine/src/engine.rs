@@ -1,12 +1,17 @@
 use crate::chart::Chart;
 use crate::develop::{Develop, DevelopSettings, LookTextures, is_sideways};
-use crate::gpu::{DeviceHandle, Gpu, GpuInfo};
+use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
+use crate::histogram::{self, Histogram};
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::Prepare;
 use crate::stages::{Stage, StageImage, StageSink};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{Error, ErrorCode, RawInfo, Result, temperature};
 use wgpu::{TextureFormat, TextureUsages};
+
+/// Longest side of the sampled picture that histograms are counted from. Enough
+/// for a smooth shape, and small enough to read back while dragging.
+const HISTOGRAM_LONG_EDGE: u32 = 192;
 
 pub struct Rgba8Image {
     pub width: u32,
@@ -75,6 +80,8 @@ pub struct Engine {
     screen: Option<Screen>,
     photo: Option<Photo>,
     params: Params,
+    /// The histogram that is on its way back from the GPU.
+    histogram: Option<Readback>,
 }
 
 impl Engine {
@@ -108,6 +115,7 @@ impl Engine {
             screen,
             photo: None,
             params: Params::default(),
+            histogram: None,
         }
     }
 
@@ -188,6 +196,7 @@ impl Engine {
     ) -> Result<()> {
         // Frees the old photo first, so two never share the memory.
         self.photo = None;
+        self.histogram = None;
         let preview = self
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
@@ -264,7 +273,38 @@ impl Engine {
         })
     }
 
+    /// Starts to count the current picture. `take_histogram` has the result
+    /// once the GPU is done, so drawing goes on in the meantime.
+    pub fn start_histogram(&mut self) -> Result<()> {
+        let (width, height) = self.output_size()?;
+        let scale = f64::from(HISTOGRAM_LONG_EDGE) / f64::from(width.max(height));
+        let side = |v: u32| ((f64::from(v) * scale.min(1.0)).round() as u32).max(1);
+        let size = (side(width), side(height));
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let target = self
+            .gpu
+            .texture("histogram", size, TextureFormat::Rgba8Unorm, usage)?;
+        self.draw(Stage::Display, &target)?;
+        self.histogram = Some(self.gpu.start_read(&target, size));
+        Ok(())
+    }
+
+    /// `None` while the GPU still works, or when nothing was started.
+    pub fn take_histogram(&mut self) -> Result<Option<Histogram>> {
+        let Some(readback) = self.histogram.take() else {
+            return Ok(None);
+        };
+        let Some(pixels) = self.gpu.try_finish_read::<u8>(&readback)? else {
+            self.histogram = Some(readback);
+            return Ok(None);
+        };
+        Ok(Some(Histogram {
+            display: [0, 1, 2].map(|channel| histogram::count(&pixels, channel)),
+        }))
+    }
+
     fn draw(&mut self, stage: Stage, target: &wgpu::Texture) -> Result<()> {
+        let (width, height) = self.output_size()?;
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
         let settings = photo.settings(&self.params)?;
         self.develop.draw(
@@ -273,6 +313,7 @@ impl Engine {
             &photo.look,
             &settings,
             stage,
+            [0.0, 0.0, width as f32, height as f32],
             target,
         )
     }

@@ -1,6 +1,7 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { UpdateMeter } from './meter.ts';
+import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
 export const SOAK_MS = 5 * 60_000;
@@ -29,13 +30,13 @@ export interface SoakResult {
  * The last test. One that is still "running" after the page was opened again
  * shows how far it got before the system closed the page.
  */
-export function savedSoak(): SoakResult | null {
+function savedSoak(): SoakResult | null {
   const json = localStorage.getItem(STORAGE_KEY);
   return json ? JSON.parse(json) : null;
 }
 
 /** Changes the parameters on every frame and saves the progress. */
-export async function runSoak(
+async function runSoak(
   editor: Editor,
   durationMs: number,
   signal: AbortSignal,
@@ -140,5 +141,33 @@ export async function runSoak(
     const fresh = state.recentErrors.filter((error) => error.at > seenErrors);
     result.errors = [...result.errors, ...fresh.map((e) => e.code)].slice(-20);
     seenErrors = fresh[0]?.at ?? seenErrors;
+  }
+}
+
+/** The test as the page shows it. */
+export class Soak {
+  readonly store = new Store({ running: false, result: savedSoak() });
+  #control: AbortController | null = null;
+  readonly #editor: Editor;
+
+  constructor(editor: Editor) {
+    this.#editor = editor;
+  }
+
+  async start(durationMs = SOAK_MS): Promise<SoakResult> {
+    const control = new AbortController();
+    this.#control = control;
+    this.store.set({ running: true });
+    try {
+      return await runSoak(this.#editor, durationMs, control.signal, (result) =>
+        this.store.set({ result: { ...result } }),
+      );
+    } finally {
+      this.store.set({ running: false });
+    }
+  }
+
+  stop(): void {
+    this.#control?.abort();
   }
 }

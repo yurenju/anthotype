@@ -25,7 +25,7 @@
 | `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑 |
 | `pnpm fix`                              | 自動修正格式                                           |
 | `pnpm dev`                              | 開發伺服器                                             |
-| `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`            |
+| `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
 
 ## 程式碼位置
@@ -36,7 +36,7 @@
 - `crates/samples`：產生合成 RAW。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面。
-- `web`：測試頁和瀏覽器測試。
+- `web`：修圖頁和瀏覽器測試。`src/editor.ts` 管狀態和引擎，`src/ui` 是 React 元件。`folder-test.html` 是另外的測試頁，不用 React。
 
 ## 除錯
 

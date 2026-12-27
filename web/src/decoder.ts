@@ -1,5 +1,6 @@
 import type { Reply } from './decoder.worker.ts';
-import { AppError } from './errors.ts';
+import { AppError, toAppError } from './errors.ts';
+import { failed, ok, type Result } from './result.ts';
 
 /** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
 export interface RawInfo {
@@ -25,7 +26,7 @@ export interface Raw {
  * worker: that returns the decoder's memory, and a crash cannot affect the
  * next file.
  */
-export async function decodeRaw(file: Blob): Promise<Raw> {
+export async function tryDecodeRaw(file: Blob): Promise<Result<Raw>> {
   const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' });
   try {
     const reply = await new Promise<Reply>((resolve, reject) => {
@@ -40,10 +41,12 @@ export async function decodeRaw(file: Blob): Promise<Raw> {
         );
       worker.postMessage(file);
     });
-    if ('error' in reply) throw new AppError(reply.error);
+    if ('error' in reply) return failed(new AppError(reply.error));
     // The look holds megabytes of tables that only the engine needs.
     const { look: _, ...info } = JSON.parse(reply.info);
-    return { info, infoJson: reply.info, samples: reply.samples };
+    return ok({ info, infoJson: reply.info, samples: reply.samples });
+  } catch (thrown) {
+    return failed(toAppError(thrown, 'decode'));
   } finally {
     worker.terminate();
   }

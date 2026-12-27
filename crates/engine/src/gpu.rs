@@ -219,9 +219,35 @@ impl Gpu {
     pub(crate) async fn read<T: bytemuck::Pod>(
         &self,
         texture: &wgpu::Texture,
-        (width, height): (u32, u32),
+        size: (u32, u32),
     ) -> Result<Vec<T>> {
-        let failed = |message: String| Error::new(ErrorCode::GpuFailed, "readback", message);
+        let readback = self.start_read(texture, size);
+        loop {
+            if let Some(result) = readback.result() {
+                if let Err(error) = result {
+                    // A lost device fails this first and reports the loss a
+                    // moment later. The loss is the error that matters.
+                    platform::yield_now().await;
+                    self.check()?;
+                    return Err(read_failed(error.to_string()));
+                }
+                break;
+            }
+            self.check()?;
+            self.poll()?;
+            platform::yield_now().await;
+        }
+        let pixels = readback.pixels()?;
+        self.check()?;
+        Ok(pixels)
+    }
+
+    /// Like `read`, without waiting for the result.
+    pub(crate) fn start_read(
+        &self,
+        texture: &wgpu::Texture,
+        (width, height): (u32, u32),
+    ) -> Readback {
         let row = width * texel_size(texture.format());
         let padded_row = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -254,32 +280,29 @@ impl Gpu {
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
             *sink.lock().expect("no panic while held") = Some(result);
         });
-        loop {
-            let result = mapped.lock().expect("no panic while held").take();
-            if let Some(result) = result {
-                if let Err(error) = result {
-                    // A lost device fails this first and reports the loss a
-                    // moment later. The loss is the error that matters.
-                    platform::yield_now().await;
-                    self.check()?;
-                    return Err(failed(error.to_string()));
-                }
-                break;
-            }
-            self.check()?;
-            self.poll()?;
-            platform::yield_now().await;
+        Readback {
+            buffer,
+            mapped,
+            row,
+            padded_row,
         }
-        let view = buffer
-            .get_mapped_range(..)
-            .map_err(|e| failed(e.to_string()))?;
-        let bytes: Vec<u8> = view
-            .chunks_exact(padded_row as usize)
-            .flat_map(|line| &line[..row as usize])
-            .copied()
-            .collect();
+    }
+
+    /// The pixels of a finished `start_read`, or `None` while it still runs.
+    /// Never waits.
+    pub(crate) fn try_finish_read<T: bytemuck::Pod>(
+        &self,
+        readback: &Readback,
+    ) -> Result<Option<Vec<T>>> {
         self.check()?;
-        Ok(bytemuck::pod_collect_to_vec(&bytes))
+        self.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| read_failed(e.to_string()))?;
+        match readback.result() {
+            None => Ok(None),
+            Some(Ok(())) => readback.pixels().map(Some),
+            Some(Err(error)) => Err(read_failed(error.to_string())),
+        }
     }
 
     /// Waits until everything submitted so far has been drawn.
@@ -301,6 +324,40 @@ impl Gpu {
             .map(drop)
             .map_err(|e| Error::new(ErrorCode::GpuFailed, "poll", e.to_string()))
     }
+}
+
+/// Pixels on their way back from the GPU.
+pub(crate) struct Readback {
+    buffer: wgpu::Buffer,
+    mapped: Arc<Mutex<Option<MapResult>>>,
+    row: u32,
+    padded_row: u32,
+}
+
+type MapResult = std::result::Result<(), wgpu::BufferAsyncError>;
+
+impl Readback {
+    /// `None` while the GPU is not done.
+    fn result(&self) -> Option<MapResult> {
+        self.mapped.lock().expect("no panic while held").clone()
+    }
+
+    fn pixels<T: bytemuck::Pod>(&self) -> Result<Vec<T>> {
+        let view = self
+            .buffer
+            .get_mapped_range(..)
+            .map_err(|e| read_failed(e.to_string()))?;
+        let bytes: Vec<u8> = view
+            .chunks_exact(self.padded_row as usize)
+            .flat_map(|line| &line[..self.row as usize])
+            .copied()
+            .collect();
+        Ok(bytemuck::pod_collect_to_vec(&bytes))
+    }
+}
+
+fn read_failed(message: String) -> Error {
+    Error::new(ErrorCode::GpuFailed, "readback", message)
 }
 
 fn texel_size(format: wgpu::TextureFormat) -> u32 {
