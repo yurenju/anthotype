@@ -34,6 +34,10 @@
   display: flex;
   gap: 4px;
 }
+/* One character is narrower than a finger. */
+.backends button {
+  min-width: 44px;
+}
 
 .section {
   margin-top: 8px;

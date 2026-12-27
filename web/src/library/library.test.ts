@@ -1,0 +1,206 @@
+// How the page gets to know the photos, also with gaps. The Worker is made up
+// here; what the real one answers is tested in worker/tests.
+import assert from 'node:assert/strict';
+import { beforeEach, mock, test } from 'node:test';
+import type { Changes, FirstBatch, PhotoRow } from '../../../shared/library.ts';
+import { ok } from '../../../shared/result.ts';
+import { cloud as login } from '../cloud/api.ts';
+import { FakeCloud, refusal } from '../import/testing/cloud.ts';
+import { EVENING, MINUTE } from '../import/testing/device.ts';
+import type { SavedLibrary } from './cache.ts';
+import { Library, type LocalPhoto } from './library.ts';
+
+const BATCH = 3;
+/** The flag of a photo that is not backed up. */
+const WAITING = 1;
+const idOf = (number: number) => `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
+const row = (number: number, waiting = false): PhotoRow => [
+  ...([idOf(number), EVENING + number * MINUTE, 1500, 0, 'aabbccdd'] as const),
+  waiting ? WAITING : 0,
+];
+
+let cloud: FakeCloud;
+/** What the cloud has, the newest first. */
+let photos: PhotoRow[];
+let changes: Changes;
+let libraryId: string;
+/** What the device keeps. */
+let kept: SavedLibrary | null;
+let back = () => {};
+let online = () => {};
+
+beforeEach(() => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  cloud = new FakeCloud();
+  Object.assign(globalThis, { window: globalThis, fetch: cloud.fetch });
+  login.set({ state: 'logged-in', expired: false });
+  photos = [5, 4, 3, 2, 1].map((number) => row(number));
+  libraryId = 'first';
+  changes = { photos: [], change: 5, more: false } as unknown as Changes;
+  kept = null;
+  const batch = (start: number) => {
+    const end = start + BATCH;
+    const next = end < photos.length ? String(end) : null;
+    return { library: libraryId, photos: photos.slice(start, end), next };
+  };
+  cloud.override(/photos\?before=/, () =>
+    Response.json(batch(Number(cloud.requests.at(-1)?.split('=')[1]))),
+  );
+  cloud.override(/photos\/changes/, () =>
+    cloud.requests.at(-1)?.endsWith(`library=${libraryId}`)
+      ? Response.json(changes)
+      : refusal('LIST_OUTDATED', 409),
+  );
+  cloud.override(/photos$/, () => {
+    const first: FirstBatch = { ...batch(0), change: 5, months: [[202612, photos.length]] };
+    return Response.json(first);
+  });
+});
+
+function visit(): Library {
+  const library = new Library({
+    tryRead: async () => ok(kept),
+    trySave: async (saved) => {
+      kept = saved;
+      return ok(true);
+    },
+    tryRemove: async () => {
+      kept = null;
+      return ok(null);
+    },
+    isKept: () => kept !== null,
+    setKept: () => {},
+    onReturn: (work) => (back = work),
+    onOnline: (work) => (online = work),
+  });
+  library.firstScreenShown();
+  return library;
+}
+async function settle(): Promise<void> {
+  for (let quiet = 0; quiet < 20; quiet++) {
+    const before = cloud.activity;
+    await new Promise(setImmediate);
+    if (cloud.activity !== before) quiet = 0;
+  }
+}
+const idsOf = ({ state: { list } }: Library) =>
+  Array.from({ length: list?.length ?? 0 }, (_, index) => Number(list?.id(index).slice(0, 8)));
+
+const local = (number: number, change: Partial<LocalPhoto> = {}): LocalPhoto => ({
+  ...{ id: idOf(number), takenAt: EVENING + number * MINUTE, ratio: 1.5, color: 0 },
+  ...{ name: 'IMG_1.DNG', displayable: true, thumbnail: null, state: 'waiting' },
+  ...change,
+});
+
+test('a second visit goes on where the first list was interrupted', async () => {
+  const first = visit();
+  // The network goes away after the first batch.
+  const { store } = first;
+  const stop = store.subscribe(() => {
+    if (store.get().list) cloud.isOnline = false;
+  });
+  await first.start();
+  stop();
+  assert.deepEqual(idsOf(first), [5, 4, 3]);
+  assert.deepEqual([first.state.error?.code, first.state.confirmed], ['OFFLINE', false]);
+  assert.deepEqual(first.state.missing, [[202612, 2]]);
+
+  cloud.isOnline = true;
+  cloud.requests.length = 0;
+  const second = visit();
+  await second.start();
+  assert.deepEqual(idsOf(second), [5, 4, 3, 2, 1]);
+  assert.deepEqual([second.state.missing, second.state.confirmed], [[], true]);
+  assert.equal(cloud.count(/photos$/), 0);
+});
+
+test('a database that was put back makes the list start over', async () => {
+  const library = visit();
+  await library.start();
+  assert.equal(library.state.list?.length, 5);
+  libraryId = 'another';
+  photos = [row(2), row(1)];
+  back();
+  // What is on the screen stays until the new list is there.
+  assert.equal(library.state.list?.length, 5);
+  await settle();
+  assert.deepEqual(idsOf(library), [2, 1]);
+  const next = visit();
+  await next.start();
+  assert.deepEqual(idsOf(next), [2, 1]);
+});
+
+test('coming back fetches only the changes', async () => {
+  const library = visit();
+  await library.start();
+  cloud.requests.length = 0;
+  changes = {
+    ...{ change: 8, more: false },
+    photos: [[idOf(5)], row(6), row(3, true)],
+  } as unknown as Changes;
+  back();
+  assert.equal(library.state.confirmed, false);
+  await settle();
+  assert.deepEqual(idsOf(library), [6, 4, 3, 2, 1]);
+  assert.equal(cloud.requests.length, 1);
+  assert.equal(library.state.confirmed, true);
+  assert.equal(library.revisionOf(idOf(3)), 1);
+});
+
+test('a request that was lost just before the network came back is sent again', async () => {
+  const library = visit();
+  await library.start();
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => (lose = resolve));
+  const before = cloud.count(/changes/);
+  cloud.override(
+    /changes/,
+    async () => {
+      await lost;
+      throw new TypeError('Failed to fetch');
+    },
+    1,
+  );
+  back();
+  await settle();
+  online();
+  lose();
+  await settle();
+  assert.equal(cloud.count(/changes/), before + 2);
+  assert.deepEqual([library.state.error, library.state.confirmed], [null, true]);
+});
+
+test('photos of this device are between the others', async () => {
+  const library = visit();
+  await library.start();
+  const thumbnail = new Blob(['small']);
+  library.setLocal([local(3, { state: 'failed' }), local(2.5, { id: idOf(9), thumbnail })]);
+  assert.deepEqual(idsOf(library), [5, 4, 3, 9, 2, 1]);
+  const { list } = library.state;
+  assert.deepEqual(
+    [2, 3, 4].map((index) => list?.at(index).backedUp),
+    [false, false, true],
+  );
+  assert.match(library.thumbnailOf({ id: idOf(9), thumbnail: null }) ?? '', /^blob:/);
+  library.setLocal([]);
+  assert.deepEqual(idsOf(library), [5, 4, 3, 2, 1]);
+});
+
+test('photos that wait on another device count, whatever waits here', async () => {
+  photos = [row(5), row(4, true), row(3, true), row(2), row(1)];
+  const library = visit();
+  await library.start();
+  assert.equal(library.state.waitingElsewhere, 2);
+  // This device looks after one of them, and one is in the cloud already.
+  library.setLocal([local(4), local(5)]);
+  assert.equal(library.state.waitingElsewhere, 1);
+});
+
+test('after a logout in another tab, nothing is left', async () => {
+  const library = visit();
+  await library.start();
+  kept = null;
+  back();
+  assert.deepEqual([library.state.list, login.get().state], [null, 'login']);
+});

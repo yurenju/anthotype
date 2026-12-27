@@ -1,39 +1,30 @@
 import { Cloud, CloudAlert, CloudCheck, CloudUpload, Pause } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { describeButton } from '../../import/label.ts';
 import { useImports } from '../../import/status.ts';
 import { useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
-import { Later, laterPart } from '../Later.tsx';
+import { laterPart } from '../later-part.ts';
+import { Later } from '../Later.tsx';
+import { useLibraryStatus } from './use-library-status.ts';
 import barStyles from '../TopBar.module.css';
 
 const CloudPanel = laterPart(async () => (await import('./CloudPanel.tsx')).CloudPanel);
 
-/** Always says the worst first, and `已備份` only when that is known to be true. */
+const ICONS = {
+  cloud: Cloud,
+  alert: CloudAlert,
+  check: CloudCheck,
+  upload: CloudUpload,
+  pause: Pause,
+};
+
 function Label() {
-  const uploading = useImports((status) => status.uploading);
-  const isCopying = useImports((status) => status.copying?.running);
-  const missed = useImports((status) => status.missed.length);
-  const problem = useImports((status) => status.problem);
-  const paused = useImports((status) => status.paused);
-  const isConfirmed = useLibrary((state) => state.confirmed);
-  const elsewhere = useLibrary((state) => state.waitingElsewhere);
-  const [Icon, text] = ((): [typeof Cloud, string] => {
-    if (isCopying) return [CloudUpload, '匯入中'];
-    if (missed) return [CloudAlert, `${missed} 個沒匯入`];
-    if (problem) return [CloudAlert, '備份有問題'];
-    if (!uploading) return [Cloud, '備份'];
-    const { busy, photos, photosDone, failed, withoutImages } = uploading;
-    if (busy) {
-      if (paused) return [Pause, '暫停'];
-      return [CloudUpload, `${photosDone} / ${photos}`];
-    }
-    if (failed.length) return [CloudAlert, `${failed.length} 個失敗`];
-    // The list may be old, and other devices may have added photos since then.
-    if (!isConfirmed) return [Cloud, '備份'];
-    if (elsewhere) return [CloudUpload, `${elsewhere} 張未備份`];
-    if (withoutImages.length) return [CloudAlert, `${withoutImages.length} 張缺預覽`];
-    return [CloudCheck, '已備份'];
-  })();
+  const { icon, text } = describeButton(
+    useImports((status) => status),
+    useLibraryStatus(),
+  );
+  const Icon = ICONS[icon];
   return (
     <>
       <Icon {...ICON} />

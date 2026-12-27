@@ -1,0 +1,132 @@
+// Someone may erase a card because of these texts.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { describeCopied, describePanel } from './describe.ts';
+import { describeButton, type LibraryStatus } from './label.ts';
+import type { ImportStatus, Uploading } from './status.ts';
+
+const NOTHING: ImportStatus = {
+  ...{ uploading: null, problem: null, copying: null, missed: [], canRetry: false },
+  ...{ paused: false, confirming: false, message: null },
+};
+const DONE: Uploading = {
+  ...{ busy: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 },
+  ...{ failed: [], withoutImages: [], imagesLater: 0, duplicates: [], waitingDuplicates: [] },
+  ...{ minutesLeft: null, trouble: null },
+};
+const BUSY: Uploading = { ...DONE, busy: true, photos: 2, bytes: 10 };
+const LIBRARY: LibraryStatus = { photos: 1200, confirmed: true, error: null, waitingElsewhere: 0 };
+const COPYING = { running: true, photos: 2, photosDone: 1, bytes: 10, bytesDone: 5 };
+
+/** All that the panel says, and the names of its buttons in brackets. */
+const read = (status: Partial<ImportStatus>, library = {}, isPhone = false) =>
+  describePanel({ ...NOTHING, ...status }, { ...LIBRARY, ...library }, isPhone)
+    .map(({ title, lines, status, actions }) =>
+      [title, ...lines, status, ...actions.map((action) => `[${action}]`)]
+        .filter(Boolean)
+        .join(' '),
+    )
+    .join('\n');
+const label = (status: Partial<ImportStatus>, library = {}) =>
+  describeButton({ ...NOTHING, ...status }, { ...LIBRARY, ...library }).text;
+
+test('all is only backed up when the library says so', () => {
+  assert.equal(label({ uploading: DONE }), '已備份');
+  assert.match(read({ uploading: DONE }), /所有照片都備份好了 1,200 張/);
+  for (const library of [
+    { confirmed: false },
+    { confirmed: false, error: 'OFFLINE' },
+    { waitingElsewhere: 3 },
+  ]) {
+    assert.notEqual(label({ uploading: DONE }, library), '已備份');
+    assert.doesNotMatch(read({ uploading: DONE }, library), /所有照片都備份好了/);
+  }
+  assert.equal(label({ uploading: DONE }, { waitingElsewhere: 3 }), '3 張未備份');
+});
+
+test('it says when it cannot know what still waits here', () => {
+  const status = { problem: 'DEVICE_STORAGE_FAILED' } as const;
+  assert.equal(label(status), '備份有問題');
+  assert.match(read(status), /^不知道這台裝置上還有沒有照片等著上傳 .*\[restart\]$/);
+  // The program for imports did not load.
+  assert.match(read({ problem: 'PROGRAM_NOT_LOADED' }), /程式沒有載入.*\[restart\]/);
+});
+
+test('while files are copied, nobody is told to close the page', () => {
+  const text = read({ copying: COPYING, uploading: BUSY });
+  assert.match(text, /匯入完之前，請不要關掉這一頁/);
+  assert.doesNotMatch(text, /下次打開會接著傳/);
+  assert.match(text, /1 \/ 2，先不要拔記憶卡/);
+  assert.match(read({ uploading: BUSY }), /關掉這一頁也沒關係，下次打開會接著傳/);
+  assert.match(read({ uploading: BUSY }, {}, true), /上傳時請讓這一頁開著/);
+});
+
+test('what only waits on this device is not said to be in the library', () => {
+  const waiting = read({ uploading: { ...BUSY, waitingDuplicates: ['copy.JPG'] } });
+  assert.match(waiting, /1 個檔案的內容已經在這台裝置上，還沒上傳，沒有再存一次：copy\.JPG/);
+  assert.doesNotMatch(waiting, /已經在圖庫/);
+  const known = read({ uploading: { ...DONE, duplicates: ['a', 'b', 'c', 'd', 'e'] } });
+  assert.match(known, /5 個檔案的內容已經在圖庫，沒有再傳一次：a、b、c，還有 2 個/);
+});
+
+test('files that are only on the card come first, and the card has to stay', () => {
+  const missed = [{ name: 'P1.dng', code: 'FILE_UNREADABLE' }] as const;
+  const status = { uploading: DONE, missed: [...missed], copying: { ...COPYING, running: false } };
+  assert.equal(label(status), '1 個沒匯入');
+  const text = read({ ...status, canRetry: true });
+  assert.match(text, /1 個檔案沒有匯入 P1\.dng .*先不要清空記憶卡。 \[retry-copying\]/);
+  assert.doesNotMatch(text, /可以拔掉記憶卡|所有照片都備份好了/);
+  // After a reload.
+  assert.match(read(status), /請再選一次這些檔案。 \[dismiss-missed\]$/m);
+});
+
+test('a file that has failed is named, and its copy is not promised when it is lost', () => {
+  const bad = { name: 'P1.JPG', code: 'UPLOAD_CORRUPT' } as const;
+  const lost = { name: 'P2.JPG', code: 'DEVICE_FILE_MISSING' } as const;
+  const failed = (...failed: (typeof bad | typeof lost)[]) => ({ uploading: { ...DONE, failed } });
+  assert.equal(label(failed(bad)), '1 個失敗');
+  assert.match(read(failed(bad)), /1 個檔案沒有傳上去 P1\.JPG .*它們還在這台裝置上。 \[retry-up/);
+  assert.match(read(failed(bad, lost)), /其他的還在這台裝置上/);
+  assert.doesNotMatch(read(failed(lost)), /還在這台裝置上/);
+  assert.doesNotMatch(read(failed(bad)), /所有照片都備份好了/);
+});
+
+test('missing pictures are a smaller problem than missing files', () => {
+  const uploading = { ...DONE, withoutImages: [{ name: 'P1.JPG', code: 'STORAGE_FAILED' }] };
+  const status = { uploading } as Partial<ImportStatus>;
+  assert.equal(label(status), '1 張缺預覽');
+  assert.match(read(status), /所有照片都備份好了/);
+  assert.match(read(status), /原檔已經在雲端，不受影響/);
+  assert.match(read({ uploading: { ...BUSY, imagesLater: 2 } }), /2 個檔案的縮圖和預覽圖還沒做/);
+});
+
+test('an upload that waits says why', () => {
+  assert.equal(label({ uploading: BUSY }), '0 / 2');
+  assert.match(
+    read({ uploading: { ...BUSY, minutesLeft: 3 } }),
+    /0 \/ 2，大約還要 3 分鐘 \[pause\]/,
+  );
+  const paused = { uploading: { ...BUSY, trouble: 'OFFLINE' }, paused: true } as const;
+  assert.equal(label(paused), '暫停');
+  assert.match(read(paused), /0 \/ 2，已經暫停 \[resume\]/);
+  assert.doesNotMatch(read(paused), /連不到/);
+  assert.match(read({ ...paused, paused: false }), /連不到伺服器，連上後會接著傳/);
+  const trouble = 'CLOUD_UNAVAILABLE';
+  assert.match(read({ uploading: { ...BUSY, trouble } }), /雲端暫時不能用，之後會自動再試/);
+});
+
+test('it does not say that uploading starts when it does not', () => {
+  const say = (status: Partial<ImportStatus>, isLoggedIn = true, isPhone = true) =>
+    describeCopied({ ...NOTHING, uploading: BUSY, ...status }, isLoggedIn, isPhone);
+  assert.equal(say({}), '已經存好，開始上傳');
+  assert.equal(say({ paused: true }), '已經存好，上傳暫停中');
+  assert.equal(say({ uploading: { ...BUSY, trouble: 'OFFLINE' } }), '已經存好，連上網路後會上傳');
+  assert.equal(
+    say({ uploading: { ...BUSY, trouble: 'DATABASE_BUSY' } }),
+    '已經存好，之後會自動上傳',
+  );
+  assert.equal(say({}, false), '已經存好，登入後會上傳');
+  assert.equal(say({ uploading: DONE }), '等著上傳的照片都備份好了');
+  // On a computer, the card is what someone waits for.
+  assert.equal(say({ paused: true }, true, false), '可以拔掉記憶卡了');
+});

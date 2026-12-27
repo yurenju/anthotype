@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
 import { cloud } from '../../cloud/api.ts';
-import { ERROR_TEXTS } from '../../errors.ts';
 import { announce } from '../../import/status.ts';
 import {
   address,
@@ -12,13 +11,16 @@ import {
   openPanel,
   type Panel,
   switchPhoto,
+  togglePanel,
   useOpenPanel,
 } from '../../library/address.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
 import { tryDownload } from '../../library/download.ts';
 import type { ShownFile } from '../../library/files.ts';
 import { library, useLibrary } from '../../library/library.ts';
-import { type Opened, previews, useOpened } from '../../library/previews.ts';
+import type { Opened } from '../../library/preview-loader.ts';
+import { describePreview } from '../../library/preview-status.ts';
+import { previews, useOpened } from '../../library/previews.ts';
 import { ICON } from '../icon.ts';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
 import { PhotoStage, type StagePhoto } from './PhotoStage.tsx';
@@ -129,7 +131,6 @@ export function OnePhoto({ id }: { id: string }) {
   const download = useDownload(id);
   const files = opened?.files;
   const only = files?.length === 1 && files[0]?.state === 'stored' ? files[0] : null;
-  const toggle = (wanted: Panel) => (panel === wanted ? closeNext() : openPanel(wanted));
   const backName = panel ? '收起面板' : '回到圖庫';
   return (
     <section className={styles.one} aria-label="照片">
@@ -163,7 +164,7 @@ export function OnePhoto({ id }: { id: string }) {
           data-panel="info"
           aria-expanded={panel === 'info'}
           aria-controls="photo-panel"
-          onClick={() => toggle('info')}
+          onClick={() => togglePanel('info')}
         >
           <Info {...ICON} />
           資訊
@@ -175,7 +176,7 @@ export function OnePhoto({ id }: { id: string }) {
           aria-controls={only ? undefined : 'photo-panel'}
           onClick={() => {
             if (only && panel !== 'original') download.start(only);
-            else toggle('original');
+            else togglePanel('original');
           }}
         >
           <Download {...ICON} />
@@ -228,41 +229,25 @@ interface StateProps {
   onRetry: () => void;
 }
 
-/** Why there is only the thumbnail, or nothing at all. */
 function PreviewState({ photo, opened, isLocal, onRetry }: StateProps) {
+  const status = describePreview(photo, opened, isLocal);
   // Always there, or screen readers would not say what appears in it.
   return (
     <div role="status" className={styles.states}>
-      {photo?.displayable === false ? null : <Missing {...{ photo, opened, isLocal, onRetry }} />}
-    </div>
-  );
-}
-
-function Missing({ photo, opened, isLocal, onRetry }: StateProps) {
-  if (opened?.image) return null;
-  if (!opened || opened.state === 'loading' || opened.state === 'gone') {
-    return (
-      <div key="loading" className={`${styles.state} ${styles.loading}`}>
-        <p>載入中…</p>
-      </div>
-    );
-  }
-  const start = photo?.thumbnail ? '現在看到的是縮圖。' : '';
-  const reason = opened.error
-    ? ERROR_TEXTS[opened.error.code].title
-    : isLocal
-      ? '預覽圖還沒做好'
-      : '預覽圖還沒上傳';
-  return (
-    <div className={styles.state}>
-      <CircleAlert {...ICON} />
-      <p>
-        {start}
-        {reason}
-      </p>
-      <button type="button" onClick={onRetry}>
-        再試一次
-      </button>
+      {status?.isLoading && (
+        <div key="loading" className={`${styles.state} ${styles.loading}`}>
+          <p>{status.text}</p>
+        </div>
+      )}
+      {status && !status.isLoading && (
+        <div key="missing" className={styles.state}>
+          <CircleAlert {...ICON} />
+          <p>{status.text}</p>
+          <button type="button" onClick={onRetry}>
+            再試一次
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -11,7 +11,7 @@ import {
   partCount,
   partSize,
 } from '../../../../shared/library.ts';
-import { shotOf } from '../../../../shared/photos.ts';
+import { findPhoto, nameOf, shotOf, startOfSecond } from '../../../../shared/photos.ts';
 
 interface CloudFile {
   photoId: string;
@@ -20,6 +20,7 @@ interface CloudFile {
   capturedAt: number | null;
   /** What was announced last. */
   displayable: boolean;
+  importId: string;
   stored: boolean;
 }
 interface CloudPhoto {
@@ -36,6 +37,9 @@ export const refusal = (code: ErrorCode, status: number): Response =>
 const bytesOf = async (body: BodyInit | null | undefined) =>
   new Uint8Array(await new Response(body ?? null).arrayBuffer());
 
+const isSameSecond = (one: number | null, other: number | null) =>
+  one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
+
 type Answer = (init: RequestInit) => Response | Promise<Response>;
 
 export class FakeCloud {
@@ -50,10 +54,13 @@ export class FakeCloud {
   /** Goes up when something happens here. */
   activity = 0;
 
-  /** Answers these requests in another way, until the returned function is called. */
+  /**
+   * Answers these requests in another way, until the returned function is
+   * called. The last one counts first.
+   */
   override(pattern: RegExp, answer: Answer, times = Number.POSITIVE_INFINITY): () => void {
     const override = { pattern, answer, times };
-    this.#overrides.push(override);
+    this.#overrides.unshift(override);
     return () => (override.times = 0);
   }
 
@@ -115,35 +122,64 @@ export class FakeCloud {
   }
 
   #check({ files }: CheckFiles): Response {
-    const known = files.map((file) => ('hash' in file ? this.files.get(file.hash) : undefined));
+    const known = files.map((file) =>
+      'hash' in file
+        ? this.files.get(file.hash)
+        : [...this.files.values()].find(
+            ({ name, size, capturedAt }) =>
+              name === nameOf(file.name) &&
+              size === file.size &&
+              isSameSecond(capturedAt, file.capturedAt),
+          ),
+    );
+    // For content that nobody has sent, the same shot in the same second.
+    const photos = files.map((file, index) => {
+      if (known[index] || !('hash' in file)) return known[index]?.photoId ?? null;
+      const { name = '', capturedAt = null } = file;
+      const partner = [...this.files.values()].find(
+        (other) =>
+          shotOf(other.name) === shotOf(name) && isSameSecond(other.capturedAt, capturedAt),
+      );
+      return partner?.photoId ?? null;
+    });
     const states = known.map((file): FileState =>
       file ? (file.stored ? 'stored' : 'waiting') : 'new',
     );
-    return Response.json({ files: states, photos: known.map((file) => file?.photoId ?? null) });
+    return Response.json({ files: states, photos });
   }
 
-  #add({ files }: AddFiles): Response {
-    return Response.json({ files: files.map((file) => this.announce(file)) });
+  #add({ importId, files }: AddFiles): Response {
+    // Those with a capture time first, like the real one.
+    const order = files.toSorted(
+      (a, b) => Number(a.capturedAt === null) - Number(b.capturedAt === null),
+    );
+    return Response.json({ files: order.map((file) => this.announce(file, importId)) });
   }
 
-  announce(file: NewFile): AddedFile {
+  announce(file: NewFile, importId = 'import'): AddedFile {
     const { hash, name, size, capturedAt, displayable } = file;
     const before = this.files.get(hash);
-    const partner = [...this.files.values()].find(
-      (other) =>
-        capturedAt !== null &&
-        other.capturedAt === capturedAt &&
-        shotOf(other.name) === shotOf(name),
-    );
-    const photoId = before?.photoId ?? partner?.photoId ?? file.photoId;
+    const photoId = before?.photoId ?? this.#partnerOf(file, importId) ?? file.photoId;
     const stored = before?.stored ?? false;
-    this.files.set(hash, { photoId, name, size, capturedAt, displayable, stored });
+    this.files.set(hash, { photoId, name, size, capturedAt, displayable, stored, importId });
     const photo = this.photos.get(photoId) ?? { thumbnail: null, preview: null };
     this.photos.set(photoId, photo);
     return {
       ...{ hash, photoId, stored },
       ...{ thumbnail: photo.thumbnail !== null, preview: photo.preview !== null },
     };
+  }
+
+  #partnerOf(file: NewFile, importId: string): string | undefined {
+    const photos = [...Map.groupBy(this.files.values(), ({ photoId }) => photoId)].map(
+      ([photoId, files]) => ({
+        photoId,
+        names: files.map(({ name }) => name),
+        capturedAt: files.find(({ capturedAt }) => capturedAt !== null)?.capturedAt ?? null,
+        sameImport: files.some((other) => other.importId === importId),
+      }),
+    );
+    return findPhoto(file, photos)?.photoId;
   }
 
   #store(hash: string, content: Uint8Array): Response {

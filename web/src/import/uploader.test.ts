@@ -257,9 +257,8 @@ test('without a network, everything waits, and goes on as soon as it is back', a
   assert.equal(tab.uploader.trouble, 'OFFLINE');
   assert.deepEqual(device.summary(tab).failed, []);
   assert.equal(device.copies.size, 2);
-  device.cloud.isOnline = true;
   const back = device.clock.now();
-  tab.uploader.wake();
+  await device.goOnline();
   await device.until(nothingLeft);
   assert.equal(device.clock.now(), back);
   assert.equal(device.cloud.stored.length, 2);
@@ -271,16 +270,16 @@ test('uploads can be paused, also over a reload', async () => {
   const release = cloud.override(/parts\/2$/, () => new Promise(() => {}));
   const first = await device.open();
   await device.until(() => cloud.count(/parts\/2$/) === 1);
-  first.uploader.set({ paused: true });
+  device.pause(true);
   release();
   const sent = cloud.count(/uploads/);
   await device.pass(HOUR);
   first.close();
-  const second = await device.open({ paused: true });
+  await device.open();
   await device.pass(HOUR);
   assert.equal(cloud.count(/uploads/), sent);
   assert.equal(device.record('P1.dng').failure, null);
-  second.uploader.set({ paused: false });
+  device.pause(false);
   await device.until(nothingLeft);
   assert.equal(cloud.count(/parts\/1$/), 1);
 });
@@ -295,7 +294,8 @@ function addKnown() {
 test('what the library has already leaves the device soon, also during a pause', async () => {
   addKnown();
   device.add('P2.JPG', 'new', { capturedAt: EVENING + MINUTE });
-  const tab = await device.open({ paused: true });
+  device.pause(true);
+  const tab = await device.open();
   await device.until(() => device.copies.size === 1);
   await device.pass(MINUTE);
   assert.deepEqual(device.summary(tab).duplicates, ['copy of P1.JPG']);
@@ -309,7 +309,8 @@ test('what the library has already leaves the device soon, also during a pause',
 test('without a network, that happens as soon as it is back', async () => {
   addKnown();
   device.cloud.isOnline = false;
-  const tab = await device.open({ paused: true });
+  device.pause(true);
+  const tab = await device.open();
   await device.pass(HOUR);
   assert.equal(device.copies.size, 1);
   assert.deepEqual(device.summary(tab).duplicates, []);

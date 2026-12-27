@@ -64,6 +64,42 @@ const KEPT = 'library';
 /** If the thumbnails never arrive, the other photos should. */
 const LONGEST_WAIT = 5000;
 
+/** Everything around it that a test replaces. */
+export interface LibrarySurroundings {
+  tryRead(): Promise<Result<SavedLibrary | null>>;
+  trySave(saved: SavedLibrary, isNew: boolean): Promise<Result<boolean>>;
+  tryRemove(): Promise<Result<null>>;
+  /** Whether this device has a list. All tabs know it. */
+  isKept(): boolean;
+  setKept(isKept: boolean): void;
+  /** Someone comes back to the page, or another tab has logged out. */
+  onReturn(work: () => void): void;
+  /** The network is back. */
+  onOnline(work: () => void): void;
+}
+
+const browser: LibrarySurroundings = {
+  tryRead: tryReadLibrary,
+  trySave: trySaveLibrary,
+  tryRemove: tryRemoveLibrary,
+  isKept: () => Boolean(localStorage.getItem(KEPT)),
+  setKept: (isKept) => (isKept ? localStorage.setItem(KEPT, '1') : localStorage.removeItem(KEPT)),
+  onReturn: (work) => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') work();
+    });
+    // Another tab has logged out.
+    addEventListener('storage', ({ key, newValue }) => {
+      if (key === KEPT && newValue === null) work();
+    });
+    // The browser has kept this page as it was when someone left it.
+    addEventListener('pageshow', ({ persisted }) => {
+      if (persisted) work();
+    });
+  },
+  onOnline: (work) => addEventListener('online', work),
+};
+
 const copyOf = (first: FirstBatch): SavedLibrary => ({
   copy: crypto.randomUUID(),
   library: first.library,
@@ -86,6 +122,7 @@ const toRow = (photo: LocalPhoto): PhotoRow => [
 
 export class Library {
   readonly store = new Store<State>(NOTHING);
+  readonly #around: LibrarySurroundings;
   /** What the server has, without the photos that only this device knows. */
   #saved: SavedLibrary | null = null;
   #refreshing: Promise<void> | null = null;
@@ -99,6 +136,10 @@ export class Library {
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
 
+  constructor(around = browser) {
+    this.#around = around;
+  }
+
   get state(): State {
     return this.store.get();
   }
@@ -110,24 +151,14 @@ export class Library {
 
   /** Call it once. */
   async start(): Promise<void> {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') this.#returned();
-    });
-    addEventListener('online', () => void this.#reconnected());
-    // Another tab has logged out.
-    addEventListener('storage', ({ key, newValue }) => {
-      if (key === KEPT && newValue === null) this.#returned();
-    });
-    // The browser has kept this page as it was when someone left it.
-    addEventListener('pageshow', ({ persisted }) => {
-      if (persisted) this.#returned();
-    });
+    this.#around.onReturn(() => this.#returned());
+    this.#around.onOnline(() => void this.#reconnected());
     cloud.subscribe(() => {
       if (cloud.get().state === 'logged-in' && !this.state.list) void this.refresh();
     });
 
-    const saved = await tryReadLibrary();
-    if (saved.ok && saved.value && localStorage.getItem(KEPT)) {
+    const saved = await this.#around.tryRead();
+    if (saved.ok && saved.value && this.#around.isKept()) {
       this.#isKept = true;
       this.#show(saved.value);
     }
@@ -143,7 +174,7 @@ export class Library {
   #returned(): void {
     // It may have been hours.
     this.store.set({ confirmed: false });
-    if (this.#isKept && !localStorage.getItem(KEPT)) {
+    if (this.#isKept && !this.#around.isKept()) {
       this.#forget();
       cloud.set({ state: 'login', expired: false });
     } else if (cloud.get().expired) {
@@ -234,15 +265,15 @@ export class Library {
   async #save(isNew: boolean): Promise<void> {
     const visit = this.#visit;
     if (!this.#saved) return;
-    const result = await trySaveLibrary(this.#saved, isNew);
+    const result = await this.#around.trySave(this.#saved, isNew);
     if (visit !== this.#visit) {
       // The logout came while it was being written.
-      if (isNew) void tryRemoveLibrary().then(() => {});
+      if (isNew) void this.#around.tryRemove().then(() => {});
       return;
     }
     if (!result.ok) return console.warn(result.error);
     if (!result.value) return;
-    localStorage.setItem(KEPT, '1');
+    this.#around.setKept(true);
     this.#isKept = true;
   }
 
@@ -311,8 +342,8 @@ export class Library {
    */
   async clear(): Promise<void> {
     this.#forget();
-    localStorage.removeItem(KEPT);
-    const result = await tryRemoveLibrary();
+    this.#around.setKept(false);
+    const result = await this.#around.tryRemove();
     if (!result.ok) console.warn(result.error);
   }
 

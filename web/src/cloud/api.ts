@@ -13,6 +13,13 @@ interface Cloud {
 export const cloud = new Store<Cloud>({ state: null, expired: false });
 export const useCloud = <S>(select: (value: Cloud) => S): S => useStore(cloud, select);
 
+/**
+ * After a logout, nobody may see the photos. But when the login has only
+ * expired, the list is still on this device, see `LoginGate`.
+ */
+export const maySeePhotos = (state: Cloud['state'], hasList: boolean): boolean =>
+  state === 'logged-in' || (hasList && (state === null || state === 'login'));
+
 /** What index.html has asked for while this code was still loading. */
 interface Early {
   path: string;

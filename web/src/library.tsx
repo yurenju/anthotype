@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
-import { library, type LocalPhoto } from './library/library.ts';
+import { library } from './library/library.ts';
 import { previews } from './library/previews.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
 import { Library } from './ui/library/Library.tsx';
@@ -31,7 +31,6 @@ const api = {
       imports: imports.get(),
     };
   },
-  setLocal: (photos: LocalPhoto[]) => library.setLocal(photos),
   refresh: library.refresh,
 };
 declare global {

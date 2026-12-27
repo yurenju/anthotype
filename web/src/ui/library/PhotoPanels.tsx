@@ -11,7 +11,8 @@ import {
   mergeDetails,
 } from '../../library/details.ts';
 import type { ShownFile } from '../../library/files.ts';
-import { type Opened, previews } from '../../library/previews.ts';
+import type { Opened } from '../../library/preview-loader.ts';
+import { previews } from '../../library/previews.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';
 

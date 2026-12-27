@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect } from 'react';
 import { AppError } from '../../../../shared/errors.ts';
-import { useCloud } from '../../cloud/api.ts';
+import { maySeePhotos, useCloud } from '../../cloud/api.ts';
 import { putLinkTokenBack, takeLinkToken } from '../../cloud/session.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { Store, useStore } from '../../store.ts';
-import { Later, laterPart } from '../Later.tsx';
+import { laterPart } from '../later-part.ts';
+import { Later } from '../Later.tsx';
 import { ErrorNote } from './ErrorNote.tsx';
 import { Screen } from './Screen.tsx';
 import styles from './login.module.css';
@@ -52,7 +53,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
       />
     );
   }
-  if (state === 'logged-in' || (hasList && (state === null || state === 'login'))) {
+  if (maySeePhotos(state, hasList)) {
     return (
       <>
         {children}
@@ -60,7 +61,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
       </>
     );
   }
-  if (state !== null) {
+  if (state !== null && state !== 'logged-in') {
     return (
       <Later
         part={LoginScreens}
