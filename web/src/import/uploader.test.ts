@@ -1,0 +1,485 @@
+// What the uploader does when something goes wrong. The network, the files and
+// the time are made up, see testing/device.ts.
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import type { AddFiles } from '../../../shared/library.ts';
+import { failed } from '../../../shared/result.ts';
+import { cloud as login } from '../cloud/api.ts';
+import { refusal, sha256 } from './testing/cloud.ts';
+import { Device, drawn, EVENING, HOUR, MINUTE } from './testing/device.ts';
+
+const MB = 1024 * 1024;
+/** Three parts. */
+const large = () => new Uint8Array(20 * MB).fill(7);
+const cannot = (code: ErrorCode) => async () =>
+  failed(new AppError({ code, stage: 'test', message: '' }));
+
+let device: Device;
+beforeEach((t) => {
+  device = new Device();
+  // It reports everything that goes wrong, which is all that happens here.
+  if ('mock' in t) t.mock.method(console, 'warn', () => {});
+});
+
+const isStored = (name: string) => () => device.cloud.stored.includes(name);
+const nothingLeft = () => device.copies.size === 0;
+
+test('a photo arrives with its pictures, and only then leaves the device', async () => {
+  device.add('P1.JPG', 'photo');
+  let copiesAtUpload = 0;
+  const { cloud } = device;
+  cloud.override(
+    /PUT \/api\/files/,
+    () => {
+      copiesAtUpload = device.copies.size;
+      return refusal('DATABASE_BUSY', 503);
+    },
+    1,
+  );
+  await device.open();
+  await device.until(nothingLeft);
+  assert.equal(copiesAtUpload, 1);
+  assert.deepEqual(cloud.stored, ['P1.JPG']);
+  await device.settle();
+  const photo = cloud.photoOf('P1.JPG');
+  assert.equal(await photo?.thumbnail?.text(), 'thumbnail');
+  assert.equal(await photo?.preview?.text(), 'preview');
+  // Other devices see something before the original has arrived.
+  const order = cloud.requests.map(
+    (request) => /thumbnail|preview|files\/\w{64}/.exec(request)?.[0],
+  );
+  assert.ok(order.indexOf('thumbnail') < order.findIndex((name) => name?.startsWith('files/')));
+});
+
+test('at most three files are sent at the same time', async () => {
+  for (let i = 0; i < 8; i++)
+    device.add(`P${i}.JPG`, `photo ${i}`, { capturedAt: EVENING + i * MINUTE });
+  device.cloud.override(/PUT \/api\/files/, () => new Promise(() => {}));
+  await device.open();
+  await device.pass(MINUTE);
+  assert.equal(device.cloud.count(/PUT \/api\/files/), 3);
+});
+
+test('one bad file does not stop the others, and can be tried again', async () => {
+  const bad = device.add('P1.JPG', 'bad');
+  device.add('P2.JPG', 'good', { capturedAt: EVENING + MINUTE });
+  device.add('P3.dng', 'raw', { capturedAt: EVENING + MINUTE });
+  const repair = device.cloud.override(new RegExp(`PUT /api/files/${bad.hash}`), () =>
+    refusal('UPLOAD_CORRUPT', 422),
+  );
+  const tab = await device.open();
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  assert.deepEqual(device.cloud.stored, ['P2.JPG', 'P3.dng']);
+  // Only this one is still needed here.
+  assert.deepEqual([...device.copies.keys()], [bad.id]);
+  const { busy, failed, photosDone } = device.summary(tab);
+  assert.deepEqual(failed, [{ name: 'P1.JPG', code: 'UPLOAD_CORRUPT' }]);
+  assert.deepEqual([busy, photosDone], [false, 2]);
+  assert.equal(device.cloud.count(/PUT \/api\/files/), 4 + 2);
+  repair();
+  await tab.uploader.retry();
+  await device.until(nothingLeft);
+  assert.equal(device.record('P1.JPG').failure, null);
+  assert.equal(device.cloud.stored.length, 3);
+});
+
+test('pictures that the cloud does not take never stop the original', async () => {
+  device.add('P1.JPG', 'photo');
+  const repair = device.cloud.override(/PUT \/api\/photos/, () => refusal('STORAGE_FAILED', 500));
+  const tab = await device.open();
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+  assert.equal(device.copies.size, 0);
+  const { failed, withoutImages, busy } = device.summary(tab);
+  assert.deepEqual([failed, busy], [[], false]);
+  assert.deepEqual(withoutImages, [{ name: 'P1.JPG', code: 'STORAGE_FAILED' }]);
+  repair();
+  await tab.uploader.retry();
+  await device.until(() => device.cloud.photoOf('P1.JPG')?.preview !== null);
+  await device.settle();
+  assert.deepEqual(device.summary(tab).withoutImages, []);
+});
+
+test('pictures that cannot be read never stop the original', async () => {
+  device.digest = () => Promise.reject(new DOMException('', 'NotReadableError'));
+  device.add('P1.JPG', 'photo');
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  await device.pass(HOUR);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+  const { busy, withoutImages } = device.summary(tab);
+  assert.deepEqual([busy, withoutImages], [false, []]);
+  assert.equal(device.cloud.photoOf('P1.JPG')?.thumbnail, null);
+});
+
+test('pictures that the cloud will never take are not sent again', async () => {
+  device.add('P1.JPG', 'photo');
+  device.cloud.override(/PUT \/api\/photos/, () => refusal('REQUEST_INVALID', 400));
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  await device.pass(HOUR);
+  assert.equal(device.cloud.count(/PUT \/api\/photos/), 2);
+  const { busy, withoutImages } = device.summary(tab);
+  assert.deepEqual([busy, withoutImages], [false, []]);
+});
+
+test('the pictures of the JPEG replace those of its RAW', async () => {
+  device.draw = async ({ kind }) => drawn({ preview: new Blob([kind], { type: 'image/webp' }) });
+  const previewOf = () => device.cloud.photoOf('P1.dng')?.preview?.text();
+  device.add('P1.dng', 'raw');
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.equal(await previewOf(), 'raw');
+  device.add('P1.JPG', 'photo');
+  tab.uploader.tick();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.equal(await previewOf(), 'jpeg');
+  assert.equal(device.cloud.photos.size, 1);
+});
+
+test('a file whose announcement is refused does not take the others with it', async () => {
+  // Without pictures to make, both are announced at once.
+  const strange = device.add('P1.JPG', 'strange', { needsImages: false });
+  device.add('P2.JPG', 'good', { needsImages: false, capturedAt: EVENING + MINUTE });
+  const { cloud } = device;
+  cloud.override(/^POST \/api\/files$/, ({ body }) => {
+    const { files } = JSON.parse(body as string) as AddFiles;
+    return files.some(({ hash }) => hash === strange.hash)
+      ? refusal('REQUEST_INVALID', 400)
+      : Response.json({ files: files.map((file) => cloud.announce(file)) });
+  });
+  const tab = await device.open();
+  await device.until(isStored('P2.JPG'));
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  assert.equal(device.record('P2.JPG').failure, null);
+  assert.deepEqual(device.summary(tab).failed, [{ name: 'P1.JPG', code: 'REQUEST_INVALID' }]);
+});
+
+test('a large file goes on after a reload with the parts that are missing', async () => {
+  const content = large();
+  device.add('P1.dng', content);
+  const release = device.cloud.override(/parts\/2$/, () => new Promise(() => {}));
+  const tab = await device.open();
+  await device.until(() => device.cloud.count(/parts\/2$/) === 1);
+  assert.equal(device.summary(tab).bytesDone, 8 * MB);
+  tab.close();
+  release();
+  await device.open();
+  await device.until(nothingLeft);
+  assert.equal(device.cloud.count(/parts\/1$/), 1);
+  assert.equal(device.cloud.count(/parts\/3$/), 1);
+  assert.equal(device.cloud.files.get(sha256(content))?.stored, true);
+});
+
+test('a large file that the cloud keeps refusing is given up, also after a reload', async () => {
+  device.add('P1.dng', large());
+  const { cloud } = device;
+  cloud.override(/complete$/, () => refusal('UPLOAD_CORRUPT', 422));
+  const refused = () => cloud.count(/complete$/);
+  const first = await device.open();
+  await device.until(() => device.record('P1.dng').failure !== null);
+  assert.equal(refused(), 4);
+  first.close();
+  const second = await device.open();
+  await device.pass(HOUR);
+  assert.equal(refused(), 4);
+  assert.equal(device.record('P1.dng').failure, 'UPLOAD_CORRUPT');
+  // Someone who asks for it gets one more try, not four.
+  await second.uploader.retry();
+  await device.pass(HOUR);
+  assert.equal(refused(), 5);
+  assert.equal(device.record('P1.dng').failure, 'UPLOAD_CORRUPT');
+  assert.equal(device.copies.size, 1);
+});
+
+test('when the login expires, the upload waits for a new one and goes on', async () => {
+  device.add('P1.dng', large());
+  const { cloud } = device;
+  // The session ends in the middle.
+  cloud.override(
+    /parts\/2$/,
+    () => {
+      cloud.isLoggedIn = false;
+      return refusal('LOGIN_REQUIRED', 401);
+    },
+    1,
+  );
+  const tab = await device.open();
+  await device.pass(HOUR);
+  // It asks over the page, and does not count this against the file.
+  assert.equal(login.get().expired, true);
+  assert.equal(device.record('P1.dng').failure, null);
+  assert.equal(cloud.count(/parts/), 2);
+  assert.equal(device.copies.size, 1);
+  cloud.isLoggedIn = true;
+  login.set({ expired: false });
+  await device.until(nothingLeft);
+  assert.deepEqual(cloud.stored, ['P1.dng']);
+  assert.equal(cloud.count(/parts\/1$/), 1);
+  assert.equal(tab.uploader.trouble, null);
+});
+
+test('at the daily limit, files stay and the cloud is not asked all the time', async () => {
+  for (let i = 0; i < 5; i++) device.add(`P${i}.JPG`, `photo ${i}`, { capturedAt: EVENING + i });
+  const { cloud } = device;
+  // What Cloudflare itself answers then is a page.
+  const end = cloud.override(
+    /^POST \/api\/files$/,
+    () => new Response('error code: 1027', { status: 429 }),
+  );
+  const asked = () => cloud.count(/^POST \/api\/files$/);
+  const tab = await device.open();
+  await device.until(() => tab.uploader.trouble !== null);
+  assert.equal(tab.uploader.trouble, 'CLOUD_UNAVAILABLE');
+  await device.pass(HOUR);
+  const before = asked();
+  assert.ok(before < 20, `${before} in the first hour`);
+  // Half an hour is the longest pause.
+  await device.pass(2 * HOUR);
+  assert.ok(asked() - before <= 5, `${asked() - before} in the next two hours`);
+  assert.deepEqual(device.summary(tab).failed, []);
+  assert.equal(device.copies.size, 5);
+  end();
+  await device.pass(HOUR);
+  assert.equal(cloud.stored.length, 5);
+  assert.equal(device.copies.size, 0);
+});
+
+test('without a network, everything waits, and goes on as soon as it is back', async () => {
+  device.add('P1.dng', large());
+  device.add('P2.JPG', 'photo', { capturedAt: EVENING + MINUTE });
+  device.cloud.isOnline = false;
+  const tab = await device.open();
+  await device.pass(3 * HOUR);
+  assert.equal(tab.uploader.trouble, 'OFFLINE');
+  assert.deepEqual(device.summary(tab).failed, []);
+  assert.equal(device.copies.size, 2);
+  device.cloud.isOnline = true;
+  const back = device.clock.now();
+  tab.uploader.wake();
+  await device.until(nothingLeft);
+  assert.equal(device.clock.now(), back);
+  assert.equal(device.cloud.stored.length, 2);
+});
+
+test('uploads can be paused, also over a reload', async () => {
+  device.add('P1.dng', large());
+  const { cloud } = device;
+  const release = cloud.override(/parts\/2$/, () => new Promise(() => {}));
+  const first = await device.open();
+  await device.until(() => cloud.count(/parts\/2$/) === 1);
+  first.uploader.set({ paused: true });
+  release();
+  const sent = cloud.count(/uploads/);
+  await device.pass(HOUR);
+  first.close();
+  const second = await device.open({ paused: true });
+  await device.pass(HOUR);
+  assert.equal(cloud.count(/uploads/), sent);
+  assert.equal(device.record('P1.dng').failure, null);
+  second.uploader.set({ paused: false });
+  await device.until(nothingLeft);
+  assert.equal(cloud.count(/parts\/1$/), 1);
+});
+
+/** The library has this content, and the device chooses it once more. */
+function addKnown() {
+  const file = device.add('copy of P1.JPG', 'known');
+  device.cloud.announce({ ...file, name: 'P1.JPG', photoId: 'known photo' });
+  (device.cloud.files.get(file.hash) ?? assert.fail()).stored = true;
+}
+
+test('what the library has already leaves the device soon, also during a pause', async () => {
+  addKnown();
+  device.add('P2.JPG', 'new', { capturedAt: EVENING + MINUTE });
+  const tab = await device.open({ paused: true });
+  await device.until(() => device.copies.size === 1);
+  await device.pass(MINUTE);
+  assert.deepEqual(device.summary(tab).duplicates, ['copy of P1.JPG']);
+  assert.equal(device.record('copy of P1.JPG').photoId, 'known photo');
+  // The new one still waits.
+  assert.equal(device.record('P2.JPG').stored, false);
+  assert.equal(device.record('P2.JPG').photoId, null);
+  assert.equal(device.cloud.count(/PUT/), 0);
+});
+
+test('without a network, that happens as soon as it is back', async () => {
+  addKnown();
+  device.cloud.isOnline = false;
+  const tab = await device.open({ paused: true });
+  await device.pass(HOUR);
+  assert.equal(device.copies.size, 1);
+  assert.deepEqual(device.summary(tab).duplicates, []);
+  assert.equal(device.summary(tab).busy, true);
+  device.cloud.isOnline = true;
+  tab.uploader.wake();
+  await device.settle();
+  assert.equal(device.copies.size, 0);
+  assert.equal(device.summary(tab).busy, false);
+});
+
+test('without the decoder, the original is backed up and its pictures come later', async () => {
+  device.add('P1.dng', 'raw');
+  device.draw = cannot('PROGRAM_NOT_LOADED');
+  const tab = await device.open();
+  await device.until(isStored('P1.dng'));
+  await device.pass(HOUR);
+  assert.equal(device.summary(tab).imagesLater, 1);
+  assert.deepEqual(device.summary(tab).withoutImages, []);
+  // They can only be made from it.
+  assert.equal(device.copies.size, 1);
+  tab.close();
+  device.draw = async () => drawn();
+  const next = await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.equal(await device.cloud.photoOf('P1.dng')?.preview?.text(), 'preview');
+  assert.equal(device.summary(next).imagesLater, 0);
+});
+
+test('closing the page while a picture is made does not count against the file', async () => {
+  device.add('P1.dng', 'raw');
+  device.draw = () => new Promise(() => {});
+  for (let time = 1; time <= 4; time++) {
+    const tab = await device.open();
+    await device.settle();
+    assert.equal(device.draws, time);
+    tab.close();
+  }
+  device.draw = async () => drawn();
+  await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.equal(await device.cloud.photoOf('P1.dng')?.preview?.text(), 'preview');
+});
+
+test('a file that crashes the page is drawn twice and then backed up without pictures', async () => {
+  device.add('P1.dng', 'raw');
+  device.draw = () => new Promise(() => {});
+  for (let time = 1; time <= 2; time++) {
+    const tab = await device.open();
+    await device.settle();
+    tab.crash();
+  }
+  await device.open();
+  await device.until(nothingLeft);
+  assert.equal(device.draws, 2);
+  assert.deepEqual(device.cloud.stored, ['P1.dng']);
+});
+
+test('a copy that is lost is a failure, and not for the others', async () => {
+  const lost = device.add('P1.JPG', 'photo');
+  device.add('P2.JPG', 'other', { capturedAt: EVENING + MINUTE });
+  device.copies.delete(lost.id);
+  const tab = await device.open();
+  await device.until(isStored('P2.JPG'));
+  await device.settle();
+  assert.deepEqual(device.summary(tab).failed, [{ name: 'P1.JPG', code: 'DEVICE_FILE_MISSING' }]);
+});
+
+test('a copy that cannot be read is not taken for a missing network', async () => {
+  const { id } = device.add('P1.JPG', 'photo');
+  // What browsers do then: the request fails like without a network.
+  const copy = device.copies.get(id) ?? assert.fail();
+  const unreadable = { arrayBuffer: () => Promise.reject(new DOMException('', 'NotFoundError')) };
+  Object.assign(copy, { slice: () => unreadable });
+  device.cloud.override(/PUT \/api\/files/, () => {
+    throw new TypeError('Failed to fetch');
+  });
+  const tab = await device.open();
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  const { failed, trouble } = device.summary(tab);
+  assert.deepEqual(failed, [{ name: 'P1.JPG', code: 'DEVICE_FILE_MISSING' }]);
+  assert.equal(trouble, null);
+});
+
+test('a lost copy does not matter when another device has sent the file', async () => {
+  const lost = device.add('P1.JPG', 'photo');
+  device.copies.delete(lost.id);
+  const tab = await device.open();
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  (device.cloud.files.get(lost.hash) ?? assert.fail()).stored = true;
+  await tab.uploader.retry();
+  await device.settle();
+  const { failed, photosDone, busy } = device.summary(tab);
+  assert.deepEqual([failed, photosDone, busy], [[], 1, false]);
+});
+
+test('a photo that is imported again after its copy was lost has its preview', async () => {
+  const lost = device.add('P1.JPG', 'photo');
+  device.copies.delete(lost.id);
+  const tab = await device.open();
+  await device.until(() => device.record('P1.JPG').failure !== null);
+  const { photoId, importId, photo } = device.record('P1.JPG');
+  // What the copier does then: a new record for the same photo.
+  device.files.delete(lost.id);
+  device.add('P1.JPG', 'photo', { photoId, importId, photo });
+  tab.uploader.tick();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+  assert.equal(await device.cloud.photoOf('P1.JPG')?.preview?.text(), 'preview');
+});
+
+test('a RAW that was announced before anyone could try it is corrected', async () => {
+  const { hash } = device.add('P1.raf', 'raw');
+  device.draw = cannot('PROGRAM_NOT_LOADED');
+  const tab = await device.open();
+  await device.until(isStored('P1.raf'));
+  assert.equal(device.cloud.files.get(hash)?.displayable, true);
+  device.draw = cannot('RAW_SENSOR_UNSUPPORTED');
+  tab.uploader.wake();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.equal(device.cloud.files.get(hash)?.displayable, false);
+  // The list has to be loaded again to see it.
+  assert.equal(tab.uploader.hasNews, true);
+  // It was not a duplicate, only announced twice.
+  assert.deepEqual(device.summary(tab).duplicates, []);
+  assert.equal(device.cloud.photos.size, 1);
+});
+
+test('a photo with a strange shape is backed up without a thumbnail', async () => {
+  device.add('line.JPG', 'photo');
+  device.draw = async () => drawn({ width: 3000, height: 1 });
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  assert.deepEqual(device.cloud.stored, ['line.JPG']);
+  const photo = device.cloud.photoOf('line.JPG');
+  assert.equal(photo?.thumbnail, null);
+  assert.equal(device.cloud.count(/thumbnail/), 0);
+  assert.equal(await photo?.preview?.text(), 'preview');
+  assert.equal(device.record('line.JPG').ratio, null);
+  assert.deepEqual(device.summary(tab).withoutImages, []);
+});
+
+test('what the cloud has lost or cannot do for a moment is sent again', async () => {
+  const content = large();
+  device.add('P1.dng', content);
+  const { cloud } = device;
+  const seen: ErrorCode[] = [];
+  // Each of them once.
+  for (const [pattern, code, status] of [
+    [/^POST \/api\/files$/, 'DATABASE_BUSY', 503],
+    [/^PUT \/api\/uploads\/[^/]+$/, 'FILE_UNKNOWN', 404],
+    [/parts\/2$/, 'UPLOAD_GONE', 410],
+    [/complete$/, 'UPLOAD_INCOMPLETE', 409],
+  ] as const) {
+    cloud.override(
+      pattern,
+      () => {
+        seen.push(code);
+        return refusal(code, status);
+      },
+      1,
+    );
+  }
+  await device.open();
+  await device.until(nothingLeft);
+  assert.deepEqual(seen, ['DATABASE_BUSY', 'FILE_UNKNOWN', 'UPLOAD_GONE', 'UPLOAD_INCOMPLETE']);
+  assert.equal(cloud.files.get(sha256(content))?.stored, true);
+});
