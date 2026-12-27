@@ -19,6 +19,9 @@ function createRandom(seed: number): () => number {
   };
 }
 
+/** In thousandths: what cameras do, a screenshot of a phone and a panorama. */
+export const RATIOS = [1333, 1500, 1778, 750, 667, 562, 450, 3200];
+
 interface FakeFile {
   hash: string;
   photoId: string;
@@ -48,7 +51,7 @@ interface FakePhoto {
   preview: string | null;
 }
 export interface FakeLibrary {
-  /** The oldest first, the order of a real import. */
+  /** The oldest first, the order of a real import. Their ratios are the ones in `RATIOS`. */
   photos: FakePhoto[];
   files: FakeFile[];
   months: [month: number, photos: number][];
@@ -119,7 +122,10 @@ export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): F
     const { name } = files[first] as FakeFile;
 
     const landscape = [1.333, 1.5, 1.778][between(0, 2)] as number;
-    const ratio = random() < 0.7 ? landscape : 1 / landscape;
+    const form = random();
+    let ratio = form < 0.7 ? landscape : 1 / landscape;
+    if (form > 0.99) ratio = 3.2;
+    else if (form > 0.98) ratio = 0.45;
     const month = monthOf(takenAt);
     months.set(month, (months.get(month) ?? 0) + 1);
     return {

@@ -1,9 +1,12 @@
-import { readdirSync } from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import type { CDPSession, Page } from '@playwright/test';
 import { cloudUrl } from '../../playwright.config.ts';
-import { root } from '../../scripts/tools.ts';
+import {
+  fillLocalCloud,
+  TEST_STATE,
+  withDatabase as withLocalDatabase,
+} from '../../scripts/local-cloud.ts';
+import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { createToken, hash } from '../../worker/src/login/tokens.ts';
 import { createPasskey, type Passkey } from '../../worker/tests/passkey.ts';
 import { test as base } from './fixtures.ts';
@@ -12,18 +15,14 @@ const origin = new URL(cloudUrl).origin;
 const DAY = 24 * 60 * 60_000;
 
 /** Changes the database of the running Worker directly. */
-export function withDatabase<T>(work: (database: DatabaseSync) => T): T {
-  const folder = path.join(root, 'out/cloud-test/v3/d1/miniflare-D1DatabaseObject');
-  const file = readdirSync(folder).find(
-    (name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite',
-  );
-  if (!file) throw new Error(`no database in ${folder}`);
-  const database = new DatabaseSync(path.join(folder, file), { timeout: 5000 });
-  try {
-    return work(database);
-  } finally {
-    database.close();
-  }
+export const withDatabase = <T>(work: (database: DatabaseSync) => T): T =>
+  withLocalDatabase(TEST_STATE, work);
+
+/** A library with made-up photos and thumbnails. Without a number, 22,000 of them. */
+export async function fillCloud(options?: { photos?: number; seed?: number }) {
+  const library = createFakeLibrary(options);
+  await fillLocalCloud(TEST_STATE, library);
+  return library;
 }
 
 /**

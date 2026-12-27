@@ -6,6 +6,7 @@ import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { LOCAL_SETUP_CODE } from '../worker/src/login/setup-code.ts';
+import { DEV_STATE, TEST_STATE } from './local-cloud.ts';
 import { root, runOrExit, wrangler } from './tools.ts';
 
 const { values } = parseArgs({
@@ -18,7 +19,7 @@ process.env.WRANGLER_HIDE_BANNER = 'true';
 const vite = 'node_modules/.bin/vite';
 const config = ['--config', 'worker/wrangler.jsonc'];
 
-const data = path.join(root, values.test ? 'out/cloud-test' : 'worker/.wrangler/state');
+const data = values.test ? TEST_STATE : DEV_STATE;
 if (values.test) rmSync(data, { recursive: true, force: true });
 const local = ['--local', '--persist-to', data];
 
@@ -39,7 +40,7 @@ const servers = [
   ),
 ];
 if (!values.test) {
-  console.log(`Setup code for http://localhost:${values.port}/library: ${LOCAL_SETUP_CODE}`);
+  console.log(`Setup code for http://localhost:${values.port}/: ${LOCAL_SETUP_CODE}`);
   servers.push(
     spawn(vite, ['build', 'web', '--watch', '--logLevel', 'error'], {
       cwd: root,

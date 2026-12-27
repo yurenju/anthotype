@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createFakeLibrary } from './fake-library.ts';
+import { createFakeLibrary, RATIOS } from './fake-library.ts';
 
 test('the made-up library covers twenty years with uneven days and is always the same', () => {
   const library = createFakeLibrary();
@@ -11,5 +11,9 @@ test('the made-up library covers twenty years with uneven days and is always the
   const sizes = [...days.values()].map((photos) => photos.length);
   assert.ok(Math.min(...sizes) === 1 && Math.max(...sizes) > 200);
   assert.equal(new Set(library.photos.map(({ id }) => id)).size, 22_000);
+  const ratios = new Set(
+    library.photos.map(({ ratio }) => ratio).filter((ratio) => ratio !== null),
+  );
+  assert.deepEqual(ratios, new Set(RATIOS));
   assert.deepEqual(createFakeLibrary({ photos: 50 }), createFakeLibrary({ photos: 50 }));
 });
