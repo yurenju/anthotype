@@ -56,9 +56,6 @@ jobs:
   page:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      # Everything that the WebAssembly files and the command line tool depend on.
-      ENGINE: engine-v1-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain.toml', 'scripts/build-wasm.ts', 'scripts/tools.ts') }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -71,6 +68,8 @@ jobs:
       # use what `main` has optimized, but never the other way around.
       - id: mode
         env:
+          # Everything that the WebAssembly files and the command line tool depend on.
+          ENGINE: engine-v1-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain.toml', 'scripts/build-wasm.ts', 'scripts/tools.ts') }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           if [ "$IS_MAIN" = true ]; then
@@ -96,11 +95,11 @@ jobs:
           key: licenses-v1-${{ hashFiles('crates/*/Cargo.toml', 'Cargo.toml', 'Cargo.lock', 'pnpm-lock.yaml', 'scripts/licenses.ts') }}
       # From here on, Rust is only there when something is missing.
       - uses: Swatinem/rust-cache@v2
-        if: ${{ !steps.engine.outputs.cache-matched-key || !steps.licenses.outputs.cache-hit }}
+        if: ${{ !steps.engine.outputs.cache-matched-key || steps.licenses.outputs.cache-hit != 'true' }}
         with:
           cache-directories: .tools
       - run: node scripts/setup.ts --only=rust,wasm-bindgen
-        if: ${{ !steps.engine.outputs.cache-matched-key || !steps.licenses.outputs.cache-hit }}
+        if: ${{ !steps.engine.outputs.cache-matched-key || steps.licenses.outputs.cache-hit != 'true' }}
       - name: Build the engine
         if: ${{ !steps.engine.outputs.cache-matched-key }}
         env:
@@ -117,9 +116,9 @@ jobs:
             target/debug/anthotype
           key: ${{ steps.mode.outputs.key }}
       - run: node scripts/licenses.ts
-        if: ${{ !steps.licenses.outputs.cache-hit }}
+        if: ${{ steps.licenses.outputs.cache-hit != 'true' }}
       - uses: actions/cache/save@v6
-        if: ${{ !steps.licenses.outputs.cache-hit }}
+        if: ${{ steps.licenses.outputs.cache-hit != 'true' }}
         with:
           path: web/public/licenses.txt
           key: ${{ steps.licenses.outputs.cache-primary-key }}
