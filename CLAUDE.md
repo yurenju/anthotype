@@ -11,7 +11,7 @@
 - **技術選型**：用什麼套件、怎麼處理錯誤和測試，見 `docs/tech-stack.md`。加套件前先看。
 - **介面樣式**：顏色、尺寸、元件和圖示照 `docs/design-system.md`。改畫面前先看。
 - **檢查**：改完就跑 `pnpm check`，push 前要通過 `pnpm verify`。
-- **分支與 PR**：單一 issue 一個分支一個 PR，整份 spec 一個 PR。不直接推 `main`，由使用者合併。
+- **分支與 PR**：單一 issue 一個分支一個 PR，小的 spec 也是一個 PR。大的 spec 每個 ticket 一個 PR，疊成 stack，見 `docs/agents/issue-tracker.md`。不直接推 `main`，由使用者合併。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
 
