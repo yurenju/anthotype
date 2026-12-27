@@ -19,7 +19,8 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 0 12px;
+  /* Leaves room for a scroll bar next to the row. */
+  padding: 0 8px;
   color: var(--color-text-muted);
 }
 
@@ -123,6 +124,10 @@
   .chart {
     height: min(220px, 32vh);
     border-radius: 0;
+  }
+
+  .button {
+    padding: 0 12px;
   }
 
   .panel > .button {

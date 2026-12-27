@@ -46,6 +46,21 @@ test('groups of the panel can be closed', async ({ page, hasTouch }) => {
   await expect(exposure).toBeVisible();
 });
 
+test('the panel only scrolls up and down', async ({ page, hasTouch }) => {
+  test.skip(hasTouch, 'only for wide screens');
+  await open(page);
+  const panel = page.getByRole('complementary', { name: '調整' });
+  // Test browsers hide scroll bars. On Windows, one takes 17 pixels.
+  await panel.evaluate((element) => {
+    element.style.borderRight = '17px solid';
+  });
+  const [content, visible] = await panel.evaluate((element) => [
+    element.scrollWidth,
+    element.clientWidth,
+  ]);
+  expect(content).toBe(visible);
+});
+
 test('photo and settings survive a change of the layout', async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
