@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { State } from '../src/editor.ts';
 import type { Backend } from '../src/engine.ts';
-import type { Params } from '../src/params.ts';
+import type { Crop, Params } from '../src/params.ts';
 import {
   choose,
   expect,
@@ -98,8 +98,27 @@ test('pulling on the photo finds the brightness there', async ({ page, backend }
   expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(122);
 });
 
-for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.dng', 'look.dng']) {
-  test(`${name} looks the same as on the command line`, async ({ page, backend }, testInfo) => {
+const CROPS: Record<string, Partial<Crop>> = {
+  cropped: { frame: { x: 0.4, y: 0.6, width: 0.5, height: 0.5 } },
+  turned: {
+    flip: true,
+    turns: 1,
+    angle: -12.3,
+    frame: { x: 0.52, y: 0.45, width: 0.6, height: 0.6 },
+  },
+};
+
+for (const [name, cropName] of [
+  ['white-xy.dng'],
+  ['neutral.dng'],
+  ['gain-map.dng'],
+  ['overexposed.dng'],
+  ['look.dng'],
+  ['look.dng', 'cropped'],
+  ['look.dng', 'turned'],
+] as const) {
+  const title = [name, cropName].filter(Boolean).join(' ');
+  test(`${title} looks the same as on the command line`, async ({ page, backend }, testInfo) => {
     await open(page, backend);
     await choose(page, name);
     const params = {
@@ -129,6 +148,7 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
           [1, 0.95],
         ],
       },
+      crop: cropName ? CROPS[cropName] : null,
     } as const;
     const png = await page.evaluate(async (params) => {
       window.__anthotype.setParams(params);

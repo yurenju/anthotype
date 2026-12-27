@@ -1,3 +1,4 @@
+use crate::crop::Picture;
 use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::details::Details;
 use crate::gpu::Gpu;
@@ -25,8 +26,7 @@ pub(crate) struct DevelopSettings {
     pub rebalance: Vec3,
     /// From balanced camera color.
     pub to_rec2020: Mat3,
-    /// EXIF, 1 to 8.
-    pub orientation: u8,
+    pub picture: Picture,
     /// Stops that the photo asks for, on top of the exposure in `params`.
     pub baseline_exposure: f64,
     pub params: Params,
@@ -180,9 +180,9 @@ struct Uniforms {
     local_gain_weights: [f32; 4],
     local_gain_origin: [f32; 2],
     local_gain_extent: [f32; 2],
-    origin: [i32; 2],
-    step_x: [i32; 2],
-    step_y: [i32; 2],
+    origin: [f32; 2],
+    step_x: [f32; 2],
+    step_y: [f32; 2],
     last_stage: u32,
     baseline_gain: f32,
     exposure_gain: f32,
@@ -207,6 +207,9 @@ struct Uniforms {
     clarity: f32,
     dehaze: f32,
     haze_light: f32,
+    /// Whether the picture has to be read between the pixels of the preview.
+    is_between: u32,
+    padding: [u32; 3],
 }
 
 pub(crate) struct Develop {
@@ -243,8 +246,8 @@ impl Develop {
         let amount = |v: f64| (v / 100.0) as f32;
         let exposure_stops = settings.baseline_exposure + params.exposure;
         let [r, g, b] = settings.rebalance.map(|v| v as f32);
-        let size = (preview.width(), preview.height());
-        let [origin, step_x, step_y] = orient(settings.orientation, size);
+        let picture = &settings.picture;
+        let to_gpu = |v: [f64; 2]| v.map(|v| v as f32);
         let [hues, saturations, values] = look.table_size;
         let [columns, rows, steps] = look.local_gain_size;
         let [red, green, blue, smallest, largest] = look.local_gain_weights;
@@ -259,9 +262,9 @@ impl Develop {
             local_gain_weights: [red, green, blue, smallest],
             local_gain_origin: look.local_gain_origin,
             local_gain_extent: look.local_gain_extent,
-            origin,
-            step_x,
-            step_y,
+            origin: to_gpu(picture.origin),
+            step_x: to_gpu(picture.step_x),
+            step_y: to_gpu(picture.step_y),
             last_stage: match stage {
                 Stage::Rec2020 => 0,
                 Stage::LocalGain => 1,
@@ -310,6 +313,8 @@ impl Develop {
             clarity: amount(params.clarity),
             dehaze: amount(params.dehaze),
             haze_light: haze.light,
+            is_between: picture.is_between.into(),
+            padding: [0; 3],
         };
         let inputs = [
             preview,
@@ -328,25 +333,4 @@ impl Develop {
 
 fn gpu_rows(m: &Mat3) -> [[f32; 4]; 3] {
     m.map(|[a, b, c]| [a as f32, b as f32, c as f32, 0.0])
-}
-
-/// Whether an orientation swaps width and height.
-pub(crate) fn is_sideways(orientation: u8) -> bool {
-    orientation >= 5
-}
-
-/// Where the first output pixel is in the stored image of this size, and the
-/// steps in it for one pixel to the right and one down.
-fn orient(orientation: u8, (width, height): (u32, u32)) -> [[i32; 2]; 3] {
-    let (right, bottom) = (width as i32 - 1, height as i32 - 1);
-    match orientation {
-        2 => [[right, 0], [-1, 0], [0, 1]],
-        3 => [[right, bottom], [-1, 0], [0, -1]],
-        4 => [[0, bottom], [1, 0], [0, -1]],
-        5 => [[0, 0], [0, 1], [1, 0]],
-        6 => [[0, bottom], [0, -1], [1, 0]],
-        7 => [[right, bottom], [0, -1], [-1, 0]],
-        8 => [[right, 0], [0, 1], [-1, 0]],
-        _ => [[0, 0], [1, 0], [0, 1]],
-    }
 }

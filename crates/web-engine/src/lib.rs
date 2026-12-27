@@ -2,7 +2,7 @@
 //! `anthotype_frame::Error`; `web/src/errors.ts` turns them into objects.
 #![cfg(target_arch = "wasm32")]
 
-use anthotype_engine::{Backend, Curve, CurvePoint, DeviceHandle, Engine, Params, Tones};
+use anthotype_engine::{Backend, Curve, CurvePoint, DeviceHandle, Engine, Framing, Params, Tones};
 use anthotype_frame::{Error, ErrorCode};
 use wasm_bindgen::prelude::*;
 
@@ -13,6 +13,10 @@ fn start() {
 
 fn throw(error: Error) -> JsValue {
     JsValue::from_str(&error.to_json())
+}
+
+fn framing(whole: bool) -> Framing {
+    if whole { Framing::Whole } else { Framing::Crop }
 }
 
 #[wasm_bindgen]
@@ -133,10 +137,10 @@ impl WebEngine {
         self.0.load_chart().map_err(throw)
     }
 
-    /// `[width, height]` of the picture.
+    /// `[width, height]` of what `present` draws.
     #[wasm_bindgen(js_name = outputSize)]
-    pub fn output_size(&self) -> Result<Vec<u32>, JsValue> {
-        let (width, height) = self.0.output_size().map_err(throw)?;
+    pub fn output_size(&self, whole: bool) -> Result<Vec<u32>, JsValue> {
+        let (width, height) = self.0.output_size(framing(whole)).map_err(throw)?;
         Ok(vec![width, height])
     }
 
@@ -183,8 +187,9 @@ impl WebEngine {
             .map_err(throw)
     }
 
-    pub fn present(&mut self) -> Result<(), JsValue> {
-        self.0.present().map_err(throw)
+    /// `whole` leaves out the angle and frame of the crop, to choose them.
+    pub fn present(&mut self, whole: bool) -> Result<(), JsValue> {
+        self.0.present(framing(whole)).map_err(throw)
     }
 
     #[wasm_bindgen(js_name = readPixels)]

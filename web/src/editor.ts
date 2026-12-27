@@ -358,7 +358,7 @@ export class Editor {
       this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
     }
     if (source) {
-      const [width = 0, height = 0] = engine.outputSize();
+      const [width = 0, height = 0] = engine.outputSize(false);
       this.store.set({ size: { width, height } });
     }
     this.#loaded = true;
@@ -402,7 +402,7 @@ export class Editor {
     const { engine } = this.#requireScreen();
     const { comparing, params } = this.state;
     engine.setParams(JSON.stringify(comparing ? defaultParams() : params));
-    engine.present();
+    engine.present(false);
     this.draws++;
     this.#histogram.outdated = true;
     this.#scheduleHistogram();

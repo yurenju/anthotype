@@ -3,6 +3,7 @@
 
 pub mod chart;
 mod compare;
+mod crop;
 mod curve;
 mod details;
 mod develop;
@@ -18,6 +19,7 @@ mod stages;
 mod surroundings;
 
 pub use compare::{Comparison, color_cast, compare_rgba8};
+pub use crop::{Crop, Frame, Framing, Ratio};
 pub use curve::{Curve, CurvePoint, Curves};
 pub use engine::{Engine, Rgba8Image};
 pub use gpu::{Backend, DeviceHandle, GpuInfo};

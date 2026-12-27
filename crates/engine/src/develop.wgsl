@@ -23,10 +23,11 @@ struct Uniforms {
     // Grid position of the preview's corner, and its size in grid steps.
     local_gain_origin: vec2f,
     local_gain_extent: vec2f,
-    // Output pixel to preview pixel, for photo orientation.
-    origin: vec2i,
-    step_x: vec2i,
-    step_y: vec2i,
+    // Where the corner of the picture is in the preview, and the steps there for
+    // one pixel to the right and one down. See `Picture` in crop.rs.
+    origin: vec2f,
+    step_x: vec2f,
+    step_y: vec2f,
     // 0: Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
     // 4: + highlights and shadows, 5: + texture and clarity, 6: + look table,
     // 7: + tone curve, 8: + contrast, whites and blacks,
@@ -61,6 +62,8 @@ struct Uniforms {
     dehaze: f32,
     // Brightness of the haze, before the exposure.
     haze_light: f32,
+    // 1 when the picture is turned, so that its pixels are between others.
+    is_between: u32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -376,15 +379,58 @@ fn curve(index: u32) -> vec3f {
     return textureLoad(curves, vec2u(index, 0u), 0).rgb;
 }
 
+// Shares of four pixels in a row, for a place this far from the second to the
+// third (Catmull-Rom). Sharper than a mean of the nearest two.
+fn shares(f: f32) -> vec4f {
+    return vec4f(
+        f * (f * (1.0 - 0.5 * f) - 0.5),
+        f * f * (1.5 * f - 2.5) + 1.0,
+        f * (f * (2.0 - 1.5 * f) + 0.5),
+        f * f * (0.5 * f - 0.5),
+    );
+}
+
+// The preview at any position, which counts pixels from the corner.
+fn preview_between(position: vec2f) -> vec4f {
+    let last = vec2i(textureDimensions(preview)) - 1;
+    let first = floor(position - 0.5);
+    let f = position - 0.5 - first;
+    var across = shares(f.x);
+    var down = shares(f.y);
+    var sum = vec4f(0.0);
+    var low = vec4f(65504.0);
+    var high = vec4f(-65504.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let texel = vec2i(first) + vec2i(x, y) - 1;
+            let color = textureLoad(preview, clamp(texel, vec2i(0), last), 0);
+            sum += color * across[x] * down[y];
+            low = min(low, color);
+            high = max(high, color);
+        }
+    }
+    // Some shares are negative, which would draw lines along strong edges.
+    return clamp(sum, low, high);
+}
+
 @fragment
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let p = vec2i(u.area_origin + position.xy * u.area_scale);
+    var p = u.area_origin + position.xy * u.area_scale;
+    if u.is_between == 0u {
+        // The middle of a pixel, also when the target leaves some out.
+        p = floor(p) + 0.5;
+    }
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
-    let camera = textureLoad(preview, source, 0);
+    var camera: vec4f;
+    if u.is_between == 0u {
+        camera = textureLoad(preview, vec2i(source), 0);
+    } else {
+        camera = preview_between(source);
+    }
     // Blown areas are already neutral and have no color to correct.
     let balanced = camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
     var color = transform(u.to_rec2020, balanced);
-    let at = (vec2f(source) + 0.5) / vec2f(textureDimensions(preview));
+    let at = source / vec2f(textureDimensions(preview));
     if u.last_stage >= 1u && u.local_gain_size.z > 0u {
         color *= local_gain(color, at);
     }
