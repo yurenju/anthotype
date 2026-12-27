@@ -67,6 +67,22 @@ impl WebEngine {
         canvas: web_sys::HtmlCanvasElement,
         backend: String,
     ) -> Result<WebEngine, JsValue> {
+        Self::open(wgpu::SurfaceTarget::Canvas(canvas), backend).await
+    }
+
+    /// For a worker, which has no canvas elements. Use `readPixels` there.
+    #[wasm_bindgen(js_name = createInWorker)]
+    pub async fn create_in_worker(
+        canvas: web_sys::OffscreenCanvas,
+        backend: String,
+    ) -> Result<WebEngine, JsValue> {
+        Self::open(wgpu::SurfaceTarget::OffscreenCanvas(canvas), backend).await
+    }
+
+    async fn open(
+        canvas: wgpu::SurfaceTarget<'static>,
+        backend: String,
+    ) -> Result<WebEngine, JsValue> {
         let unavailable =
             |message: String| throw(Error::new(ErrorCode::GpuUnavailable, "gpu-setup", message));
         let (wanted, backends) = match backend.as_str() {
@@ -79,7 +95,7 @@ impl WebEngine {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+            .create_surface(canvas)
             .map_err(|e| unavailable(e.to_string()))?;
         let engine = Engine::for_surface(&instance, surface)
             .await

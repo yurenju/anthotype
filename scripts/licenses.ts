@@ -13,7 +13,7 @@ interface Package {
   manifest_path: string;
 }
 
-const crates = ['anthotype-web-engine', 'anthotype-web-decoder'];
+const crates = ['anthotype-web-engine', 'anthotype-web-decoder', 'anthotype-web-hash'];
 const target = ['--target', 'wasm32-unknown-unknown'];
 const tree = await runOrExit('cargo', [
   ...['tree', ...crates.flatMap((name) => ['-p', name]), ...target],

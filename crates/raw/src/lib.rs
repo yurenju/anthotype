@@ -3,6 +3,7 @@
 
 mod look;
 mod opcodes;
+mod tiff;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
 use anthotype_frame::{
@@ -21,6 +22,8 @@ use rawler::{RawImage, RawlerError};
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+
+pub use tiff::{TiffPreview, tiff_preview};
 
 const STAGE: &str = "decode";
 const IDENTITY: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];

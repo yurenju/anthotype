@@ -31,7 +31,10 @@ async function inOrder(steps: Step[]) {
 
 const workerConfig = 'worker/wrangler.jsonc';
 const clippy = ['clippy', '--quiet'];
-const wasmPackages = ['-p', 'anthotype-web-engine', '-p', 'anthotype-web-decoder'];
+const wasmPackages = ['engine', 'decoder', 'hash'].flatMap((name) => [
+  '-p',
+  `anthotype-web-${name}`,
+]);
 const wasmTarget = ['--release', '--target', 'wasm32-unknown-unknown'];
 const deny = ['--', '-D', 'warnings'];
 // The type check needs the generated bindings. Cargo steps share a lock, so
