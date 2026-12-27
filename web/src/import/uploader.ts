@@ -30,11 +30,10 @@ import {
   type Upload,
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { json, tryApi, trySend } from '../cloud/api.ts';
+import { json } from '../cloud/api.ts';
 import { ratioOf } from './chosen.ts';
-import { removeCopy, tryOpenCopy } from './copies.ts';
-import { tryMakeImages } from './image-maker.ts';
-import { queue, type QueuedFile } from './queue.ts';
+import type { Images, ImagesRequest } from './images.worker.ts';
+import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
 import {
   afterRefusal,
   hasToSend,
@@ -69,8 +68,34 @@ const NO_ANSWER = new Set<ErrorCode>(['OFFLINE', 'CLOUD_UNAVAILABLE']);
 /** The image would be refused again. The photo then has none, but it is safe. */
 const IMAGE_REFUSED = new Set<ErrorCode>(['REQUEST_INVALID', 'REQUEST_TOO_LARGE', 'NOT_FOUND']);
 
-const hex = (bytes: ArrayBuffer) =>
-  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+/**
+ * Everything around it that a test replaces: `browser` in surroundings.ts is
+ * the real one, and testing/device.ts has another one in memory.
+ */
+export interface Surroundings {
+  queue: {
+    readonly files: ReadonlyMap<string, QueuedFile>;
+    readonly images: ReadonlyMap<string, QueuedImages>;
+    tryChange(changes: Changes): Promise<Result<null>>;
+  };
+  tryOpenCopy(id: string): Promise<Result<File>>;
+  removeCopy(id: string): Promise<void>;
+  tryMakeImages(request: ImagesRequest): Promise<Result<Images>>;
+  /** SHA-256 in hex. */
+  digest(bytes: ArrayBuffer): Promise<string>;
+  tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>>;
+  isOnline(): Promise<boolean>;
+  /** Survives a reload, and can be written at the very last moment. */
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  /** Says when someone leaves the page or hides it, and when they are back. Returns how to stop. */
+  watchLeaving(onChange: (isLeaving: boolean) => void): () => void;
+  clock: Clock;
+}
+export interface Clock {
+  now(): number;
+  /** Returns how to cancel it. */
+  after(ms: number, work: () => void): () => void;
+}
 
 /** What this tab knows about a file that has failed. */
 interface Trouble {
@@ -109,16 +134,18 @@ export class Uploader {
   /** Requests in a row that the cloud did not answer well. */
   #strikes = 0;
   #waitUntil = 0;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #cancelTick: () => void = () => {};
   /** Why everything waits. */
   trouble: ErrorCode | null = null;
   /** When parts have arrived, for the remaining time. */
   readonly #sent: { at: number; bytes: number }[] = [];
   /** Bytes of files that are only partly there. */
   readonly #partly = new Map<string, number>();
+  readonly #around: Surroundings;
   readonly #onChange: () => void;
 
-  constructor(onChange: () => void) {
+  constructor(around: Surroundings, onChange: () => void) {
+    this.#around = around;
     this.#onChange = onChange;
   }
 
@@ -151,8 +178,8 @@ export class Uploader {
   /** This tab is the one that uploads now. */
   async start(): Promise<void> {
     // Someone has closed the last page, which says nothing about the file.
-    const left = queue.files.get(localStorage.getItem(LEFT) ?? '');
-    localStorage.removeItem(LEFT);
+    const left = this.#around.queue.files.get(this.#around.storage.getItem(LEFT) ?? '');
+    this.#around.storage.removeItem(LEFT);
     if (left)
       report(await this.#tryUpdate(left.id, { imageTries: Math.max(0, left.imageTries - 1) }));
     await this.#restart(false);
@@ -164,17 +191,22 @@ export class Uploader {
   async #restart(isAsked: boolean): Promise<void> {
     this.#troubles.clear();
     await this.#inTurn(async () => {
-      const put = [...queue.files.values()].flatMap((file) => retried(file, isAsked) ?? []);
-      if (put.length) report(await queue.tryChange({ put }));
+      const put = [...this.#around.queue.files.values()].flatMap(
+        (file) => retried(file, isAsked) ?? [],
+      );
+      if (put.length) report(await this.#around.queue.tryChange({ put }));
     });
     this.wake();
   }
+
+  #wait = (ms: number): Promise<void> =>
+    new Promise((resolve) => this.#around.clock.after(ms, resolve));
 
   bytesSentOf = (id: string): number => this.#partly.get(id) ?? 0;
 
   /** Of the last two minutes. Null until there is enough to say something. */
   get bytesPerSecond(): number | null {
-    const now = Date.now();
+    const now = this.#around.clock.now();
     while (this.#sent[0] && this.#sent[0].at < now - 2 * MINUTE) this.#sent.shift();
     const seconds = (now - (this.#sent[0]?.at ?? now)) / 1000;
     const bytes = this.#sent.slice(1).reduce((sum, { bytes }) => sum + bytes, 0);
@@ -183,16 +215,17 @@ export class Uploader {
 
   /** Starts whatever can be done now. Every change calls it again. */
   tick(): void {
-    clearTimeout(this.#timer);
+    this.#cancelTick();
     if (!this.#active) return;
-    const now = Date.now();
+    const now = this.#around.clock.now();
     let next = Number.POSITIVE_INFINITY;
     // Needs no network, so it also goes on during a pause.
     if (this.#imagesFrom > now) next = this.#imagesFrom;
     else if (!this.#isMaking) void this.#makeNext();
     next = Math.min(next, this.#checkNext(now), this.#sendNext(now));
     if (next < Number.POSITIVE_INFINITY) {
-      this.#timer = setTimeout(() => this.tick(), Math.max(0, next - Date.now()));
+      const { clock } = this.#around;
+      this.#cancelTick = clock.after(Math.max(0, next - clock.now()), () => this.tick());
     }
   }
 
@@ -201,7 +234,7 @@ export class Uploader {
     if (this.#waitUntil > now) return this.#waitUntil;
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
-    for (const file of queue.files.values()) {
+    for (const file of this.#around.queue.files.values()) {
       const { photoId, stored } = file;
       if (file.failure || this.#busy.has(file.id) || (photoId && !hasToSend(file))) continue;
       if (this.#paused && (photoId || !stored)) continue;
@@ -222,8 +255,8 @@ export class Uploader {
 
   #tryUpdate(id: string, change: Partial<QueuedFile>): Promise<Result<null>> {
     return this.#inTurn(async () => {
-      const file = queue.files.get(id);
-      return file ? queue.tryChange({ put: [{ ...file, ...change }] }) : ok(null);
+      const file = this.#around.queue.files.get(id);
+      return file ? this.#around.queue.tryChange({ put: [{ ...file, ...change }] }) : ok(null);
     });
   }
 
@@ -232,7 +265,7 @@ export class Uploader {
   /** Like `#sendNext`. */
   #checkNext(now: number): number {
     if (this.#isChecking) return Number.POSITIVE_INFINITY;
-    const files = [...queue.files.values()]
+    const files = [...this.#around.queue.files.values()]
       .filter(({ checked, photoId, stored }) => !checked && !photoId && !stored)
       .slice(0, MAX_FILES_PER_CHECK);
     if (files.length === 0) return Number.POSITIVE_INFINITY;
@@ -249,15 +282,15 @@ export class Uploader {
         files: files.map(({ hash, name, capturedAt }) => ({ hash, name, capturedAt })),
       };
       const init = { ...json(request), signal };
-      const checked = await tryApi<CheckedFiles>('/api/files/check', init);
+      const checked = await this.#around.tryApi<CheckedFiles>('/api/files/check', init);
       if (signal.aborted) return;
       if (!checked.ok && CLOUD_TROUBLE.has(checked.error.code)) {
         const wait = Math.min(LONGEST_WAIT, CHECK_PAUSE * 2 ** this.#failedChecks++);
-        this.#checkFrom = Date.now() + wait;
+        this.#checkFrom = this.#around.clock.now() + wait;
         return;
       }
       this.#failedChecks = 0;
-      this.#checkFrom = Date.now() + CHECK_PAUSE;
+      this.#checkFrom = this.#around.clock.now() + CHECK_PAUSE;
       // The announcement says the same later, so an odd answer is not a problem.
       if (!checked.ok) console.warn(checked.error);
       const answer = checked.ok ? checked.value : null;
@@ -272,7 +305,7 @@ export class Uploader {
   #tryNote(files: readonly QueuedFile[], answer: CheckedFiles | null): Promise<Result<null>> {
     return this.#inTurn(() => {
       const put = files.flatMap(({ id }, index): QueuedFile[] => {
-        const file = queue.files.get(id);
+        const file = this.#around.queue.files.get(id);
         // It was announced in the meantime.
         if (!file || file.photoId || file.stored) return [];
         const joins = answer?.photos[index] ?? file.joins;
@@ -284,14 +317,14 @@ export class Uploader {
           },
         ];
       });
-      return queue.tryChange({ put });
+      return this.#around.queue.tryChange({ put });
     });
   }
 
   // -- 1. Images --
 
   async #makeNext(): Promise<void> {
-    const files = [...queue.files.values()].filter(
+    const files = [...this.#around.queue.files.values()].filter(
       ({ id, needsImages }) => needsImages && !this.#busy.has(id),
     );
     const file = files.find(({ kind }) => kind !== 'raw') ?? files[0];
@@ -303,7 +336,7 @@ export class Uploader {
       console.warn(made.error);
       // The pictures did not fit, but the record may.
       const skipped = await this.#tryUpdate(file.id, { needsImages: false });
-      if (!skipped.ok) await new Promise((resolve) => setTimeout(resolve, MINUTE));
+      if (!skipped.ok) await this.#wait(MINUTE);
     }
     await this.#dropCopy(file.id);
     this.#isMaking = false;
@@ -311,19 +344,38 @@ export class Uploader {
     this.#changed();
   }
 
+  /**
+   * A try is counted before it starts, because the file may crash the page. But
+   * someone may also close the page, or the phone may stop it once it is hidden.
+   * Nothing can be saved for sure at that moment, except this.
+   */
+  async #whileNoticed<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const { storage } = this.#around;
+    const stop = this.#around.watchLeaving((isLeaving) => {
+      if (isLeaving) storage.setItem(LEFT, id);
+      else storage.removeItem(LEFT);
+    });
+    try {
+      return await work();
+    } finally {
+      stop();
+      storage.removeItem(LEFT);
+    }
+  }
+
   async #tryMake(file: QueuedFile): Promise<Result<null>> {
-    const hasJpeg = [...queue.files.values()].some(
+    const hasJpeg = [...this.#around.queue.files.values()].some(
       ({ id, photo, color }) => photo === file.photo && id !== file.id && color !== null,
     );
     if (file.kind === 'raw' && hasJpeg) return this.#tryUpdate(file.id, { needsImages: false });
     if (file.imageTries >= MAX_IMAGE_TRIES) {
       return this.#tryUpdate(file.id, { needsImages: false });
     }
-    const made = await whileNoticed(file.id, async () => {
+    const made = await this.#whileNoticed(file.id, async () => {
       const counted = await this.#tryUpdate(file.id, { imageTries: file.imageTries + 1 });
       if (!counted.ok) return null;
-      const copy = await tryOpenCopy(file.id);
-      return copy.ok ? tryMakeImages({ kind: file.kind, file: copy.value }) : copy;
+      const copy = await this.#around.tryOpenCopy(file.id);
+      return copy.ok ? this.#around.tryMakeImages({ kind: file.kind, file: copy.value }) : copy;
     });
     // Without the count, a file that crashes the page would do it forever.
     if (!made) return this.#tryUpdate(file.id, { needsImages: false });
@@ -332,17 +384,17 @@ export class Uploader {
       console.warn(made.error);
       if (code === 'PROGRAM_NOT_LOADED') {
         this.cannotDraw = true;
-        this.#imagesFrom = Date.now() + MINUTE;
+        this.#imagesFrom = this.#around.clock.now() + MINUTE;
         return this.#tryUpdate(file.id, { imageTries: file.imageTries });
       }
       // Something is wrong with the graphics or the worker, so another try may
       // work. There are not many of them, see above.
       if (code.startsWith('GPU_') || code === 'INTERNAL') {
-        await new Promise((resolve) => setTimeout(resolve, IMAGE_PAUSE));
+        await this.#wait(IMAGE_PAUSE);
         return ok(null);
       }
       const canDraw = code === 'IMAGE_TOO_LARGE' || code.startsWith('DEVICE_');
-      const photoId = queue.files.get(file.id)?.photoId;
+      const photoId = this.#around.queue.files.get(file.id)?.photoId;
       return this.#tryUpdate(file.id, {
         ...{ needsImages: false, displayable: canDraw },
         // The library believes that it can be drawn, so it has to hear it again.
@@ -358,10 +410,10 @@ export class Uploader {
     if (thumbnail.type === 'image/webp' && ratio !== null) imagesToSend.push('thumbnail');
     imagesToSend.push('preview');
     return this.#inTurn(async () => {
-      const current = queue.files.get(file.id);
+      const current = this.#around.queue.files.get(file.id);
       if (!current) return ok(null);
       const details = { ...current.details, width, height };
-      return queue.tryChange({
+      return this.#around.queue.tryChange({
         put: [{ ...current, needsImages: false, ratio, color, details, imagesToSend }],
         images: [[file.id, { thumbnail, preview }]],
       });
@@ -370,16 +422,16 @@ export class Uploader {
 
   /** If the page is closed before this, the next start does it. */
   async #dropCopy(id: string): Promise<void> {
-    const file = queue.files.get(id);
-    if (file && !needsCopy(file)) await removeCopy(id);
+    const file = this.#around.queue.files.get(id);
+    if (file && !needsCopy(file)) await this.#around.removeCopy(id);
   }
 
   // -- 2. The announcement --
 
   async #announceNext(): Promise<void> {
-    const now = Date.now();
+    const now = this.#around.clock.now();
     const files = nextAnnouncement(
-      [...queue.files.values()],
+      [...this.#around.queue.files.values()],
       // What is stored already sends nothing, and the answer says whether the
       // library needs its images.
       ({ id, needsImages, stored }) =>
@@ -395,7 +447,10 @@ export class Uploader {
     try {
       const { signal } = this.#stop;
       const request: AddFiles = { importId: first.importId, files: files.map(toNewFile) };
-      const added = await tryApi<AddedFiles>('/api/files', { ...json(request), signal });
+      const added = await this.#around.tryApi<AddedFiles>('/api/files', {
+        ...json(request),
+        signal,
+      });
       if (signal.aborted) return;
       if (added.ok) {
         this.#succeeded();
@@ -417,7 +472,7 @@ export class Uploader {
   async #tryAccept(files: QueuedFile[], answers: AddedFile[]): Promise<Result<null>> {
     const byHash = new Map(answers.map((answer) => [answer.hash, answer]));
     const accept = (id: string): QueuedFile[] => {
-      const file = queue.files.get(id);
+      const file = this.#around.queue.files.get(id);
       const answer = file && byHash.get(file.hash);
       if (!answer) return [];
       const { photoId, stored } = answer;
@@ -433,7 +488,7 @@ export class Uploader {
     };
     if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
     const written = await this.#inTurn(() =>
-      queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
+      this.#around.queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
     );
     if (!written.ok) return written;
     for (const { id } of files) await this.#dropCopy(id);
@@ -472,15 +527,27 @@ export class Uploader {
     return this.#trySendImage(id, 'preview', signal);
   }
 
+  /** From memory, so that a failed request can only mean the network. */
+  async #tryReadImage(image: Blob) {
+    try {
+      const bytes = await image.arrayBuffer();
+      return ok({ bytes, hash: await this.#around.digest(bytes) });
+    } catch (thrown) {
+      return failed(
+        new AppError({ code: 'IMAGE_UNREADABLE', stage: 'upload', message: String(thrown) }),
+      );
+    }
+  }
+
   async #trySendImage(
     id: string,
     kind: 'thumbnail' | 'preview',
     signal: AbortSignal,
   ): Promise<Result<null>> {
-    const file = queue.files.get(id);
+    const file = this.#around.queue.files.get(id);
     if (!file?.imagesToSend.includes(kind)) return ok(null);
-    const image = queue.images.get(id)?.[kind];
-    const read = image && (await tryReadImage(image));
+    const image = this.#around.queue.images.get(id)?.[kind];
+    const read = image && (await this.#tryReadImage(image));
     if (read && !read.ok) console.warn(read.error);
     if (!image || !read?.ok) {
       // As long as the original is here, they can be made again.
@@ -493,7 +560,7 @@ export class Uploader {
       query.set('ratio', String(file.ratio));
       query.set('color', String(file.color));
     }
-    const stored = await tryApi(`/api/photos/${file.photoId}/${kind}?${query}`, {
+    const stored = await this.#around.tryApi(`/api/photos/${file.photoId}/${kind}?${query}`, {
       method: 'PUT',
       headers: { 'content-type': image.type },
       body: bytes,
@@ -502,16 +569,16 @@ export class Uploader {
     if (!stored.ok && !IMAGE_REFUSED.has(stored.error.code)) return stored;
     if (!stored.ok) console.warn(stored.error);
     else if (file.stored) this.hasNews = true;
-    const current = queue.files.get(id);
+    const current = this.#around.queue.files.get(id);
     return this.#tryUpdate(id, {
       imagesToSend: current?.imagesToSend.filter((other) => other !== kind) ?? [],
     });
   }
 
   async #trySendOriginal(id: string, signal: AbortSignal): Promise<Result<null>> {
-    const file = queue.files.get(id);
+    const file = this.#around.queue.files.get(id);
     if (!file || file.stored) return ok(null);
-    const copy = await tryOpenCopy(id);
+    const copy = await this.#around.tryOpenCopy(id);
     let uploaded: Result<null> = copy.ok
       ? file.size <= PART_SIZE
         ? await this.#trySendWhole(file, copy.value, signal)
@@ -546,7 +613,10 @@ export class Uploader {
 
   async #tryFind(hash: string, signal: AbortSignal): Promise<Result<boolean>> {
     const request: CheckFiles = { files: [{ hash }] };
-    const checked = await tryApi<CheckedFiles>('/api/files/check', { ...json(request), signal });
+    const checked = await this.#around.tryApi<CheckedFiles>('/api/files/check', {
+      ...json(request),
+      signal,
+    });
     return checked.ok ? ok(checked.value.files[0] === 'stored') : checked;
   }
 
@@ -555,7 +625,11 @@ export class Uploader {
     copy: File,
     signal: AbortSignal,
   ): Promise<Result<null>> {
-    const sent = await tryApi<Upload>(`/api/files/${hash}`, { method: 'PUT', body: copy, signal });
+    const sent = await this.#around.tryApi<Upload>(`/api/files/${hash}`, {
+      method: 'PUT',
+      body: copy,
+      signal,
+    });
     if (!sent.ok) return this.#tryExplain(sent.error, copy, signal);
     this.#count(size);
     return isStored(sent.value);
@@ -572,7 +646,11 @@ export class Uploader {
       if (!written.ok) return written;
     }
     const path = `/api/uploads/${upload}`;
-    const state = await tryApi<Upload>(path, { ...json({ hash }), method: 'PUT', signal });
+    const state = await this.#around.tryApi<Upload>(path, {
+      ...json({ hash }),
+      method: 'PUT',
+      signal,
+    });
     if (!state.ok) return state;
     if (state.value.state === 'stored') return ok(null);
     const there = new Set(state.value.parts);
@@ -581,7 +659,7 @@ export class Uploader {
       const part = copy.slice(start, start + PART_SIZE);
       if (!there.has(number)) {
         const init = { method: 'PUT', body: part, signal };
-        const sent = await tryApi(`${path}/parts/${number}`, init);
+        const sent = await this.#around.tryApi(`${path}/parts/${number}`, init);
         if (!sent.ok) return this.#tryExplain(sent.error, copy, signal);
         this.#count(part.size);
         // The network works, only slowly or with gaps. What is wrong with the
@@ -592,7 +670,7 @@ export class Uploader {
       this.#partly.set(id, start + part.size);
       this.#onChange();
     }
-    const done = await tryApi<Upload>(`${path}/complete`, { method: 'POST', signal });
+    const done = await this.#around.tryApi<Upload>(`${path}/complete`, { method: 'POST', signal });
     return done.ok ? isStored(done.value) : done;
   }
 
@@ -611,7 +689,7 @@ export class Uploader {
   // -- What went well or not --
 
   #count(bytes: number): void {
-    this.#sent.push({ at: Date.now(), bytes });
+    this.#sent.push({ at: this.#around.clock.now(), bytes });
   }
 
   #changed(): void {
@@ -628,12 +706,12 @@ export class Uploader {
   async #failed(id: string, error: AppError): Promise<void> {
     const { code } = error;
     console.warn(error);
-    const now = Date.now();
+    const now = this.#around.clock.now();
     const trouble = this.#troubles.get(id) ?? { attempts: 0, from: 0, successes: this.#successes };
     trouble.attempts++;
     trouble.from = now + Math.min(MINUTE, 1000 * 2 ** (trouble.attempts - 1));
     this.#troubles.set(id, trouble);
-    const file = queue.files.get(id);
+    const file = this.#around.queue.files.get(id);
     // When only images are left, the cloud has just taken the original.
     const isCloud = file?.stored && file.photoId ? NO_ANSWER.has(code) : CLOUD_TROUBLE.has(code);
     if (isCloud) {
@@ -646,7 +724,7 @@ export class Uploader {
         this.#waitUntil = now + Math.min(longest, 1000 * 2 ** this.#strikes);
       }
       // Others still get through, so it must be this file.
-      const othersWork = this.#successes > trouble.successes && (await isOnline());
+      const othersWork = this.#successes > trouble.successes && (await this.#around.isOnline());
       if (!othersWork) return;
     }
     const isHopeless =
@@ -658,43 +736,6 @@ export class Uploader {
     }
   }
 }
-
-/**
- * A try is counted before it starts, because the file may crash the page. But
- * someone may also close the page, or the phone may stop it once it is hidden.
- * Nothing can be saved for sure at that moment, except this.
- */
-async function whileNoticed<T>(id: string, work: () => Promise<T>): Promise<T> {
-  const leave = () => localStorage.setItem(LEFT, id);
-  const change = () => {
-    if (document.visibilityState === 'hidden') leave();
-    else localStorage.removeItem(LEFT);
-  };
-  addEventListener('pagehide', leave);
-  document.addEventListener('visibilitychange', change);
-  change();
-  try {
-    return await work();
-  } finally {
-    removeEventListener('pagehide', leave);
-    document.removeEventListener('visibilitychange', change);
-    localStorage.removeItem(LEFT);
-  }
-}
-
-/** From memory, so that a failed request can only mean the network. */
-async function tryReadImage(image: Blob) {
-  try {
-    const bytes = await image.arrayBuffer();
-    return ok({ bytes, hash: hex(await crypto.subtle.digest('SHA-256', bytes)) });
-  } catch (thrown) {
-    return failed(
-      new AppError({ code: 'IMAGE_UNREADABLE', stage: 'upload', message: String(thrown) }),
-    );
-  }
-}
-
-const isOnline = async (): Promise<boolean> => (await trySend('/api/login')).ok;
 
 /** Problems with the records only mean that something is done twice. */
 function report(result: Result<unknown>): void {

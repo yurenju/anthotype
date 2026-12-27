@@ -272,6 +272,10 @@ test('incomplete requests are refused as a whole', async () => {
     { importId, files: [{ ...file, name: '' }] },
     { importId, files: [{ ...file, size: -1 }] },
     { importId, files: [{ ...file, capturedAt: '2026' }] },
+    // What a device sends as null, and then it is backed up: a year that
+    // cannot be sorted, and a line.
+    { importId, files: [{ ...file, capturedAt: Date.UTC(9999, 11, 31) }] },
+    { importId, files: [{ ...file, ratio: 3000 }] },
     { importId, files: [file, { ...file, kind: 'video' }] },
     { importId, files: Array.from({ length: 101 }, () => file) },
     // Two photos cannot have one id.

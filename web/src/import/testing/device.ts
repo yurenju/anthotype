@@ -1,0 +1,216 @@
+// A device with its files, its clock and its tabs, all in memory. Time only
+// passes when a test says so. It does not imitate IndexedDB or OPFS: how these
+// behave is tested in a browser.
+import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../../shared/result.ts';
+import { cloud as login, tryApi, trySend } from '../../cloud/api.ts';
+import type { Images, ImagesRequest } from '../images.worker.ts';
+import type { Changes, QueuedFile, QueuedImages } from '../queue.ts';
+import { summarize } from '../summary.ts';
+import { type Clock, type Surroundings, Uploader } from '../uploader.ts';
+import { FakeCloud, sha256 } from './cloud.ts';
+
+export const EVENING = Date.UTC(2026, 11, 24, 18, 30, 5);
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+
+class FakeClock implements Clock {
+  #now = EVENING;
+  readonly #timers = new Set<{ at: number; work: () => void }>();
+
+  now = (): number => this.#now;
+  after = (ms: number, work: () => void): (() => void) => {
+    const timer = { at: this.#now + ms, work };
+    this.#timers.add(timer);
+    return () => this.#timers.delete(timer);
+  };
+  /** Goes to the next timer that is due by then. */
+  advance(until: number): boolean {
+    const [next] = [...this.#timers]
+      .filter(({ at }) => at <= until)
+      .toSorted((a, b) => a.at - b.at);
+    if (!next) return false;
+    this.#timers.delete(next);
+    this.#now = Math.max(this.#now, next.at);
+    next.work();
+    return true;
+  }
+  goTo(time: number): void {
+    this.#now = time;
+  }
+}
+
+const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
+
+export const drawn = (change: Partial<Images> = {}): Result<Images> =>
+  ok({
+    thumbnail: new Blob(['thumbnail'], { type: 'image/webp' }),
+    preview: new Blob(['preview'], { type: 'image/webp' }),
+    ...{ color: 0x336699, width: 300, height: 200 },
+    ...change,
+  });
+
+/** An open page. */
+export interface Tab {
+  uploader: Uploader;
+  /** Someone closes or reloads it. */
+  close(): void;
+  /** It ends without a chance to say so. */
+  crash(): void;
+}
+
+export class Device {
+  readonly cloud: FakeCloud;
+  readonly clock = new FakeClock();
+  readonly files = new Map<string, QueuedFile>();
+  readonly images = new Map<string, QueuedImages>();
+  /** The originals on the device. */
+  readonly copies = new Map<string, File>();
+  readonly #storage = new Map<string, string>();
+  /** What becomes of a file that has to be drawn. */
+  draw: (request: ImagesRequest) => Promise<Result<Images>> = async () => drawn();
+  draws = 0;
+  digest = async (bytes: ArrayBuffer): Promise<string> => sha256(new Uint8Array(bytes));
+  #activity = 0;
+
+  constructor(cloud = new FakeCloud()) {
+    this.cloud = cloud;
+    // `tryApi` is the real one, so the network is replaced below it.
+    Object.assign(globalThis, { window: globalThis, fetch: cloud.fetch });
+    login.set({ state: 'logged-in', expired: false });
+  }
+
+  /** As the copier leaves a file here. */
+  add(name: string, content: string | Uint8Array<ArrayBuffer>, change: Partial<QueuedFile> = {}) {
+    const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+    const id = crypto.randomUUID();
+    const file: QueuedFile = {
+      ...{ id, photo: id, photoId: null, joins: null, checked: false, importId: 'import' },
+      ...{ hash: sha256(bytes), name, size: bytes.length },
+      ...{ modifiedAt: EVENING, modifiedOffset: 0, addedAt: EVENING },
+      ...{ kind: name.toLowerCase().endsWith('.jpg') ? 'jpeg' : 'raw', displayable: true },
+      ...{ capturedAt: EVENING, utcOffset: null, ratio: null, color: null, details: {} },
+      ...{ needsImages: true, imageTries: 0, imagesToSend: [], uploadId: null, refusals: 0 },
+      ...{ stored: false, duplicate: false, failure: null },
+      ...change,
+    };
+    this.files.set(id, file);
+    this.copies.set(id, new File([bytes], name));
+    return file;
+  }
+
+  record(name: string): QueuedFile {
+    const file = [...this.files.values()].find((file) => file.name === name);
+    if (!file) throw new Error(`no record of ${name}`);
+    return file;
+  }
+
+  /** What the page would say. */
+  summary = ({ uploader }: Tab) =>
+    summarize([...this.files.values()], {
+      bytesSentOf: uploader.bytesSentOf,
+      bytesPerSecond: uploader.bytesPerSecond,
+      cannotDraw: uploader.cannotDraw,
+      duplicates: [],
+      trouble: uploader.trouble,
+    });
+
+  async open({ paused = false } = {}): Promise<Tab> {
+    let isOpen = true;
+    const watchers = new Set<(isLeaving: boolean) => void>();
+    /** Nothing goes on in a tab that is closed. */
+    const whileOpen =
+      <A extends unknown[], T>(work: (...args: A) => Promise<T>) =>
+      async (...args: A): Promise<T> => {
+        const never = new Promise<never>(() => {});
+        if (!isOpen) return never;
+        this.#activity++;
+        const result = await work(...args);
+        this.#activity++;
+        return isOpen ? result : never;
+      };
+    const around: Surroundings = {
+      queue: {
+        files: this.files,
+        images: this.images,
+        tryChange: whileOpen(async (changes) => this.#change(changes)),
+      },
+      tryOpenCopy: whileOpen(async (id) => {
+        const copy = this.copies.get(id);
+        return copy ? ok(copy) : problem('DEVICE_FILE_MISSING');
+      }),
+      removeCopy: whileOpen(async (id) => void this.copies.delete(id)),
+      tryMakeImages: whileOpen((request) => {
+        this.draws++;
+        return this.draw(request);
+      }),
+      digest: whileOpen((bytes) => this.digest(bytes)),
+      tryApi: <T>(path: string, init?: RequestInit) => whileOpen(() => tryApi<T>(path, init))(),
+      isOnline: whileOpen(async () => (await trySend('/api/login')).ok),
+      storage: {
+        getItem: (key) => this.#storage.get(key) ?? null,
+        setItem: (key, value) => void this.#storage.set(key, value),
+        removeItem: (key) => void this.#storage.delete(key),
+      },
+      watchLeaving: (onChange) => {
+        watchers.add(onChange);
+        return () => watchers.delete(onChange);
+      },
+      clock: {
+        now: this.clock.now,
+        after: (ms, work) => this.clock.after(ms, () => isOpen && work()),
+      },
+    };
+    const uploader = new Uploader(around, () => {});
+    await uploader.start();
+    uploader.set({ active: true, paused });
+    const crash = () => {
+      isOpen = false;
+    };
+    const close = () => {
+      for (const watcher of watchers) watcher(true);
+      crash();
+    };
+    return { uploader, close, crash };
+  }
+
+  #change({ put = [], images = [], remove = [] }: Changes): Result<null> {
+    for (const file of put) this.files.set(file.id, file);
+    for (const [id, value] of images) {
+      if (value) this.images.set(id, value);
+      else this.images.delete(id);
+    }
+    for (const id of remove) {
+      this.files.delete(id);
+      this.images.delete(id);
+    }
+    return ok(null);
+  }
+
+  /** Until everything that needs no time has happened. */
+  async settle(): Promise<void> {
+    const activity = () => this.#activity + this.cloud.activity;
+    for (let quiet = 0; quiet < 20; quiet++) {
+      const before = activity();
+      await new Promise(setImmediate);
+      if (activity() !== before) quiet = 0;
+    }
+  }
+
+  async pass(ms: number): Promise<void> {
+    const end = this.clock.now() + ms;
+    do await this.settle();
+    while (this.clock.advance(end));
+    this.clock.goTo(end);
+  }
+
+  /** Lets time pass until then, but not more than some hours. */
+  async until(isTrue: () => boolean): Promise<void> {
+    const end = this.clock.now() + 5 * HOUR;
+    for (;;) {
+      await this.settle();
+      if (isTrue()) return;
+      if (!this.clock.advance(end)) throw new Error(`it never happened: ${isTrue.toString()}`);
+    }
+  }
+}

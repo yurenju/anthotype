@@ -579,184 +579,6 @@ test('an upload goes on after a reload with the parts that are missing', async (
   expect(await copies(page)).toEqual([]);
 });
 
-test('an upload goes on when the network is back', async ({ page, context }, info) => {
-  await logIn(page);
-  await open(page);
-  const files = {
-    'P1.dng': makeDng({ capturedAt: EVENING }, 10 * MB),
-    'P2.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }),
-  };
-  await choose(page, info, files);
-  await context.setOffline(true);
-  await importNow(page).click();
-  await waitUntilCopied(page);
-  await expect(photos(page)).toHaveCount(2);
-  await page.getByRole('button', { name: '0 / 2' }).click();
-  await expect(page.getByText('連不到伺服器，連上後會接著傳')).toBeVisible();
-  expect(await copies(page)).toHaveLength(2);
-  await context.setOffline(false);
-  await waitUntilSafe(page);
-  expect(stored().map(({ stored }) => stored)).toEqual([1, 1]);
-  // Photos without a thumbnail show their file name.
-  await expect(page.getByRole('button', { name: /P[12]\./ })).toHaveCount(0);
-});
-
-test(
-  'an expired login is renewed over the page, and the upload goes on',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }, 20 * MB) });
-    await asAfterSetup(page);
-    const second = page.waitForRequest(/parts\/2$/);
-    await page.route('**/parts/1', async (route) => {
-      const response = await route.fetch();
-      expireSessions();
-      await route.fulfill({ response });
-    });
-    await importNow(page).click();
-    await second;
-    const dialog = page.getByRole('dialog', { name: '登入已經過期' });
-    await expect(dialog).toBeVisible();
-    await expect(photos(page)).toHaveCount(1);
-    await dialog.getByRole('button', { name: '用 passkey 登入' }).click();
-    await waitUntilSafe(page);
-    expect(stored()[0]?.stored).toBe(1);
-  },
-);
-
-test(
-  'one bad file does not stop the others, and can be tried again',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    const bad = await drawJpeg(page, { exif: { capturedAt: EVENING }, left: '#0a0' });
-    const files = {
-      'P1.JPG': bad,
-      'P2.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }),
-      'P3.dng': makeDng({ capturedAt: LATER }),
-    };
-    const address = `**/api/files/${sha256(bad)}`;
-    await page.route(address, (route) =>
-      route.request().method() === 'PUT'
-        ? route.fulfill(failure('UPLOAD_CORRUPT', 422))
-        : route.continue(),
-    );
-    await choose(page, info, files);
-    await importNow(page).click();
-    await page.getByRole('button', { name: '1 個失敗' }).click({ timeout: 30_000 });
-    const panel = page.getByRole('dialog', { name: '備份' });
-    await expect(panel.getByRole('alert')).toContainText('1 個檔案沒有傳上去');
-    await expect(panel.getByRole('alert')).toContainText('P1.JPG');
-    await expect(panel).not.toContainText('所有照片都備份好了');
-    expect(stored().map(({ name, stored }) => [name, stored])).toEqual([
-      ['P1.JPG', 0],
-      ['P2.JPG', 1],
-      ['P3.dng', 1],
-    ]);
-    await expect(page.getByRole('button', { name: /18:30，沒有傳上去/ })).toBeAttached();
-    // Only this one is still needed here.
-    expect(await copies(page)).toHaveLength(1);
-    await page.unroute(address);
-    await panel.getByRole('button', { name: '再試一次' }).click();
-    await waitUntilSafe(page);
-    await expect(panel).toContainText('所有照片都備份好了');
-    expect(await copies(page)).toEqual([]);
-  },
-);
-
-test('uploads can be paused, also over a reload', { tag: '@parked' }, async ({ page }, info) => {
-  await logIn(page);
-  await open(page);
-  const second = page.waitForRequest(/parts\/2$/);
-  await page.route('**/parts/2', () => new Promise(() => {}));
-  await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }, 20 * MB) });
-  await importNow(page).click();
-  await second;
-  await page.getByRole('button', { name: '0 / 1' }).click();
-  await page.getByRole('button', { name: '暫停' }).click();
-  await expect(page.getByText('0 / 1，已經暫停')).toBeVisible();
-  await page.unroute('**/parts/2');
-  const requests: string[] = [];
-  page.on('request', (request) => {
-    if (request.url().includes('/uploads/')) requests.push(request.url());
-  });
-  await page.reload();
-  await page.getByRole('button', { name: '暫停' }).click();
-  await expect(page.getByText('0 / 1，已經暫停')).toBeVisible();
-  expect(requests).toEqual([]);
-  await page.getByRole('button', { name: '繼續' }).click();
-  await waitUntilSafe(page);
-});
-
-test('what the cloud has lost or cannot do for a moment is sent again', async ({ page }, info) => {
-  await logIn(page);
-  await open(page);
-  // Each of them once. The Worker does not know that it has said it.
-  const answers: [string, string, number][] = [
-    ['**/api/files', 'DATABASE_BUSY', 503],
-    ['**/api/uploads/*', 'FILE_UNKNOWN', 404],
-    ['**/api/uploads/*/parts/2', 'UPLOAD_GONE', 410],
-    ['**/api/uploads/*/complete', 'UPLOAD_INCOMPLETE', 409],
-  ];
-  const seen: string[] = [];
-  for (const [address, code, status] of answers) {
-    await page.route(
-      address,
-      (route) => {
-        seen.push(code);
-        return route.fulfill(failure(code, status));
-      },
-      { times: 1 },
-    );
-  }
-  const raw = makeDng({ capturedAt: EVENING }, 20 * MB);
-  await choose(page, info, { 'P1.dng': raw });
-  await importNow(page).click();
-  await waitUntilSafe(page);
-  expect(seen.toSorted()).toEqual(answers.map(([, code]) => code).toSorted());
-  const [file] = stored();
-  expect(await download(page, file?.hash ?? '')).toBe(sha256(raw));
-  expect(await copies(page)).toEqual([]);
-});
-
-test(
-  'at the daily limit, files stay and the cloud is not asked all the time',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    let asked = 0;
-    // What Cloudflare itself answers then is a page.
-    await page.route('**/api/files', (route) => {
-      asked++;
-      return route.fulfill({ status: 429, contentType: 'text/html', body: 'error code: 1027' });
-    });
-    const files: Files = {};
-    for (let index = 0; index < 5; index++) {
-      const exif = { capturedAt: `2026:12:24 18:30:0${index}` };
-      files[`P${index}.JPG`] = await drawJpeg(page, { exif });
-    }
-    await choose(page, info, files);
-    await importNow(page).click();
-    await page.waitForFunction(() => window.__library.getState().imports.uploading?.trouble);
-    await page.getByRole('button', { name: '0 / 5' }).click();
-    await expect(page.getByText('雲端暫時不能用，之後會自動再試')).toBeVisible();
-    const before = asked;
-    // Without waiting, there would be hundreds.
-    await page.waitForTimeout(3000);
-    expect(asked - before).toBeLessThan(4);
-    expect(await imports(page)).toMatchObject({ uploading: { failed: [] } });
-    expect(await copies(page)).toHaveLength(5);
-    await page.unroute('**/api/files');
-    await page.reload();
-    await waitUntilSafe(page);
-    expect(stored()).toHaveLength(5);
-  },
-);
-
 /** How much this page may keep on the device. */
 async function limitSpace(page: Page, bytes: number | null) {
   const session = await page.context().newCDPSession(page);
@@ -832,30 +654,29 @@ test('files that cannot be read are named, and the card is not called done', asy
     .toEqual([['P2.dng', 1]]);
 });
 
-test(
-  'another tab shows what waits, and goes on when the first one is closed',
-  { tag: '@parked' },
-  async ({ page, context }, info) => {
-    await logIn(page);
-    await open(page);
-    await page.route('**/api/files/*', (route) =>
-      route.request().method() === 'PUT' ? new Promise(() => {}) : route.continue(),
-    );
-    const other = await context.newPage();
-    await open(other);
-    await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
-    await importNow(page).click();
-    await waitUntilCopied(page);
-    await expect(photos(other)).toHaveAccessibleName(/還沒備份/);
-    // It has not sent anything while the first one is there.
-    await page.waitForTimeout(500);
-    expect(stored()[0]?.stored).toBe(0);
-    await page.close();
-    await waitUntilSafe(other);
-    expect(stored()[0]?.stored).toBe(1);
-    expect(await copies(other)).toEqual([]);
-  },
-);
+test('another tab shows what waits, and goes on when the first one is closed', async ({
+  page,
+  context,
+}, info) => {
+  await logIn(page);
+  await open(page);
+  await page.route('**/api/files/*', (route) =>
+    route.request().method() === 'PUT' ? new Promise(() => {}) : route.continue(),
+  );
+  const other = await context.newPage();
+  await open(other);
+  await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
+  await importNow(page).click();
+  await waitUntilCopied(page);
+  await expect(photos(other)).toHaveAccessibleName(/還沒備份/);
+  // It has not sent anything while the first one is there.
+  await page.waitForTimeout(500);
+  expect(stored()[0]?.stored).toBe(0);
+  await page.close();
+  await waitUntilSafe(other);
+  expect(stored()[0]?.stored).toBe(1);
+  expect(await copies(other)).toEqual([]);
+});
 
 test('only what a crash has left behind is removed', async ({ page }, info) => {
   await logIn(page);
@@ -954,34 +775,6 @@ test(
     release();
     await waitUntilSafe(page);
     await expect(panel(page)).toContainText('1 個檔案的內容已經在圖庫，沒有再傳一次：copy.JPG');
-  },
-);
-
-test(
-  'a large file that the cloud keeps refusing is given up, also after a reload',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    let refused = 0;
-    await page.route('**/api/uploads/*/complete', (route) => {
-      refused++;
-      return route.fulfill(failure('UPLOAD_CORRUPT', 422));
-    });
-    const files = { 'P1.dng': makeDng({ capturedAt: EVENING }, 9 * MB) };
-    await choose(page, info, files);
-    await importNow(page).click();
-    await expect(page.getByRole('button', { name: '1 個失敗' })).toBeVisible({ timeout: 30_000 });
-    expect(refused).toBe(4);
-    await page.reload();
-    await page.getByRole('button', { name: '1 個失敗' }).click();
-    await expect(panel(page).getByRole('alert')).toContainText('P1.dng');
-    expect(refused).toBe(4);
-    // Someone who asks for it gets one more try, not four.
-    await panel(page).getByRole('button', { name: '再試一次' }).click();
-    await expect.poll(() => refused).toBe(5);
-    await expect(panel(page).getByRole('alert')).toContainText('P1.dng');
-    expect(refused).toBe(5);
   },
 );
 
@@ -1103,99 +896,6 @@ test(
 );
 
 test(
-  'pictures that the cloud does not take never stop the original',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    await page.route('**/api/photos/*/*?hash=*', (route) =>
-      route.fulfill(failure('STORAGE_FAILED')),
-    );
-    await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
-    await importNow(page).click();
-    await expect.poll(isStored).toEqual([['P1.JPG', 1]]);
-    await page.getByRole('button', { name: '1 張缺預覽' }).click({ timeout: 30_000 });
-    const problem = panel(page).getByRole('alert');
-    await expect(problem).toContainText('1 張照片缺縮圖或預覽圖');
-    await expect(problem).toContainText('原檔已經在雲端');
-    await expect(panel(page)).not.toContainText('沒有傳上去');
-    await expect(panel(page)).not.toContainText('還在這台裝置上');
-    await expect(panel(page)).toContainText('所有照片都備份好了');
-    await expect(photos(page)).toHaveAccessibleName(
-      /^2026 年 12 月 24 日 週四 19:00(?!.*還沒備份)/,
-    );
-    expect(await copies(page)).toEqual([]);
-    await page.unroute('**/api/photos/*/*?hash=*');
-    await panel(page).getByRole('button', { name: '再試一次' }).click();
-    await expect(page.getByRole('button', { name: '已備份' })).toBeAttached();
-    expect(await look(page, 'preview', [])).toMatchObject({ width: 300, height: 200 });
-  },
-);
-
-test('pictures that cannot be read never stop the original', async ({ page }, info) => {
-  await logIn(page);
-  // Only the pictures are hashed in the page itself.
-  await page.addInitScript(() => {
-    SubtleCrypto.prototype.digest = () => Promise.reject(new DOMException('', 'NotReadableError'));
-  });
-  await open(page);
-  await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
-  await importNow(page).click();
-  await waitUntilSafe(page);
-  expect(isStored()).toEqual([['P1.JPG', 1]]);
-  expect(await copies(page)).toEqual([]);
-});
-
-test(
-  'without the decoder, the original is backed up and its pictures come later',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    let isThere = false;
-    await page.route('**/web-decoder*', (route) => (isThere ? route.continue() : route.abort()));
-    await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }) });
-    await importNow(page).click();
-    await expect.poll(isStored).toEqual([['P1.dng', 1]]);
-    await page.getByRole('button', { name: '已備份' }).click();
-    await expect(panel(page)).toContainText('1 個檔案的縮圖和預覽圖還沒做');
-    // They can only be made from it.
-    expect(await copies(page)).toHaveLength(1);
-    isThere = true;
-    await page.reload();
-    await expect.poll(() => copies(page)).toEqual([]);
-    await expect(photos(page).locator('img')).toHaveCount(1);
-    expect((await look(page, 'preview', [])).width).toBeGreaterThan(0);
-  },
-);
-
-test(
-  'closing the page while a picture is made does not count against the file',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    let stuck = 0;
-    let isStuck = true;
-    await page.route('**/web-decoder*', (route) => {
-      if (!isStuck) return route.continue();
-      stuck++;
-      return new Promise(() => {});
-    });
-    await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }) });
-    await importNow(page).click();
-    for (let time = 1; time <= 3; time++) {
-      await expect.poll(() => stuck).toBe(time);
-      await page.reload();
-    }
-    isStuck = false;
-    await page.reload();
-    await waitUntilSafe(page);
-    expect((await look(page, 'preview', [])).width).toBeGreaterThan(0);
-  },
-);
-
-test(
   'photos can be chosen before the library has finished loading',
   { tag: '@parked' },
   async ({ page }, info) => {
@@ -1234,28 +934,6 @@ test('it says when it cannot know what still waits here', { tag: '@parked' }, as
   await expect.poll(async () => (await imports(page)).uploading).not.toBeNull();
 });
 
-test(
-  'strange times and shapes do not keep a photo from being backed up',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    await choose(page, info, {
-      'clock.JPG': await drawJpeg(page, { exif: { capturedAt: '9999:12:31 23:59:59' } }),
-      'line.JPG': await drawJpeg(page, { width: 3000, height: 1, exif: { capturedAt: EVENING } }),
-      'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }),
-    });
-    await expect(confirm(page)).not.toContainText('連不到圖庫');
-    await importNow(page).click();
-    await waitUntilSafe(page);
-    expect(isStored()).toEqual([
-      ['P1.JPG', 1],
-      ['clock.JPG', 1],
-      ['line.JPG', 1],
-    ]);
-  },
-);
-
 /** As if someone had pressed the button. */
 const pause = (page: Page) => page.evaluate(() => localStorage.setItem('uploads-paused', '1'));
 
@@ -1265,53 +943,6 @@ async function importBefore(page: Page, info: TestInfo, files: Files) {
   await importNow(page).click();
   await waitUntilSafe(page);
 }
-
-test('what the library has already leaves the device soon, also during a pause', async ({
-  page,
-}, info) => {
-  await logIn(page);
-  await open(page);
-  const known = await drawJpeg(page, { exif: { capturedAt: EVENING }, left: '#123' });
-  await importBefore(page, info, { 'P1.JPG': known });
-  const before = stored();
-  await pause(page);
-  await page.reload();
-  await choose(page, info, {
-    'copy of P1.JPG': known,
-    'P2.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }),
-  });
-  await importNow(page).click();
-  await waitUntilCopied(page);
-  await expect.poll(() => copies(page)).toHaveLength(1);
-  await page.getByRole('button', { name: '暫停' }).click();
-  await expect(panel(page)).toContainText('1 個檔案的內容已經在圖庫，沒有再傳一次：copy of P1.JPG');
-  await expect(photos(page)).toHaveCount(2);
-  // The new one still waits.
-  expect(stored()).toEqual(before);
-});
-
-test(
-  'without a network, that happens as soon as it is back',
-  { tag: '@parked' },
-  async ({ page, context }, info) => {
-    await logIn(page);
-    await open(page);
-    const known = await drawJpeg(page, { exif: { capturedAt: EVENING }, left: '#321' });
-    await importBefore(page, info, { 'P1.JPG': known });
-    await pause(page);
-    await page.reload();
-    await page.waitForFunction(() => window.__library?.getState().imports.uploading);
-    await choose(page, info, { 'copy of P1.JPG': known });
-    await context.setOffline(true);
-    await importNow(page).click();
-    await waitUntilCopied(page);
-    expect(await copies(page)).toHaveLength(1);
-    await expect(page.getByRole('button', { name: '已備份' })).toHaveCount(0);
-    await context.setOffline(false);
-    await expect.poll(() => copies(page)).toEqual([]);
-    await expect(page.getByRole('button', { name: '已備份' })).toBeVisible();
-  },
-);
 
 test(
   'a RAW that waits is shown with its JPEG, which then does not count as backed up',
@@ -1433,29 +1064,6 @@ test(
   },
 );
 
-test(
-  'a RAW that was announced before anyone could try it is corrected',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    let isThere = false;
-    await page.route('**/web-decoder*', (route) => (isThere ? route.continue() : route.abort()));
-    await choose(page, info, { 'x-trans.dng': readFileSync(samplePath('x-trans.dng')) });
-    await importNow(page).click();
-    await expect.poll(isStored).toEqual([['x-trans.dng', 1]]);
-    isThere = true;
-    await page.reload();
-    await expect.poll(() => copies(page)).toEqual([]);
-    const displayable = () =>
-      withDatabase((database) => database.prepare('SELECT displayable FROM photos').get());
-    await expect.poll(displayable).toEqual({ displayable: 0 });
-    await expect(photos(page)).toHaveAccessibleName(/x-trans\.dng，不能顯示$/);
-    // It was not a duplicate, only announced twice.
-    expect((await imports(page)).uploading?.duplicates).toEqual([]);
-  },
-);
-
 test('the screen for the import can load later', { tag: '@parked' }, async ({ page }, info) => {
   await logIn(page);
   await open(page);
@@ -1481,68 +1089,6 @@ test('the screen for the import can load later', { tag: '@parked' }, async ({ pa
   await importNow(page).click();
   await waitUntilSafe(page);
 });
-
-/** Imports a file whose copy then disappears, like after the browser has cleaned up. */
-async function loseCopy(page: Page, info: TestInfo, files: Files) {
-  let isHeld = true;
-  await page.route('**/api/files/*', (route) =>
-    isHeld && route.request().method() === 'PUT' ? new Promise(() => {}) : route.continue(),
-  );
-  const asked = page.waitForRequest(
-    (request) => request.method() === 'PUT' && request.url().includes('/api/files/'),
-  );
-  await choose(page, info, files);
-  await importNow(page).click();
-  await asked;
-  await page.evaluate(async () => {
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
-    for await (const name of folder.keys()) await folder.removeEntry(name);
-  });
-  // Without `unroute`: right before a reload, it sometimes stops the reload.
-  isHeld = false;
-  await page.reload();
-  await expect(page.getByRole('button', { name: '1 個失敗' })).toBeVisible();
-}
-
-test(
-  'a photo that is imported again after its copy was lost has its preview',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    const files = {
-      'P1.JPG': await drawJpeg(page, { exif: { capturedAt: EVENING }, left: '#0aa' }),
-    };
-    await loseCopy(page, info, files);
-    await choose(page, info, files);
-    await importNow(page).click();
-    await waitUntilSafe(page);
-    expect(await look(page, 'preview', [])).toMatchObject({ width: 300, height: 200 });
-  },
-);
-
-test(
-  'a lost copy does not matter when another device has sent the file',
-  { tag: '@parked' },
-  async ({ page }, info) => {
-    await logIn(page);
-    await open(page);
-    const photo = await drawJpeg(page, { exif: { capturedAt: EVENING }, left: '#aa0' });
-    await loseCopy(page, info, { 'P1.JPG': photo });
-    await page.evaluate(
-      async ({ hash, bytes }) => {
-        const body = new Uint8Array(bytes);
-        await fetch(`/api/files/${hash}`, { method: 'PUT', body });
-      },
-      { hash: sha256(photo), bytes: [...photo] },
-    );
-    expect(isStored()).toEqual([['P1.JPG', 1]]);
-    await page.getByRole('button', { name: '1 個失敗' }).click();
-    await panel(page).getByRole('button', { name: '再試一次' }).click();
-    await waitUntilSafe(page);
-    await expect(panel(page)).toContainText('所有照片都備份好了');
-  },
-);
 
 for (const when of ['at once', 'after a reload', 'after a pause']) {
   test(

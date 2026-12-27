@@ -26,10 +26,12 @@ import {
 import { Copier } from './copier.ts';
 import { prepareImages } from './image-maker.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
-import { isFinished, photoIds, sortDuplicates } from './rules.ts';
+import { isFinished, photoIds } from './rules.ts';
 import type { ScanReply } from './scan.worker.ts';
 import { measureSpace } from './space.ts';
 import { announce, imports } from './status.ts';
+import { summarize } from './summary.ts';
+import { browser } from './surroundings.ts';
 import { Uploader } from './uploader.ts';
 
 /** Another tab, or the last visit. */
@@ -77,7 +79,7 @@ export const bytesNeeded = (photos: readonly ChosenPhoto[]): number =>
       SPARE;
 
 class Importer {
-  readonly #uploader = new Uploader(() => this.#update());
+  readonly #uploader = new Uploader(browser, () => this.#update());
   readonly #copier = new Copier((isComplete) => this.#copied(isComplete));
   readonly #commands = new BroadcastChannel('anthotype-upload-commands');
   #starting: Promise<ErrorCode | null> | null = null;
@@ -462,42 +464,15 @@ class Importer {
   }
 
   #showStatus(files: readonly QueuedFile[]): void {
-    const photos = new Map<string, boolean>();
-    let [bytes, bytesDone] = [0, 0];
-    for (const file of files) {
-      photos.set(file.photo, (photos.get(file.photo) ?? true) && file.stored);
-      if (file.duplicate) continue;
-      bytes += file.size;
-      bytesDone += file.stored ? file.size : this.#uploader.bytesSentOf(file.id);
-    }
-    const speed = this.#uploader.bytesPerSecond;
-    const problems = (isStored: boolean) =>
-      files.flatMap(({ name, stored, failure }) =>
-        failure && stored === isStored ? [{ name, code: failure }] : [],
-      );
-    const failed = problems(false);
-    const { inLibrary, waiting } = sortDuplicates(this.#copier.duplicates, files);
-    const names = files.filter(({ duplicate }) => duplicate).map(({ name }) => name);
-    const isBusy = files.some((file) => !file.stored && !file.failure);
-    const photosDone = [...photos.values()].filter(Boolean).length;
-    imports.set({
-      uploading: {
-        busy: isBusy,
-        photos: photos.size,
-        photosDone,
-        bytes,
-        bytesDone,
-        failed,
-        withoutImages: problems(true),
-        imagesLater: this.#uploader.cannotDraw
-          ? files.filter(({ needsImages }) => needsImages).length
-          : 0,
-        duplicates: [...inLibrary, ...names],
-        waitingDuplicates: waiting,
-        minutesLeft: speed && Math.max(1, Math.ceil((bytes - bytesDone) / speed / 60)),
-        trouble: navigator.onLine ? this.#uploader.trouble : 'OFFLINE',
-      },
+    const uploading = summarize(files, {
+      bytesSentOf: this.#uploader.bytesSentOf,
+      bytesPerSecond: this.#uploader.bytesPerSecond,
+      cannotDraw: this.#uploader.cannotDraw,
+      duplicates: this.#copier.duplicates,
+      trouble: navigator.onLine ? this.#uploader.trouble : 'OFFLINE',
     });
+    imports.set({ uploading });
+    const { busy: isBusy, failed } = uploading;
     const isCopying = this.#copier.isRunning;
     if (this.#wasBusy && !isBusy && !isCopying && !imports.get().missed.length) {
       announce(failed.length ? `有 ${failed.length} 個檔案沒有傳上去` : UPLOADED);

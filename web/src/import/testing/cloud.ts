@@ -1,0 +1,202 @@
+// The Worker in memory, for unit tests of the page. It follows
+// shared/library.ts. What the real one does is tested in worker/tests.
+import { createHash } from 'node:crypto';
+import type { ErrorCode } from '../../../../shared/errors.ts';
+import {
+  type AddedFile,
+  type AddFiles,
+  type CheckFiles,
+  type FileState,
+  type NewFile,
+  partCount,
+  partSize,
+} from '../../../../shared/library.ts';
+import { shotOf } from '../../../../shared/photos.ts';
+
+interface CloudFile {
+  photoId: string;
+  name: string;
+  size: number;
+  capturedAt: number | null;
+  /** What was announced last. */
+  displayable: boolean;
+  stored: boolean;
+}
+interface CloudPhoto {
+  thumbnail: Blob | null;
+  preview: Blob | null;
+}
+
+export const sha256 = (content: Uint8Array): string =>
+  createHash('sha256').update(content).digest('hex');
+
+export const refusal = (code: ErrorCode, status: number): Response =>
+  Response.json({ error: { code, stage: 'test', message: '' } }, { status });
+
+const bytesOf = async (body: BodyInit | null | undefined) =>
+  new Uint8Array(await new Response(body ?? null).arrayBuffer());
+
+type Answer = (init: RequestInit) => Response | Promise<Response>;
+
+export class FakeCloud {
+  readonly files = new Map<string, CloudFile>();
+  readonly photos = new Map<string, CloudPhoto>();
+  readonly #uploads = new Map<string, { hash: string; parts: Map<number, Uint8Array> }>();
+  /** `PUT /api/files/…`, in the order in which they arrived. */
+  readonly requests: string[] = [];
+  isOnline = true;
+  isLoggedIn = true;
+  readonly #overrides: { pattern: RegExp; answer: Answer; times: number }[] = [];
+  /** Goes up when something happens here. */
+  activity = 0;
+
+  /** Answers these requests in another way, until the returned function is called. */
+  override(pattern: RegExp, answer: Answer, times = Number.POSITIVE_INFINITY): () => void {
+    const override = { pattern, answer, times };
+    this.#overrides.push(override);
+    return () => (override.times = 0);
+  }
+
+  count = (pattern: RegExp): number =>
+    this.requests.filter((request) => pattern.test(request)).length;
+
+  /** The names of files whose original is safe. */
+  get stored(): string[] {
+    return [...this.files.values()].filter(({ stored }) => stored).map(({ name }) => name);
+  }
+  photoOf(name: string): CloudPhoto | undefined {
+    const file = [...this.files.values()].find((file) => file.name === name);
+    return file && this.photos.get(file.photoId);
+  }
+
+  /** Takes the place of the one of the browser. */
+  readonly fetch = async (input: unknown, init: RequestInit = {}): Promise<Response> => {
+    const request = `${init.method ?? 'GET'} ${input as string}`;
+    this.activity++;
+    const { signal } = init;
+    const aborted = new Promise<never>((_, reject) => {
+      const stop = () => reject(new DOMException('aborted', 'AbortError'));
+      if (signal?.aborted) stop();
+      signal?.addEventListener('abort', stop);
+    });
+    aborted.catch(() => {});
+    try {
+      return await Promise.race([aborted, this.#answer(request, init)]);
+    } finally {
+      this.activity++;
+    }
+  };
+
+  async #answer(request: string, init: RequestInit): Promise<Response> {
+    if (!this.isOnline) throw new TypeError('Failed to fetch');
+    this.requests.push(request);
+    const override = this.#overrides.find(
+      ({ pattern, times }) => times > 0 && pattern.test(request),
+    );
+    if (override) {
+      override.times--;
+      return override.answer(init);
+    }
+    if (request === 'GET /api/login') {
+      return Response.json({ state: this.isLoggedIn ? 'logged-in' : 'login' });
+    }
+    if (!this.isLoggedIn) return refusal('LOGIN_REQUIRED', 401);
+    const { pathname, searchParams } = new URL(request.split(' ')[1] ?? '', 'http://localhost');
+    const [, , kind, id = '', action, number] = pathname.split('/');
+    const body = await bytesOf(init.body);
+    const json = <T>() => JSON.parse(Buffer.from(body).toString()) as T;
+    if (kind === 'files' && id === 'check') return this.#check(json<CheckFiles>());
+    if (kind === 'files' && !id) return this.#add(json<AddFiles>());
+    if (kind === 'files') return this.#store(id, body);
+    if (kind === 'photos') return this.#setImage(id, action ?? '', searchParams, init, body);
+    if (kind === 'uploads' && !action) return this.#start(id, json<{ hash: string }>().hash);
+    if (kind === 'uploads') return this.#continue(id, Number(number), body);
+    return refusal('NOT_FOUND', 404);
+  }
+
+  #check({ files }: CheckFiles): Response {
+    const known = files.map((file) => ('hash' in file ? this.files.get(file.hash) : undefined));
+    const states = known.map((file): FileState =>
+      file ? (file.stored ? 'stored' : 'waiting') : 'new',
+    );
+    return Response.json({ files: states, photos: known.map((file) => file?.photoId ?? null) });
+  }
+
+  #add({ files }: AddFiles): Response {
+    return Response.json({ files: files.map((file) => this.announce(file)) });
+  }
+
+  announce(file: NewFile): AddedFile {
+    const { hash, name, size, capturedAt, displayable } = file;
+    const before = this.files.get(hash);
+    const partner = [...this.files.values()].find(
+      (other) =>
+        capturedAt !== null &&
+        other.capturedAt === capturedAt &&
+        shotOf(other.name) === shotOf(name),
+    );
+    const photoId = before?.photoId ?? partner?.photoId ?? file.photoId;
+    const stored = before?.stored ?? false;
+    this.files.set(hash, { photoId, name, size, capturedAt, displayable, stored });
+    const photo = this.photos.get(photoId) ?? { thumbnail: null, preview: null };
+    this.photos.set(photoId, photo);
+    return {
+      ...{ hash, photoId, stored },
+      ...{ thumbnail: photo.thumbnail !== null, preview: photo.preview !== null },
+    };
+  }
+
+  #store(hash: string, content: Uint8Array): Response {
+    const file = this.files.get(hash);
+    if (!file) return refusal('FILE_UNKNOWN', 404);
+    if (sha256(content) !== hash) return refusal('UPLOAD_CORRUPT', 422);
+    file.stored = true;
+    return Response.json({ state: 'stored' });
+  }
+
+  #start(id: string, hash: string): Response {
+    const file = this.files.get(hash);
+    if (!file) return refusal('FILE_UNKNOWN', 404);
+    if (file.stored) return Response.json({ state: 'stored' });
+    const upload = this.#uploads.get(id) ?? { hash, parts: new Map<number, Uint8Array>() };
+    this.#uploads.set(id, upload);
+    return Response.json({
+      state: 'open',
+      parts: [...upload.parts.keys()].toSorted((a, b) => a - b),
+    });
+  }
+
+  /** A part, or without a number the end. */
+  #continue(id: string, number: number, body: Uint8Array): Response {
+    const upload = this.#uploads.get(id);
+    const size = this.files.get(upload?.hash ?? '')?.size ?? 0;
+    if (!upload) return refusal('UPLOAD_GONE', 410);
+    if (number) {
+      if (body.length !== partSize(size, number)) return refusal('UPLOAD_CORRUPT', 422);
+      upload.parts.set(number, body);
+      return Response.json({ state: 'open', parts: [...upload.parts.keys()] });
+    }
+    if (upload.parts.size < partCount(size)) return refusal('UPLOAD_INCOMPLETE', 409);
+    this.#uploads.delete(id);
+    const parts = [...upload.parts].toSorted(([a], [b]) => a - b).map(([, part]) => part);
+    return this.#store(upload.hash, Buffer.concat(parts));
+  }
+
+  #setImage(
+    id: string,
+    kind: string,
+    query: URLSearchParams,
+    { headers }: RequestInit,
+    content: Uint8Array<ArrayBuffer>,
+  ): Response {
+    const photo = this.photos.get(id);
+    if (!photo) return refusal('NOT_FOUND', 404);
+    const type = new Headers(headers).get('content-type') ?? '';
+    const isComplete = kind === 'preview' || Number(query.get('ratio')) > 0;
+    if (query.get('hash') !== sha256(content) || !isComplete) {
+      return refusal('REQUEST_INVALID', 400);
+    }
+    photo[kind as 'thumbnail' | 'preview'] = new Blob([content], { type });
+    return Response.json({});
+  }
+}
