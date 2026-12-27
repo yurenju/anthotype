@@ -3,7 +3,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
-import { makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
+import { jpegWithExif, makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
 import { expireSessions, fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
 import { expect, openMenu, samplePath } from '../../fixtures.ts';
 import { drawJpeg, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
@@ -201,39 +201,74 @@ test('a TIFF does too, although browsers cannot read it', async ({ page }, info)
   expect(await look(page, 'preview', [])).toMatchObject({ width: 600, height: 900 });
 });
 
-test('a RAW looks like on the edit page before any edit', async ({ page }, info) => {
-  await logIn(page);
-  const raw = makeDng({ capturedAt: EVENING, orientation: 6 });
-  const file = path.join(writeFiles(info, { 'a.dng': raw }), 'a.dng');
-  await page.goto('./edit?backend=webgpu');
-  await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
-  await page.locator('#file').setInputFiles(file);
-  await page.waitForFunction(() => window.__anthotype.getState().photo !== null);
-  // The middle of some patches of the chart, see crates/samples. It is turned.
-  const places = [0, 1, 2, 3].flatMap((x) =>
-    [0, 2, 5].map((y): [number, number] => [(x + 0.5) / 4, (y + 0.5) / 6]),
-  );
-  const edit = await page.evaluate(async (places) => {
-    const { width, height, rgba8 } = await window.__anthotype.readPixels();
-    const colors = places.map(([x, y]) => {
-      const at = (Math.floor(y * height) * width + Math.floor(x * width)) * 4;
-      return [...rgba8.slice(at, at + 3)];
-    });
-    return { width, height, colors };
-  }, places);
+/**
+ * Not every browser has WebGPU in its workers. The worker for images starts
+ * with a script that takes it away, and tells which contexts are used instead.
+ */
+function withoutWebGpu() {
+  const before = `
+    Object.defineProperty(navigator, 'gpu', { value: undefined });
+    const { getContext } = OffscreenCanvas.prototype;
+    OffscreenCanvas.prototype.getContext = function (type, ...rest) {
+      new BroadcastChannel('contexts').postMessage(type);
+      return getContext.call(this, type, ...rest);
+    };`;
+  new BroadcastChannel('contexts').addEventListener('message', ({ data }) => {
+    sessionStorage.setItem('contexts', `${sessionStorage.getItem('contexts') ?? ''} ${data}`);
+  });
+  const toUrl = (script: string) =>
+    URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
+  window.Worker = class extends Worker {
+    constructor(url: URL | string, options?: WorkerOptions) {
+      const isForImages = String(url).includes('images.worker');
+      const both = () =>
+        toUrl(`import '${toUrl(before)}'; import '${new URL(url, location.href)}';`);
+      super(isForImages ? both() : url, options);
+    }
+  };
+}
 
-  await open(page);
-  await choose(page, info, { 'a.dng': raw });
-  await importNow(page).click();
-  await waitUntilSafe(page);
-  const preview = await look(page, 'preview', places);
-  expect(preview).toMatchObject({ width: edit.width, height: edit.height });
-  expect(preview.height).toBeGreaterThan(preview.width);
-  // The picture is tiny, so WebP mixes the colors of small patches a little more.
-  for (const [index, color] of edit.colors.entries()) {
-    expectColor(preview.colors[index], color, 20);
-  }
-});
+for (const backend of ['webgpu', 'webgl2']) {
+  test(`a RAW looks like on the edit page before any edit, with ${backend}`, async ({
+    page,
+  }, info) => {
+    await logIn(page);
+    if (backend === 'webgl2') await page.addInitScript(withoutWebGpu);
+    const raw = makeDng({ capturedAt: EVENING, orientation: 6 });
+    const file = path.join(writeFiles(info, { 'a.dng': raw }), 'a.dng');
+    await page.goto('./edit?backend=webgpu');
+    await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
+    await page.locator('#file').setInputFiles(file);
+    await page.waitForFunction(() => window.__anthotype.getState().photo !== null);
+    // The middle of some patches of the chart, see crates/samples. It is turned.
+    const places = [0, 1, 2, 3].flatMap((x) =>
+      [0, 2, 5].map((y): [number, number] => [(x + 0.5) / 4, (y + 0.5) / 6]),
+    );
+    const edit = await page.evaluate(async (places) => {
+      const { width, height, rgba8 } = await window.__anthotype.readPixels();
+      const colors = places.map(([x, y]) => {
+        const at = (Math.floor(y * height) * width + Math.floor(x * width)) * 4;
+        return [...rgba8.slice(at, at + 3)];
+      });
+      return { width, height, colors };
+    }, places);
+
+    await open(page);
+    await choose(page, info, { 'a.dng': raw });
+    await importNow(page).click();
+    await waitUntilSafe(page);
+    const preview = await look(page, 'preview', places);
+    expect(preview).toMatchObject({ width: edit.width, height: edit.height });
+    expect(preview.height).toBeGreaterThan(preview.width);
+    if (backend === 'webgl2') {
+      expect(await page.evaluate(() => sessionStorage.getItem('contexts'))).toContain('webgl2');
+    }
+    // The picture is tiny, so WebP mixes the colors of small patches a little more.
+    for (const [index, color] of edit.colors.entries()) {
+      expectColor(preview.colors[index], color, 20);
+    }
+  });
+}
 
 test('what cannot be drawn is backed up all the same', async ({ page }, info) => {
   await logIn(page);
@@ -356,6 +391,36 @@ test('choosing: many files, and folders only on a computer', async ({ page, isMo
   await waitUntilSafe(page);
   await expect(photos(page)).toHaveCount(2);
   expect(stored()).toHaveLength(3);
+});
+
+test('a card with thousands of photos can be looked through', async ({ page, isMobile }, info) => {
+  test.skip(isMobile, 'a phone does not choose folders');
+  await logIn(page);
+  await open(page);
+  const amount = 3000;
+  const files: Files = {};
+  for (let index = 0; index < amount; index++) {
+    const [minute, second] = [Math.floor(index / 60), index % 60];
+    const time = [18, minute, second].map((part) => String(part).padStart(2, '0')).join(':');
+    // Only the header is read here.
+    files[`DCIM/P${index}.JPG`] = jpegWithExif(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), {
+      capturedAt: `2026:12:24 ${time}`,
+    });
+  }
+  const card = writeFiles(info, files);
+  const start = Date.now();
+  await page.getByLabel('要匯入的資料夾').first().setInputFiles(card);
+  await expect(confirm(page)).toBeVisible();
+  const visible = Date.now() - start;
+  await expect(confirm(page).getByRole('heading')).toHaveText(/^選了 3,?000 張$/, {
+    timeout: 30_000,
+  });
+  console.log(
+    `${amount} files: the screen after ${visible} ms, all after ${Date.now() - start} ms`,
+  );
+  const cells = confirm(page).getByRole('group', { name: '選到的照片' }).getByRole('button');
+  expect(await cells.count()).toBeLessThan(200);
+  await expect(importNow(page)).toHaveText(/3,?000 張/);
 });
 
 test('without capture times, files of different folders stay apart', async ({
@@ -600,6 +665,37 @@ test('uploads can be paused, also over a reload', async ({ page }, info) => {
   expect(requests).toEqual([]);
   await page.getByRole('button', { name: '繼續' }).click();
   await waitUntilSafe(page);
+});
+
+test('what the cloud has lost or cannot do for a moment is sent again', async ({ page }, info) => {
+  await logIn(page);
+  await open(page);
+  // Each of them once. The Worker does not know that it has said it.
+  const answers: [string, string, number][] = [
+    ['**/api/files', 'DATABASE_BUSY', 503],
+    ['**/api/uploads/*', 'FILE_UNKNOWN', 404],
+    ['**/api/uploads/*/parts/2', 'UPLOAD_GONE', 410],
+    ['**/api/uploads/*/complete', 'UPLOAD_INCOMPLETE', 409],
+  ];
+  const seen: string[] = [];
+  for (const [address, code, status] of answers) {
+    await page.route(
+      address,
+      (route) => {
+        seen.push(code);
+        return route.fulfill(failure(code, status));
+      },
+      { times: 1 },
+    );
+  }
+  const raw = makeDng({ capturedAt: EVENING }, 20 * MB);
+  await choose(page, info, { 'P1.dng': raw });
+  await importNow(page).click();
+  await waitUntilSafe(page);
+  expect(seen.toSorted()).toEqual(answers.map(([, code]) => code).toSorted());
+  const [file] = stored();
+  expect(await download(page, file?.hash ?? '')).toBe(sha256(raw));
+  expect(await copies(page)).toEqual([]);
 });
 
 test('at the daily limit, files stay and the cloud is not asked all the time', async ({

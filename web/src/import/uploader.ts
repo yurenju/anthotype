@@ -145,11 +145,11 @@ export class Uploader {
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
     for (const file of queue.files.values()) {
-      if (this.#busy.size >= FILES_AT_ONCE) return;
-      if (!file.photoId || isFinished(file) || file.failure || this.#busy.has(file.id)) continue;
+      if (isFinished(file) || file.failure || this.#busy.has(file.id)) continue;
       const from = this.#troubles.get(file.id)?.from ?? 0;
       if (from > now) next = Math.min(next, from);
-      else void this.#send(file.id);
+      // The others are announced above.
+      else if (file.photoId && this.#busy.size < FILES_AT_ONCE) void this.#send(file.id);
     }
     if (next < Number.POSITIVE_INFINITY) this.#tickAt(next);
   }

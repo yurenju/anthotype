@@ -18,6 +18,8 @@ export interface Copying {
 
 /** From this device to the cloud. */
 export interface Uploading {
+  /** Files still wait, and not only those that were given up. */
+  busy: boolean;
   photos: number;
   photosDone: number;
   bytes: number;

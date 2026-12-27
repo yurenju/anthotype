@@ -40,13 +40,13 @@ function Progress() {
       {copying && (copying.running || isWaiting || copying.missed.length > 0) && (
         <Copy copying={copying} />
       )}
-      {isWaiting && <Upload uploading={uploading} isCopying={copying?.running ?? false} />}
+      {uploading?.busy && <Upload uploading={uploading} isCopying={copying?.running ?? false} />}
       {uploading?.failed.length ? (
         <Problem
           icon={<CloudAlert {...ICON} />}
           title={`${uploading.failed.length} 個檔案沒有傳上去`}
           files={uploading.failed}
-          note="它們還在這台裝置上。"
+          note={describePlace(uploading.failed)}
           action="重試"
           onAction={importer.retry}
         />
@@ -57,7 +57,7 @@ function Progress() {
           {duplicates.length} 個檔案的內容已經在圖庫，沒有再傳一次：{nameSome(duplicates)}
         </p>
       )}
-      {copying?.running || (isWaiting && !uploading.failed.length) ? (
+      {copying?.running || uploading?.busy ? (
         <p className={styles.note}>
           {isPhone
             ? '上傳時請讓這一頁開著。關掉的話，下次打開會接著傳。'
@@ -68,6 +68,13 @@ function Progress() {
       ) : null}
     </>
   );
+}
+
+/** Never claims a copy that the browser has lost. */
+function describePlace(failed: Uploading['failed']): string | null {
+  const lost = failed.filter(({ code }) => code === 'DEVICE_FILE_MISSING').length;
+  if (lost === failed.length) return null;
+  return lost > 0 ? '其他的還在這台裝置上。' : '它們還在這台裝置上。';
 }
 
 const NAMES_SHOWN = 3;
@@ -174,7 +181,7 @@ interface ProblemProps {
   icon: ReactNode;
   title: string;
   files: readonly { name: string; code: ErrorCode }[];
-  note: string;
+  note: string | null;
   action: string;
   onAction: () => void;
 }
@@ -190,7 +197,7 @@ function Problem({ icon, title, files, note, action, onAction }: ProblemProps) {
             {ERROR_TEXTS[code].title}。{ERROR_TEXTS[code].text}
           </p>
         ))}
-        <p>{note}</p>
+        {note && <p>{note}</p>}
       </div>
       <button type="button" onClick={onAction}>
         {action}

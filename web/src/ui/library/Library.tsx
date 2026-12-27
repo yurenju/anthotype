@@ -100,7 +100,7 @@ export function Library() {
 
 /** What has just been done, for a moment. */
 function Message() {
-  const message = useImports((status) => status.message);
+  const message = useImports(({ message, confirming }) => (confirming ? null : message));
   return (
     <div className={importStyles.toast} role="status">
       {message}

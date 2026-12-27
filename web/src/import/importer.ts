@@ -410,6 +410,7 @@ class Importer {
     const photosDone = [...photos.values()].filter(Boolean).length;
     imports.set({
       uploading: {
+        busy: isBusy,
         photos: photos.size,
         photosDone,
         bytes,

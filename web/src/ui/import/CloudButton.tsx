@@ -24,9 +24,8 @@ function Label() {
     if (copying?.running) return [CloudUpload, '匯入中'];
     if (copying?.missed.length) return [CloudAlert, `${copying.missed.length} 個沒匯入`];
     if (!uploading || !isKnown) return [Cloud, '備份'];
-    const { photos, photosDone, failed } = uploading;
-    // Files that still wait, and not only those that were given up.
-    if (photosDone + failed.length < photos) {
+    const { busy, photos, photosDone, failed } = uploading;
+    if (busy) {
       if (paused) return [Pause, '暫停'];
       return [CloudUpload, `${photosDone} / ${photos}`];
     }
