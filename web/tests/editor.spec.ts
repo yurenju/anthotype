@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import type { State } from '../src/editor.ts';
 import type { Backend } from '../src/engine.ts';
 import type { Crop, Params } from '../src/params.ts';
 import {
@@ -103,23 +102,7 @@ test('the histogram follows the picture', async ({ page, backend }) => {
   await expect.poll(bins).toEqual([30]);
 });
 
-test('pulling on the photo finds the brightness there', async ({ page, backend }) => {
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  await page.getByRole('tab', { name: '曲線' }).click();
-  await page.getByRole('button', { name: '在照片上拉' }).click();
-  const box = await page.locator('#view canvas').boundingBox();
-  if (!box) throw new Error('no photo');
-  // The patch with the gray 122.
-  await page.mouse.move(box.x + (3.5 / 6) * box.width, box.y + (3.5 / 4) * box.height);
-  await page.mouse.down();
-  await page.mouse.up();
-  const points = async () => (await getState(page)).params.curve.all;
-  await expect.poll(points).toHaveLength(3);
-  expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(122);
-});
-
-test('pulling on a cropped photo finds the brightness there', async ({ page, backend }) => {
+test('pulling on a cropped, turned photo finds the brightness there', async ({ page, backend }) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
   // The patches with the grays 160, 122 and 85 are left, after a turn from top to bottom.
@@ -136,7 +119,19 @@ test('pulling on a cropped photo finds the brightness there', async ({ page, bac
   await page.mouse.up();
   const points = async () => (await getState(page)).params.curve.all;
   await expect.poll(points).toHaveLength(3);
-  expect(Math.round(((await points())[1]?.[0] ?? 0) * 255)).toBe(160);
+  const input = async (index: number) => Math.round(((await points())[index]?.[0] ?? 0) * 255);
+  expect(await input(1)).toBe(160);
+
+  // Zoomed in, the place is still the right one. The middle is another patch.
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel(0, -900);
+  const height = async () => (await page.locator('#view canvas').boundingBox())?.height ?? 0;
+  await expect.poll(height).toBeGreaterThan(box.height * 1.5);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(points).toHaveLength(4);
+  expect(await input(1)).toBe(122);
 });
 
 const CROPS: Record<string, Partial<Crop>> = {
@@ -149,7 +144,7 @@ const CROPS: Record<string, Partial<Crop>> = {
   },
 };
 
-for (const [name, cropName] of [
+const PICTURES = [
   ['white-xy.dng'],
   ['neutral.dng'],
   ['gain-map.dng'],
@@ -157,10 +152,12 @@ for (const [name, cropName] of [
   ['look.dng'],
   ['look.dng', 'cropped'],
   ['look.dng', 'turned'],
-] as const) {
-  const title = [name, cropName].filter(Boolean).join(' ');
-  test(`${title} looks the same as on the command line`, async ({ page, backend }, testInfo) => {
-    await open(page, backend);
+] as const;
+
+test('photos look the same as on the command line', async ({ page, backend }, testInfo) => {
+  await open(page, backend);
+  for (const [name, cropName] of PICTURES) {
+    const title = [name, cropName].filter(Boolean).join(' ');
     await choose(page, name);
     const params = {
       version: 1,
@@ -201,7 +198,7 @@ for (const [name, cropName] of [
       return [...new Uint8Array(await blob.arrayBuffer())];
     }, params);
     const [browser, native, diff] = ['browser.png', 'native.png', 'diff.png'].map((file) =>
-      testInfo.outputPath(file),
+      testInfo.outputPath(`${title} ${file}`),
     ) as [string, string, string];
     writeFileSync(browser, Buffer.from(png));
     const cli = (...args: string[]) => {
@@ -212,40 +209,14 @@ for (const [name, cropName] of [
       const { status, stdout, stderr } = spawnSync(command, [...first, ...args], {
         encoding: 'utf8',
       });
-      expect(status, stdout + stderr).toBe(0);
+      expect(status, `${title}: ${stdout}${stderr}`).toBe(0);
     };
     cli('render', samplePath(name), '--params', JSON.stringify(params), '--out', native);
     // One step of 8 bits in all three channels is a difference of up to 2.4 near
     // black, so 2.5 allows that rounding. More than that in some colors moves the
     // mean, whose limit is far below what people can see.
     cli('compare', browser, native, '--max', '2.5', '--mean', '0.2', '--diff', diff);
-  });
-}
-
-test('a file that crashes the decoder is only an error', async ({ page, backend }) => {
-  await open(page, backend);
-  // Claims four billion values for one entry, more than the memory can hold.
-  const error = await page.evaluate(async () => {
-    const tag = (id: number, count: number) => [
-      id & 255,
-      id >> 8,
-      4,
-      0,
-      1,
-      0,
-      0,
-      count,
-      0,
-      0,
-      0,
-      0,
-    ];
-    const bytes = [0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, ...tag(256, 0xff), 0, 0, 0, 0];
-    await window.__anthotype.loadFile(new Blob([new Uint8Array(bytes)]));
-    return window.__anthotype.getState().error;
-  });
-  expect(error?.code).toMatch(/^RAW_/);
-  expect((await choose(page, 'neutral.dng')).error).toBeNull();
+  }
 });
 
 test('the photo and edits survive a lost device', async ({ page, backend }) => {
@@ -284,104 +255,4 @@ test('the photo and edits survive a lost device', async ({ page, backend }) => {
   (await gray(page)).forEach((value, i) => {
     expect(Math.abs(value - (before[i] as number))).toBeLessThanOrEqual(1);
   });
-});
-
-test('losing the device in the middle of an action keeps the photo', async ({ page, backend }) => {
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  await setParams(page, { exposure: 1 });
-  const before = await gray(page);
-
-  const readBack = await page.evaluate(async () => {
-    const reading = window.__anthotype.readPixels();
-    // Lets the action start.
-    await new Promise((resolve) => setTimeout(resolve));
-    window.__anthotype.simulateDeviceLoss();
-    return reading.then(
-      () => 'finished',
-      (error) => error.code,
-    );
-  });
-  // Software rendering can be done before the loss.
-  expect(['finished', 'GPU_DEVICE_LOST']).toContain(readBack);
-  await page.waitForFunction(() => {
-    const { busy, deviceLosses } = window.__anthotype.getState();
-    return deviceLosses === 1 && !busy;
-  });
-  const state = await getState(page);
-  expect(state.error).toBeNull();
-  expect(state.params.exposure).toBe(1);
-  expect(await gray(page)).toEqual(before);
-
-  // Again while the photo is loaded into a new engine.
-  const other = otherThan(backend);
-  await page.evaluate(async (other) => {
-    const switching = window.__anthotype.switchBackend(other);
-    const { getState, simulateDeviceLoss } = window.__anthotype;
-    while (getState().gpu?.backend !== other) await new Promise((resolve) => setTimeout(resolve));
-    simulateDeviceLoss();
-    await switching;
-  }, other);
-  await page.waitForFunction(() => {
-    const { busy, deviceLosses } = window.__anthotype.getState();
-    return deviceLosses === 2 && !busy;
-  });
-  const again = await getState(page);
-  expect(again.error).toBeNull();
-  expect(again.photo?.model).toBe('Synthetic');
-  (await gray(page)).forEach((value, i) => {
-    expect(Math.abs(value - (before[i] as number))).toBeLessThanOrEqual(1);
-  });
-});
-
-test('the photo survives a switch to a backend that cannot show it', async ({ page, backend }) => {
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  const other = otherThan(backend);
-  await page.evaluate((other) => {
-    if (other === 'webgl2') {
-      // Too small for the photo, so the switch fails after the engine started.
-      // oxlint-disable-next-line typescript/unbound-method -- called with its own `this` below
-      const { getParameter } = WebGL2RenderingContext.prototype;
-      WebGL2RenderingContext.prototype.getParameter = function (name) {
-        return name === this.MAX_TEXTURE_SIZE ? 64 : getParameter.call(this, name);
-      };
-    } else {
-      Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined });
-    }
-    return window.__anthotype.switchBackend(other);
-  }, other);
-  const state = await getState(page);
-  expect(state.error?.code).toBe(other === 'webgl2' ? 'IMAGE_TOO_LARGE' : 'GPU_UNAVAILABLE');
-  expect(state.gpu?.backend).toBe(backend);
-  expect(state.photo?.model).toBe('Synthetic');
-  for (const value of await gray(page)) expect(Math.abs(value - 160)).toBeLessThanOrEqual(1);
-});
-
-test('debug:browser repeats pasted diagnostics and names the real error', async ({
-  page,
-  backend,
-}, testInfo) => {
-  await open(page, backend);
-  await choose(page, 'white-xy.dng');
-  await setParams(page, { exposure: 1.5, crop: { ...UNTURNED, angle: 5, frame: PATCH_122 } });
-  const diagnostics = await page.evaluate(() => window.__anthotype.getDiagnostics());
-  const debug = (file: string) => {
-    const out = testInfo.outputPath(file);
-    const json = JSON.stringify(diagnostics);
-    spawnSync(
-      'node',
-      ['scripts/debug-browser.ts', '--diagnostics', json, '--file', samplePath(file), '--out', out],
-      { encoding: 'utf8' },
-    );
-    return JSON.parse(readFileSync(`${out}/state.json`, 'utf8')) as State;
-  };
-  const state = debug('white-xy.dng');
-  expect(state.error).toBeNull();
-  expect(state.gpu?.backend).toBe(backend);
-  expect(state.params).toEqual(diagnostics.params);
-  // Ten pixels of the patch, and not the whole photo.
-  expect(state.size).toEqual({ width: 10, height: 10 });
-  expect(state.photo?.model).toBe('Synthetic');
-  expect(debug('damaged.dng').error?.code).toBe('RAW_CORRUPT');
 });

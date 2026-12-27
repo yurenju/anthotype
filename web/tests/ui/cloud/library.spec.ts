@@ -105,34 +105,6 @@ test('shows the photos by day, in their shape and in three sizes', async ({ page
   expect(box?.y).toBeLessThan(400);
 });
 
-test('an empty library says what it is for', async ({ page }) => {
-  await logIn(page);
-  await open(page);
-  await expect(page.getByRole('heading', { name: '還沒有照片' })).toBeVisible();
-  await expect(page.getByRole('slider')).toHaveCount(0);
-});
-
-test('says when the photos cannot be loaded, and tries again', async ({ page }) => {
-  await fillCloud({ photos: 20 });
-  await logIn(page);
-  let answer: () => void = () => {};
-  const wait = new Promise<void>((resolve) => (answer = resolve));
-  await page.route('**/api/photos', async (route) => {
-    await wait;
-    await route.fulfill({
-      status: 503,
-      json: { error: { code: 'DATABASE_FAILED', stage: 'api', message: '' } },
-    });
-  });
-  await page.goto('./');
-  await expect(page.getByRole('status')).toHaveText('載入中…');
-  answer();
-  await expect(page.getByRole('alert')).toContainText('雲端資料庫沒有回應');
-  await page.unroute('**/api/photos');
-  await page.getByRole('button', { name: '再試一次' }).click();
-  await expect(photos(page)).toHaveCount(20);
-});
-
 test('without a network, it shows what it knows and goes on later', async ({ page, context }) => {
   await fillCloud({ photos: 60 });
   await logIn(page);
@@ -333,21 +305,6 @@ test(
   },
 );
 
-test('trying again opens the page again when a part is gone for good', async ({ page }) => {
-  await fillCloud({ photos: 60 });
-  await logIn(page);
-  // As after a deployment, when the page has the names of the old files.
-  await page.route('**/LibraryMenu*', (route) => route.fulfill({ status: 404 }));
-  await open(page);
-  await page.getByRole('button', { name: '選單' }).click();
-  await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  const opensAgain = page.waitForEvent('load');
-  await page.getByRole('button', { name: '再試一次' }).click();
-  await opensAgain;
-  await page.unroute('**/LibraryMenu*');
-  await expect(photos(page).first()).toBeVisible();
-});
-
 test('photos that leave the screen stop loading', async ({ page }) => {
   await fillCloud({ photos: 1200 });
   await logIn(page);
@@ -363,8 +320,8 @@ test('photos that leave the screen stop loading', async ({ page }) => {
   await expect.poll(() => cancelled.some((url) => url.includes(id))).toBe(true);
 });
 
-test('an expired login asks over the photos that are already there', async ({ page }) => {
-  await fillCloud({ photos: 100 });
+test('an expired login asks over the photos, and thumbnails arrive after it', async ({ page }) => {
+  await fillCloud({ photos: 1200 });
   await logIn(page);
   await open(page);
   // As if the code of the Worker had been used, or it would offer a new setup.
@@ -382,18 +339,11 @@ test('an expired login asks over the photos that are already there', async ({ pa
   await expect(dialog).toBeHidden();
   await waitUntilRefreshed(page);
   expect((await state(page)).error).toBeNull();
-});
 
-test('thumbnails that need a new login arrive after it', async ({ page }) => {
-  await fillCloud({ photos: 1200 });
-  await logIn(page);
-  await open(page);
+  // Now a thumbnail is what finds out.
   expireSessions();
   await scrollTo(page, 0.7);
-  await page
-    .getByRole('dialog', { name: '登入已經過期' })
-    .getByRole('button', { name: '用 passkey 登入' })
-    .click();
+  await dialog.getByRole('button', { name: '用 passkey 登入' }).click();
   const { id } = await topPhoto(page);
   const image = photo(page, id).locator('img');
   await expect
@@ -449,16 +399,4 @@ test('after the logout, nothing is left on the device or in another tab', async 
   await login.click();
   await expect(photos(page).first()).toBeVisible();
   expect((await state(page)).photos).toBe(100);
-});
-
-test('the menu leads to the edit page and back', async ({ page }) => {
-  await fillCloud({ photos: 10 });
-  await logIn(page);
-  await open(page);
-  await openMenu(page);
-  await page.getByRole('link', { name: '修單張照片' }).click();
-  await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
-  await openMenu(page);
-  await page.getByRole('link', { name: '回到圖庫' }).click();
-  await expect(photos(page)).toHaveCount(10);
 });

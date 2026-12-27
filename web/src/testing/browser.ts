@@ -5,6 +5,9 @@ let frames: ((now: number) => void)[] = [];
 
 const saved = new Map<string, string>();
 Object.assign(globalThis, {
+  // The page asks the GPU now and then whether it is still there. A test does
+  // that itself, and could not end otherwise.
+  setInterval: () => 0,
   requestAnimationFrame: (work: (now: number) => void) => frames.push(work),
   cancelAnimationFrame: (id: number) => {
     frames[id - 1] = () => {};

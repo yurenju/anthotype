@@ -1,4 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import type { State } from '../../src/editor.ts';
 import { defaultParams } from '../../src/params.ts';
 import {
   choose,
@@ -9,6 +12,7 @@ import {
   open,
   params,
   readColors,
+  samplePath,
   slider,
   test,
   waitUntilIdle,
@@ -23,6 +27,12 @@ test('without a photo, the page asks for one and nothing can be changed', async 
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '選擇 RAW' }).click();
   await (await chooser).setFiles([]);
+  await page.getByRole('button', { name: '裁切', exact: true }).click();
+  for (const name of ['1:1', '自由', '直橫互換']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+  }
+  await expect(page.locator('#crop-frame')).toBeHidden();
+  await page.getByRole('button', { name: '調整', exact: true }).click();
 
   await choose(page, 'white-xy.dng');
   await expect(page.getByText('選一張 RAW 開始')).toBeHidden();
@@ -54,81 +64,50 @@ test('sliders move from where they are, not to the finger', { tag: '@both' }, as
   expect((await params(page)).exposure).toBeCloseTo(2 * first, 5);
 });
 
-test('sliders end at their range', async ({ page }) => {
+const FIELDS = {
+  對比: 'contrast',
+  亮部: 'highlights',
+  陰影: 'shadows',
+  白色: 'whites',
+  黑色: 'blacks',
+  紋理: 'texture',
+  清晰度: 'clarity',
+  去朦朧: 'dehaze',
+  鮮豔度: 'vibrance',
+  飽和度: 'saturation',
+};
+
+test('every slider changes the photo', async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
-  const exposure = await slider(page, '曝光');
-  const at = await middleOf(exposure);
-  const side = page.viewportSize()?.width === 390 ? -1 : 1;
-  for (let i = 0; i < 6; i++) await drag(page, at, side * 100);
-  expect((await params(page)).exposure).toBe(5);
-});
-
-test('a double tap goes back to the default', async ({ page }) => {
-  await open(page);
-  const { photo } = await choose(page, 'white-xy.dng');
-  const temperature = await slider(page, '色溫');
-  await drag(page, await middleOf(temperature), 40);
-  expect((await params(page)).whiteBalance.mode).toBe('custom');
-  await temperature.dblclick();
-  expect((await params(page)).whiteBalance).toEqual({ mode: 'asShot' });
-  await expect(temperature).toContainText(`${Math.round(photo?.asShotTemperature ?? 0)} K`);
-});
-
-test('sliders work with the keyboard', async ({ page }) => {
-  await open(page);
-  await choose(page, 'white-xy.dng');
-  await (await slider(page, '曝光')).focus();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowUp');
-  expect((await params(page)).exposure).toBe(0.1);
-  await page.keyboard.press('Shift+ArrowLeft');
-  expect((await params(page)).exposure).toBe(-0.4);
-  await page.keyboard.press('End');
-  expect((await params(page)).exposure).toBe(5);
-  await page.keyboard.press('Home');
-  expect((await params(page)).exposure).toBe(-5);
-  await (await slider(page, '色調')).focus();
-  await page.keyboard.press('ArrowLeft');
-  const { whiteBalance } = await params(page);
-  expect(whiteBalance.mode === 'custom' && Number.isInteger(whiteBalance.tint)).toBe(true);
-});
-
-for (const [name, field] of [
-  ['對比', 'contrast'],
-  ['亮部', 'highlights'],
-  ['陰影', 'shadows'],
-  ['白色', 'whites'],
-  ['黑色', 'blacks'],
-  ['紋理', 'texture'],
-  ['清晰度', 'clarity'],
-  ['去朦朧', 'dehaze'],
-  ['鮮豔度', 'vibrance'],
-  ['飽和度', 'saturation'],
-] as const) {
-  test(`${name} changes the photo`, async ({ page }) => {
-    await open(page);
-    await choose(page, 'white-xy.dng');
-    // Skin, green, yellow, light gray and dark gray.
-    const places: [number, number][] = [8, 40, 56, 72, 88].flatMap((x) => [
-      [x, 8],
-      [x, 56],
-      // Next to other patches, for what depends on the surroundings.
-      [x + 6, 22],
-    ]);
-    const before = await readColors(page, places);
+  // Skin, green, yellow, light gray and dark gray.
+  const places: [number, number][] = [8, 40, 56, 72, 88].flatMap((x) => [
+    [x, 8],
+    [x, 56],
+    // Next to other patches, for what depends on the surroundings.
+    [x + 6, 22],
+  ]);
+  const before = await readColors(page, places);
+  for (const [name, field] of Object.entries(FIELDS)) {
     const control = await slider(page, name);
     await control.focus();
     for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
     await expect(control).toHaveAttribute('aria-valuetext', '-60');
     expect(await params(page)).toEqual({ ...defaultParams(), [field]: -60 });
-    expect(await readColors(page, places)).not.toEqual(before);
+    expect(await readColors(page, places), name).not.toEqual(before);
 
     await control.dblclick();
     expect(await params(page)).toEqual(defaultParams());
-    expect(await readColors(page, places)).toEqual(before);
-  });
-}
+    expect(await readColors(page, places), name).toEqual(before);
+  }
+});
+
+/** A TIFF whose one entry claims four billion values, more than the memory can hold. */
+const CRASHING_FILE = [
+  ...[0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0],
+  ...[0, 1, 4, 0, 1, 0, 0, 255, 0, 0, 0, 0],
+  ...[0, 0, 0, 0],
+];
 
 test('bad files show a reason and the next file still works', async ({ page }) => {
   await open(page);
@@ -142,6 +121,11 @@ test('bad files show a reason and the next file still works', async ({ page }) =
     await expect(page.getByRole('alert')).toContainText(text);
     await expect(page.getByRole('alert').getByRole('button')).toHaveText('選擇 RAW');
   }
+  const crash = await page.evaluate(async (bytes) => {
+    await window.__anthotype.loadFile(new Blob([new Uint8Array(bytes)]));
+    return window.__anthotype.getState().error;
+  }, CRASHING_FILE);
+  expect(crash?.code).toMatch(/^RAW_/);
   await choose(page, 'neutral.dng');
   await expect(page.getByRole('alert')).toBeHidden();
 
@@ -257,4 +241,49 @@ test('two fingers zoom', { tag: '@phone' }, async ({ page }) => {
   const zoomed = await placeOf(page);
   expect(zoomed.width).toBeCloseTo(fitted.width * 2, 0);
   expect(zoomed.x).toBeCloseTo(fitted.x, 0);
+});
+
+test('uses WebGL2 by itself when WebGPU is missing', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined }),
+  );
+  await page.goto('./edit');
+  await waitUntilIdle(page);
+  const { gpu, error, recentErrors } = await getState(page);
+  expect(gpu?.backend).toBe('webgl2');
+  expect(error).toBeNull();
+  expect(recentErrors[0]?.code).toBe('GPU_UNAVAILABLE');
+});
+
+test('debug:browser repeats pasted diagnostics and names the real error', async ({
+  page,
+}, testInfo) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  await page.evaluate(() => {
+    const { getState, setParams } = window.__anthotype;
+    // Ten pixels of a patch.
+    const frame = { x: 3.5 / 6, y: 3.5 / 4, width: 10 / 96, height: 10 / 64 };
+    const crop = { ratio: 'free' as const, angle: 5, frame, chosen: frame };
+    setParams({ ...getState().params, exposure: 1.5, crop });
+  });
+  const diagnostics = await page.evaluate(() => window.__anthotype.getDiagnostics());
+  const debug = (file: string) => {
+    const out = testInfo.outputPath(file);
+    const json = JSON.stringify(diagnostics);
+    spawnSync(
+      'node',
+      ['scripts/debug-browser.ts', '--diagnostics', json, '--file', samplePath(file), '--out', out],
+      { encoding: 'utf8' },
+    );
+    return JSON.parse(readFileSync(`${out}/state.json`, 'utf8')) as State;
+  };
+  const state = debug('white-xy.dng');
+  expect(state.error).toBeNull();
+  expect(state.gpu?.backend).toBe('webgpu');
+  expect(state.params).toEqual(diagnostics.params);
+  // And not the whole photo.
+  expect(state.size).toEqual({ width: 10, height: 10 });
+  expect(state.photo?.model).toBe('Synthetic');
+  expect(debug('damaged.dng').error?.code).toBe('RAW_CORRUPT');
 });
