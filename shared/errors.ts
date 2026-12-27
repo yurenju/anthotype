@@ -17,6 +17,30 @@ export type ErrorCode =
   | 'NOT_FOUND'
   | 'DATABASE_FAILED'
   | 'STORAGE_FAILED'
+  | 'REQUEST_INVALID'
+  | 'REQUEST_TOO_LARGE'
+  /** Another website sent the request. */
+  | 'CROSS_SITE'
+  | 'TOO_MANY_TRIES'
+  /** Never logged in, logged out, or the login has expired. */
+  | 'LOGIN_REQUIRED'
+  /** The passkey was used too long after the question, or a second time. */
+  | 'LOGIN_TIMED_OUT'
+  | 'PASSKEY_UNKNOWN'
+  | 'PASSKEY_REJECTED'
+  /** Passkeys only work at the address of the setup. */
+  | 'WRONG_ADDRESS'
+  /** Missing, too short or an example. */
+  | 'SETUP_CODE_UNUSABLE'
+  | 'SETUP_CODE_WRONG'
+  | 'SETUP_CODE_USED'
+  /** The link for a new device is too old or was already used. */
+  | 'LINK_INVALID'
+  // In the page, around the API.
+  | 'OFFLINE'
+  | 'PASSKEY_CANCELLED'
+  | 'PASSKEY_EXISTS'
+  | 'PASSKEY_UNSUPPORTED'
   /** A bug in the page or the Worker itself. */
   | 'INTERNAL';
 

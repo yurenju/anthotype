@@ -7,4 +7,4 @@ import type { AppError } from './errors.ts';
 export type Result<T> = { ok: true; value: T } | { ok: false; error: AppError };
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-export const failed = (error: AppError): Result<never> => ({ ok: false, error });
+export const failed = (error: AppError): { ok: false; error: AppError } => ({ ok: false, error });

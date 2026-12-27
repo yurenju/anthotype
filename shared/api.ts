@@ -6,6 +6,29 @@ export interface Failure {
   error: ErrorInfo;
 }
 
+/** `GET /api/login`: what the page has to show. */
+export interface Login {
+  state:
+    | 'logged-in'
+    /** There is a passkey, but no session. */
+    | 'login'
+    /** Nobody has registered yet, and the setup code is ready. */
+    | 'setup'
+    /** Like `login`, but someone has set a new setup code. */
+    | 'setup-again'
+    /** Nobody has registered, and the setup code is missing or too simple. */
+    | 'setup-unusable'
+    /** The passkeys belong to another address. */
+    | 'wrong-address';
+}
+
+/** `POST /api/device-links`: what a new device needs to register. */
+export interface DeviceLink {
+  /** Belongs into the fragment of an address, which browsers keep to themselves. */
+  token: string;
+  expiresAt: number;
+}
+
 /** `GET /api/status`: whether the database and the file storage work. */
 export interface Status {
   database: 'ok';

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { LOCAL_SETUP_CODE } from '../worker/src/login/setup-code.ts';
 import { root, runOrExit, wrangler } from './tools.ts';
 
 const { values } = parseArgs({
@@ -29,11 +30,16 @@ await runOrExit(wrangler, ['d1', 'migrations', 'apply', 'DB', ...local, ...confi
 const servers = [
   spawn(
     path.join(root, wrangler),
-    ['dev', ...local, ...config, '--port', values.port, '--inspector-port', '0'],
+    [
+      ...['dev', ...local, ...config, '--port', values.port, '--inspector-port', '0'],
+      // Only here. A deployed Worker refuses this code.
+      ...['--var', `SETUP_CODE:${LOCAL_SETUP_CODE}`],
+    ],
     { cwd: root, stdio: 'inherit' },
   ),
 ];
 if (!values.test) {
+  console.log(`Setup code for http://localhost:${values.port}/library: ${LOCAL_SETUP_CODE}`);
   servers.push(
     spawn(vite, ['build', 'web', '--watch', '--logLevel', 'error'], {
       cwd: root,

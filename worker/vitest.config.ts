@@ -9,7 +9,12 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       wrangler: { configPath: here('wrangler.jsonc') },
-      miniflare: { bindings: { MIGRATIONS: await readD1Migrations(here('migrations')) } },
+      miniflare: {
+        bindings: {
+          MIGRATIONS: await readD1Migrations(here('migrations')),
+          SETUP_CODE: '4f0a9c3be17d5826a0b1c2d3e4f5a697',
+        },
+      },
     })),
   ],
   test: { include: ['tests/**/*.test.ts'], setupFiles: ['tests/setup.ts'] },

@@ -1,7 +1,11 @@
 import { answerFailure, createApp } from './app.ts';
+import { guard } from './login/guard.ts';
+import { login } from './login/routes.ts';
 import { tryCheckStatus } from './status.ts';
 
 const app = createApp();
+app.use(guard);
+app.route('/', login);
 
 app.get('/api/status', async (c) => {
   const status = await tryCheckStatus(c.env);

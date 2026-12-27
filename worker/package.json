@@ -4,6 +4,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
     "hono": "5.0.6"
   },
   "devDependencies": {
