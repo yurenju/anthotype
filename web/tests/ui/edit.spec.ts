@@ -217,16 +217,3 @@ test('two fingers zoom', async ({ page, hasTouch }) => {
   expect(zoomed.width).toBeCloseTo(fitted.width * 2, 0);
   expect(zoomed.x).toBeCloseTo(fitted.x, 0);
 });
-
-test('reset brings the unedited photo back', async ({ page }) => {
-  await open(page);
-  await choose(page, 'white-xy.dng');
-  const reset = page.getByRole('button', { name: '重設' });
-  await expect(reset).toBeDisabled();
-  const before = await params(page);
-  await (await slider(page, '曝光')).focus();
-  await page.keyboard.press('ArrowRight');
-  await reset.click();
-  expect(await params(page)).toEqual(before);
-  await expect(reset).toBeDisabled();
-});

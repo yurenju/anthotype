@@ -24,6 +24,8 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
     editor.setParams(adjustment.set(editor.state.params, next, asShotLight(editor.state)));
   };
 
+  const commit = () => editor.commit(`${adjustment.label} ${adjustment.format(read())}`);
+
   const drag = useDrag({
     onStart: () => {
       start.current = read();
@@ -34,8 +36,11 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
       const from = Math.min(Math.max(start.current, min), max);
       write(snap(adjustment, from + dx * perPixel()));
     },
-    onEnd: () => {},
-    onDoubleTap: () => write(initial),
+    onEnd: commit,
+    onDoubleTap: () => {
+      write(initial);
+      commit();
+    },
     onCancel: () => write(start.current),
   });
 
@@ -61,6 +66,11 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
         event.preventDefault();
         write(snap(adjustment, read() + direction * step * (event.shiftKey ? 10 : 1)));
       },
+      // A key that is held is one step, like a drag.
+      onKeyUp(event: KeyboardEvent) {
+        if (DIRECTIONS[event.key]) commit();
+      },
+      onBlur: commit,
     },
   };
 }

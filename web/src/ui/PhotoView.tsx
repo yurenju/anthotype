@@ -75,7 +75,10 @@ function ErrorAction({ hasPicture, onChoose }: { hasPicture: boolean; onChoose: 
       const { params } = editor.state;
       return [
         '改回照片的白平衡',
-        () => editor.setParams({ ...params, whiteBalance: { mode: 'asShot' } }),
+        () => {
+          editor.setParams({ ...params, whiteBalance: { mode: 'asShot' } });
+          editor.commit('照片的白平衡');
+        },
       ] as const;
     }
     if (!hasGpu) return ['再試一次', () => editor.retry()] as const;

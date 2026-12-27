@@ -1,8 +1,9 @@
 import { tryDecodeRaw, type Raw, type RawInfo } from './decoder.ts';
 import { type Backend, type GpuInfo, Screen } from './engine.ts';
 import { type AppError, type ErrorInfo, toAppError } from './errors.ts';
+import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
-import { defaultParams, type Params } from './params.ts';
+import { defaultParams, type Params, sameParams } from './params.ts';
 import { Store } from './store.ts';
 
 /** Longest side of the picture. Keeps the original off a phone's GPU. */
@@ -35,7 +36,11 @@ export interface State {
   size: { width: number; height: number } | null;
   /** Goes up with every opened file. */
   opened: number;
+  /** What is drawn. During a drag, this is ahead of the last step. */
   params: Params;
+  history: History;
+  /** Whether the unedited photo is shown for a moment instead of `params`. */
+  comparing: boolean;
   /** Only kept up to date while someone calls `watchHistogram`. */
   histogram: Histogram | null;
   timings: Timings | null;
@@ -60,6 +65,8 @@ export class Editor {
     size: null,
     opened: 0,
     params: defaultParams(),
+    history: newHistory(defaultParams()),
+    comparing: false,
     histogram: null,
     timings: null,
     updateRate: null,
@@ -118,8 +125,11 @@ export class Editor {
       const raw = await tryDecodeRaw(file);
       if (!raw.ok) throw raw.error;
       const decoded = performance.now();
+      const params = defaultParams();
       this.store.set({
-        params: defaultParams(),
+        params,
+        history: newHistory(params),
+        comparing: false,
         opened: this.state.opened + 1,
         timings: null,
         updateRate: null,
@@ -148,9 +158,38 @@ export class Editor {
     this.store.set({ params });
   }
 
+  /** Makes a step of what changed since the last one. Without a change, there is none. */
+  commit(name: string): void {
+    const history = addStep(this.state.history, name, this.state.params);
+    if (history !== this.state.history) this.store.set({ history });
+  }
+
+  /** Returns false when there is no such step, or a drag has not ended yet. */
+  goToStep(index: number): boolean {
+    const { params, history } = this.state;
+    if (!sameParams(params, currentParams(history))) return false;
+    const next = goTo(history, index);
+    if (next === history) return false;
+    this.store.set({ history: next });
+    this.setParams(currentParams(next));
+    return true;
+  }
+
+  /** Shows the unedited photo. Changes neither the parameters nor the steps. */
+  compare(comparing: boolean): void {
+    if (comparing === this.state.comparing) return;
+    this.store.set({ comparing });
+    this.#requestDraw();
+  }
+
   /** Builds the engine again after an error, and keeps the photo and edits. */
   retry(): Promise<void> {
     return this.start(null);
+  }
+
+  /** Puts a bug of the page into the diagnostics. */
+  recordBug(thrown: unknown): void {
+    this.#remember(toAppError(thrown, 'page'));
   }
 
   dismissError(): void {
@@ -324,7 +363,8 @@ export class Editor {
 
   #draw(): void {
     const { engine } = this.#requireScreen();
-    engine.setParams(JSON.stringify(this.state.params));
+    const { comparing, params } = this.state;
+    engine.setParams(JSON.stringify(comparing ? defaultParams() : params));
     engine.present();
     this.draws++;
     this.#histogram.outdated = true;

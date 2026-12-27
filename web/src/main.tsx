@@ -6,12 +6,17 @@ import { createDiagnostics } from './diagnostics.ts';
 import type { Backend } from './engine.ts';
 import type { Params } from './params.ts';
 import { App } from './ui/App.tsx';
+import { CrashGuard } from './ui/CrashGuard.tsx';
 
 /** For browser tests and `pnpm debug:browser`. */
 const api = {
   loadFile: (file: Blob) => editor.loadFile(file),
   loadChart: () => editor.loadChart(),
-  setParams: (params: Params) => editor.setParams(params),
+  /** Counts as a step, like letting go of a slider. */
+  setParams: (params: Params) => {
+    editor.setParams(params);
+    editor.commit('設定參數');
+  },
   switchBackend: (backend: Backend) => editor.switchBackend(backend),
   getState: () => editor.state,
   getDraws: () => editor.draws,
@@ -31,9 +36,13 @@ const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </StrictMode>,
 );
+addEventListener('error', (event) => editor.recordBug(event.error ?? event.message));
+addEventListener('unhandledrejection', (event) => editor.recordBug(event.reason));
 
 const requested = new URLSearchParams(location.search).get('backend');
 await editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);

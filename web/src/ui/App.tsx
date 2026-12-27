@@ -1,9 +1,11 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { redo, undo } from '../actions.ts';
 import { editor, soak, useEditor } from '../app.ts';
 import { useStore } from '../store.ts';
 import { DesktopPanel } from './DesktopPanel.tsx';
 import { PhonePanel } from './PhonePanel.tsx';
 import { PhotoView } from './PhotoView.tsx';
+import { StepsPanel } from './Steps.tsx';
 import { TopBar } from './TopBar.tsx';
 import styles from './App.module.css';
 
@@ -21,9 +23,21 @@ export function App() {
   const canChoose = !busy && !running;
   const choose = () => input.current?.click();
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div className={`${styles.app} ${isDesktop ? styles.desktop : styles.phone}`}>
-      <TopBar canChoose={canChoose} onChoose={choose} />
+      <TopBar isDesktop={isDesktop} canChoose={canChoose} onChoose={choose} />
+      {isDesktop && <StepsPanel />}
       <PhotoView padding={isDesktop ? 20 : 0} onChoose={choose} />
       {isDesktop ? <DesktopPanel /> : <PhonePanel />}
       {/* No `accept`: Android hides RAW files when it is set. */}

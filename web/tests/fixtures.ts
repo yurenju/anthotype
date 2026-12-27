@@ -85,3 +85,15 @@ export async function drag(
 }
 
 export const params = async (page: Page) => (await getState(page)).params;
+
+/** Red channel of what is really on the screen at this place. */
+export async function screenColor(page: Page, at: { x: number; y: number }): Promise<number> {
+  const clip = { x: Math.round(at.x), y: Math.round(at.y), width: 1, height: 1 };
+  const png = (await page.screenshot({ clip, scale: 'css' })).toString('base64');
+  return page.evaluate(async (png) => {
+    const blob = await (await fetch(`data:image/png;base64,${png}`)).blob();
+    const context = new OffscreenCanvas(1, 1).getContext('2d');
+    context?.drawImage(await createImageBitmap(blob), 0, 0);
+    return context?.getImageData(0, 0, 1, 1).data[0] ?? -1;
+  }, png);
+}

@@ -8,7 +8,7 @@
 }
 
 .desktop {
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 330px;
+  grid-template: auto minmax(0, 1fr) / 200px minmax(0, 1fr) 330px;
 }
 
 .desktop > :first-child {
