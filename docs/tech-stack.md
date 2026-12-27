@@ -22,14 +22,15 @@
 | 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 使用中 |
 | 圖示 | lucide-react | 使用中 |
 | 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 單張修圖做到儲存時開始用 |
-| 錯誤處理 | 自己寫的小型 `Result`（`web/src/result.ts`） | 使用中 |
-| 後端 | 一個 Cloudflare Worker，API 用 Hono | 方向，做雲端與圖庫時確認 |
-| 雲端資料 | D1 直接寫 SQL，原檔放 R2 | 方向，做雲端與圖庫時確認 |
+| 錯誤處理 | 自己寫的小型 `Result`（`shared/result.ts`） | 使用中 |
+| 後端 | 一個 Cloudflare Worker，API 用 Hono | 使用中 |
+| 雲端資料 | D1 直接寫 SQL，原檔放 R2（[ADR 0006](adr/0006-content-hash.md)） | 使用中 |
 | 登入 | passkey，用 SimpleWebAuthn 驗證 | 方向，做雲端與圖庫時確認 |
 | Rust 的格式和 lint | rustfmt、Clippy | 使用中 |
 | TypeScript 的格式和 lint | Oxfmt、Oxlint | 使用中 |
 | 測試 | `cargo test`、Node 內建測試、Playwright | 使用中 |
-| 後端測試 | Vitest 加上 `@cloudflare/vitest-plugin` | 方向，做雲端與圖庫時確認 |
+| 後端測試 | Vitest 加上 `@cloudflare/vitest-plugin` | 使用中 |
+| 部署 | Wrangler、GitHub Actions，步驟見[部署](deploy.md) | 使用中 |
 
 ## 前端
 
@@ -42,7 +43,7 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 - **可預期的錯誤用回傳值**：例如格式不支援、空間不足、離線、登入過期、同步衝突。回傳 `Result`，成功時有資料，失敗時有固定的錯誤代碼。
 - **程式寫錯才用例外**：在最外層接住，寫進診斷資訊。
 - **外部錯誤在邊界轉換**：瀏覽器、IndexedDB、網路和 Rust 的錯誤，一進來就轉成我們的錯誤代碼。
-- **每種錯誤都要決定**顯示什麼，以及能不能重試。畫面和 API 共用同一份清單，並和 `crates/frame/src/error.rs` 一致。
+- **每種錯誤都要決定**顯示什麼，以及能不能重試。畫面和 API 共用同一份清單（`shared/errors.ts`），並和 `crates/frame/src/error.rs` 一致。
 
 會回傳 `Result` 的 TypeScript 函式，名稱用 `try` 開頭，例如 `trySave`，讓 lint 能抓到沒處理的結果。
 
@@ -50,7 +51,13 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 
 ## 後端
 
-運算都在裝置上（[ADR 0001](adr/0001-edit-on-device.md)），Worker 只負責存檔、同步和確認身分，同時提供網頁和 API。前後端共用 TypeScript 型別。資料表不多，所以不用 ORM。
+運算都在裝置上（[ADR 0001](adr/0001-edit-on-device.md)），Worker 只負責存檔、同步和確認身分，同時提供網頁和 API。前後端共用的 TypeScript 型別放在 `shared`，那裡不能用瀏覽器或 Worker 專屬的功能。資料表不多，所以不用 ORM。
+
+- **網頁不經過 Worker**：Cloudflare 直接送出檔案，不計次數。`/api/` 開頭的網址一律先到 Worker，打錯也不會拿到網頁。
+- **API 的錯誤**：狀態碼 400 以上，內容是 `{ "error": { code, stage, message } }`。`message` 會送到瀏覽器，所以不寫內部細節，細節留在 Worker 的記錄。
+- **預設不快取**：API 的回應是 `no-store`，可以快取的自己設定 `Cache-Control`。
+- **資料表的變更**：放在 `worker/migrations`，部署時先套用，再換上新的 Worker。中間有一小段時間是舊的 Worker 配新的資料表，所以每次變更都要讓舊版還能用。已經合併的檔案不能再改，要改就加一個新的。
+- **狀態 API 不用登入**：`/api/status` 用來確認部署成功，會真的讀寫 D1 和 R2。因為誰都能打開，所以最多一分鐘寫一次，而且寫在固定的位置，回應也不含名稱或錯誤細節。登入壞掉時也要能用它找原因，所以加上登入之後仍然公開。
 
 ### 登入
 
@@ -82,6 +89,8 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 | 較複雜的 TypeScript 邏輯 | 放在元件外面，用 Node 內建測試 |
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
+
+需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每次執行 Playwright 都從空的資料開始，同一次執行的測試共用資料。
 
 跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 
