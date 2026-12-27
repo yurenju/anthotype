@@ -10,10 +10,12 @@ import styles from './library.module.css';
 interface Props {
   size: ThumbnailSize;
   isDesktop: boolean;
+  /** By something that hides it completely, such as one photo. */
+  isCovered: boolean;
 }
 
 /** All photos by day. `Grid` draws them, this only tells it when something is new. */
-export function PhotoGrid({ size, isDesktop }: Props) {
+export function PhotoGrid({ size, isDesktop, isCovered }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -56,8 +58,7 @@ export function PhotoGrid({ size, isDesktop }: Props) {
   }, [grid, open]);
 
   return (
-    // Whatever is open over it covers it completely.
-    <div className={styles.photos} inert={open !== null}>
+    <div className={styles.photos} inert={isCovered}>
       <GridIcons />
       <main ref={scroller} className={styles.scroller} aria-label="所有照片">
         <div ref={canvas} className={styles.canvas} />

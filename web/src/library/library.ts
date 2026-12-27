@@ -68,7 +68,8 @@ const toRow = (photo: LocalPhoto): PhotoRow => [
   photo.color,
   null,
   1 + (photo.displayable ? 0 : 2),
-  photo.name,
+  // Like the server, which only sends it when there is nothing to look at.
+  photo.thumbnail ? undefined : photo.name,
 ];
 
 export class Library {

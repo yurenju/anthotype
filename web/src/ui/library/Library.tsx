@@ -2,14 +2,18 @@ import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { ERROR_TEXTS } from '../../errors.ts';
+import { useImports } from '../../import/status.ts';
 import { useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
+import { CloudButton } from '../import/CloudButton.tsx';
+import { ImportButton } from '../import/ImportButton.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
+import importStyles from '../import/import.module.css';
 import barStyles from '../TopBar.module.css';
 import styles from './library.module.css';
 
@@ -17,6 +21,9 @@ import styles from './library.module.css';
 // first thumbnails.
 const loadMenu = () => import('./LibraryMenu.tsx');
 const LibraryMenu = lazy(async () => ({ default: (await loadMenu()).LibraryMenu }));
+
+// The same goes for imports, until someone wants one.
+const Confirm = lazy(async () => ({ default: (await import('../import/Confirm.tsx')).Confirm }));
 
 const SIZE = 'library-size';
 const readSize = (): ThumbnailSize => {
@@ -32,6 +39,8 @@ export function Library() {
     list ? missing.reduce((sum, [, amount]) => sum + amount, list.length) : null,
   );
   const open = useOpenPhoto();
+  const isConfirming = useImports((status) => status.confirming);
+  const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
     void library.afterFirstScreen.then(loadMenu);
@@ -50,13 +59,15 @@ export function Library() {
   );
   return (
     <div className={styles.library}>
-      <header className={barStyles.bar} inert={open !== null}>
+      <header className={barStyles.bar} inert={isCovered}>
         <h1 className={styles.title}>
           圖庫
           {photos ? <small>{describeAmount(photos)}</small> : null}
         </h1>
         <span className={barStyles.gap} />
         <Problem />
+        <CloudButton />
+        <ImportButton />
         {wantsMenu ? (
           <Suspense fallback={menuButton}>
             <LibraryMenu
@@ -72,11 +83,27 @@ export function Library() {
         )}
       </header>
       {photos ? (
-        <PhotoGrid size={size} isDesktop={isDesktop} />
+        <PhotoGrid size={size} isDesktop={isDesktop} isCovered={isCovered} />
       ) : (
         <Nothing isLoaded={photos === 0} />
       )}
       {open !== null && <OnePhoto id={open} />}
+      {isConfirming && (
+        <Suspense>
+          <Confirm />
+        </Suspense>
+      )}
+      <Message />
+    </div>
+  );
+}
+
+/** What has just been done, for a moment. */
+function Message() {
+  const message = useImports((status) => status.message);
+  return (
+    <div className={importStyles.toast} role="status">
+      {message}
     </div>
   );
 }
@@ -131,7 +158,8 @@ function Nothing({ isLoaded }: { isLoaded: boolean }) {
   return (
     <main className={styles.message}>
       <h2>還沒有照片</h2>
-      <p>匯入第一批照片之後，會依日期出現在這裡。匯入功能還在製作中。</p>
+      <p>匯入第一批照片，原檔會備份到你的雲端，並依日期出現在這裡。</p>
+      <ImportButton isMain className={styles.primary} />
     </main>
   );
 }

@@ -97,6 +97,11 @@ export class PhotoList {
     };
   }
 
+  /** Photos with originals that are not in the cloud. */
+  get waiting(): number {
+    return this.#columns.flags.reduce((sum, flags) => sum + (flags & WAITING), 0);
+  }
+
   /** -1 when there is no such photo. */
   indexOf(id: string): number {
     const parts = readId(id);

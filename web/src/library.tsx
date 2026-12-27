@@ -3,6 +3,7 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
 import { library, type LocalPhoto } from './library/library.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
@@ -19,6 +20,7 @@ const api = {
       error: error?.toJSON() ?? null,
       local: local.size,
       isRefreshing: library.isRefreshing,
+      imports: imports.get(),
     };
   },
   setLocal: (photos: LocalPhoto[]) => library.setLocal(photos),
@@ -30,6 +32,18 @@ declare global {
   }
 }
 window.__library = api;
+
+// Files from the last visit may wait for their upload. That comes after the
+// first photos, or at once when there are none.
+const startImporter = async () => (await import('./import/importer.ts')).importer.start();
+const whenEmpty = new Promise<void>((resolve) => {
+  const stop = library.store.subscribe(() => {
+    if (library.state.list?.length !== 0) return;
+    stop();
+    resolve();
+  });
+});
+void Promise.race([library.afterFirstScreen, whenEmpty]).then(startImporter);
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

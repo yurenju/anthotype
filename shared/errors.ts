@@ -50,9 +50,20 @@ export type ErrorCode =
   | 'LIST_OUTDATED'
   // In the page, around the API.
   | 'OFFLINE'
+  /** Cloudflare answered instead of the Worker, for example at the daily limit. */
+  | 'CLOUD_UNAVAILABLE'
   | 'PASSKEY_CANCELLED'
   | 'PASSKEY_EXISTS'
   | 'PASSKEY_UNSUPPORTED'
+  // On this device, during an import.
+  /** A chosen file cannot be read, for example because the card is gone. */
+  | 'FILE_UNREADABLE'
+  | 'DEVICE_FULL'
+  | 'DEVICE_STORAGE_FAILED'
+  /** A file that waited for its upload is not on this device anymore. */
+  | 'DEVICE_FILE_MISSING'
+  /** The browser cannot draw it. */
+  | 'IMAGE_UNREADABLE'
   /** A bug in the page or the Worker itself. */
   | 'INTERNAL';
 

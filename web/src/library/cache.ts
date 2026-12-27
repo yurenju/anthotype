@@ -1,7 +1,7 @@
 // The list of photos on this device. It is one record, because reading 22,000
 // small ones takes far longer than drawing them.
-import { AppError } from '../../../shared/errors.ts';
-import { failed, ok, type Result } from '../../../shared/result.ts';
+import type { Result } from '../../../shared/result.ts';
+import { type Database, tryUse } from '../database.ts';
 import type { Months } from './layout.ts';
 import type { SavedList } from './photo-list.ts';
 
@@ -16,46 +16,25 @@ export interface SavedLibrary {
   list: SavedList;
 }
 
-// A database of its own, so that it never waits for a tab that still has an
-// older version of something else open, such as the files to upload.
-const DATABASE = 'anthotype-library';
 const STORE = 'library';
 const KEY = 'list';
+// A database of its own, so that it never waits for a tab that still has an
+// older version of something else open, such as the files to upload. When it
+// fails, for example in a private window, everything still works, only slower.
+const DATABASE: Database = {
+  name: 'anthotype-library',
+  stores: [STORE],
+  stage: 'library-cache',
+};
 
-/** Runs `work` in one transaction and resolves when it is finished. */
-async function tryUse<T>(
+const tryUseList = <T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore, done: (value: T) => void) => void,
-): Promise<Result<T>> {
-  let database: IDBDatabase | undefined;
-  try {
-    const opened = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('IndexedDB did not open'));
-    });
-    database = opened;
-    const value = await new Promise<T>((resolve, reject) => {
-      const transaction = opened.transaction(STORE, mode);
-      let result: T;
-      work(transaction.objectStore(STORE), (value) => (result = value));
-      transaction.oncomplete = () => resolve(result);
-      transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB stopped'));
-    });
-    return ok(value);
-  } catch (thrown) {
-    // For example in a private window. Everything still works, only slower.
-    return failed(
-      new AppError({ code: 'INTERNAL', stage: 'library-cache', message: String(thrown) }),
-    );
-  } finally {
-    database?.close();
-  }
-}
+): Promise<Result<T>> =>
+  tryUse(DATABASE, mode, (transaction, done) => work(transaction.objectStore(STORE), done));
 
 export const tryReadLibrary = (): Promise<Result<SavedLibrary | null>> =>
-  tryUse('readonly', (store, done) => {
+  tryUseList('readonly', (store, done) => {
     const request: IDBRequest<SavedLibrary | undefined> = store.get(KEY);
     request.onsuccess = () => done(request.result ?? null);
   });
@@ -66,7 +45,7 @@ export const tryReadLibrary = (): Promise<Result<SavedLibrary | null>> =>
  * removed or replaced. Resolves to whether it was saved.
  */
 export const trySaveLibrary = (saved: SavedLibrary, isNew: boolean): Promise<Result<boolean>> =>
-  tryUse('readwrite', (store, done) => {
+  tryUseList('readwrite', (store, done) => {
     if (isNew) {
       store.put(saved, KEY);
       return done(true);
@@ -80,7 +59,7 @@ export const trySaveLibrary = (saved: SavedLibrary, isNew: boolean): Promise<Res
   });
 
 export const tryRemoveLibrary = (): Promise<Result<null>> =>
-  tryUse('readwrite', (store, done) => {
+  tryUseList('readwrite', (store, done) => {
     store.clear();
     done(null);
   });

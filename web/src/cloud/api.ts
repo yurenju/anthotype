@@ -47,7 +47,9 @@ export async function trySend<T>(path: string, init?: RequestInit): Promise<Resu
   if (response.ok && body !== null) return ok(body as T);
   if (isFailure(body)) return failed(new AppError(body.error));
   // Not from our Worker, for example on a host that only has the page.
-  const code = response.status === 404 ? 'NOT_FOUND' : 'INTERNAL';
+  const { status } = response;
+  const isCloud = status === 429 || status >= 500;
+  const code = status === 404 ? 'NOT_FOUND' : isCloud ? 'CLOUD_UNAVAILABLE' : 'INTERNAL';
   return failed(new AppError({ code, stage: 'api', message: `status ${response.status}` }));
 }
 

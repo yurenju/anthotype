@@ -73,6 +73,24 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次。',
   },
   LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
+  CLOUD_UNAVAILABLE: {
+    title: '雲端暫時不能用',
+    text: '可能是今天的免費用量用完了，或 Cloudflare 出了狀況。請等一下再試。',
+  },
+  FILE_UNREADABLE: {
+    title: '讀不到檔案',
+    text: '請確認記憶卡還插著、檔案沒有被移走，再試一次。',
+  },
+  DEVICE_FULL: { title: '這台裝置的空間不夠', text: '請先清出空間，再試一次。' },
+  DEVICE_STORAGE_FAILED: {
+    title: '不能把檔案存到這台裝置',
+    text: '私密瀏覽的視窗可能不允許。請用一般的視窗，再試一次。',
+  },
+  DEVICE_FILE_MISSING: {
+    title: '裝置上的檔案不見了',
+    text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
+  },
+  IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
   PASSKEY_CANCELLED: {
     title: '沒有完成 passkey 驗證',
