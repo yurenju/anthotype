@@ -75,6 +75,23 @@ test('a touch without a change is no step', async ({ page }) => {
   expect(await names(page)).toEqual(['打開照片']);
 });
 
+test('clarity makes a step like the other sliders', async ({ page }) => {
+  await open(page);
+  await choose(page, 'white-xy.dng');
+  const clarity = await slider(page, '清晰度');
+  await clarity.focus();
+  await page.keyboard.down('ArrowRight');
+  for (let i = 0; i < 7; i++) await page.keyboard.down('ArrowRight');
+  await page.keyboard.up('ArrowRight');
+  expect(await names(page)).toEqual(['打開照片', '清晰度 +8']);
+  await undo(page).click();
+  expect((await params(page)).clarity).toBe(0);
+  await redo(page).click();
+  expect((await params(page)).clarity).toBe(8);
+  await page.getByRole('banner').getByRole('button', { name: '重設' }).click();
+  expect((await params(page)).clarity).toBe(0);
+});
+
 test('a held key is one step', async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');

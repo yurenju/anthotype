@@ -42,6 +42,8 @@ type Amount =
   | 'shadows'
   | 'whites'
   | 'blacks'
+  | 'texture'
+  | 'clarity'
   | 'vibrance'
   | 'saturation';
 
@@ -98,6 +100,9 @@ export const COLOR: Adjustment[] = [
   amount('vibrance', '鮮豔度'),
   amount('saturation', '飽和度'),
 ];
+
+/** From the smallest details to the largest. */
+export const EFFECTS: Adjustment[] = [amount('texture', '紋理'), amount('clarity', '清晰度')];
 
 /** The closest value that the slider can have. */
 export function snap({ min, max, step }: Adjustment, value: number): number {

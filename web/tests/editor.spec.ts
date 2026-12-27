@@ -111,6 +111,8 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       shadows: 70,
       whites: 20,
       blacks: -15,
+      texture: 60,
+      clarity: 80,
       vibrance: 40,
       saturation: -10,
       curve: {
@@ -146,9 +148,10 @@ for (const name of ['white-xy.dng', 'neutral.dng', 'gain-map.dng', 'overexposed.
       expect(status, stdout + stderr).toBe(0);
     };
     cli('render', samplePath(name), '--params', JSON.stringify(params), '--out', native);
-    // Rounding one channel the other way is a difference of up to 1.1 in dark
-    // colors, so 1.5 allows that and nothing more. The mean keeps it rare.
-    cli('compare', browser, native, '--max', '1.5', '--mean', '0.2', '--diff', diff);
+    // Rounding all three channels the other way is a difference of 1.54 in a
+    // dark color such as (35, 64, 78), so 1.6 allows that and hardly more. The
+    // mean keeps it rare.
+    cli('compare', browser, native, '--max', '1.6', '--mean', '0.2', '--diff', diff);
   });
 }
 

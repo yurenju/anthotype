@@ -47,6 +47,7 @@ export const openMenu = (page: Page): Promise<void> =>
 
 const TABS: Record<string, string[]> = {
   亮度: ['曝光', '對比', '亮部', '陰影', '白色', '黑色'],
+  效果: ['紋理', '清晰度'],
   顏色: ['色溫', '色調', '鮮豔度', '飽和度'],
 };
 

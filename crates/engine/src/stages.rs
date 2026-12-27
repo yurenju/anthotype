@@ -18,6 +18,8 @@ pub enum Stage {
     LocalGain,
     Exposure,
     HighlightsShadows,
+    /// Texture and clarity.
+    Details,
     LookTable,
     ToneCurve,
     /// Contrast, whites and blacks.
@@ -43,12 +45,13 @@ impl Stage {
             Self::LocalGain => "08-local-gain",
             Self::Exposure => "09-exposure",
             Self::HighlightsShadows => "10-highlights-shadows",
-            Self::LookTable => "11-look-table",
-            Self::ToneCurve => "12-tone-curve",
-            Self::Contrast => "13-contrast",
-            Self::Saturation => "14-saturation",
-            Self::Display => "15-display",
-            Self::Curve => "16-curve",
+            Self::Details => "11-details",
+            Self::LookTable => "12-look-table",
+            Self::ToneCurve => "13-tone-curve",
+            Self::Contrast => "14-contrast",
+            Self::Saturation => "15-saturation",
+            Self::Display => "16-display",
+            Self::Curve => "17-curve",
         }
     }
 }

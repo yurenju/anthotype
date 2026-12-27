@@ -18,19 +18,21 @@ pub(crate) const LONG_EDGE: u32 = 320;
 const RADIUS: f64 = 1.0 / 32.0;
 /// Differences well above the square root of this, in stops, count as an edge,
 /// and those well below as texture.
-const TEXTURE_VARIANCE: f64 = 0.15;
+pub(crate) const TEXTURE_VARIANCE: f64 = 0.15;
 /// Darker pixels count as this dark. Same as in develop.wgsl.
 const DARKEST: f64 = 1.0 / 4096.0;
 
 pub(crate) struct Surroundings {
     /// Slope and offset.
     pub texture: Texture,
+    /// What they were measured from, in stops.
+    pub brightness: Texture,
 }
 
 impl Surroundings {
     /// Every pixel is its own neighborhood.
     pub fn none(gpu: &Gpu) -> Result<Self> {
-        Self::upload(gpu, &[[f16::ONE, f16::ZERO]], (1, 1))
+        Self::upload(gpu, &[[f16::ONE, f16::ZERO]], &[0.0], (1, 1))
     }
 
     /// From linear Rec.2020 pixels before the exposure.
@@ -47,14 +49,20 @@ impl Surroundings {
             .into_iter()
             .map(|line| line.map(f16::from_f64))
             .collect();
-        Self::upload(gpu, &lines, size)
+        Self::upload(gpu, &lines, &stops, size)
     }
 
-    fn upload(gpu: &Gpu, lines: &[[f16; 2]], size: (u32, u32)) -> Result<Self> {
+    fn upload(gpu: &Gpu, lines: &[[f16; 2]], stops: &[f64], size: (u32, u32)) -> Result<Self> {
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
         let texture = gpu.texture("surroundings", size, TextureFormat::Rg16Float, usage)?;
         gpu.upload(&texture, size, lines);
-        Ok(Self { texture })
+        let brightness = gpu.texture("brightness", size, TextureFormat::R16Float, usage)?;
+        let stops: Vec<_> = stops.iter().map(|v| f16::from_f64(*v)).collect();
+        gpu.upload(&brightness, size, &stops);
+        Ok(Self {
+            texture,
+            brightness,
+        })
     }
 }
 

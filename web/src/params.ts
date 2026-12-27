@@ -17,6 +17,8 @@ export interface Params {
   shadows: number;
   whites: number;
   blacks: number;
+  texture: number;
+  clarity: number;
   vibrance: number;
   saturation: number;
   /** Points from left to right. A curve is flat outside of them. */
@@ -58,6 +60,8 @@ export const defaultParams = (): Params => ({
   shadows: 0,
   whites: 0,
   blacks: 0,
+  texture: 0,
+  clarity: 0,
   vibrance: 0,
   saturation: 0,
   curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },

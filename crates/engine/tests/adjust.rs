@@ -242,6 +242,10 @@ const HEIGHT: u32 = 160;
 
 /// Loads a gray scene that only changes from left to right.
 fn gray_scene(scene: impl Fn(u32) -> f64) -> Engine {
+    scaled_gray_scene(scene, None)
+}
+
+fn scaled_gray_scene(scene: impl Fn(u32) -> f64, long_edge: Option<u32>) -> Engine {
     let mut info = anthotype_raw::decode(Sample::default().to_dng())
         .unwrap()
         .info;
@@ -257,15 +261,15 @@ fn gray_scene(scene: impl Fn(u32) -> f64) -> Engine {
     (info.black, info.white) = ([0.0; 4], [60_000.0; 4]);
     let row: Vec<u16> = (0..WIDTH).map(|x| (scene(x) * 60_000.0) as u16).collect();
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info, &row.repeat(HEIGHT as usize), None)).unwrap();
+    block_on(engine.load_raw(info, &row.repeat(HEIGHT as usize), long_edge)).unwrap();
     engine
 }
 
 /// Lightness (L*) along a row in the middle.
 fn lightness(engine: &mut Engine, params: Params) -> Vec<f64> {
     let image = render(engine, params);
-    let start = (HEIGHT / 2 * WIDTH) as usize * 4;
-    image.pixels[start..start + WIDTH as usize * 4]
+    let start = (image.height / 2 * image.width) as usize * 4;
+    image.pixels[start..start + image.width as usize * 4]
         .as_chunks::<4>()
         .0
         .iter()
@@ -355,6 +359,8 @@ fn brighter_places_stay_brighter() {
         contrast: -100.0 * sign,
         whites: -100.0 * sign,
         blacks: 100.0 * sign,
+        texture: -100.0 * sign,
+        clarity: -100.0 * sign,
         ..Default::default()
     };
     for params in extremes().into_iter().chain([all(1.0), all(-1.0)]) {
@@ -364,6 +370,185 @@ fn brighter_places_stay_brighter() {
             assert!(row[x] >= row[x - 8] - 0.2, "{params:?} at {x}");
         }
     }
+}
+
+/// A gray wave around `middle`, `stops` up and down, over this many pixels.
+fn wave(middle: f64, stops: f64, period: f64) -> impl Fn(u32) -> f64 {
+    move |x| {
+        let phase = f64::from(x) / period * std::f64::consts::TAU;
+        middle * (stops * phase.sin()).exp2()
+    }
+}
+
+/// Height of the waves and mean of a row, without the ends of the photo.
+fn height_and_mean(row: &[f64]) -> (f64, f64) {
+    let middle = &row[row.len() / 4..row.len() * 3 / 4];
+    let mean = middle.iter().sum::<f64>() / middle.len() as f64;
+    let square = |v: &f64| (v - mean).powi(2);
+    let variance = middle.iter().map(square).sum::<f64>() / middle.len() as f64;
+    ((8.0 * variance).sqrt(), mean)
+}
+
+fn texture(texture: f64) -> Params {
+    Params {
+        texture,
+        ..Default::default()
+    }
+}
+
+fn clarity(clarity: f64) -> Params {
+    Params {
+        clarity,
+        ..Default::default()
+    }
+}
+
+const MIDDLE_GRAY: f64 = 0.18;
+
+/// Cloth or leaves: waves of 8 pixels, a 160th of the photo.
+#[test]
+fn texture_changes_fine_details_and_not_how_bright_the_area_is() {
+    let mut engine = gray_scene(wave(MIDDLE_GRAY, 0.2, 8.0));
+    let (before, mean) = height_and_mean(&lightness(&mut engine, Params::default()));
+    for (amount, expected) in [(100.0, 1.8..3.0), (-100.0, 0.1..0.5)] {
+        let (after, new_mean) = height_and_mean(&lightness(&mut engine, texture(amount)));
+        assert!(
+            expected.contains(&(after / before)),
+            "{amount}: {before:.2} became {after:.2}"
+        );
+        // Less than a step of 8 bits, which is about 0.4.
+        assert!(
+            (new_mean - mean).abs() < 0.3,
+            "{amount}: {mean} became {new_mean}"
+        );
+    }
+}
+
+/// A quarter of the photo from bright to bright.
+#[test]
+fn texture_leaves_large_shapes_alone() {
+    let mut engine = gray_scene(wave(MIDDLE_GRAY, 0.5, 320.0));
+    let before = lightness(&mut engine, Params::default());
+    for amount in [100.0, -100.0] {
+        let after = lightness(&mut engine, texture(amount));
+        for (x, (before, after)) in before.iter().zip(&after).enumerate() {
+            // One step of 8 bits.
+            assert!(
+                (before - after).abs() < 0.5,
+                "{amount} at {x}: {before} became {after}"
+            );
+        }
+    }
+}
+
+/// Such as folds of a mountain: waves of a 16th of the photo.
+#[test]
+fn clarity_changes_larger_details() {
+    let mut engine = gray_scene(wave(MIDDLE_GRAY, 0.3, 80.0));
+    let (before, mean) = height_and_mean(&lightness(&mut engine, Params::default()));
+    // 8 is what people use most. A tenth more contrast is about the least that
+    // shows.
+    for (amount, expected) in [(8.0, 1.08..1.2), (100.0, 1.6..3.0), (-100.0, 0.3..0.7)] {
+        let (after, new_mean) = height_and_mean(&lightness(&mut engine, clarity(amount)));
+        assert!(
+            expected.contains(&(after / before)),
+            "{amount}: {before:.2} became {after:.2}"
+        );
+        assert!((new_mean - mean).abs() < 0.5, "{mean} became {new_mean}");
+    }
+}
+
+#[test]
+fn clarity_is_for_midtones() {
+    let gain = |middle: f64| {
+        let mut engine = gray_scene(wave(middle, 0.2, 80.0));
+        let (before, _) = height_and_mean(&lightness(&mut engine, Params::default()));
+        height_and_mean(&lightness(&mut engine, clarity(100.0))).0 / before - 1.0
+    };
+    let middle = gain(MIDDLE_GRAY);
+    for middle_of_the_wave in [0.004, 0.8] {
+        let gain = gain(middle_of_the_wave);
+        assert!(
+            gain < 0.75 * middle,
+            "{middle_of_the_wave}: {gain:.2} and {middle:.2} for midtones"
+        );
+    }
+}
+
+/// Two stops and more, such as a ridge against the sky.
+#[test]
+fn texture_and_clarity_leave_no_halo() {
+    for (dark, bright) in [(0.01, 0.7), (0.03, 0.4), (0.08, 0.4), (0.15, 0.6)] {
+        let edge = WIDTH as usize / 2;
+        let mut engine = gray_scene(|x| if x < WIDTH / 2 { dark } else { bright });
+        let before = lightness(&mut engine, Params::default());
+        for params in [texture(100.0), clarity(100.0), clarity(-100.0)] {
+            let after = lightness(&mut engine, params.clone());
+            // Demosaicing itself changes a few pixels at an edge.
+            let near = 4;
+            let difference = |x: usize| (before[x] - after[x]).abs();
+            let worst = (0..edge - near)
+                .chain(edge + near..before.len())
+                .map(difference)
+                .fold(0.0, f64::max);
+            // Same as for highlights and shadows. The usual way, the difference
+            // to a blurred photo, gives more than 10.
+            assert!(
+                worst < 2.5,
+                "{dark} to {bright}, {params:?}: {worst:.2} off"
+            );
+        }
+    }
+}
+
+/// A photo that is exported smaller must look like the large one.
+#[test]
+fn details_do_not_depend_on_the_size_of_the_picture() {
+    let scene = |x| wave(MIDDLE_GRAY, 0.2, 40.0)(x) * wave(1.0, 0.3, 160.0)(x);
+    let params = Params {
+        texture: 100.0,
+        clarity: 100.0,
+        ..Default::default()
+    };
+    let large = lightness(&mut scaled_gray_scene(scene, None), params.clone());
+    let small = lightness(&mut scaled_gray_scene(scene, Some(WIDTH / 2)), params);
+    for (x, small) in small.iter().enumerate().skip(4).take(small.len() - 8) {
+        let large = (large[2 * x] + large[2 * x + 1]) / 2.0;
+        // Both edits change it by more than 10.
+        assert!((small - large).abs() < 1.0, "{x}: {small} and {large}");
+    }
+}
+
+/// All channels change by the same factor, so hue and saturation stay.
+#[test]
+fn texture_and_clarity_change_only_the_brightness() {
+    let mut engine = block_on(Engine::headless()).unwrap();
+    let mut details = |params: Params| {
+        let frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
+        engine.set_params(params).unwrap();
+        let stages = block_on(engine.dump_stages(frame.info, &frame.samples, None)).unwrap();
+        let stage = stages.into_iter().find(|s| s.stage == Stage::Details);
+        stage.unwrap().values
+    };
+    let before = details(Params::default());
+    let after = details(Params {
+        texture: 100.0,
+        clarity: 100.0,
+        ..Default::default()
+    });
+    let mut most: f32 = 0.0;
+    for (before, after) in before
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<3>().0)
+    {
+        let [r, g, b] = [0, 1, 2].map(|c| after[c] / before[c]);
+        most = most.max((g - 1.0).abs());
+        // Half floats have 11 bits.
+        assert!((r / g - 1.0).abs() < 0.003 && (b / g - 1.0).abs() < 0.003);
+    }
+    assert!(most > 0.05, "only {most}");
 }
 
 /// Dumps are for finding the step where a picture goes wrong.
@@ -385,6 +570,8 @@ fn every_edit_shows_in_its_own_stage_first() {
         (set(|p| p.exposure = 0.5), Stage::Exposure),
         (set(|p| p.highlights = 50.0), Stage::HighlightsShadows),
         (set(|p| p.shadows = 50.0), Stage::HighlightsShadows),
+        (set(|p| p.texture = 50.0), Stage::Details),
+        (set(|p| p.clarity = 50.0), Stage::Details),
         (set(|p| p.contrast = 50.0), Stage::Contrast),
         (set(|p| p.whites = 50.0), Stage::Contrast),
         (set(|p| p.blacks = 50.0), Stage::Contrast),

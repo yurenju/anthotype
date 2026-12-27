@@ -1,4 +1,5 @@
 use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
+use crate::details::Details;
 use crate::gpu::Gpu;
 use crate::params::Params;
 use crate::pass::Pass;
@@ -37,6 +38,7 @@ pub(crate) struct Sources<'a> {
     pub preview: &'a Texture,
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
+    pub details: &'a Details,
     pub curves: &'a CurveTexture,
 }
 
@@ -199,6 +201,9 @@ struct Uniforms {
     vibrance: f32,
     saturation: f32,
     exposure_stops: f32,
+    texture: f32,
+    clarity: f32,
+    padding: [u32; 2],
 }
 
 pub(crate) struct Develop {
@@ -227,6 +232,7 @@ impl Develop {
             preview,
             look,
             surroundings,
+            details,
             curves,
         } = sources;
         let params = &settings.params;
@@ -257,12 +263,13 @@ impl Develop {
                 Stage::LocalGain => 1,
                 Stage::Exposure => 2,
                 Stage::HighlightsShadows => 3,
-                Stage::LookTable => 4,
-                Stage::ToneCurve => 5,
-                Stage::Contrast => 6,
-                Stage::Saturation => 7,
-                Stage::Display => 8,
-                _ => 9,
+                Stage::Details => 4,
+                Stage::LookTable => 5,
+                Stage::ToneCurve => 6,
+                Stage::Contrast => 7,
+                Stage::Saturation => 8,
+                Stage::Display => 9,
+                _ => 10,
             },
             baseline_gain: settings.baseline_exposure.exp2() as f32,
             exposure_gain: exposure_stops.exp2() as f32,
@@ -294,6 +301,9 @@ impl Develop {
             vibrance: amount(params.vibrance),
             saturation: amount(params.saturation),
             exposure_stops: exposure_stops as f32,
+            texture: amount(params.texture),
+            clarity: amount(params.clarity),
+            padding: [0; 2],
         };
         let inputs = [
             preview,
@@ -302,6 +312,7 @@ impl Develop {
             &look.tone,
             &surroundings.texture,
             &curves.texture,
+            &details.texture,
         ];
         self.pass.draw(gpu, &uniforms, &inputs, target, None);
         gpu.check()

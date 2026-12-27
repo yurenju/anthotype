@@ -1,5 +1,6 @@
 use crate::chart::Chart;
 use crate::curve::Curves;
+use crate::details::{self, DetailPasses, Details};
 use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources, is_sideways};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::histogram::{self, Histogram, Tones};
@@ -33,6 +34,7 @@ struct Photo {
     raw: Option<RawInfo>,
     look: LookTextures,
     surroundings: Surroundings,
+    details: Details,
 }
 
 impl Photo {
@@ -85,6 +87,7 @@ pub struct Engine {
     gpu: Gpu,
     prepare: Prepare,
     develop: Develop,
+    detail_passes: DetailPasses,
     screen: Option<Screen>,
     photo: Option<Photo>,
     params: Params,
@@ -124,6 +127,7 @@ impl Engine {
             curves: CurveTexture::new(&gpu, &Curves::default())?,
             prepare: Prepare::new(&gpu),
             develop: Develop::new(&gpu),
+            detail_passes: DetailPasses::new(&gpu),
             gpu,
             screen,
             photo: None,
@@ -162,12 +166,13 @@ impl Engine {
             raw: None,
             look,
             surroundings: Surroundings::none(&self.gpu)?,
+            details: Details::none(&self.gpu)?,
         });
         self.gpu.check()
     }
 
     /// Prepares a RAW for drawing. `long_edge` limits the size of the result;
-    /// `None` keeps every pixel. Returns when the GPU is done.
+    /// `None` keeps every pixel. Returns when the GPU has the picture ready.
     pub async fn load_raw(
         &mut self,
         info: RawInfo,
@@ -192,6 +197,7 @@ impl Engine {
             Stage::LocalGain,
             Stage::Exposure,
             Stage::HighlightsShadows,
+            Stage::Details,
             Stage::LookTable,
             Stage::ToneCurve,
             Stage::Contrast,
@@ -227,36 +233,57 @@ impl Engine {
             raw: Some(info),
             look,
             surroundings: Surroundings::none(&self.gpu)?,
+            details: Details::none(&self.gpu)?,
         };
-        photo.surroundings = self.measure_surroundings(&photo).await?;
+        self.measure(&mut photo).await?;
         self.photo = Some(photo);
         Ok(())
     }
 
-    /// Reads a small copy of the unedited photo back, which also waits until
-    /// the GPU is done with everything before.
-    async fn measure_surroundings(&mut self, photo: &Photo) -> Result<Surroundings> {
-        let preview = &photo.preview;
-        let size = (preview.width(), preview.height());
-        let size = scaled_size(size, Some(surroundings::LONG_EDGE));
-        let small = self.prepare.shrink(&self.gpu, preview, size)?;
-        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
-        let target = self
-            .gpu
-            .texture("surroundings", size, TextureFormat::Rgba16Float, usage)?;
+    /// Finds out what the edits need to know about the places in the photo.
+    /// Returns when the GPU is done with everything before.
+    async fn measure(&mut self, photo: &mut Photo) -> Result<()> {
         let Ok(as_shot) = photo.settings(&Params::default()) else {
             // The light of the shot is no use. The photo still opens, for the
             // user to choose another one.
-            return Surroundings::none(&self.gpu);
+            return Ok(());
         };
+        let small = self.draw_unedited(photo, &as_shot, surroundings::LONG_EDGE)?;
+        let size = (small.width(), small.height());
+        let pixels = self.gpu.read(&small, size).await?;
+        photo.surroundings = Surroundings::new(&self.gpu, &pixels, size)?;
+        let small = self.draw_unedited(photo, &as_shot, details::LONG_EDGE)?;
+        photo.details = self
+            .detail_passes
+            .run(&self.gpu, &small, &photo.surroundings)?;
+        Ok(())
+    }
+
+    /// A small picture of the photo before the exposure, not turned.
+    fn draw_unedited(
+        &mut self,
+        photo: &Photo,
+        as_shot: &DevelopSettings,
+        long_edge: u32,
+    ) -> Result<wgpu::Texture> {
+        let preview = &photo.preview;
+        let size = scaled_size((preview.width(), preview.height()), Some(long_edge));
+        let small = self.prepare.shrink(&self.gpu, preview, size)?;
+        let usage = TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::COPY_SRC
+            | TextureUsages::TEXTURE_BINDING;
+        let target = self
+            .gpu
+            .texture("unedited", size, TextureFormat::Rgba16Float, usage)?;
         let settings = DevelopSettings {
             orientation: 1,
-            ..as_shot
+            ..as_shot.clone()
         };
         let sources = Sources {
             preview: &small,
             look: &photo.look,
             surroundings: &photo.surroundings,
+            details: &photo.details,
             curves: &self.curves,
         };
         let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
@@ -268,8 +295,7 @@ impl Engine {
             area,
             &target,
         )?;
-        let pixels = self.gpu.read(&target, size).await?;
-        Surroundings::new(&self.gpu, &pixels, size)
+        Ok(target)
     }
 
     /// Temperature and tint of the shot, to start custom white balance from.
@@ -411,6 +437,7 @@ impl Engine {
                 preview: &photo.preview,
                 look: &photo.look,
                 surroundings: &photo.surroundings,
+                details: &photo.details,
                 curves: &self.curves,
             },
             &settings,

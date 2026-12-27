@@ -24,7 +24,6 @@
   font-weight: 600;
 }
 
-.trigger span {
+.trigger svg {
   color: var(--color-text-muted);
-  font-weight: 400;
 }

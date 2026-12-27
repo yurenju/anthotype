@@ -4,6 +4,7 @@
 pub mod chart;
 mod compare;
 mod curve;
+mod details;
 mod develop;
 mod engine;
 mod gpu;

@@ -1,5 +1,5 @@
 // Balanced camera color to the screen: color matrix, local gain, exposure,
-// highlights and shadows, look table, tone curve, contrast, saturation, sRGB,
+// highlights and shadows, texture and clarity, look table, tone curve, contrast, saturation, sRGB,
 // curves. Runs on every slider change, so it reads only the prepared preview.
 // The look follows chapter 6 of the DNG specification.
 
@@ -27,8 +27,9 @@ struct Uniforms {
     step_x: vec2i,
     step_y: vec2i,
     // 0: Rec.2020, 1: + local gain, 2: + exposure, 3: + highlights and shadows,
-    // 4: + look table, 5: + tone curve, 6: + contrast, whites and blacks,
-    // 7: + vibrance and saturation, 8: + sRGB display, 9: + curves.
+    // 4: + texture and clarity, 5: + look table, 6: + tone curve,
+    // 7: + contrast, whites and blacks, 8: + vibrance and saturation,
+    // 9: + sRGB display, 10: + curves.
     last_stage: u32,
     // Exposure factor of an unedited photo, and with the edit.
     baseline_gain: f32,
@@ -54,6 +55,8 @@ struct Uniforms {
     saturation: f32,
     // Of the photo and the edit.
     exposure_stops: f32,
+    texture: f32,
+    clarity: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -66,6 +69,8 @@ struct Uniforms {
 @group(0) @binding(5) var surroundings: texture_2d<f32>;
 // Red, green and blue after the curves, for display values from 0 to 1.
 @group(0) @binding(6) var curves: texture_2d<f32>;
+// See details.rs.
+@group(0) @binding(7) var details: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -197,27 +202,31 @@ fn apply_table(color: vec3f) -> vec3f {
     return from_hsv(vec3f(hue, clamp(hsv.y * change.y, 0.0, 1.0), value));
 }
 
-// Brightness around a pixel in stops below white, before the exposure. `at` is
-// the position in the preview, from 0 to 1.
-fn brightness_around(color: vec3f, at: vec2f) -> f32 {
-    let own = log2(max(dot(u.luminance.rgb, color), DARKEST));
-    let size = vec2f(textureDimensions(surroundings));
+// The first two channels of a map that covers the preview, between its texels.
+// `at` is the position in the preview, from 0 to 1.
+fn map_at(map: texture_2d<f32>, at: vec2f) -> vec2f {
+    let size = vec2f(textureDimensions(map));
     let grid = clamp(at * size - 0.5, vec2f(0.0), size - 1.0);
     let low = vec2u(grid);
     let high = min(low + 1u, vec2u(size) - 1u);
     let f = grid - vec2f(low);
     let top = mix(
-        textureLoad(surroundings, low, 0).rg,
-        textureLoad(surroundings, vec2u(high.x, low.y), 0).rg,
+        textureLoad(map, low, 0).rg,
+        textureLoad(map, vec2u(high.x, low.y), 0).rg,
         f.x,
     );
     let bottom = mix(
-        textureLoad(surroundings, vec2u(low.x, high.y), 0).rg,
-        textureLoad(surroundings, high, 0).rg,
+        textureLoad(map, vec2u(low.x, high.y), 0).rg,
+        textureLoad(map, high, 0).rg,
         f.x,
     );
-    let line = mix(top, bottom, f.y);
-    return line.x * own + line.y;
+    return mix(top, bottom, f.y);
+}
+
+// Brightness around a pixel in stops below white, before the exposure.
+fn brightness_around(color: vec3f, at: vec2f) -> f32 {
+    let line = map_at(surroundings, at);
+    return line.x * log2(max(dot(u.luminance.rgb, color), DARKEST)) + line.y;
 }
 
 // Same as in surroundings.rs.
@@ -228,12 +237,37 @@ const DARKEST: f32 = 0.000244140625;
 const HIGHLIGHT_STOPS: f32 = 1.5;
 const SHADOW_STOPS: f32 = 2.0;
 
-fn highlights_and_shadows(color: vec3f, at: vec2f) -> vec3f {
-    let around = brightness_around(color, at) + u.exposure_stops;
+// In stops, for a place with this brightness around it.
+fn highlights_and_shadows(around: f32) -> f32 {
     let bright = smoothstep(-4.0, 0.5, around);
     let dark = 1.0 - smoothstep(-7.0, -2.0, around);
-    let stops = u.highlights * HIGHLIGHT_STOPS * bright + u.shadows * SHADOW_STOPS * dark;
-    return color * exp2(stops);
+    return u.highlights * HIGHLIGHT_STOPS * bright + u.shadows * SHADOW_STOPS * dark;
+}
+
+// How many times the details of the photo are added at 100, and taken away at
+// -100. Less than all of them, so that the photo still looks sharp. With more
+// clarity than 2.2, brighter places could end up darker than their neighbors.
+const TEXTURE_MORE: f32 = 1.5;
+const TEXTURE_LESS: f32 = 0.8;
+const CLARITY_MORE: f32 = 2.0;
+const CLARITY_LESS: f32 = 1.0;
+// Clarity is mostly used in small amounts, so the slider starts this much
+// steeper and gets flatter towards its ends.
+const CLARITY_START: f32 = 1.6;
+// How much of the fine details follows the larger ones.
+const CLARITY_FINE: f32 = 0.4;
+
+// In stops, for a place with this brightness around it.
+fn texture_and_clarity(around: f32, at: vec2f) -> f32 {
+    let detail = map_at(details, at);
+    // Details close to black are mostly noise.
+    let visible = smoothstep(-10.0, -6.0, around);
+    // Clarity is for the middle. It keeps out of black and white.
+    let middle = smoothstep(-9.0, -4.0, around) * (1.0 - smoothstep(-1.0, 1.0, around));
+    let fine = u.texture * select(TEXTURE_LESS, TEXTURE_MORE, u.texture > 0.0) * visible;
+    let bent = u.clarity * mix(CLARITY_START, 1.0, abs(u.clarity)) * middle;
+    let larger = bent * select(CLARITY_LESS, CLARITY_MORE, u.clarity > 0.0);
+    return dot(detail, vec2f(fine + CLARITY_FINE * larger, larger));
 }
 
 // How far whites and blacks move the ends, and how much contrast bends the
@@ -314,15 +348,25 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         color *= local_gain(color, at);
     }
     // Every edit that is at 0 is left out, so that it changes no bit.
-    if u.last_stage >= 3u && (u.highlights != 0.0 || u.shadows != 0.0) {
+    let has_light = u.last_stage >= 3u && (u.highlights != 0.0 || u.shadows != 0.0);
+    let has_details = u.last_stage >= 4u && (u.texture != 0.0 || u.clarity != 0.0);
+    if has_light || has_details {
         // Before the exposure, because the surroundings are measured there.
-        color = highlights_and_shadows(color, at);
+        let around = brightness_around(color, at) + u.exposure_stops;
+        var stops = 0.0;
+        if has_light {
+            stops = highlights_and_shadows(around);
+        }
+        if has_details {
+            stops += texture_and_clarity(around + stops, at);
+        }
+        color *= exp2(stops);
     }
     if u.last_stage >= 2u {
         color *= u.exposure_gain;
     }
-    let has_table = u.last_stage >= 4u && u.table_size.x > 0u;
-    let has_tone = u.last_stage >= 5u && u.tone_samples > 0u;
+    let has_table = u.last_stage >= 5u && u.table_size.x > 0u;
+    let has_tone = u.last_stage >= 6u && u.tone_samples > 0u;
     if has_table || has_tone {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         if has_table {
@@ -333,17 +377,17 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         color = transform(u.from_prophoto, color);
     }
-    if u.last_stage >= 6u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
+    if u.last_stage >= 7u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         color = transform(u.from_prophoto, apply_contrast(color));
     }
-    if u.last_stage >= 7u && (u.vibrance != 0.0 || u.saturation != 0.0) {
+    if u.last_stage >= 8u && (u.vibrance != 0.0 || u.saturation != 0.0) {
         color = saturate_colors(color);
     }
-    if u.last_stage >= 8u {
+    if u.last_stage >= 9u {
         color = srgb_encode(transform(u.to_srgb, color));
     }
-    if u.last_stage >= 9u && u.curve_samples > 0u {
+    if u.last_stage >= 10u && u.curve_samples > 0u {
         color = apply_curves(color);
     }
     return vec4f(color, 1.0);

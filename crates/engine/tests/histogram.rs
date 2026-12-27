@@ -1,6 +1,7 @@
 //! Counts the patches of the synthetic photo, whose colors are known.
 
 use anthotype_engine::{Curves, Engine, HISTOGRAM_BINS, Histogram, Params, Tones};
+use anthotype_frame::Rect;
 use anthotype_samples::{PATCHES, Sample};
 use pollster::block_on;
 
@@ -141,6 +142,80 @@ fn a_place_has_the_tones_that_the_curves_get() {
             );
         }
     }
+}
+
+/// The histogram and a pick draw less than the whole picture. What is around a
+/// pixel must still be the same.
+#[test]
+fn edits_that_look_around_are_the_same_as_in_the_picture() {
+    // Four times the synthetic photo, so that the histogram leaves pixels out.
+    let mut info = anthotype_raw::decode(Sample::default().to_dng())
+        .unwrap()
+        .info;
+    let (width, height) = (768, 512);
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    (info.width, info.height) = (width, height);
+    (info.active_area, info.crop) = (whole, whole);
+    (info.black, info.white) = ([0.0; 4], [60_000.0; 4]);
+    info.as_shot.neutral = [1.0; 3];
+    let samples: Vec<u16> = (0..width * height)
+        .map(|i| {
+            let (x, y) = (f64::from(i % width), f64::from(i / width));
+            let stops = 0.4 * (x / 5.0).sin() + 0.8 * (y / 12.0).sin() + x / 400.0 - 4.0;
+            (60_000.0 * stops.exp2()) as u16
+        })
+        .collect();
+    let mut engine = block_on(Engine::headless()).unwrap();
+    block_on(engine.load_raw(info, &samples, None)).unwrap();
+    let render = |engine: &mut Engine| block_on(engine.read_pixels()).unwrap().pixels;
+    let before = render(&mut engine);
+    let params = Params {
+        texture: 100.0,
+        clarity: 100.0,
+        ..Default::default()
+    };
+    engine.set_params(params).unwrap();
+    let pixels = render(&mut engine);
+
+    let mut bins = [0.0; HISTOGRAM_BINS];
+    for pixel in pixels.as_chunks::<4>().0 {
+        bins[usize::from(pixel[0]) * HISTOGRAM_BINS / 256] += 4.0 / pixels.len() as f64;
+    }
+    assert_similar(&histogram(&mut engine).display[0], &bins, "red");
+
+    let mut largest_change: f64 = 0.0;
+    for (x, y) in [(100, 40), (333, 217), (508, 300), (700, 471)] {
+        // Mean of the 8 x 8 pixels that a pick looks at.
+        let mean = |pixels: &[u8]| {
+            let square = (y - 4..y + 4).flat_map(|y| (x - 4..x + 4).map(move |x| (y, x)));
+            let sum: f64 = square
+                .map(|(y, x)| f64::from(pixels[(y * width as usize + x) * 4 + 1]))
+                .sum();
+            sum / 64.0 / 255.0
+        };
+        engine
+            .start_pick(x as f64 / f64::from(width), y as f64 / f64::from(height))
+            .unwrap();
+        let picked = loop {
+            if let Some(tones) = engine.take_pick().unwrap() {
+                break f64::from(tones.channels[1]);
+            }
+        };
+        let expected = mean(&pixels);
+        // One step of the display.
+        assert!(
+            (picked - expected).abs() < 0.004,
+            "{x}, {y}: {picked} and {expected}"
+        );
+        largest_change = largest_change.max((mean(&before) - expected).abs());
+    }
+    // Otherwise this would also pass without the edits.
+    assert!(largest_change > 0.02, "{largest_change}");
 }
 
 #[test]
