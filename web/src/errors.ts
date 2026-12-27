@@ -64,6 +64,15 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '連結不能用了',
     text: '它過期了，或已經用過。請在登入過的裝置上重新產生。',
   },
+  DATABASE_BUSY: { title: '圖庫正在忙', text: '其他裝置也在匯入。請等一下再試。' },
+  FILE_UNKNOWN: { title: '雲端還不認得這個檔案', text: '請再試一次，會重新登記這個檔案。' },
+  UPLOAD_GONE: { title: '上傳中斷太久', text: '請再試一次，會從頭上傳這個檔案。' },
+  UPLOAD_INCOMPLETE: { title: '檔案還沒傳完', text: '請再試一次，會接著傳剩下的部分。' },
+  UPLOAD_CORRUPT: {
+    title: '上傳的內容不完整',
+    text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次。',
+  },
+  LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
   PASSKEY_CANCELLED: {
     title: '沒有完成 passkey 驗證',

@@ -1,0 +1,121 @@
+// Change numbers, and the lists of photos.
+//
+// Every write that other devices have to see raises `library.last_change` and
+// puts the new number into the photo, in one D1 batch. That is why someone who
+// has seen number N can never miss a change up to N:
+//
+// - A batch is a transaction, and a D1 database runs one at a time. So the
+//   numbers become visible in the order in which they are given out. There is
+//   never a moment when N can be read while N - 1 is still being written.
+// - If the batch fails, the number is not given out either.
+// - A photo that changes again moves to a new number at the end. Someone who
+//   is reading the changes in steps finds it there instead.
+// - Deleted photos keep their row, with a number of its own.
+//
+// Read replicas do not change this, because they apply the same transactions
+// in the same order. They would only be behind.
+//
+// The first list is read from the newest photo to the oldest and may take many
+// requests. A photo that moves or is added in the meantime can be missing, but
+// then its number is higher than the one that came with the first request, and
+// the changes since then contain it.
+import type { Changes, FirstBatch, PhotoBatch } from '../../../shared/library.ts';
+import { ok, type Result } from '../../../shared/result.ts';
+import { failure, invalid } from './failure.ts';
+
+/** Fills the largest screen. Small, because the first thumbnails wait for it. */
+const FIRST_BATCH = 500;
+const BATCH = 2500;
+
+/**
+ * Gives out the next number. Put it into a batch, right before the statement
+ * that writes one photo with `change = (LAST_CHANGE)`. `condition` says
+ * whether that statement is going to write anything.
+ */
+export const nextChange = (condition: string) =>
+  `UPDATE library SET last_change = last_change + 1 WHERE ${condition}`;
+export const LAST_CHANGE = '(SELECT last_change FROM library)';
+
+// SQLite writes the JSON. In the Worker, thousands of rows would take too much
+// of the 10 ms.
+const ROW = `CASE WHEN thumbnail IS NULL
+  THEN json_array(id, taken_at, ratio, color, NULL, (waiting > 0) + 2 * NOT displayable, name)
+  ELSE json_array(id, taken_at, ratio, color, thumbnail, (waiting > 0) + 2 * NOT displayable) END`;
+
+interface Batch {
+  /** JSON, passed on without parsing it. */
+  photos: string;
+  amount: number;
+}
+
+interface Position {
+  takenAt: number;
+  id: string;
+}
+
+const selectBatch = (DB: D1Database, limit: number, before?: Position) =>
+  DB.prepare(
+    `SELECT photos, amount, photos ->> '$[#-1][1]' AS takenAt, photos ->> '$[#-1][0]' AS id
+     FROM (SELECT json_group_array(json(entry) ORDER BY taken_at DESC, id DESC) AS photos,
+                  count(*) AS amount
+           FROM (SELECT ${ROW} AS entry, taken_at, id FROM photos
+                 WHERE deleted = 0 ${before ? 'AND (taken_at, id) < (?2, ?3)' : ''}
+                 ORDER BY taken_at DESC, id DESC LIMIT ?1))`,
+  ).bind(limit, ...(before ? [before.takenAt, before.id] : []));
+
+/** The type says what is inside. */
+type Json<T> = string & { readonly type?: T };
+
+function writeBatch(batch: Batch & Position, limit: number): Json<PhotoBatch> {
+  const next = batch.amount < limit ? null : `${batch.takenAt}_${batch.id}`;
+  return `"photos":${batch.photos},"next":${JSON.stringify(next)}`;
+}
+
+export async function listFirst(DB: D1Database): Promise<Json<FirstBatch>> {
+  const [library, months, batch] = await DB.batch([
+    DB.prepare('SELECT last_change AS value FROM library'),
+    DB.prepare(
+      `SELECT json_group_array(json_array(month, photos) ORDER BY month DESC) AS value
+       FROM months WHERE photos > 0`,
+    ),
+    selectBatch(DB, FIRST_BATCH),
+  ]);
+  const value = (result: D1Result | undefined) =>
+    (result?.results[0] as { value: string | number } | undefined)?.value;
+  const photos = writeBatch(batch?.results[0] as Batch & Position, FIRST_BATCH);
+  return `{"change":${value(library) ?? 0},"months":${value(months)},${photos}}`;
+}
+
+export async function tryListMore(DB: D1Database, next: string): Promise<Result<Json<PhotoBatch>>> {
+  const [, takenAt, id] = next.match(/^(-?\d{1,15})_([0-9a-f-]{36})$/) ?? [];
+  if (!takenAt || !id) return invalid('Ask with the `next` of the last answer.');
+  const batch = await selectBatch(DB, BATCH, { takenAt: Number(takenAt), id }).first<
+    Batch & Position
+  >();
+  return ok(`{${writeBatch(batch as Batch & Position, BATCH)}}`);
+}
+
+export async function tryListChanges(
+  DB: D1Database,
+  after: string,
+  limit = BATCH,
+): Promise<Result<Json<Changes>>> {
+  if (!/^\d{1,15}$/.test(after)) return invalid('Ask with the `change` of the last answer.');
+  const [library, changes] = await DB.batch([
+    DB.prepare('SELECT last_change FROM library'),
+    DB.prepare(
+      `SELECT json_group_array(json(entry) ORDER BY change) AS photos, count(*) AS amount,
+              max(change) AS last
+       FROM (SELECT CASE WHEN deleted THEN json_array(id) ELSE ${ROW} END AS entry, change
+             FROM photos WHERE change > ? ORDER BY change LIMIT ?)`,
+    ).bind(Number(after), limit),
+  ]);
+  const lastChange = (library?.results[0] as { last_change: number } | undefined)?.last_change ?? 0;
+  // Someone has put back an older copy of the database.
+  if (Number(after) > lastChange) {
+    return failure('LIST_OUTDATED', 'The database is older than this list.');
+  }
+  const { photos, amount, last } = (changes as D1Result<Batch & { last: number | null }>)
+    .results[0] as Batch & { last: number | null };
+  return ok(`{"photos":${photos},"change":${last ?? after},"more":${amount === limit}}`);
+}

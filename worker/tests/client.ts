@@ -7,7 +7,7 @@ export const ORIGIN = 'https://photos.example';
 export const SETUP_CODE = env.SETUP_CODE as string;
 
 /** What one browser remembers: its cookie. Use it like `fetch`. */
-export function createClient({ origin = ORIGIN, setupCode = SETUP_CODE } = {}) {
+export function createClient({ origin = ORIGIN, setupCode = SETUP_CODE, DB = env.DB } = {}) {
   let cookie = '';
   const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const headers = new Headers({ origin, ...(cookie && { cookie }) });
@@ -15,7 +15,7 @@ export function createClient({ origin = ORIGIN, setupCode = SETUP_CODE } = {}) {
     const response = await app.request(
       origin + path,
       { ...init, headers },
-      { ...env, SETUP_CODE: setupCode },
+      { ...env, DB, SETUP_CODE: setupCode },
     );
     const set = response.headers.get('set-cookie')?.split(';')[0];
     if (set) cookie = set.endsWith('=') ? '' : set;
@@ -55,8 +55,8 @@ export async function logIn(client: Client, passkey: Passkey) {
 }
 
 /** For tests of everything behind the login: a browser that is logged in. */
-export async function createLoggedIn() {
-  const client = createClient();
+export async function createLoggedIn(options?: Parameters<typeof createClient>[0]) {
+  const client = createClient(options);
   const passkey = await createPasskey(ORIGIN);
   const response = await setUp(client, passkey);
   if (!response.ok) throw new Error(`setup failed: ${await response.text()}`);

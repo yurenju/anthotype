@@ -36,6 +36,17 @@ export type ErrorCode =
   | 'SETUP_CODE_USED'
   /** The link for a new device is too old or was already used. */
   | 'LINK_INVALID'
+  /** Two devices kept changing the library at the same moment. */
+  | 'DATABASE_BUSY'
+  /** An original that was not announced before its upload. */
+  | 'FILE_UNKNOWN'
+  /** The upload is too old or already over. Start it again with a new id. */
+  | 'UPLOAD_GONE'
+  | 'UPLOAD_INCOMPLETE'
+  /** The content does not match its hash or size. */
+  | 'UPLOAD_CORRUPT'
+  /** The database is older than what the page knows. */
+  | 'LIST_OUTDATED'
   // In the page, around the API.
   | 'OFFLINE'
   | 'PASSKEY_CANCELLED'

@@ -1,3 +1,5 @@
+import { nameOf, shotOf } from '../../shared/photos.ts';
+
 /** A photo can be saved as two files, such as a JPEG and a DNG. */
 export type Format = 'jpg' | 'dng';
 export type Choice = Format | 'both';
@@ -6,16 +8,6 @@ export function formatOf(path: string): Format | null {
   if (/\.jpe?g$/i.test(path)) return 'jpg';
   return /\.dng$/i.test(path) ? 'dng' : null;
 }
-
-const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-
-/**
- * What the files of one shot share. Everything after the first dot is left out,
- * because a Pixel puts more than the extension there: `PXL_1.RAW-01.COVER.jpg`
- * and `PXL_1.RAW-02.ORIGINAL.dng`. Folders are ignored: some phones keep RAW
- * files in their own folder.
- */
-const shotOf = (path: string): string => nameOf(path).split('.', 1)[0] as string;
 
 /** Android hides files that are still being written, as `.pending-…`. */
 export const isPhoto = (path: string): boolean =>

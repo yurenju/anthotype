@@ -1,0 +1,287 @@
+// What the page and the Worker say to each other about photos. All routes need
+// the login. How an import works:
+//
+// 1. `POST /api/files/check` with names, sizes and capture times: what to show
+//    before anything has been read completely.
+// 2. When a file is safe on the device and its hash is known:
+//    `POST /api/files`. From now on, all devices see the photo as "not backed
+//    up yet". The answer says which photo each file belongs to.
+// 3. The original. Up to PART_SIZE in one piece: `PUT /api/files/:hash`.
+//    Larger: `PUT /api/uploads/:id`, the missing parts with
+//    `PUT /api/uploads/:id/parts/:number`, `POST /api/uploads/:id/complete`.
+// 4. The thumbnail and the preview: any time after step 2, or never.
+//
+// Every request may be sent again when its answer got lost. Only the answer
+// `stored` means that the original is safe and may leave the device.
+//
+// "Local time" is what the clock on the wall showed, in milliseconds since
+// 1970 as if that place were in UTC: `Date.UTC(2026, 11, 24, 18, 30)` is half
+// past six in the evening, wherever it was. Read it with `getUTC…`. Photos are
+// sorted and grouped by it, because cameras often do not say their time zone.
+
+/** Larger originals are uploaded in parts of this size; the last one may be smaller. */
+export const PART_SIZE = 8 * 1024 * 1024;
+/** More than any TIFF or RAW file can have. */
+export const MAX_FILE_SIZE = 4 * 1024 ** 3;
+export const MAX_FILES_PER_CHECK = 1000;
+export const MAX_FILES_PER_REQUEST = 100;
+export const MAX_THUMBNAIL_SIZE = 512 * 1024;
+export const MAX_PREVIEW_SIZE = 16 * 1024 * 1024;
+
+/** How many bytes a part must have, or 0 when there is no such part. Counts from 1. */
+export const partSize = (fileSize: number, number: number): number =>
+  Math.max(0, Math.min(PART_SIZE, fileSize - (number - 1) * PART_SIZE));
+export const partCount = (fileSize: number): number => Math.ceil(fileSize / PART_SIZE);
+
+export type FileKind = 'jpeg' | 'tiff' | 'raw' | 'other';
+
+/** For the information panel. Everything is optional. */
+export interface FileDetails {
+  make?: string;
+  model?: string;
+  lens?: string;
+  /** Seconds. */
+  exposureTime?: number;
+  /** The f-number. */
+  aperture?: number;
+  iso?: number;
+  /** Millimetres. */
+  focalLength?: number;
+  /** Millimetres, compared with 35 mm film. */
+  focalLength35?: number;
+  /** Pixels, the way the photo is shown. */
+  width?: number;
+  height?: number;
+}
+
+// -- Before the import --
+
+/**
+ * A quick look needs all three to be equal, so a file without a capture time
+ * is always `new`. The hash is sure.
+ */
+export type FileToCheck =
+  | { name: string; size: number; capturedAt: number | null }
+  | { hash: string };
+
+/**
+ * `waiting`: some device has announced it, but the original has not arrived.
+ * That device may be gone, so treat it like `new` and import it.
+ */
+export type FileState = 'new' | 'waiting' | 'stored';
+
+/** `POST /api/files/check` */
+export interface CheckFiles {
+  files: FileToCheck[];
+}
+/** In the same order. */
+export interface CheckedFiles {
+  files: FileState[];
+}
+
+// -- Adding files --
+
+export interface NewFile {
+  /** SHA-256 of the content, 64 small hex digits. */
+  hash: string;
+  /**
+   * The id if this becomes a new photo: a random UUID, a fresh one for every
+   * file. Keep it with the file, and send the same one again.
+   */
+  photoId: string;
+  /** Folders are cut off. */
+  name: string;
+  size: number;
+  /** Milliseconds since 1970, `File.lastModified`. */
+  modifiedAt: number;
+  /** Minutes east of UTC on this device at that time. Without a capture time, it dates the photo. */
+  modifiedOffset: number;
+  kind: FileKind;
+  /** Whether this app can draw it. */
+  displayable: boolean;
+  /** Local time, or null when the file does not say it. */
+  capturedAt: number | null;
+  /** Minutes east of UTC, or null when the file does not say it. */
+  utcOffset: number | null;
+  /** Width / height, the way the photo is shown, if already known. */
+  ratio: number | null;
+  details: FileDetails;
+}
+
+/** `POST /api/files` */
+export interface AddFiles {
+  /** A random UUID. Without capture times, only files of one import are put together. */
+  importId: string;
+  files: NewFile[];
+}
+
+export interface AddedFile {
+  hash: string;
+  /**
+   * Where the file belongs. Not the id that was sent, when the photo or this
+   * very content was already there. Use this one from now on.
+   */
+  photoId: string;
+  /** Whether the original is already safe. If not, upload it. */
+  stored: boolean;
+  /** What the photo already has. A thumbnail from a RAW may be replaced by one from a JPEG. */
+  thumbnail: boolean;
+  preview: boolean;
+}
+/** In the same order. */
+export interface AddedFiles {
+  files: AddedFile[];
+}
+
+// -- Uploading originals --
+
+/** `PUT /api/uploads/:id`, with a random UUID that the device keeps. */
+export interface StartUpload {
+  hash: string;
+}
+
+/** Also the answer of `complete` and of `PUT /api/files/:hash`. */
+export type Upload =
+  | { state: 'stored' }
+  /** The numbers of the parts that have arrived, sorted. Send the others. */
+  | { state: 'open'; parts: number[] };
+
+// -- The list --
+
+/** Only what the layout needs. Read it with `readListedPhoto`. */
+export type PhotoRow = [
+  id: string,
+  takenAt: number,
+  /** In thousandths. */
+  ratio: number | null,
+  color: number | null,
+  thumbnail: string | null,
+  /** 1: some originals are not backed up yet. 2: this app cannot draw it. 3: both. */
+  flags: number,
+  /** Only without a thumbnail. */
+  name?: string,
+];
+/** In a list of changes: this photo is gone. */
+export type DeletedRow = [id: string];
+
+export interface ListedPhoto {
+  id: string;
+  /** Local time. The newest photo comes first; `id` decides between equal times. */
+  takenAt: number;
+  /** Width / height. Null until it is known. */
+  ratio: number | null;
+  /** 0xRRGGBB. */
+  color: number | null;
+  /** For `thumbnailPath`. Null when there is none yet. */
+  thumbnail: string | null;
+  /** True only when all its originals are safe. */
+  backedUp: boolean;
+  displayable: boolean;
+  name: string | null;
+}
+
+export const isDeleted = (row: PhotoRow | DeletedRow): row is DeletedRow => row.length === 1;
+
+export const readListedPhoto = ([
+  id,
+  takenAt,
+  ratio,
+  color,
+  thumbnail,
+  flags,
+  name,
+]: PhotoRow): ListedPhoto => ({
+  id,
+  takenAt,
+  ratio: ratio && ratio / 1000,
+  color,
+  thumbnail,
+  backedUp: (flags & 1) === 0,
+  displayable: (flags & 2) === 0,
+  name: name ?? null,
+});
+
+/** `GET /api/photos?before=<next>`: the next batch, newest first. */
+export interface PhotoBatch {
+  photos: PhotoRow[];
+  /** Null after the last batch. */
+  next: string | null;
+}
+
+/**
+ * `GET /api/photos`: the start of the list. Get the other batches, one after
+ * another, and then the changes since `change`. Nothing is lost that way,
+ * whatever happens in between.
+ */
+export interface FirstBatch extends PhotoBatch {
+  change: number;
+  /** The newest first, such as `[202612, 143]`. */
+  months: [month: number, photos: number][];
+}
+
+/**
+ * `GET /api/photos/changes?after=<change>`: what a photo looks like now, for
+ * every photo that was added, changed or deleted since. Fails with
+ * LIST_OUTDATED when the database is older than the list: start over.
+ */
+export interface Changes {
+  photos: (PhotoRow | DeletedRow)[];
+  /** Ask with this number next time. Save it together with the photos. */
+  change: number;
+  /** Ask again right away. */
+  more: boolean;
+}
+
+// -- One photo --
+
+export interface PhotoFile {
+  hash: string;
+  name: string;
+  size: number;
+  /** Milliseconds since 1970. */
+  modifiedAt: number;
+  kind: FileKind;
+  displayable: boolean;
+  /** Local time. */
+  capturedAt: number | null;
+  utcOffset: number | null;
+  details: FileDetails;
+  stored: boolean;
+}
+
+/** `GET /api/photos/:id` */
+export interface Photo {
+  id: string;
+  /** Local time. */
+  takenAt: number;
+  /** False: it is when the file was modified. */
+  takenByCamera: boolean;
+  /** Minutes east of UTC. */
+  utcOffset: number | null;
+  ratio: number | null;
+  thumbnail: string | null;
+  /** For `previewPath`. */
+  preview: string | null;
+  files: PhotoFile[];
+}
+
+// -- Images --
+
+/** Safe to cache forever: another image has another address. */
+export const thumbnailPath = (photoId: string, thumbnail: string): string =>
+  `/api/photos/${photoId}/thumbnail/${thumbnail}`;
+export const previewPath = (photoId: string, preview: string): string =>
+  `/api/photos/${photoId}/preview/${preview}`;
+/** The original, as a download. Understands `Range`. */
+export const originalPath = (hash: string): string => `/api/files/${hash}`;
+
+/**
+ * `PUT /api/photos/:id/thumbnail?hash=…&ratio=…&color=…`: WebP, long edge 400.
+ * `ratio` is width / height, `color` a number, 0xRRGGBB.
+ * `PUT /api/photos/:id/preview?hash=…`: WebP or JPEG, long edge 2560.
+ * `hash` is the SHA-256 of the image itself, in hex.
+ */
+export interface StoredImage {
+  /** The name for `thumbnailPath` or `previewPath`. */
+  image: string;
+}
