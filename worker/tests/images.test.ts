@@ -31,9 +31,10 @@ const sendThumbnail = async (image: Uint8Array, query = 'ratio=1.5&color=1671168
 
 test('a thumbnail shows up in the list, can be cached forever and needs the login', async () => {
   const image = createContent(14_000);
-  const { change } = await device.first();
+  const { change, library } = await device.first();
   const { image: name } = await read<StoredImage>(await sendThumbnail(image));
   expect(await device.changes(change)).toEqual({
+    library,
     photos: [[id, EVENING, 1500, 0xff0000, name, 1]],
     change: change + 1,
     more: false,

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { FirstBatch, PhotoBatch } from '../../shared/library.ts';
+import type { CheckedFiles, FirstBatch, PhotoBatch } from '../../shared/library.ts';
 import { PART_SIZE } from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { createLoggedIn } from './client.ts';
@@ -34,7 +34,7 @@ test('a library of 22,000 photos stays small to send and cheap to read', async (
   };
 
   const first = await get('first batch', '/api/photos');
-  const { photos, months, next, change } = JSON.parse(first.text) as FirstBatch;
+  const { library: id, photos, months, next, change } = JSON.parse(first.text) as FirstBatch;
   expect(photos).toHaveLength(500);
   expect(months.reduce((sum, [, amount]) => sum + amount, 0)).toBe(PHOTOS);
   expect(first.zipped).toBeLessThan(30_000);
@@ -59,9 +59,9 @@ test('a library of 22,000 photos stays small to send and cheap to read', async (
   expect(total.zipped).toBeLessThan(900_000);
   expect(rowsRead).toBeLessThan(5 * PHOTOS);
 
-  const nothing = await get('no changes', `/api/photos/changes?after=${change}`);
+  const nothing = await get('no changes', `/api/photos/changes?after=${change}&library=${id}`);
   expect(nothing.read).toBeLessThan(10);
-  const some = await get('100 changes', `/api/photos/changes?after=${change - 100}`);
+  const some = await get('100 changes', `/api/photos/changes?after=${change - 100}&library=${id}`);
   expect(some.read).toBeLessThan(500);
 
   const known = library.files.slice(0, 1000);
@@ -71,9 +71,50 @@ test('a library of 22,000 photos stays small to send and cheap to read', async (
     }),
   );
   report.push(`check 1000 files by name: ${check.read} rows read`);
-  expect(check.read).toBeLessThan(30_000);
+  expect(check.read).toBeLessThan(10_000);
 
   console.log(`22,000 photos\n${report.join('\n')}`);
+});
+
+test('names that repeat all the time do not make an import expensive', async () => {
+  const meter = createMeter();
+  const device = createDevice(await createLoggedIn({ DB: meter.DB }));
+  // Two thousand photos from many cards, all named alike and even of the same
+  // size, as uncompressed RAW files are.
+  const { photos, files, months } = createFakeLibrary({ photos: 2000 });
+  const alike = photos.map((photo, i) => ({ ...photo, shot: 'IMG_0001', takenAt: i * 60_000 }));
+  const theirs = alike.map(({ id, takenAt }, i) => ({
+    ...(files[i] as (typeof files)[0]),
+    photoId: id,
+    name: 'IMG_0001.RAW',
+    size: 25_000_000,
+    capturedAt: takenAt,
+  }));
+  await fillLibrary({
+    photos: alike.map((photo) => ({ ...photo, takenByCamera: true })),
+    files: theirs,
+    months,
+  });
+
+  const asked = theirs.slice(0, 1000);
+  const [answer, check] = await meter.measure(() =>
+    device.post('/api/files/check', {
+      files: asked.map(({ name, size, capturedAt }) => ({ name, size, capturedAt })),
+    }),
+  );
+  expect((await read<CheckedFiles>(answer)).files).toEqual(asked.map(() => 'stored'));
+  expect(check.read).toBeLessThan(10_000);
+
+  const added = await Promise.all(
+    Array.from({ length: 100 }, (_, i) =>
+      createFile({ name: 'IMG_0001.JPG', capturedAt: i * 60_000 }),
+    ),
+  );
+  const [answers, add] = await meter.measure(() => device.add(added.map(({ file }) => file)));
+  expect(answers.map(({ photoId }) => photoId)).toEqual(
+    alike.slice(0, 100).map(({ id: photoId }) => photoId),
+  );
+  expect(add.read).toBeLessThan(3000);
 });
 
 test('importing a photo writes few enough rows for thousands a day', async () => {

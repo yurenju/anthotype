@@ -5,7 +5,7 @@ import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { tryListChanges } from '../src/library/changes.ts';
 import { createLoggedIn } from './client.ts';
 import { fillLibrary } from './fill.ts';
-import { codeOf, createDevice, createFile, type Device, EVENING } from './photos.ts';
+import { changesPath, codeOf, createDevice, createFile, type Device, EVENING } from './photos.ts';
 
 let device: Device;
 beforeEach(async () => {
@@ -32,8 +32,9 @@ const remove = (id: string) =>
   ]);
 
 test('an empty library has an empty list', async () => {
-  expect(await device.first()).toEqual({ change: 0, months: [], photos: [], next: null });
-  expect(await device.changes(0)).toEqual({ photos: [], change: 0, more: false });
+  const library = expect.stringMatching(/^[0-9a-f]{32}$/);
+  expect(await device.first()).toEqual({ library, change: 0, months: [], photos: [], next: null });
+  expect(await device.changes(0)).toEqual({ library, photos: [], change: 0, more: false });
 });
 
 test('every kind of change gets a new number, and a deleted photo is reported', async () => {
@@ -44,7 +45,7 @@ test('every kind of change gets a new number, and a deleted photo is reported', 
 
   await remove(first as string);
   const changes = await device.changes(change);
-  expect(changes).toEqual({ photos: [[first]], change: 3, more: false });
+  expect(changes).toMatchObject({ photos: [[first]], change: 3, more: false });
   expect(changes.photos.map(isDeleted)).toEqual([true]);
   expect((await device.list()).map(([id]) => id)).toEqual([second]);
   expect((await device.request(`/api/photos/${first}`)).status).toBe(404);
@@ -103,13 +104,14 @@ test('nothing is lost when changes land while the list is read in batches', asyn
 
 test('changes in small steps contain everything while others keep writing', async () => {
   const initial = await addMany(20);
+  const { library } = await device.first();
   const seen = new Set<string>();
   let after = 0;
   let more = true;
   let rounds = 0;
   const writing: Promise<unknown>[] = [];
   while (more) {
-    const step = await tryListChanges(env.DB, String(after), 3);
+    const step = await tryListChanges(env.DB, { after: String(after), library, limit: 3 });
     if (!step.ok) throw step.error;
     const { photos, change, more: goesOn } = JSON.parse(step.value) as Changes;
     expect(change).toBeGreaterThan(after);
@@ -137,11 +139,50 @@ test('changes in small steps contain everything while others keep writing', asyn
 
 test('a list that is newer than the database has to start over', async () => {
   await addMany(1);
-  const response = await device.request('/api/photos/changes?after=2');
+  const { library } = await device.first();
+  const response = await device.request(changesPath(2, library));
   expect(response.status).toBe(409);
   expect(await codeOf(response)).toBe('LIST_OUTDATED');
-  for (const path of ['changes', 'changes?after=x', 'changes?after=-1']) {
+  const id = `library=${library}`;
+  for (const path of [
+    'changes',
+    'changes?after=1',
+    `changes?${id}`,
+    `changes?after=x&${id}`,
+    `changes?after=-1&${id}`,
+  ]) {
     expect((await device.request(`/api/photos/${path}`)).status).toBe(400);
   }
   expect((await device.request('/api/photos?before=x')).status).toBe(400);
+});
+
+test('after an old copy of the database is back, every list has to start over', async () => {
+  await addMany(3);
+  // What someone who restores the database does, see docs/deploy.md.
+  const guide = env.DEPLOY_GUIDE.match(/UPDATE library SET [^"]+/)?.[0] as string;
+  const before = await device.first();
+  // The copy has two photos less, and the next import uses their numbers again.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM files'),
+    env.DB.prepare('DELETE FROM imports'),
+    env.DB.prepare('DELETE FROM photos WHERE change > 1'),
+    env.DB.prepare('UPDATE library SET last_change = 1'),
+    env.DB.prepare(guide),
+  ]);
+  await addMany(3);
+
+  const response = await device.request(changesPath(before.change, before.library));
+  expect(await codeOf(response)).toBe('LIST_OUTDATED');
+  const after = await device.first();
+  expect(after.photos).toHaveLength(4);
+  expect(after.library).not.toBe(before.library);
+  expect(after.change).toBeGreaterThan(before.change);
+  expect(await device.changes(after.change)).toMatchObject({ library: after.library, photos: [] });
+});
+
+test('every batch of the list says which library it is from', async () => {
+  const { photos, files } = createFakeLibrary({ photos: 501 });
+  await fillLibrary({ photos, files, months: [] });
+  const { library, next } = await device.first();
+  expect(await device.more(next as string)).toMatchObject({ library, next: null });
 });

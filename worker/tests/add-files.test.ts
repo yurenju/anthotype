@@ -67,6 +67,60 @@ describe('files of the same photo', () => {
   });
 });
 
+describe('files that only look alike stay apart', () => {
+  const amountOf = async (names: string[], capturedAt: number | null) => {
+    const files = await Promise.all(names.map((name) => createFile({ name, capturedAt })));
+    await device.add(files.map(({ file }) => file));
+    return (await device.list()).length;
+  };
+  test('numbered scans', async () => {
+    expect(await amountOf(['scan.0001.tif', 'scan.0002.tif'], null)).toBe(2);
+  });
+  test('names with a time', async () => {
+    const at = (time: string) => `WhatsApp Image 2024-01-01 at ${time}.jpeg`;
+    expect(await amountOf([at('10.30.05'), at('10.45.10')], null)).toBe(2);
+  });
+  test('two photos in one second', async () => {
+    const names = ['2024-12-24 18.30.05.jpg', '2024-12-24 18.30.05-1.jpg'];
+    expect(await amountOf(names, EVENING)).toBe(2);
+  });
+});
+
+describe('a known file without a capture time', () => {
+  const scan = () => createFile({ name: 'old.tif', kind: 'tiff', capturedAt: null });
+  const partner = () => createFile({ name: 'old.jpg', capturedAt: null });
+  // The device makes up a new id, because it does not know the photo.
+  const again = (file: NewFile) => ({ ...file, photoId: crypto.randomUUID() });
+
+  test('gets a partner in a later import', async () => {
+    const [{ file: old }, { file: jpeg }] = await Promise.all([scan(), partner()]);
+    await device.add([old]);
+    const answers = await device.add([jpeg, again(old)]);
+    expect(answers.map(({ photoId }) => photoId)).toEqual([old.photoId, old.photoId]);
+    expect(await device.list()).toHaveLength(1);
+  });
+
+  test('gets a partner in the next request of a later import', async () => {
+    const [{ file: old }, { file: jpeg }] = await Promise.all([scan(), partner()]);
+    await device.add([old]);
+    const { change } = await device.first();
+    const importId = crypto.randomUUID();
+    await device.add([again(old)], importId);
+    // Nobody has to hear about it.
+    expect((await device.changes(change)).photos).toEqual([]);
+    expect(await device.add([jpeg], importId)).toMatchObject([{ photoId: old.photoId }]);
+    expect(await device.list()).toHaveLength(1);
+  });
+
+  test('still belongs to the import it came with', async () => {
+    const [{ file: old }, { file: jpeg }] = await Promise.all([scan(), partner()]);
+    const importId = crypto.randomUUID();
+    await device.add([old], importId);
+    await device.add([again(old)]);
+    expect(await device.add([jpeg], importId)).toMatchObject([{ photoId: old.photoId }]);
+  });
+});
+
 test('many requests at the same moment lose nothing', async () => {
   const files = await Promise.all(
     Array.from({ length: 12 }, (_, i) => createFile({ name: `IMG_${i}.JPG` })),

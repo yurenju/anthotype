@@ -157,6 +157,89 @@ describe('two devices with the same content', () => {
   });
 });
 
+describe('a part that arrives again never costs the whole upload', () => {
+  const sendAll = async (hash: string) => {
+    const id = crypto.randomUUID();
+    await device.start(id, hash);
+    for (const number of [1, 2, 3]) await read(await device.sendPart(id, number, large));
+    return id;
+  };
+  const inR2 = async (id: string) => {
+    const r2Id = await env.DB.prepare('SELECT r2_id FROM uploads WHERE id = ?')
+      .bind(id)
+      .first<string>('r2_id');
+    return env.FILES.resumeMultipartUpload(`uploads/${id}`, r2Id as string);
+  };
+
+  test('when the Worker stops before it has written the part down', async () => {
+    const { hash } = await newLarge();
+    const id = await sendAll(hash);
+    // Everything works until R2 has the part.
+    let hasPart = false;
+    const FILES = new Proxy(env.FILES, {
+      get: (target, name) =>
+        name === 'resumeMultipartUpload'
+          ? (key: string, r2Id: string) => ({
+              uploadPart: async (number: number, body: ReadableStream) => {
+                const part = await target.resumeMultipartUpload(key, r2Id).uploadPart(number, body);
+                hasPart = true;
+                return part;
+              },
+            })
+          : Reflect.get(target, name),
+    });
+    const DB = new Proxy(env.DB, {
+      get(target, name) {
+        if (hasPart) throw new Error('crash');
+        const value = Reflect.get(target, name);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const crashed = await app.request(
+      `https://photos.example/api/uploads/${id}/parts/2`,
+      {
+        method: 'PUT',
+        body: large.subarray(PART_SIZE, 2 * PART_SIZE),
+        headers: {
+          origin: 'https://photos.example',
+          cookie: client.cookie(),
+          'content-length': String(PART_SIZE),
+        },
+      },
+      { ...env, FILES, DB },
+    );
+    expect([hasPart, crashed.ok]).toEqual([true, false]);
+    // Only this part has to come again.
+    expect(await read(await device.start(id, hash))).toEqual({ state: 'open', parts: [1, 3] });
+    await read(await device.sendPart(id, 2, large));
+    expect(await read(await device.complete(id))).toEqual({ state: 'stored' });
+  });
+
+  test('when R2 and the database saw two sends in different order', async () => {
+    const { hash } = await newLarge();
+    const id = await sendAll(hash);
+    // R2 has a newer part 2 than the one that is written down.
+    await (await inR2(id)).uploadPart(2, large.subarray(PART_SIZE, 2 * PART_SIZE));
+    const response = await device.complete(id);
+    expect(response.status).toBe(409);
+    expect(await codeOf(response)).toBe('UPLOAD_INCOMPLETE');
+    expect(await isBackedUp()).toBe(false);
+    // The upload goes on under the same id.
+    expect(await read(await device.start(id, hash))).toEqual({ state: 'open', parts: [] });
+    for (const number of [1, 2, 3]) await read(await device.sendPart(id, number, large));
+    expect(await read(await device.complete(id))).toEqual({ state: 'stored' });
+    expect(await sha256(await download(hash))).toBe(hash);
+  });
+
+  test('but an upload that R2 has forgotten is over', async () => {
+    const { hash } = await newLarge();
+    const id = await sendAll(hash);
+    await (await inR2(id)).abort();
+    expect(await codeOf(await device.complete(id))).toBe('UPLOAD_GONE');
+    expect(await uploads()).toBe(0);
+  });
+});
+
 /** The Worker stops in the middle: from the nth call on, a method of R2 or D1 fails. */
 async function completeWithCrash(id: string, crash: 'copy' | 'write') {
   const FILES = new Proxy(env.FILES, {

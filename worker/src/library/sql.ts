@@ -33,7 +33,6 @@ export interface NewFileRow {
   name: string;
   size: number;
   modifiedAt: number;
-  importId: string;
   kind: string;
   displayable: boolean;
   capturedAt: number | null;
@@ -43,10 +42,10 @@ export interface NewFileRow {
 }
 
 export const INSERT_FILES = `
-  INSERT INTO files (hash, photo_id, name, size, modified_at, import_id, kind, displayable,
-                     captured_at, utc_offset, details, stored_at)
+  INSERT INTO files (hash, photo_id, name, size, modified_at, kind, displayable, captured_at,
+                     utc_offset, details, stored_at)
   SELECT value ->> 'hash', value ->> 'photoId', value ->> 'name', value ->> 'size',
-         value ->> 'modifiedAt', value ->> 'importId', value ->> 'kind', value ->> 'displayable',
+         value ->> 'modifiedAt', value ->> 'kind', value ->> 'displayable',
          value ->> 'capturedAt', value ->> 'utcOffset', value -> 'details', value ->> 'storedAt'
   FROM json_each(?)`;
 
@@ -56,5 +55,5 @@ export const COUNT_MONTHS = `
   SELECT value ->> 0, value ->> 1 FROM json_each(?) WHERE true
   ON CONFLICT (month) DO UPDATE SET photos = photos + excluded.photos`;
 
-/** For an empty library that did not come through `add.ts`, such as made-up test data. */
-export const SET_LAST_CHANGE = 'INSERT INTO library (id, last_change) VALUES (1, ?)';
+/** For photos that did not come through `add.ts`, such as made-up test data. */
+export const SET_LAST_CHANGE = 'UPDATE library SET last_change = ?';

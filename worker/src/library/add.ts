@@ -1,6 +1,6 @@
 // Adds files to the library, before their originals arrive.
 import type { AddedFile, AddFiles } from '../../../shared/library.ts';
-import { findPhoto, monthOf, shotOf } from '../../../shared/photos.ts';
+import { findPhoto, monthOf, shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { failure, invalid } from './failure.ts';
 import {
@@ -12,7 +12,7 @@ import {
 } from './sql.ts';
 import { toThousandths } from './validate.ts';
 
-/** Each one asks up to 11 queries, and the free plan allows 50 per request. */
+/** Each one asks up to 10 queries, and the free plan allows 50 per request. */
 const MAX_ATTEMPTS = 4;
 
 /** A photo while the rules are applied. */
@@ -22,6 +22,8 @@ interface Draft extends NewPhotoRow {
   names: string[];
   capturedAt: number | null;
   sameImport: boolean;
+  /** Whether `imports` already says so. */
+  importKnown: boolean;
   /** Its month before this request, or null when it is new. */
   countedIn: number | null;
   changed: boolean;
@@ -39,6 +41,9 @@ interface PhotoRow {
   ratio: number | null;
   thumbnail: string | null;
   preview: string | null;
+  /** JSON, the names of its files. */
+  names: string;
+  imported: 0 | 1;
 }
 interface KnownRow {
   hash: string;
@@ -47,38 +52,52 @@ interface KnownRow {
   thumbnail: 0 | 1;
   preview: 0 | 1;
 }
-interface NameRow {
-  photo_id: string;
-  name: string;
-  import_id: string;
-}
 
-const OF_SHOTS = 'shot IN (SELECT value FROM json_each(?)) AND deleted = 0';
+/**
+ * All photos that one of the files may belong to. Not just any photo with the
+ * same name, because there can be thousands. `CROSS JOIN` keeps the order, so
+ * each part goes through an index.
+ */
+const CANDIDATES = `
+  SELECT id FROM photos
+    WHERE id IN (SELECT photo_id FROM files WHERE hash IN (SELECT value FROM json_each(?1)))
+  UNION
+  SELECT photo_id FROM imports
+    WHERE import_id = ?2 AND shot IN (SELECT value ->> 'shot' FROM json_each(?3))
+  UNION
+  SELECT photos.id FROM json_each(?3) AS new CROSS JOIN photos
+    ON photos.shot = new.value ->> 'shot' AND photos.deleted = 0
+      AND photos.taken_at BETWEEN new.value ->> 'second' AND (new.value ->> 'second') + 999`;
 
 /** Everything that decides where the files go. */
-async function read(DB: D1Database, { files }: AddFiles) {
+async function read(DB: D1Database, { importId, files }: AddFiles) {
   const list = (values: string[]) => JSON.stringify([...new Set(values)]);
-  const shots = list(files.map(({ name }) => shotOf(name)).filter(Boolean));
-  const [library, known, taken, photos, names] = await DB.batch([
+  const hashes = list(files.map(({ hash }) => hash));
+  const shots = files
+    .map(({ name, capturedAt }) => ({
+      shot: shotOf(name),
+      second: capturedAt === null ? null : startOfSecond(capturedAt),
+    }))
+    .filter(({ shot }) => shot);
+  const [library, known, taken, photos] = await DB.batch([
     DB.prepare('SELECT last_change FROM library'),
     DB.prepare(
       `SELECT hash, photo_id, stored_at IS NOT NULL AS stored,
               thumbnail IS NOT NULL AS thumbnail, preview IS NOT NULL AS preview
        FROM files JOIN photos ON photos.id = photo_id
        WHERE hash IN (SELECT value FROM json_each(?))`,
-    ).bind(list(files.map(({ hash }) => hash))),
+    ).bind(hashes),
     DB.prepare('SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?))').bind(
       list(files.map(({ photoId }) => photoId)),
     ),
     DB.prepare(
       `SELECT id, name, shot, taken_at, taken_by_camera, utc_offset, displayable, waiting, ratio,
-              thumbnail, preview
-       FROM photos WHERE ${OF_SHOTS} ORDER BY id`,
-    ).bind(shots),
-    DB.prepare(
-      `SELECT photo_id, name, import_id FROM files
-       WHERE photo_id IN (SELECT id FROM photos WHERE ${OF_SHOTS})`,
-    ).bind(shots),
+              thumbnail, preview,
+              (SELECT json_group_array(name) FROM files WHERE photo_id = photos.id) AS names,
+              EXISTS (SELECT 1 FROM imports WHERE import_id = ?2 AND shot = photos.shot
+                      AND photo_id = photos.id) AS imported
+       FROM photos WHERE id IN (${CANDIDATES}) AND deleted = 0 ORDER BY id`,
+    ).bind(hashes, importId, JSON.stringify(shots)),
   ]);
   const rows = <T>(result: D1Result | undefined) => (result?.results ?? []) as T[];
   return {
@@ -86,39 +105,37 @@ async function read(DB: D1Database, { files }: AddFiles) {
     known: rows<KnownRow>(known),
     takenIds: rows<{ id: string }>(taken).map(({ id }) => id),
     photos: rows<PhotoRow>(photos),
-    names: rows<NameRow>(names),
   };
 }
 
-function toDrafts({ photos, names }: Awaited<ReturnType<typeof read>>, importId: string): Draft[] {
-  const files = Map.groupBy(names, ({ photo_id }) => photo_id);
-  return photos.map((photo) => {
-    const own = files.get(photo.id) ?? [];
-    return {
-      id: photo.id,
-      change: 0,
-      name: photo.name,
-      shot: photo.shot,
-      takenAt: photo.taken_at,
-      takenByCamera: photo.taken_by_camera === 1,
-      utcOffset: photo.utc_offset,
-      displayable: photo.displayable === 1,
-      waiting: photo.waiting,
-      ratio: photo.ratio,
-      thumbnail: photo.thumbnail,
-      preview: photo.preview,
-      names: own.map(({ name }) => name),
-      capturedAt: photo.taken_by_camera ? photo.taken_at : null,
-      sameImport: own.some((file) => file.import_id === importId),
-      countedIn: monthOf(photo.taken_at),
-      changed: false,
-    };
-  });
+function toDrafts({ photos, known }: Awaited<ReturnType<typeof read>>): Draft[] {
+  // A file from an earlier import that comes again brings its photo into this one.
+  const again = new Set(known.map(({ photo_id }) => photo_id));
+  return photos.map((photo) => ({
+    id: photo.id,
+    change: 0,
+    name: photo.name,
+    shot: photo.shot,
+    takenAt: photo.taken_at,
+    takenByCamera: photo.taken_by_camera === 1,
+    utcOffset: photo.utc_offset,
+    displayable: photo.displayable === 1,
+    waiting: photo.waiting,
+    ratio: photo.ratio,
+    thumbnail: photo.thumbnail,
+    preview: photo.preview,
+    names: JSON.parse(photo.names) as string[],
+    capturedAt: photo.taken_by_camera ? photo.taken_at : null,
+    sameImport: photo.imported === 1 || again.has(photo.id),
+    importKnown: photo.imported === 1,
+    countedIn: monthOf(photo.taken_at),
+    changed: false,
+  }));
 }
 
 /** Applies the rules in memory. Nothing is written yet. */
 function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
-  const drafts = toDrafts(state, request.importId);
+  const drafts = toDrafts(state);
   const usedIds = new Set(state.takenIds);
   const answers = new Map<string, AddedFile>();
   for (const { hash, photo_id, stored, thumbnail, preview } of state.known) {
@@ -173,12 +190,13 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
         names: [name],
         capturedAt,
         sameImport: true,
+        importKnown: false,
         countedIn: null,
         changed: true,
       };
       drafts.push(photo);
     }
-    files.push({ ...file, photoId: photo.id, importId: request.importId });
+    files.push({ ...file, photoId: photo.id });
     answers.set(hash, {
       hash,
       photoId: photo.id,
@@ -189,11 +207,16 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
   }
   const changed = drafts.filter((photo) => photo.changed);
   for (const [index, photo] of changed.entries()) photo.change = state.lastChange + index + 1;
-  return ok({ files, changed, answers });
+  const imported = drafts.filter(({ sameImport, importKnown }) => sameImport && !importKnown);
+  return ok({ files, changed, imported, answers });
 }
 
 /** Writes the plan, unless anything has changed since `lastChange` was read. */
-function write(DB: D1Database, lastChange: number, changed: Draft[], files: NewFileRow[]) {
+function write(
+  DB: D1Database,
+  { lastChange, importId }: { lastChange: number; importId: string },
+  { changed, imported, files }: { changed: Draft[]; imported: Draft[]; files: NewFileRow[] },
+) {
   const months = new Map<number, number>();
   const count = (month: number, difference: number) =>
     months.set(month, (months.get(month) ?? 0) + difference);
@@ -204,10 +227,12 @@ function write(DB: D1Database, lastChange: number, changed: Draft[], files: NewF
   const run = (sql: string, rows: unknown[]) => DB.prepare(sql).bind(JSON.stringify(rows));
   return DB.batch([
     // Fails as a whole when another request was faster: `last_change` cannot be NULL.
-    DB.prepare(
-      `INSERT INTO library (id, last_change) VALUES (1, ?2)
-       ON CONFLICT (id) DO UPDATE SET last_change = CASE WHEN last_change = ?1 THEN ?2 END`,
-    ).bind(lastChange, lastChange + changed.length),
+    // Always uses at least one number, so that a request that only writes to
+    // `imports` also makes the others read again.
+    DB.prepare('UPDATE library SET last_change = CASE WHEN last_change = ?1 THEN ?2 END').bind(
+      lastChange,
+      lastChange + Math.max(changed.length, 1),
+    ),
     run(
       INSERT_PHOTOS,
       changed.filter(({ countedIn }) => countedIn === null),
@@ -221,6 +246,10 @@ function write(DB: D1Database, lastChange: number, changed: Draft[], files: NewF
       changed.filter(({ countedIn }) => countedIn !== null),
     ),
     run(INSERT_FILES, files),
+    DB.prepare(
+      `INSERT INTO imports (import_id, shot, photo_id)
+       SELECT ?, value ->> 'shot', value ->> 'id' FROM json_each(?)`,
+    ).bind(importId, JSON.stringify(imported)),
     run(
       COUNT_MONTHS,
       [...months].filter(([, difference]) => difference !== 0),
@@ -241,9 +270,11 @@ export async function tryAddFiles(DB: D1Database, request: AddFiles): Promise<Re
     const state = await read(DB, request);
     const plan = tryPlan(request, state);
     if (!plan.ok) return plan;
-    const { files, changed, answers } = plan.value;
+    const { files, imported, answers } = plan.value;
     try {
-      if (files.length > 0) await write(DB, state.lastChange, changed, files);
+      if (files.length > 0 || imported.length > 0) {
+        await write(DB, { ...state, importId: request.importId }, plan.value);
+      }
       return ok(request.files.map(({ hash }) => answers.get(hash) as AddedFile));
     } catch (error) {
       if (!wasTooLate(error)) throw error;

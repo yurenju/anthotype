@@ -7,6 +7,13 @@
 // put together from its parts under `uploads/` and then copied inside R2, and
 // the copy is what gets checked.
 //
+// R2 gives a part a new ETag every time it arrives, and only takes the newest
+// one when it puts the parts together. If the Worker stops before the new one
+// is written down, or two sends of one part end in different order, the
+// database is wrong. That must only cost sending parts again: a part that
+// arrives again is forgotten first, and when R2 still refuses a part, all are
+// forgotten, but the upload goes on.
+//
 // The database learns about an original last. A crash before that leaves the
 // file "waiting", and any retry finds what is already done:
 // - after the last part: R2 has all parts, `complete` runs again.
@@ -192,15 +199,22 @@ export async function tryStorePart(
   request: Request,
 ): Promise<Result<null>> {
   const upload = await DB.prepare(
-    `SELECT r2_id, size FROM uploads JOIN files ON files.hash = uploads.hash WHERE id = ?`,
+    `SELECT r2_id, size, parts FROM uploads JOIN files ON files.hash = uploads.hash WHERE id = ?`,
   )
     .bind(id)
-    .first<{ r2_id: string; size: number }>();
+    .first<{ r2_id: string; size: number; parts: string }>();
   if (!upload) return gone();
   const size = Number.isInteger(number) && number >= 1 ? partSize(upload.size, number) : 0;
   if (size === 0) return invalid('There is no such part.');
   const { body } = request;
   if (!body || !hasSize(request, size)) return failure('UPLOAD_CORRUPT', 'The size is wrong.');
+  if (Object.hasOwn(JSON.parse(upload.parts) as object, String(number))) {
+    await DB.prepare(
+      `UPDATE uploads SET parts = json_remove(parts, '$."' || ? || '"') WHERE id = ?`,
+    )
+      .bind(String(number), id)
+      .run();
+  }
   const part = await tryStorage(() =>
     FILES.resumeMultipartUpload(uploadKey(id), upload.r2_id).uploadPart(number, body),
   );
@@ -232,15 +246,23 @@ export async function tryCompleteUpload(env: Env, id: string): Promise<Result<Up
       // R2 compares the ETag of every part.
       return done ?? FILES.resumeMultipartUpload(key, upload.r2_id).complete(parts);
     });
-    // R2 no longer has the parts, so only a new upload can help. But if this
-    // request came twice at once, the other one may have put them together.
-    const failedParts = !whole.ok && whole.error.code === 'UPLOAD_GONE';
-    if (!whole.ok && !failedParts) return whole;
+    // R2 does not have the parts. But if this request came twice at once, the
+    // other one may have put them together.
+    const problem = whole.ok ? null : whole.error.code;
+    if (!whole.ok && problem !== 'UPLOAD_GONE' && problem !== 'UPLOAD_INCOMPLETE') return whole;
     const content = await tryStorage(() => FILES.get(key));
     if (!content.ok) return content;
     if (!content.value) {
       const current = await findFile(DB, upload.hash);
       if (current?.stored_at) return ok(STORED);
+      if (!whole.ok && problem === 'UPLOAD_INCOMPLETE') {
+        // R2 does not say which part it means.
+        const { meta } = await DB.prepare(`UPDATE uploads SET parts = '{}' WHERE id = ?`)
+          .bind(id)
+          .run();
+        return meta.changes === 0 ? gone() : whole;
+      }
+      // The whole upload is unknown, so only a new one can help.
       const removed = await tryRemove(env, upload);
       return removed.ok ? gone() : removed;
     }

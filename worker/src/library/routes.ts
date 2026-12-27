@@ -84,7 +84,7 @@ library.get('/api/photos', async (c) => {
 });
 // Before the route with an id.
 library.get('/api/photos/changes', async (c) =>
-  answerJson(c, await tryListChanges(c.env.DB, c.req.query('after') ?? '')),
+  answerJson(c, await tryListChanges(c.env.DB, c.req.query())),
 );
 library.get('/api/photos/:id', async (c) =>
   answer(c, await tryReadPhoto(c.env.DB, c.req.param('id'))),

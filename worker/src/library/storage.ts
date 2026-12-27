@@ -33,8 +33,9 @@ export async function tryStorage<T>(work: () => Promise<T>): Promise<Result<T>> 
     switch (codeOf(error)) {
       case BAD_DIGEST:
         return failure('UPLOAD_CORRUPT', 'The content does not match its hash.');
-      case NO_SUCH_UPLOAD:
       case INVALID_PART:
+        return failure('UPLOAD_INCOMPLETE', 'Some parts have to come again.');
+      case NO_SUCH_UPLOAD:
         return failure('UPLOAD_GONE', 'This upload is over.');
       default:
         console.error(error);

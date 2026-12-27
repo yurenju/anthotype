@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
@@ -12,6 +13,7 @@ export default defineConfig({
       miniflare: {
         bindings: {
           MIGRATIONS: await readD1Migrations(here('migrations')),
+          DEPLOY_GUIDE: readFileSync(here('../docs/deploy.md'), 'utf8'),
           SETUP_CODE: '4f0a9c3be17d5826a0b1c2d3e4f5a697',
         },
       },

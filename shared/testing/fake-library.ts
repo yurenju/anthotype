@@ -25,7 +25,6 @@ interface FakeFile {
   name: string;
   size: number;
   modifiedAt: number;
-  importId: string;
   kind: FileKind;
   displayable: boolean;
   capturedAt: number | null;
@@ -80,7 +79,6 @@ export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): F
   }
   times.sort((a, b) => a - b);
 
-  const importId = uuid();
   const files: FakeFile[] = [];
   const months = new Map<number, number>();
   const photos = times.map((takenAt, index): FakePhoto => {
@@ -102,7 +100,6 @@ export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): F
         name: shot + extension,
         size,
         modifiedAt: takenAt - TAIPEI * MINUTE,
-        importId,
         kind: fileKind,
         displayable: !isHeic,
         capturedAt: takenByCamera ? takenAt : null,

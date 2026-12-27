@@ -1,5 +1,5 @@
 import type { FileState, FileToCheck } from '../../../shared/library.ts';
-import { nameOf, shotOf } from '../../../shared/photos.ts';
+import { nameOf, startOfSecond } from '../../../shared/photos.ts';
 
 // `CROSS JOIN` keeps the order, so the database looks up each file by an index
 // and never reads the whole table.
@@ -9,10 +9,8 @@ const BY_HASH = `
 const BY_NAME = `
   SELECT asked.value ->> 'at' AS at, max(files.stored_at IS NOT NULL) AS stored
   FROM json_each(?) AS asked
-  CROSS JOIN photos ON photos.shot = asked.value ->> 'shot' AND photos.deleted = 0
-  CROSS JOIN files ON files.photo_id = photos.id
-  WHERE files.name = asked.value ->> 'name' AND files.size = asked.value ->> 'size'
-    AND files.captured_at / 1000 = (asked.value ->> 'capturedAt') / 1000
+  CROSS JOIN files ON files.name = asked.value ->> 'name' AND files.size = asked.value ->> 'size'
+    AND files.captured_at BETWEEN asked.value ->> 'second' AND (asked.value ->> 'second') + 999
   GROUP BY at`;
 
 /** Which of these files are already in the library. */
@@ -24,7 +22,7 @@ export async function checkFiles(DB: D1Database, files: FileToCheck[]): Promise<
     // Without a capture time, two scans of the same size would look the same.
     else if (file.capturedAt !== null) {
       const { name, size, capturedAt } = file;
-      names.push({ at, name: nameOf(name), shot: shotOf(name), size, capturedAt });
+      names.push({ at, name: nameOf(name), size, second: startOfSecond(capturedAt) });
     }
   }
   const states = files.map((): FileState => 'new');

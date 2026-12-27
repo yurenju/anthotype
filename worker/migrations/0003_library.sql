@@ -4,12 +4,17 @@
 -- Other times are real milliseconds since 1970.
 
 CREATE TABLE library (
-  -- It has one row, or none before the first photo.
+  -- It always has one row.
   id INTEGER PRIMARY KEY CHECK (id = 1),
   -- The highest change number that was ever given out. NOT NULL matters:
-  -- library/register.ts uses it to stop a transaction.
-  last_change INTEGER NOT NULL
+  -- library/add.ts uses it to stop a transaction.
+  last_change INTEGER NOT NULL,
+  -- Random. Change numbers only mean something together with it: whoever puts
+  -- back an older copy of the database gives it a new one (docs/deploy.md),
+  -- because the numbers since that copy are going to be used again.
+  library_id TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
 );
+INSERT INTO library (id, last_change) VALUES (1, 0);
 
 CREATE TABLE photos (
   -- A random UUID from the device that added it. Never changes.
@@ -23,7 +28,7 @@ CREATE TABLE photos (
   deleted INTEGER NOT NULL DEFAULT 0,
   -- Of its first file.
   name TEXT NOT NULL,
-  -- The name before the first dot, which the files of one photo share.
+  -- The part of the name that all its files share, `shotOf` in shared/photos.ts.
   shot TEXT NOT NULL,
   -- Local time.
   taken_at INTEGER NOT NULL,
@@ -45,7 +50,8 @@ CREATE TABLE photos (
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX photos_change ON photos (change);
 CREATE INDEX photos_taken ON photos (taken_at, id) WHERE deleted = 0;
-CREATE INDEX photos_shot ON photos (shot) WHERE deleted = 0;
+-- With the time, because the names of cameras repeat.
+CREATE INDEX photos_shot ON photos (shot, taken_at) WHERE deleted = 0;
 
 CREATE TABLE files (
   -- SHA-256 of the content, in hex. The original in R2 has the same name.
@@ -54,7 +60,6 @@ CREATE TABLE files (
   name TEXT NOT NULL,
   size INTEGER NOT NULL,
   modified_at INTEGER NOT NULL,
-  import_id TEXT NOT NULL,
   -- 'jpeg', 'tiff', 'raw' or 'other'
   kind TEXT NOT NULL,
   displayable INTEGER NOT NULL,
@@ -67,6 +72,19 @@ CREATE TABLE files (
   stored_at INTEGER
 ) WITHOUT ROWID;
 CREATE INDEX files_photo ON files (photo_id);
+-- For the quick check before an import.
+CREATE INDEX files_name ON files (name, size, captured_at);
+
+-- Which photos had a file in an import, also one that was known before. Only
+-- needed while that import runs, to put files without a capture time together.
+CREATE TABLE imports (
+  -- A random UUID from the device.
+  import_id TEXT NOT NULL,
+  -- As in `photos`.
+  shot TEXT NOT NULL,
+  photo_id TEXT NOT NULL REFERENCES photos (id),
+  PRIMARY KEY (import_id, shot, photo_id)
+) WITHOUT ROWID;
 
 -- How many photos each month has, for example 202612. Counting them would read
 -- the whole library whenever someone opens it.

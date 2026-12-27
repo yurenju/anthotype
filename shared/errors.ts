@@ -42,6 +42,7 @@ export type ErrorCode =
   | 'FILE_UNKNOWN'
   /** The upload is too old or already over. Start it again with a new id. */
   | 'UPLOAD_GONE'
+  /** Parts are missing. The upload goes on: ask which ones, and send them. */
   | 'UPLOAD_INCOMPLETE'
   /** The content does not match its hash or size. */
   | 'UPLOAD_CORRUPT'

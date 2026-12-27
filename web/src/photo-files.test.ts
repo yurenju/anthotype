@@ -18,6 +18,11 @@ test('RAW files in their own folder still belong to the shot', () => {
   assert.deepEqual(selectNew(['a.JPG', 'Raw/a.dng'], none, 'dng'), ['Raw/a.dng']);
 });
 
+test('numbered scans are not two formats of one shot', () => {
+  const paths = ['scan.0001.jpg', 'scan.0002.dng'];
+  assert.deepEqual(selectNew(paths, none, 'dng'), paths);
+});
+
 test('known, unfinished and other files are not added', () => {
   const paths = [single, `.pending-1-${jpg}`, 'a.mp4', 'jpg', 'b.jpg'];
   assert.deepEqual(selectNew(paths, new Set([single]), 'both'), ['b.jpg']);

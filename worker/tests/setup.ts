@@ -7,6 +7,8 @@ declare global {
   namespace Cloudflare {
     interface Env extends WorkerEnv {
       MIGRATIONS: D1Migration[];
+      /** The text of docs/deploy.md, to try the SQL in it. */
+      DEPLOY_GUIDE: string;
     }
     // Gives `exports.default` its type.
     interface GlobalProps {

@@ -110,7 +110,11 @@ export interface NewFile {
 
 /** `POST /api/files` */
 export interface AddFiles {
-  /** A random UUID. Without capture times, only files of one import are put together. */
+  /**
+   * A random UUID. Without capture times, only files of one import are put
+   * together. For that, announce files that are already in the library as well,
+   * and announce them before others with the same name, or in the same request.
+   */
   importId: string;
   files: NewFile[];
 }
@@ -140,7 +144,11 @@ export interface StartUpload {
   hash: string;
 }
 
-/** Also the answer of `complete` and of `PUT /api/files/:hash`. */
+/**
+ * Also the answer of `complete` and of `PUT /api/files/:hash`. When `complete`
+ * fails with UPLOAD_INCOMPLETE, some parts have to come again, perhaps all of
+ * them: ask `PUT /api/uploads/:id` with the same id which ones are there.
+ */
 export type Upload =
   | { state: 'stored' }
   /** The numbers of the parts that have arrived, sorted. Send the others. */
@@ -203,6 +211,8 @@ export const readListedPhoto = ([
 
 /** `GET /api/photos?before=<next>`: the next batch, newest first. */
 export interface PhotoBatch {
+  /** The random id of the library. Keep the one of the first batch. */
+  library: string;
   photos: PhotoRow[];
   /** Null after the last batch. */
   next: string | null;
@@ -210,7 +220,7 @@ export interface PhotoBatch {
 
 /**
  * `GET /api/photos`: the start of the list. Get the other batches, one after
- * another, and then the changes since `change`. Nothing is lost that way,
+ * another, and then the changes since `change`, with `library`. Nothing is lost that way,
  * whatever happens in between.
  */
 export interface FirstBatch extends PhotoBatch {
@@ -220,11 +230,13 @@ export interface FirstBatch extends PhotoBatch {
 }
 
 /**
- * `GET /api/photos/changes?after=<change>`: what a photo looks like now, for
- * every photo that was added, changed or deleted since. Fails with
- * LIST_OUTDATED when the database is older than the list: start over.
+ * `GET /api/photos/changes?after=<change>&library=<library>`: what a photo looks
+ * like now, for every photo that was added, changed or deleted since. Fails with
+ * LIST_OUTDATED when someone has put back an older copy of the database: throw
+ * the list away and start over.
  */
 export interface Changes {
+  library: string;
   photos: (PhotoRow | DeletedRow)[];
   /** Ask with this number next time. Save it together with the photos. */
   change: number;

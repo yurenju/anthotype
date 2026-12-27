@@ -40,6 +40,8 @@ export function resetCloud(): void {
     // The order does not matter without foreign keys.
     database.exec('PRAGMA foreign_keys = OFF');
     for (const name of tables) database.exec(`DELETE FROM "${name}"`);
+    // The one row that a migration has put there.
+    database.exec('INSERT INTO library (id, last_change) VALUES (1, 0)');
   });
 }
 

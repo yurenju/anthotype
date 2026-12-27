@@ -15,6 +15,10 @@
 // Read replicas do not change this, because they apply the same transactions
 // in the same order. They would only be behind.
 //
+// Someone may put back an older copy of the database, and then the same numbers
+// are given out a second time. So they only count together with the random
+// `library_id`, which has to be replaced after that (docs/deploy.md).
+//
 // The first list is read from the newest photo to the oldest and may take many
 // requests. A photo that moves or is added in the meantime can be missing, but
 // then its number is higher than the one that came with the first request, and
@@ -46,6 +50,7 @@ interface Batch {
   /** JSON, passed on without parsing it. */
   photos: string;
   amount: number;
+  library: string;
 }
 
 interface Position {
@@ -55,7 +60,8 @@ interface Position {
 
 const selectBatch = (DB: D1Database, limit: number, before?: Position) =>
   DB.prepare(
-    `SELECT photos, amount, photos ->> '$[#-1][1]' AS takenAt, photos ->> '$[#-1][0]' AS id
+    `SELECT (SELECT library_id FROM library) AS library, photos, amount,
+            photos ->> '$[#-1][1]' AS takenAt, photos ->> '$[#-1][0]' AS id
      FROM (SELECT json_group_array(json(entry) ORDER BY taken_at DESC, id DESC) AS photos,
                   count(*) AS amount
            FROM (SELECT ${ROW} AS entry, taken_at, id FROM photos
@@ -68,7 +74,7 @@ type Json<T> = string & { readonly type?: T };
 
 function writeBatch(batch: Batch & Position, limit: number): Json<PhotoBatch> {
   const next = batch.amount < limit ? null : `${batch.takenAt}_${batch.id}`;
-  return `"photos":${batch.photos},"next":${JSON.stringify(next)}`;
+  return `"library":"${batch.library}","photos":${batch.photos},"next":${JSON.stringify(next)}`;
 }
 
 export async function listFirst(DB: D1Database): Promise<Json<FirstBatch>> {
@@ -83,7 +89,7 @@ export async function listFirst(DB: D1Database): Promise<Json<FirstBatch>> {
   const value = (result: D1Result | undefined) =>
     (result?.results[0] as { value: string | number } | undefined)?.value;
   const photos = writeBatch(batch?.results[0] as Batch & Position, FIRST_BATCH);
-  return `{"change":${value(library) ?? 0},"months":${value(months)},${photos}}`;
+  return `{"change":${value(library)},"months":${value(months)},${photos}}`;
 }
 
 export async function tryListMore(DB: D1Database, next: string): Promise<Result<Json<PhotoBatch>>> {
@@ -95,14 +101,22 @@ export async function tryListMore(DB: D1Database, next: string): Promise<Result<
   return ok(`{${writeBatch(batch as Batch & Position, BATCH)}}`);
 }
 
+/** As they come from the address. */
+interface ChangesRequest {
+  after?: string;
+  library?: string;
+  limit?: number;
+}
+
 export async function tryListChanges(
   DB: D1Database,
-  after: string,
-  limit = BATCH,
+  { after = '', library: listed = '', limit = BATCH }: ChangesRequest,
 ): Promise<Result<Json<Changes>>> {
-  if (!/^\d{1,15}$/.test(after)) return invalid('Ask with the `change` of the last answer.');
+  if (!/^\d{1,15}$/.test(after) || !listed) {
+    return invalid('Ask with the `change` and the `library` of the last answer.');
+  }
   const [library, changes] = await DB.batch([
-    DB.prepare('SELECT last_change FROM library'),
+    DB.prepare('SELECT last_change, library_id FROM library'),
     DB.prepare(
       `SELECT json_group_array(json(entry) ORDER BY change) AS photos, count(*) AS amount,
               max(change) AS last
@@ -110,12 +124,16 @@ export async function tryListChanges(
              FROM photos WHERE change > ? ORDER BY change LIMIT ?)`,
     ).bind(Number(after), limit),
   ]);
-  const lastChange = (library?.results[0] as { last_change: number } | undefined)?.last_change ?? 0;
+  const { last_change, library_id } = (
+    library as D1Result<{ last_change: number; library_id: string }>
+  ).results[0] as { last_change: number; library_id: string };
   // Someone has put back an older copy of the database.
-  if (Number(after) > lastChange) {
+  if (listed !== library_id || Number(after) > last_change) {
     return failure('LIST_OUTDATED', 'The database is older than this list.');
   }
   const { photos, amount, last } = (changes as D1Result<Batch & { last: number | null }>)
     .results[0] as Batch & { last: number | null };
-  return ok(`{"photos":${photos},"change":${last ?? after},"more":${amount === limit}}`);
+  return ok(
+    `{"library":"${library_id}","photos":${photos},"change":${last ?? after},"more":${amount === limit}}`,
+  );
 }

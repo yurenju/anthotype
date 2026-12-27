@@ -148,7 +148,20 @@ GitHub Actions 用它代表你部署。
 - 沒傳完的檔案會自動清掉，不用另外設定。R2 預設的規則會在七天後清掉沒傳完的分段，請留著。
 - 不要自己加上會刪除檔案的規則（lifecycle rule），也不要手動改 bucket 裡的檔案，否則原檔會遺失。
 
-一天大約能匯入 4,000 張照片（同時有 JPG 和 DNG），這是免費方案的 D1 寫入上限。超過之後網站會顯示資料庫沒有回應，UTC 0 點之後可以繼續。
+一天大約能匯入 3,500 張照片（同時有 JPG 和 DNG），這是免費方案的 D1 寫入上限。超過之後網站會顯示資料庫沒有回應，UTC 0 點之後可以繼續。
+
+## 還原資料庫
+
+D1 的 Time Travel 可以把資料庫還原到過去某個時間，免費方案最多七天前。先關掉所有裝置上的網站，再照[從自己的電腦部署](#從自己的電腦部署)準備好環境和密鑰，在 repo 的根目錄執行：
+
+```bash
+worker/node_modules/.bin/wrangler d1 time-travel restore anthotype --timestamp=2026-12-24T10:00:00Z
+worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000"
+```
+
+第二行一定要做。它給圖庫新的編號，讓每台裝置重新下載清單。少了它，裝置可能漏掉新的照片，或留著已經不存在的照片。
+
+R2 的檔案不會跟著還原。在那個時間之後匯入的照片，要重新匯入才會出現。
 
 ## passkey 全部遺失時
 

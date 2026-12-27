@@ -63,6 +63,9 @@ export const read = async <T>(response: Response): Promise<T> => {
 export const codeOf = async (response: Response) =>
   ((await response.json()) as { error: { code: string } }).error.code;
 
+export const changesPath = (after: number, library: string) =>
+  `/api/photos/changes?after=${after}&library=${library}`;
+
 /** One browser, logged in. */
 export function createDevice({ request, post }: Client) {
   const send = (method: string, path: string, content: Uint8Array, contentType?: string) =>
@@ -108,8 +111,11 @@ export function createDevice({ request, post }: Client) {
     },
     first: async () => read<FirstBatch>(await request('/api/photos')),
     more: async (next: string) => read<PhotoBatch>(await request(`/api/photos?before=${next}`)),
-    changes: async (after: number) =>
-      read<Changes>(await request(`/api/photos/changes?after=${after}`)),
+    /** `library` comes from the list, unless a test wants another one. */
+    changes: async (after: number, library?: string) => {
+      const id = library ?? (await read<FirstBatch>(await request('/api/photos'))).library;
+      return read<Changes>(await request(changesPath(after, id)));
+    },
     photo: async (id: string) => read<Photo>(await request(`/api/photos/${id}`)),
     /** The first batch is enough for most tests. */
     list: async (): Promise<PhotoRow[]> =>
