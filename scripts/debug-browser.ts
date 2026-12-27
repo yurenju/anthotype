@@ -7,7 +7,7 @@ import { chromium, devices } from '@playwright/test';
 import { createServer } from 'vite';
 import type { Diagnostics } from '../web/src/diagnostics.ts';
 import type { Params } from '../web/src/params.ts';
-import { chromiumOptions } from './chromium.ts';
+import { chromiumOptions, requireChromium } from './chromium.ts';
 import { root, runOrExit } from './tools.ts';
 
 const usage = `pnpm debug:browser [options]
@@ -46,6 +46,7 @@ if (diagnostics.gpu === null && !values.backend) {
   console.warn('No backend worked where these diagnostics are from. Using webgpu.');
 }
 
+requireChromium();
 await runOrExit('node', ['scripts/build-wasm.ts']);
 const server = await createServer({
   root: path.join(root, 'web'),

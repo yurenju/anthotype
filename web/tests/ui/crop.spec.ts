@@ -25,34 +25,37 @@ import {
   waitUntilIdle,
 } from '../fixtures.ts';
 
-test('the crop shows the whole photo, and leaving it only what is left', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  expect(whole.width / whole.height).toBeCloseTo(1.5, 2);
-  // The photo is exactly as large as its whole frame.
-  expect((await canvasSize(page)).width).toBeCloseTo(whole.width, 0);
+test(
+  'the crop shows the whole photo, and leaving it only what is left',
+  { tag: '@both' },
+  async ({ page }) => {
+    await openCrop(page);
+    const whole = await settledFrame(page);
+    expect(whole.width / whole.height).toBeCloseTo(1.5, 2);
+    // The photo is exactly as large as its whole frame.
+    expect((await canvasSize(page)).width).toBeCloseTo(whole.width, 0);
 
-  await button(page, '1:1').click();
-  const square = await settledFrame(page);
-  expect(square.width).toBeCloseTo(square.height, 1);
-  // The rest of the photo is still there, next to the frame.
-  expect((await canvasSize(page)).width).toBeCloseTo(square.height * 1.5, 0);
+    await button(page, '1:1').click();
+    const square = await settledFrame(page);
+    expect(square.width).toBeCloseTo(square.height, 1);
+    // The rest of the photo is still there, next to the frame.
+    expect((await canvasSize(page)).width).toBeCloseTo(square.height * 1.5, 0);
 
-  await setCropping(page, false);
-  // With the next frame.
-  await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
-  const stage = await page.locator('#view').boundingBox();
-  const canvas = await canvasSize(page);
-  expect(canvas.width).toBeCloseTo(canvas.height, 0);
-  const room = Math.min(stage?.width ?? 0, stage?.height ?? 0);
-  expect(canvas.width).toBeCloseTo(room - (isPhone(page) ? 0 : 40), 0);
+    await setCropping(page, false);
+    // With the next frame.
+    await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
+    const stage = await page.locator('#view').boundingBox();
+    const canvas = await canvasSize(page);
+    expect(canvas.width).toBeCloseTo(canvas.height, 0);
+    const room = Math.min(stage?.width ?? 0, stage?.height ?? 0);
+    expect(canvas.width).toBeCloseTo(room - (isPhone(page) ? 0 : 40), 0);
 
-  await setCropping(page, true);
-  expect((await settledFrame(page)).width).toBeCloseTo(square.width, 0);
-});
+    await setCropping(page, true);
+    expect((await settledFrame(page)).width).toBeCloseTo(square.width, 0);
+  },
+);
 
-test('R goes to the crop and back on a wide screen', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'only for wide screens');
+test('R goes to the crop and back on a wide screen', async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const cropping = button(page, '裁切');
@@ -229,8 +232,7 @@ test('the photo moves below the frame', async ({ page }) => {
   expect(await names(page)).toHaveLength(4);
 });
 
-test('turning the wheel is one step', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'phones have no wheel');
+test('turning the wheel is one step', async ({ page }) => {
   await openCrop(page);
   const whole = await settledFrame(page);
   await page.mouse.move(whole.left + whole.width / 2, whole.top + whole.height / 2);
@@ -252,8 +254,7 @@ test('turning the wheel is one step', async ({ page, hasTouch }) => {
   expect(await names(page)).toHaveLength(3);
 });
 
-test('two fingers zoom around the middle of the frame', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'needs a touch screen');
+test('two fingers zoom around the middle of the frame', { tag: '@phone' }, async ({ page }) => {
   await openCrop(page);
   const whole = await settledFrame(page);
   const middle = { x: whole.left + whole.width / 2, y: whole.top + whole.height / 2 };

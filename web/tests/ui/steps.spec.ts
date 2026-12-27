@@ -103,31 +103,35 @@ test('a held key is one step', async ({ page }) => {
   expect(await names(page)).toEqual(['打開照片', '曝光 +0.15']);
 });
 
-test('the list goes to any step, and a new change drops the later ones', async ({ page }) => {
-  await open(page);
-  await choose(page, 'white-xy.dng');
-  const first = await changeExposure(page, 40);
-  await changeExposure(page, 40);
-  await changeExposure(page, 40);
-  await openSteps(page);
-  // The newest is on top.
-  const steps = page.getByRole('listitem').getByRole('button');
-  await expect(steps).toHaveCount(4);
-  await expect(steps.nth(3)).toHaveText('打開照片');
-  await expect(steps.nth(0)).toHaveAttribute('aria-current', 'step');
-  await steps.nth(2).click();
-  expect((await params(page)).exposure).toBe(first);
-  await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
-  await expect(page.getByText('已復原')).toHaveCount(2);
-  await page.keyboard.press('Escape');
+test(
+  'the list goes to any step, and a new change drops the later ones',
+  { tag: '@both' },
+  async ({ page }) => {
+    await open(page);
+    await choose(page, 'white-xy.dng');
+    const first = await changeExposure(page, 40);
+    await changeExposure(page, 40);
+    await changeExposure(page, 40);
+    await openSteps(page);
+    // The newest is on top.
+    const steps = page.getByRole('listitem').getByRole('button');
+    await expect(steps).toHaveCount(4);
+    await expect(steps.nth(3)).toHaveText('打開照片');
+    await expect(steps.nth(0)).toHaveAttribute('aria-current', 'step');
+    await steps.nth(2).click();
+    expect((await params(page)).exposure).toBe(first);
+    await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
+    await expect(page.getByText('已復原')).toHaveCount(2);
+    await page.keyboard.press('Escape');
 
-  await (await slider(page, '色調')).focus();
-  await page.keyboard.press('ArrowRight');
-  const after = await names(page);
-  expect(after).toHaveLength(3);
-  expect(after[2]).toContain('色調');
-  await expect(redo(page)).toBeDisabled();
-});
+    await (await slider(page, '色調')).focus();
+    await page.keyboard.press('ArrowRight');
+    const after = await names(page);
+    expect(after).toHaveLength(3);
+    expect(after[2]).toContain('色調');
+    await expect(redo(page)).toBeDisabled();
+  },
+);
 
 test('shortcuts undo and redo', async ({ page }) => {
   await open(page);

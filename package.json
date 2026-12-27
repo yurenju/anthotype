@@ -23,7 +23,7 @@
     "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.65.1",
     "@types/node": "22.20.8",
     "binaryen": "134.0.0",
     "oxfmt": "0.84.0",

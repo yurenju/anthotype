@@ -89,8 +89,7 @@ test('a double tap removes a point, but not one that it added', async ({ page })
   await expect(page.getByRole('button', { name: '刪除點', exact: true })).toBeDisabled();
 });
 
-test('a finger takes a point without being on it', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'needs a touch screen');
+test('a finger takes a point without being on it', { tag: '@phone' }, async ({ page }) => {
   const chart = await openCurve(page);
   await click(page, await onChart(chart, [0.5, 0.5]));
   const at = await onChart(chart, [0.5, 0.5]);
@@ -150,8 +149,7 @@ test('points work with the keyboard', async ({ page }) => {
   expect(await curve(page)).toEqual(STRAIGHT);
 });
 
-test('other controls keep the focus and their own steps', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'needs sliders next to the curve');
+test('other controls keep the focus and their own steps', async ({ page }) => {
   const chart = await openCurve(page);
   const exposure = page.getByRole('slider', { name: '曝光' });
   await exposure.focus();
@@ -275,19 +273,17 @@ test('pulling on the photo changes the curve there', async ({ page }) => {
   expect(((await curve(page, 'blue'))[1]?.[0] ?? 0) * 255).toBeCloseTo(150, -0.5);
 });
 
-test('pulling only works while the curve is open', async ({ page, hasTouch }) => {
+test('pulling only works while the curve is open', async ({ page }) => {
   await openCurve(page);
   await page.getByRole('button', { name: '在照片上拉' }).click();
-  if (hasTouch) await page.getByRole('tab', { name: '亮度' }).click();
-  else await page.getByRole('button', { name: '曲線', exact: true }).click();
+  await page.getByRole('button', { name: '曲線', exact: true }).click();
   await drag(page, await patchAt(page, 3, 3), 0, -26);
   // Pulling would have asked the GPU by then.
   await readColors(page, [[0, 0]]);
   expect(await curve(page)).toEqual(STRAIGHT);
 });
 
-test('a second finger zooms and takes the pull back', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'needs a touch screen');
+test('a second finger zooms and takes the pull back', { tag: '@phone' }, async ({ page }) => {
   await openCurve(page);
   await page.getByRole('button', { name: '在照片上拉' }).click();
   const width = async () => (await page.locator('#view canvas').boundingBox())?.width ?? 0;

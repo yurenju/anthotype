@@ -205,8 +205,13 @@ for (const [name, cropName] of [
     ) as [string, string, string];
     writeFileSync(browser, Buffer.from(png));
     const cli = (...args: string[]) => {
-      const command = ['run', '--quiet', '-p', 'anthotype', '--', ...args];
-      const { status, stdout, stderr } = spawnSync('cargo', command, { encoding: 'utf8' });
+      // CI has built it on another machine.
+      const [command = '', ...first] = process.env.ANTHOTYPE_PREBUILT
+        ? ['target/debug/anthotype']
+        : ['cargo', 'run', '--quiet', '-p', 'anthotype', '--'];
+      const { status, stdout, stderr } = spawnSync(command, [...first, ...args], {
+        encoding: 'utf8',
+      });
       expect(status, stdout + stderr).toBe(0);
     };
     cli('render', samplePath(name), '--params', JSON.stringify(params), '--out', native);

@@ -169,17 +169,39 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 
 ## 測試和 lint
 
-| 部分 | 怎麼測 |
-|---|---|
-| 解碼和引擎 | Rust 測試 |
-| 畫面、IndexedDB、離線 | Playwright，不另外加 React 元件測試工具，也不用模擬的 IndexedDB |
-| 較複雜的 TypeScript 邏輯 | 放在元件外面，用 Node 內建測試 |
-| Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
-| passkey | Playwright 的虛擬 passkey，加上真機試一次 |
+大部分的行為在單元測試測，越上層的測試越少。每一層測什麼和六條準則寫在 `CLAUDE.md` 的「測試規則」。
+
+| 層 | 部分 | 怎麼測 |
+|---|---|---|
+| 單元測試（最多） | 解碼和引擎 | Rust 測試 |
+| | TypeScript 的判斷和計算，包括畫面要顯示什麼狀態 | 放在元件和瀏覽器功能外面，用 Node 內建測試 |
+| Worker 測試（中等） | API、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
+| 瀏覽器測試（最少） | 主要流程，以及只有瀏覽器才有的事：檔案儲存、多分頁、觸控、版面、顯示卡 | Playwright |
+| | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
+
+不加 React 元件測試工具，也不用模擬的 IndexedDB：模擬的行為不可靠，而佇列和檔案儲存出錯可能弄丟照片，所以它們的真實行為留給少數瀏覽器測試。用到它們的邏輯改成從外面傳進去，單元測試就能換成放在記憶體裡的版本。
+
+瀏覽器測試的上限算「次」，同一個測試在兩種大小或兩種後端各跑一次，算兩次。不用時間當上限，因為每次分到的機器快慢不同。上限寫在 `scripts/browser-tests.ts`，超過時 `pnpm check` 會失敗。
 
 需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要照片時呼叫 `fillCloud()`，它放進和 `pnpm dev:fill` 一樣的假照片、縮圖和預覽圖，沒有原檔，兩萬兩千張約一秒。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
 
-跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。跟版面無關的測試加上 `{ tag: '@once' }`，只在電腦大小跑。標 `@parked` 的先停用，等 issue #49 整理，設定 `ANTHOTYPE_PARKED=1` 才會跑。
+跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，後端固定用 WebGPU，預設只用電腦大小跑一次。標 `{ tag: '@phone' }` 的只用手機大小跑，標 `@both` 的兩種都跑。標 `@parked` 的先停用，等 issue #49 整理，設定 `ANTHOTYPE_PARKED=1` 才會跑。
+
+### CI
+
+`.github/workflows/verify.yml` 把 `pnpm verify` 的內容分給幾台機器同時跑，全部通過才部署：
+
+| Job | 內容 |
+|---|---|
+| `rust` | Rust 的格式、lint 和測試 |
+| `code` | 單元測試、Worker 測試、格式、瀏覽器測試的次數 |
+| `page` | 編譯 WebAssembly 和命令列工具，建置網頁，檢查型別和 lint |
+| `browser` | 等 `page` 做好，分成五份測同一份網頁 |
+
+- **Rust 沒改就不重新編譯**：快取的 key 包含 Rust 原始碼、`Cargo.lock`、工具鏈版本、編譯腳本和是否最佳化。多了會影響結果的檔案時，要加進 `page` 的 `ENGINE`。
+- **只有 `main` 最佳化**：`wasm-opt` 很慢，PR 上略過，但可以沿用 `main` 最佳化過的。部署的是在 `main` 測過的那一份。
+- **`ANTHOTYPE_PREBUILT`**：表示 WebAssembly 和命令列工具已經在別台機器編譯好，不要再編譯。
+- **Chrome 的版本**：CI 用 Playwright 附的，雲端開發容器用它裝好的。兩者的主要版本不同時會印出 `WARNING`，這時把 `@playwright/test` 換成附同一版的，不要在容器裡另外裝。
 
 Oxlint 和型別檢查會擋下這些錯：
 

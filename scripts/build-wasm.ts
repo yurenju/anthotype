@@ -9,6 +9,14 @@ const optimize = process.argv.includes('--optimize');
 const target = 'wasm32-unknown-unknown';
 const out = path.join(root, 'web/src/wasm');
 
+// CI builds them on one machine, and uses them on others that have no Rust.
+if (process.env.ANTHOTYPE_PREBUILT) {
+  const missing = crates.filter((name) => !existsSync(path.join(out, `${name}_bg.wasm`)));
+  if (missing.length === 0) process.exit(0);
+  console.error(`ANTHOTYPE_PREBUILT is set, but ${missing.join(', ')} is missing in ${out}`);
+  process.exit(1);
+}
+
 const packages = crates.flatMap((name) => ['-p', `anthotype-${name}`]);
 await runOrExit('cargo', ['build', '--release', '--target', target, ...packages]);
 
