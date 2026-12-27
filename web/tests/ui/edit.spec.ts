@@ -28,7 +28,7 @@ test('without a photo, the page asks for one and nothing can be changed', async 
   await expect(page.getByText('選一張 RAW 開始')).toBeHidden();
 });
 
-test('sliders move from where they are, not to the finger', async ({ page }) => {
+test('sliders move from where they are, not to the finger', { tag: '@both' }, async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const exposure = await slider(page, '曝光');
@@ -239,8 +239,7 @@ test('the photo zooms and moves', async ({ page }) => {
   expect((await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
 });
 
-test('two fingers zoom', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'needs a touch screen');
+test('two fingers zoom', { tag: '@phone' }, async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const fitted = await placeOf(page);

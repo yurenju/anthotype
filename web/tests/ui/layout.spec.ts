@@ -1,7 +1,6 @@
 import { choose, expect, open, openMenu, slider, test } from '../fixtures.ts';
 
-test('everything fits on a small phone', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'only for phones');
+test('everything fits on a small phone', { tag: '@phone' }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await open(page);
   await choose(page, 'white-xy.dng');
@@ -25,8 +24,7 @@ test('everything fits on a small phone', async ({ page, hasTouch }) => {
   expect(await width()).toBeLessThanOrEqual(360);
 });
 
-test('another tab does not make the photo jump', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'only for phones');
+test('another tab does not make the photo jump', { tag: '@phone' }, async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const heights = await page.evaluate(async () => {
@@ -45,8 +43,7 @@ test('another tab does not make the photo jump', async ({ page, hasTouch }) => {
   expect(heights).toHaveLength(1);
 });
 
-test('controls are large enough for a finger', async ({ page, hasTouch }) => {
-  test.skip(!hasTouch, 'only for phones');
+test('controls are large enough for a finger', { tag: '@phone' }, async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const expectLargeControls = async () => {
@@ -64,8 +61,7 @@ test('controls are large enough for a finger', async ({ page, hasTouch }) => {
   await expectLargeControls();
 });
 
-test('groups of the panel can be closed', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'only for wide screens');
+test('groups of the panel can be closed', async ({ page }) => {
   await open(page);
   const exposure = page.getByRole('slider', { name: '曝光' });
   const heading = page.getByRole('button', { name: '亮度' });
@@ -83,23 +79,26 @@ test('groups of the panel can be closed', async ({ page, hasTouch }) => {
   await expect(exposure).toBeVisible();
 });
 
-test('effects come after the colors and before the curve', async ({ page, hasTouch }) => {
-  await open(page);
-  const names = hasTouch
-    ? page.getByRole('tab')
-    : page.getByRole('complementary', { name: '調整' }).getByRole('heading');
-  await expect(names).toHaveText(
-    hasTouch ? ['亮度', '顏色', '效果', '曲線', '裁切'] : ['亮度', '顏色', '效果', '曲線'],
-  );
-  if (hasTouch) await page.getByRole('tab', { name: '效果' }).click();
-  const effects = hasTouch
-    ? page.getByRole('group', { name: '調整項目' }).getByRole('button')
-    : page.getByRole('region', { name: '效果' }).getByRole('slider');
-  await expect(effects).toHaveText([/^紋理/, /^清晰度/, /^去朦朧/]);
-});
+test(
+  'effects come after the colors and before the curve',
+  { tag: '@both' },
+  async ({ page, hasTouch }) => {
+    await open(page);
+    const names = hasTouch
+      ? page.getByRole('tab')
+      : page.getByRole('complementary', { name: '調整' }).getByRole('heading');
+    await expect(names).toHaveText(
+      hasTouch ? ['亮度', '顏色', '效果', '曲線', '裁切'] : ['亮度', '顏色', '效果', '曲線'],
+    );
+    if (hasTouch) await page.getByRole('tab', { name: '效果' }).click();
+    const effects = hasTouch
+      ? page.getByRole('group', { name: '調整項目' }).getByRole('button')
+      : page.getByRole('region', { name: '效果' }).getByRole('slider');
+    await expect(effects).toHaveText([/^紋理/, /^清晰度/, /^去朦朧/]);
+  },
+);
 
-test('the panel only scrolls up and down', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'only for wide screens');
+test('the panel only scrolls up and down', async ({ page }) => {
   await open(page);
   const panel = page.getByRole('complementary', { name: '調整' });
   // Test browsers hide scroll bars. On Windows, one takes 17 pixels.

@@ -88,7 +88,7 @@ GitHub Actions 用它代表你部署。
 ## 5. 部署
 
 1. 打開 repo 的「Actions」→「Verify」→「Run workflow」，分支選 `main`。之後推到 `main` 會自動執行。
-2. 等 `verify` 和 `deploy` 都完成。`verify` 要跑完所有測試，可能要幾十分鐘。
+2. 等全部的 job 都完成，最後一個是 `deploy`。前面的要跑完所有測試，第一次還要編譯，可能要十幾分鐘。
 
 沒有設定兩個必填的密鑰時，`deploy` 會略過並顯示原因，整個流程仍然是綠的。
 

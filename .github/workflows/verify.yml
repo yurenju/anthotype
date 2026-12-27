@@ -16,9 +16,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  # Everything that needs Rust, except for building the page.
+  rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: Swatinem/rust-cache@v2
+      - run: node scripts/setup.ts --only=rust,vulkan
+      - run: node scripts/check.ts --only=rust
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: rust-output
+          path: |
+            out
+            target/tmp
+          if-no-files-found: ignore
+
+  # Types, format, unit tests and the tests of the Worker.
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -26,32 +49,157 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - run: node scripts/setup.ts --only=node
+      - run: node scripts/check.ts --only=code
+
+  # The page that the browser tests open, and that is deployed after them.
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Everything that the WebAssembly files and the command line tool depend on.
+      ENGINE: engine-v1-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain.toml', 'scripts/build-wasm.ts', 'scripts/tools.ts') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: node scripts/setup.ts --only=node
+      # Optimizing takes a minute or two, so pull requests go without. They may
+      # use what `main` has optimized, but never the other way around.
+      - id: mode
+        env:
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          if [ "$IS_MAIN" = true ]; then
+            version=$(node -p "require('./package.json').devDependencies.binaryen")
+            echo "key=$ENGINE-optimized-$version" >> "$GITHUB_OUTPUT"
+            echo "flag=--optimize" >> "$GITHUB_OUTPUT"
+          else
+            echo "key=$ENGINE-plain" >> "$GITHUB_OUTPUT"
+            echo "others=$ENGINE-optimized-" >> "$GITHUB_OUTPUT"
+          fi
+      - id: engine
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            web/src/wasm
+            target/debug/anthotype
+          key: ${{ steps.mode.outputs.key }}
+          restore-keys: ${{ steps.mode.outputs.others }}
+      - id: licenses
+        uses: actions/cache/restore@v6
+        with:
+          path: web/public/licenses.txt
+          key: licenses-v1-${{ hashFiles('crates/*/Cargo.toml', 'Cargo.toml', 'Cargo.lock', 'pnpm-lock.yaml', 'scripts/licenses.ts') }}
+      # From here on, Rust is only there when something is missing.
       - uses: Swatinem/rust-cache@v2
+        if: ${{ !steps.engine.outputs.cache-matched-key || !steps.licenses.outputs.cache-hit }}
         with:
           cache-directories: .tools
-      - run: pnpm setup:dev
-      - run: pnpm verify
-      - uses: actions/upload-artifact@v7
-        if: failure()
+      - run: node scripts/setup.ts --only=rust,wasm-bindgen
+        if: ${{ !steps.engine.outputs.cache-matched-key || !steps.licenses.outputs.cache-hit }}
+      - name: Build the engine
+        if: ${{ !steps.engine.outputs.cache-matched-key }}
+        env:
+          FLAG: ${{ steps.mode.outputs.flag }}
+        run: |
+          node scripts/build-wasm.ts $FLAG
+          cargo build --quiet -p anthotype
+          strip target/debug/anthotype
+      - uses: actions/cache/save@v6
+        if: ${{ !steps.engine.outputs.cache-matched-key }}
         with:
-          name: test-output
           path: |
-            test-results
-            playwright-report
-            out
-            target/tmp
-          if-no-files-found: ignore
+            web/src/wasm
+            target/debug/anthotype
+          key: ${{ steps.mode.outputs.key }}
+      - run: node scripts/licenses.ts
+        if: ${{ !steps.licenses.outputs.cache-hit }}
+      - uses: actions/cache/save@v6
+        if: ${{ !steps.licenses.outputs.cache-hit }}
+        with:
+          path: web/public/licenses.txt
+          key: ${{ steps.licenses.outputs.cache-primary-key }}
+      - run: node scripts/check.ts --only=page
       - uses: actions/upload-artifact@v7
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: page
           path: web/dist
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: |
+            web/src/wasm
+            target/debug/anthotype
+          retention-days: 1
+
+  # Several machines at the same time, because drawing without a graphics card
+  # uses every core. Together they run every browser test once.
+  browser:
+    needs: page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: engine
+            tests: --project=webgpu --project=webgl2
+          - name: edit page 1
+            tests: --project=phone --project=desktop --shard=1/2 ui/(?!cloud/)
+          - name: edit page 2
+            tests: --project=phone --project=desktop --shard=2/2 ui/(?!cloud/)
+          - name: library 1
+            tests: --project=phone --project=desktop --shard=1/2 ui/cloud/
+          - name: library 2
+            tests: --project=phone --project=desktop --shard=2/2 ui/cloud/
+    name: browser (${{ matrix.name }})
+    env:
+      ANTHOTYPE_TEST_BUILD: 1
+      ANTHOTYPE_PREBUILT: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: node scripts/setup.ts --only=node,chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: web/dist
+      # These compare the page with the command line tool.
+      - uses: actions/download-artifact@v8
+        if: matrix.name == 'engine'
+        with:
+          name: engine
+      - run: |
+          chmod +x target/debug/anthotype
+          node scripts/setup.ts --only=vulkan
+        if: matrix.name == 'engine'
+      - env:
+          TESTS: ${{ matrix.tests }}
+        run: |
+          set -f
+          pnpm exec playwright test --trace off --fully-parallel $TESTS
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-output (${{ matrix.name }})
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
 
   # Deploys exactly the page that passed. Without the secrets, as in most
   # forks, it does nothing and succeeds. See docs/deploy.md.
   deploy:
-    needs: verify
+    needs: [rust, code, page, browser]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

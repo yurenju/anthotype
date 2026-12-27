@@ -16,6 +16,7 @@ const parked = process.env.ANTHOTYPE_PARKED ? [] : [/@parked/];
 
 export default defineConfig<Options>({
   testDir: 'web/tests',
+  globalSetup: './web/tests/global-setup.ts',
   outputDir: 'test-results',
   // Software rendering uses every core, so parallel tests only slow each other.
   workers: 1,
@@ -34,17 +35,19 @@ export default defineConfig<Options>({
       testIgnore: 'ui/**',
       use: { ...devices['Pixel 7'], backend },
     })),
-    // What only depends on the layout runs in both layouts, on one backend. With
-    // `@once`, a test has nothing to do with the layout.
+    // The rest runs once, on one backend and as wide as a computer. `@phone` is
+    // for tests that only make sense on a phone, and `@both` for those whose
+    // screen or gestures really differ.
     {
       name: 'phone',
       testMatch: 'ui/**',
-      grepInvert: [...parked, /@once/],
+      grep: /@phone|@both/,
       use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } },
     },
     {
       name: 'desktop',
       testMatch: 'ui/**',
+      grepInvert: [...parked, /@phone/],
       use: { viewport: { width: 1366, height: 820 } },
     },
   ],
