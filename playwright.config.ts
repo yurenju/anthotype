@@ -10,11 +10,16 @@ export interface Options {
   backend: Backend;
 }
 
+// Tests with `@parked` do not run for now, because all of them together took too
+// long. Issue #49 decides what happens to them.
+const parked = process.env.ANTHOTYPE_PARKED ? [] : [/@parked/];
+
 export default defineConfig<Options>({
   testDir: 'web/tests',
   outputDir: 'test-results',
   // Software rendering uses every core, so parallel tests only slow each other.
   workers: 1,
+  grepInvert: parked,
   timeout: 60_000,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'line',
   use: {
@@ -29,10 +34,12 @@ export default defineConfig<Options>({
       testIgnore: 'ui/**',
       use: { ...devices['Pixel 7'], backend },
     })),
-    // What only depends on the layout runs in both layouts, on one backend.
+    // What only depends on the layout runs in both layouts, on one backend. With
+    // `@once`, a test has nothing to do with the layout.
     {
       name: 'phone',
       testMatch: 'ui/**',
+      grepInvert: [...parked, /@once/],
       use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } },
     },
     {

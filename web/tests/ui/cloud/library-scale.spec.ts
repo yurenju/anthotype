@@ -74,86 +74,100 @@ test('the first thumbnails need at most 700 KB, and no engine or decoder', async
   expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
 });
 
-test('there are never more than 200 photos in the page, wherever it is', async ({ page }, info) => {
-  await page.goto('./');
-  await waitForList(page);
-  for (const size of ['小', '中', '大']) {
-    await page.getByRole('button', { name: '選單' }).click();
-    await page.getByRole('button', { name: size, exact: true }).click();
-    const counts = await page.evaluate(async () => {
-      const scroller = document.querySelector('main') as HTMLElement;
-      const counts: number[] = [];
-      for (let step = 0; step <= 60; step++) {
-        const goal = ((scroller.scrollHeight - scroller.clientHeight) * step) / 60;
-        scroller.scrollTop = goal;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        counts.push(scroller.querySelectorAll('button[data-photo]').length);
-      }
-      return counts;
+test(
+  'there are never more than 200 photos in the page, wherever it is',
+  { tag: '@once' },
+  async ({ page }, info) => {
+    await page.goto('./');
+    await waitForList(page);
+    for (const size of ['小', '中', '大']) {
+      await page.getByRole('button', { name: '選單' }).click();
+      await page.getByRole('button', { name: size, exact: true }).click();
+      const counts = await page.evaluate(async () => {
+        const scroller = document.querySelector('main') as HTMLElement;
+        const counts: number[] = [];
+        for (let step = 0; step <= 60; step++) {
+          const goal = ((scroller.scrollHeight - scroller.clientHeight) * step) / 60;
+          scroller.scrollTop = goal;
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          counts.push(scroller.querySelectorAll('button[data-photo]').length);
+        }
+        return counts;
+      });
+      console.log(
+        `${info.project.name}, ${size}: ${Math.min(...counts)} to ${Math.max(...counts)} photos`,
+      );
+      expect(Math.max(...counts)).toBeLessThanOrEqual(200);
+      expect(Math.min(...counts)).toBeGreaterThan(0);
+    }
+  },
+);
+
+test(
+  'dragging through the years loads no thumbnails on the way',
+  { tag: '@once' },
+  async ({ page }) => {
+    const requests: string[] = [];
+    await page.goto('./');
+    await waitForList(page);
+    await waitForThumbnails(page);
+    // Until what is next to the screen has arrived too.
+    await page.waitForLoadState('networkidle');
+    page.on('request', (request) => {
+      if (THUMBNAIL.test(request.url())) requests.push(request.url());
     });
-    console.log(
-      `${info.project.name}, ${size}: ${Math.min(...counts)} to ${Math.max(...counts)} photos`,
-    );
-    expect(Math.max(...counts)).toBeLessThanOrEqual(200);
-    expect(Math.min(...counts)).toBeGreaterThan(0);
-  }
-});
+    const handle = await page.getByRole('slider', { name: '年月' }).boundingBox();
+    const rail = await page.locator('main').boundingBox();
+    if (!handle || !rail) throw new Error('no rail');
+    const x = handle.x + handle.width / 2;
+    await page.mouse.move(x, handle.y + handle.height / 2);
+    await page.mouse.down();
+    const before = await page.locator('main').evaluate((main) => main.scrollTop);
+    await page.mouse.move(x, rail.y + rail.height * 0.7, { steps: 40 });
+    const after = await page.locator('main').evaluate((main) => main.scrollTop);
+    expect(after - before).toBeGreaterThan(100_000);
+    expect(requests).toEqual([]);
+    await expect(page.getByText(/^20\d\d 年 \d+ 月$/).last()).toBeVisible();
+    await page.mouse.up();
+    await waitForThumbnails(page);
+    expect(requests.length).toBeLessThanOrEqual(await tiles(page));
+  },
+);
 
-test('dragging through the years loads no thumbnails on the way', async ({ page }) => {
-  const requests: string[] = [];
-  await page.goto('./');
-  await waitForList(page);
-  await waitForThumbnails(page);
-  // Until what is next to the screen has arrived too.
-  await page.waitForLoadState('networkidle');
-  page.on('request', (request) => {
-    if (THUMBNAIL.test(request.url())) requests.push(request.url());
-  });
-  const handle = await page.getByRole('slider', { name: '年月' }).boundingBox();
-  const rail = await page.locator('main').boundingBox();
-  if (!handle || !rail) throw new Error('no rail');
-  const x = handle.x + handle.width / 2;
-  await page.mouse.move(x, handle.y + handle.height / 2);
-  await page.mouse.down();
-  const before = await page.locator('main').evaluate((main) => main.scrollTop);
-  await page.mouse.move(x, rail.y + rail.height * 0.7, { steps: 40 });
-  const after = await page.locator('main').evaluate((main) => main.scrollTop);
-  expect(after - before).toBeGreaterThan(100_000);
-  expect(requests).toEqual([]);
-  await expect(page.getByText(/^20\d\d 年 \d+ 月$/).last()).toBeVisible();
-  await page.mouse.up();
-  await waitForThumbnails(page);
-  expect(requests.length).toBeLessThanOrEqual(await tiles(page));
-});
+test(
+  'opening it again without changes does not fetch the list again',
+  { tag: '@once' },
+  async ({ page }, info) => {
+    await page.goto('./');
+    await waitForList(page);
+    await waitForThumbnails(page);
+    const lists: { url: string; bytes: number }[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // The photos are there before the server has said anything.
+    await page.route(/\/api\/(photos(\?|$|\/changes)|login)/, async (route) => {
+      await held;
+      const response = await route.fetch();
+      lists.push({ url: route.request().url(), bytes: (await response.body()).length });
+      await route.fulfill({ response });
+    });
+    const start = Date.now();
+    await page.goto('./', { waitUntil: 'commit' });
+    await waitForThumbnails(page);
+    console.log(`${info.project.name}, next visit: thumbnails after ${Date.now() - start} ms`);
+    expect(lists).toEqual([]);
+    release();
+    await expect.poll(() => lists.length).toBe(1);
+    await page.waitForLoadState('networkidle');
+    expect(lists).toHaveLength(1);
+    expect(lists[0]?.url).toContain('/api/photos/changes?');
+    expect(lists[0]?.bytes).toBeLessThan(500);
+  },
+);
 
-test('opening it again without changes does not fetch the list again', async ({ page }, info) => {
-  await page.goto('./');
-  await waitForList(page);
-  await waitForThumbnails(page);
-  const lists: { url: string; bytes: number }[] = [];
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  // The photos are there before the server has said anything.
-  await page.route(/\/api\/(photos(\?|$|\/changes)|login)/, async (route) => {
-    await held;
-    const response = await route.fetch();
-    lists.push({ url: route.request().url(), bytes: (await response.body()).length });
-    await route.fulfill({ response });
-  });
-  const start = Date.now();
-  await page.goto('./', { waitUntil: 'commit' });
-  await waitForThumbnails(page);
-  console.log(`${info.project.name}, next visit: thumbnails after ${Date.now() - start} ms`);
-  expect(lists).toEqual([]);
-  release();
-  await expect.poll(() => lists.length).toBe(1);
-  await page.waitForLoadState('networkidle');
-  expect(lists).toHaveLength(1);
-  expect(lists[0]?.url).toContain('/api/photos/changes?');
-  expect(lists[0]?.bytes).toBeLessThan(500);
-});
-
-test('prints how smooth scrolling is', async ({ page }, info) => {
+test('prints how smooth scrolling is', { tag: '@parked' }, async ({ page }, info) => {
   await page.goto('./');
   await waitForList(page);
   await waitForThumbnails(page);

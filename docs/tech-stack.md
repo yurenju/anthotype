@@ -179,7 +179,7 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 
 需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要照片時呼叫 `fillCloud()`，它放進和 `pnpm dev:fill` 一樣的假照片、縮圖和預覽圖，沒有原檔，兩萬兩千張約一秒。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
 
-跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
+跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。跟版面無關的測試加上 `{ tag: '@once' }`，只在電腦大小跑。標 `@parked` 的先停用，等 issue #49 整理，設定 `ANTHOTYPE_PARKED=1` 才會跑。
 
 Oxlint 和型別檢查會擋下這些錯：
 
