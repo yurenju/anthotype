@@ -60,11 +60,14 @@ function inTransaction(database: DatabaseSync, work: () => void): void {
   }
 }
 
-/** Gives each photo with a thumbnail one that has its shape. */
+const nameOf = (content: Buffer) => createHash('sha256').update(content).digest('hex').slice(0, 8);
+
+/** Gives each photo with a thumbnail one that has its shape, and the same in large. */
 function chooseImages(library: FakeLibrary, images: MadeUpImage[]) {
   const named = images.map((image) => ({
     ...image,
-    name: createHash('sha256').update(image.content).digest('hex').slice(0, 8),
+    name: nameOf(image.content),
+    previewName: nameOf(image.preview),
   }));
   const chosen: { key: string; name: string }[] = [];
   const photos = library.photos.map((photo, i) => {
@@ -72,10 +75,16 @@ function chooseImages(library: FakeLibrary, images: MadeUpImage[]) {
     const fitting = named.filter(({ ratio }) => ratio === photo.ratio);
     const image = fitting[(i * 7 + (i >> 3)) % fitting.length];
     if (!image) throw new Error(`no image for the ratio ${photo.ratio}`);
-    chosen.push({ key: imageKey('thumbnail', photo.id, image.name), name: image.name });
-    return { ...photo, thumbnail: image.name, color: image.color };
+    const { name, previewName } = image;
+    chosen.push({ key: imageKey('thumbnail', photo.id, name), name });
+    chosen.push({ key: imageKey('preview', photo.id, previewName), name: previewName });
+    return { ...photo, thumbnail: name, preview: previewName, color: image.color };
   });
-  return { named, chosen, photos };
+  const files = named.flatMap(({ name, content, previewName, preview }) => [
+    { name, content },
+    { name: previewName, content: preview },
+  ]);
+  return { files, chosen, photos };
 }
 
 /** R2 on this machine: one file for each content, and a table with the keys. */
@@ -121,8 +130,8 @@ async function storeImages(
 
 /** Puts a made-up library into the database, which must not have photos. */
 export async function fillLocalCloud(state: string, library: FakeLibrary): Promise<void> {
-  const { named, chosen, photos } = chooseImages(library, await makeImages());
-  await storeImages(state, named, chosen);
+  const { files, chosen, photos } = chooseImages(library, await makeImages());
+  await storeImages(state, files, chosen);
   withDatabase(state, (database) =>
     inTransaction(database, () => {
       database.prepare(INSERT_PHOTOS).run(JSON.stringify(photos));
