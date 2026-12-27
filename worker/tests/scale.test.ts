@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { CheckedFiles, FirstBatch, PhotoBatch } from '../../shared/library.ts';
 import { PART_SIZE } from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
@@ -8,6 +8,8 @@ import { createMeter, type Usage } from './meter.ts';
 import { createContent, createDevice, createFile, EVENING, read, sha256 } from './photos.ts';
 
 const PHOTOS = 22_000;
+// Filling the library takes seconds when the Rust tests run beside it.
+vi.setConfig({ testTimeout: 60_000 });
 
 async function gzipSize(text: string): Promise<number> {
   const stream = new Response(text).body as ReadableStream;
