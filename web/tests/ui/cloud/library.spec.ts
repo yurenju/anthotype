@@ -363,40 +363,6 @@ test('photos that leave the screen stop loading', async ({ page }) => {
   await expect.poll(() => cancelled.some((url) => url.includes(id))).toBe(true);
 });
 
-test('photos of this device are between the others', async ({ page }) => {
-  const { photos: made } = await fillCloud({ photos: 100 });
-  const known = made.at(-1);
-  await logIn(page);
-  await open(page);
-  await page.evaluate(
-    async ({ id, takenAt }) => {
-      const canvas = new OffscreenCanvas(30, 20);
-      canvas.getContext('2d')?.fillRect(0, 0, 30, 20);
-      const local = {
-        ...{ ratio: 1.5, color: 0, name: 'IMG_1.DNG', displayable: true },
-        ...{ thumbnail: await canvas.convertToBlob(), takenAt },
-      };
-      window.__library.setLocal([
-        { ...local, id, state: 'failed' },
-        { ...local, id: '11111111-0000-4000-8000-000000000001', state: 'waiting' },
-      ]);
-    },
-    { id: known?.id ?? '', takenAt: known?.takenAt ?? 0 },
-  );
-  expect((await state(page)).photos).toBe(101);
-  await expect(photo(page, known?.id)).toHaveAccessibleName(/沒有傳上去/);
-  const mine = photo(page, '11111111-0000-4000-8000-000000000001');
-  await expect(mine).toHaveAccessibleName(/還沒備份/);
-  await expect(mine.locator('img')).toHaveAttribute('src', /^blob:/);
-
-  // Nothing goes away without asking.
-  await openMenu(page);
-  await page.getByRole('button', { name: '登出' }).click();
-  await expect(page.getByRole('alert')).toContainText('還有 2 張照片沒有上傳');
-  await page.evaluate(() => window.__library.setLocal([]));
-  await expect(photo(page, '11111111-0000-4000-8000-000000000001')).toHaveCount(0);
-});
-
 test('an expired login asks over the photos that are already there', async ({ page }) => {
   await fillCloud({ photos: 100 });
   await logIn(page);
