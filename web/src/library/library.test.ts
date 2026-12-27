@@ -204,3 +204,14 @@ test('after a logout in another tab, nothing is left', async () => {
   back();
   assert.deepEqual([library.state.list, login.get().state], [null, 'login']);
 });
+
+test('when the first list cannot be loaded it says so, and trying again helps', async () => {
+  cloud.isOnline = false;
+  const library = visit();
+  await library.start();
+  assert.deepEqual([library.state.error?.code, library.state.list], ['OFFLINE', null]);
+  cloud.isOnline = true;
+  await library.refresh();
+  assert.equal(library.state.error, null);
+  assert.deepEqual(idsOf(library), [5, 4, 3, 2, 1]);
+});

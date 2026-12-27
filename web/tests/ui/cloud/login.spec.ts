@@ -16,7 +16,9 @@ async function setUp(page: Page) {
 
 test('from the first setup to the logout and back', async ({ page }) => {
   await addAuthenticator(page);
-  await page.goto('./');
+  const response = await page.goto('./');
+  // Other websites cannot put it into a frame.
+  expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
   await page.getByLabel('設定碼').fill('wrong');
   await button(page, '建立 passkey').click();
   await expect(page.getByRole('alert')).toContainText('設定碼不對');
@@ -52,56 +54,41 @@ test('a new setup code replaces the old passkey', async ({ page }) => {
   expect(passkeys).toHaveLength(1);
 });
 
-test(
-  'a link adds another device once',
-  { tag: '@both' },
-  async ({ page, browser, baseURL, hasTouch }) => {
-    await page.addInitScript(() => {
-      navigator.share = async (data) => {
-        Object.assign(window, { shared: data?.url });
-      };
-    });
-    await logIn(page);
-    await page.goto('./');
-    await openMenu(page);
-    await button(page, '新增裝置').click();
-    await button(page, '驗證並產生連結').click();
-    const link = await page.getByLabel('新增裝置的連結').inputValue();
-    expect(link).toContain('/#device=');
-    // Phones have a share sheet, where the link goes to another device directly.
-    await expect(button(page, '分享')).toHaveCount(hasTouch ? 1 : 0);
-    if (hasTouch) {
-      await button(page, '分享').click();
-      expect(await page.evaluate(() => (window as unknown as { shared: string }).shared)).toBe(
-        link,
-      );
-    }
+test('a link adds another device once', async ({ page, browser, baseURL }) => {
+  await logIn(page);
+  await page.goto('./');
+  await openMenu(page);
+  await button(page, '新增裝置').click();
+  await button(page, '驗證並產生連結').click();
+  const link = await page.getByLabel('新增裝置的連結').inputValue();
+  expect(link).toContain('/#device=');
+  // A phone has a share sheet here.
+  await expect(button(page, '分享')).toHaveCount(0);
 
-    const context = await browser.newContext({ baseURL: baseURL ?? '' });
-    const other = await context.newPage();
-    const requests: string[] = [];
-    other.on('request', (request) =>
-      requests.push(request.url() + JSON.stringify(request.headers())),
-    );
-    await addAuthenticator(other);
-    await other.goto(link);
-    await expect(other.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();
-    expect(other.url()).not.toContain('#');
-    await button(other, '建立 passkey').click();
-    await loggedIn(other);
-    const token = link.split('=')[1] as string;
-    expect(requests.length).toBeGreaterThan(3);
-    expect(requests.join('\n')).not.toContain(token);
+  const context = await browser.newContext({ baseURL: baseURL ?? '' });
+  const other = await context.newPage();
+  const requests: string[] = [];
+  other.on('request', (request) =>
+    requests.push(request.url() + JSON.stringify(request.headers())),
+  );
+  await addAuthenticator(other);
+  await other.goto(link);
+  await expect(other.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();
+  expect(other.url()).not.toContain('#');
+  await button(other, '建立 passkey').click();
+  await loggedIn(other);
+  const token = link.split('=')[1] as string;
+  expect(requests.length).toBeGreaterThan(3);
+  expect(requests.join('\n')).not.toContain(token);
 
-    // A tab that is already open notices the link too.
-    await other.evaluate((hash) => {
-      location.hash = hash;
-    }, new URL(link).hash);
-    await button(other, '建立 passkey').click();
-    await expect(other.getByRole('alert')).toContainText('連結不能用了');
-    await context.close();
-  },
-);
+  // A tab that is already open notices the link too.
+  await other.evaluate((hash) => {
+    location.hash = hash;
+  }, new URL(link).hash);
+  await button(other, '建立 passkey').click();
+  await expect(other.getByRole('alert')).toContainText('連結不能用了');
+  await context.close();
+});
 
 test('an expired login is renewed over the page, which then goes on', async ({ page }) => {
   await logIn(page);
@@ -136,21 +123,21 @@ test('says what went wrong and lets try again', async ({ page, context }) => {
   await reader.setVerified(true);
   await button(page, '用 passkey 登入').click();
   await loggedIn(page);
-});
 
-test('a browser without passkeys learns about it', async ({ page }) => {
-  await page.addInitScript(() => Reflect.deleteProperty(window, 'PublicKeyCredential'));
-  await page.goto('./');
-  await expect(page.getByRole('alert')).toContainText('這個瀏覽器不能用 passkey');
-});
-
-test('a server that does not answer can be asked again', async ({ page }) => {
+  // The server does not answer when the page opens.
+  expireSessions();
+  await page.evaluate(() => localStorage.clear());
   await page.route('**/api/login', (route) => route.abort());
   await page.goto('./');
+  await page.reload();
   await expect(page.getByRole('alert')).toContainText('連不到伺服器');
   await page.unroute('**/api/login');
   await button(page, '再試一次').click();
   await expect(page.getByLabel('設定碼')).toBeVisible();
+
+  await page.addInitScript(() => Reflect.deleteProperty(window, 'PublicKeyCredential'));
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('這個瀏覽器不能用 passkey');
 });
 
 test('a link for a new device survives when the page has to open again', async ({ page }) => {
@@ -168,18 +155,13 @@ test('a link for a new device survives when the page has to open again', async (
   await expect(page.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();
 });
 
-test('is light, and other websites cannot put it into a frame', async ({ page }) => {
-  const files: string[] = [];
-  page.on('request', (request) => files.push(request.url()));
-  await logIn(page);
-  const response = await page.goto('./');
-  await loggedIn(page);
-  expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
-  expect(files.filter((file) => /wasm|engine|decoder|main/.test(file))).toEqual([]);
-});
-
 test('fits on a small phone with large enough buttons', { tag: '@phone' }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(() => {
+    navigator.share = async (data) => {
+      Object.assign(window, { shared: data?.url });
+    };
+  });
   const check = async () => {
     // A popup is measured before it gets its place.
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
@@ -206,7 +188,10 @@ test('fits on a small phone with large enough buttons', { tag: '@phone' }, async
   await check();
   await button(page, '新增裝置').click();
   await button(page, '驗證並產生連結').click();
-  await expect(page.getByLabel('新增裝置的連結')).toBeVisible();
+  const link = await page.getByLabel('新增裝置的連結').inputValue();
+  // The share sheet, where the link goes to another device directly.
+  await button(page, '分享').click();
+  expect(await page.evaluate(() => (window as unknown as { shared: string }).shared)).toBe(link);
   // The menu below has faded out.
   await expect(page.locator('button', { hasText: '登出' })).toHaveCount(0);
   await check();

@@ -1,4 +1,4 @@
-import { type PointerEvent, useRef } from 'react';
+import type { PointerEvent } from 'react';
 import { DOUBLE_TAP_MS } from '../view.ts';
 
 /** Pixels before a touch counts as a drag. */
@@ -18,14 +18,18 @@ export interface DragHandlers {
   onCancel: () => void;
 }
 
+/** What is remembered between the events of one element. */
+export interface DragState {
+  current: { id: number; x: number; y: number; moved: boolean } | null;
+  lastTap: number;
+}
+export const newDrag = (): DragState => ({ current: null, lastTap: Number.NEGATIVE_INFINITY });
+
 /**
  * Drags that are relative: nothing changes when a finger lands, only when it
  * moves. Returns the event handlers for the element.
  */
-export function useDrag(handlers: DragHandlers) {
-  const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
-  const lastTap = useRef(Number.NEGATIVE_INFINITY);
-
+export function dragEvents(drag: DragState, handlers: DragHandlers) {
   return {
     onPointerDown(event: PointerEvent) {
       // A second finger or another mouse button does not start over.
@@ -52,13 +56,13 @@ export function useDrag(handlers: DragHandlers) {
       if (current?.id !== event.pointerId) return;
       drag.current = null;
       if (current.moved) {
-        lastTap.current = Number.NEGATIVE_INFINITY;
+        drag.lastTap = Number.NEGATIVE_INFINITY;
         handlers.onEnd();
-      } else if (event.timeStamp - lastTap.current < DOUBLE_TAP_MS) {
-        lastTap.current = Number.NEGATIVE_INFINITY;
+      } else if (event.timeStamp - drag.lastTap < DOUBLE_TAP_MS) {
+        drag.lastTap = Number.NEGATIVE_INFINITY;
         handlers.onDoubleTap();
       } else {
-        lastTap.current = event.timeStamp;
+        drag.lastTap = event.timeStamp;
         handlers.onTap?.();
       }
     },

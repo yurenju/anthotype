@@ -183,7 +183,9 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 
 不加 React 元件測試工具，也不用模擬的 IndexedDB：模擬的行為不可靠，而佇列和檔案儲存出錯可能弄丟照片，所以它們的真實行為留給少數瀏覽器測試。用到它們的邏輯改成從外面傳進去，單元測試就能換成放在記憶體裡的版本。
 
-瀏覽器測試的上限算「次」，同一個測試在兩種大小或兩種後端各跑一次，算兩次。不用時間當上限，因為每次分到的機器快慢不同。上限寫在 `scripts/browser-tests.ts`，超過時 `pnpm check` 會失敗。
+修圖頁也是這樣：`editor.ts` 只透過 `EditorSurroundings` 用到引擎和解碼器，`main.tsx` 用 `editor.connect()` 接上真的。滑桿、曲線和手勢的判斷是不用 React 的函式（`sliding.ts`、`curve-chart.ts`、`use-crop-gestures.ts` 的 `followCrop`、`use-photo-gestures.ts` 的 `followPhoto`），元件只負責接上去。單元測試用 `web/src/testing/edit-page.ts` 的假引擎、假舞台和假手指，並在最前面 import `web/src/testing/browser.ts`，畫面更新由測試用 `nextFrame()` 推進。假引擎只記得收到什麼參數，圖對不對由 Rust 測試和兩種後端都跑的瀏覽器測試確認。
+
+瀏覽器測試最多 100 次，算的是「次」，同一個測試在兩種大小或兩種後端各跑一次，算兩次。不用時間當上限，因為每次分到的機器快慢不同。上限寫在 `scripts/browser-tests.ts`，超過時 `pnpm check` 會失敗。
 
 需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要照片時呼叫 `fillCloud()`，它放進和 `pnpm dev:fill` 一樣的假照片、縮圖和預覽圖，沒有原檔，兩萬兩千張約一秒。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
 
@@ -198,7 +200,7 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 | `rust` | Rust 的格式、lint 和測試 |
 | `code` | 單元測試、Worker 測試、格式、瀏覽器測試的次數 |
 | `page` | 編譯 WebAssembly 和命令列工具，建置網頁，檢查型別和 lint |
-| `browser` | 等 `page` 做好，分成五份測同一份網頁 |
+| `browser` | 等 `page` 做好，分成四份測同一份網頁 |
 
 - **Rust 沒改就不重新編譯**：快取的 key 包含 Rust 原始碼、`Cargo.lock`、工具鏈版本、編譯腳本和是否最佳化。多了會影響結果的檔案時，要加進 `page` 的 `ENGINE`。
 - **只有 `main` 最佳化**：`wasm-opt` 很慢，PR 上略過，但可以沿用 `main` 最佳化過的。部署的是在 `main` 測過的那一份。

@@ -1,5 +1,3 @@
-import type { Page } from '@playwright/test';
-import { defaultParams } from '../../src/params.ts';
 import {
   button,
   canvasSize,
@@ -11,19 +9,7 @@ import {
   setCropping,
   settledFrame,
 } from '../crop-page.ts';
-import {
-  choose,
-  drag,
-  expect,
-  getState,
-  middleOf,
-  open,
-  params,
-  screenColor,
-  slider,
-  test,
-  waitUntilIdle,
-} from '../fixtures.ts';
+import { choose, drag, expect, getState, middleOf, open, screenColor, test } from '../fixtures.ts';
 
 test(
   'the crop shows the whole photo, and leaving it only what is left',
@@ -55,7 +41,7 @@ test(
   },
 );
 
-test('R goes to the crop and back on a wide screen', async ({ page }) => {
+test('R goes to the crop and back, and it stays open in the other layout', async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
   const cropping = button(page, '裁切');
@@ -74,69 +60,32 @@ test('R goes to the crop and back on a wide screen', async ({ page }) => {
   await expect(button(page, '調整')).toHaveAttribute('aria-pressed', 'true');
   // A closed group stays closed.
   await expect(button(page, '亮度')).toHaveAttribute('aria-expanded', 'false');
-});
 
-test('the crop stays open in the other layout', async ({ page }) => {
-  await openCrop(page);
+  await page.keyboard.press('r');
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(page.getByRole('tab', { name: '裁切' })).toHaveAttribute('aria-selected', 'true');
   await page.setViewportSize({ width: 1200, height: 800 });
-  await expect(button(page, '裁切')).toHaveAttribute('aria-pressed', 'true');
+  await expect(cropping).toHaveAttribute('aria-pressed', 'true');
   // Below 900 pixels, there is less space around it.
   expect((await settledFrame(page, 36)).width).toBeGreaterThan(400);
 });
 
-test('without a photo, nothing can be cropped', async ({ page }) => {
-  await open(page);
-  if (isPhone(page)) await page.getByRole('tab', { name: '裁切' }).click();
-  else await button(page, '裁切').click();
-  for (const name of ['1:1', '自由', isPhone(page) ? '直橫' : '直橫互換']) {
-    await expect(button(page, name)).toBeDisabled();
-  }
-  await expect(page.locator('#crop-frame')).toBeHidden();
-});
-
-test('every ratio, lying and standing', async ({ page }) => {
+test('ratios, edges and corners change the frame', async ({ page }) => {
   await openCrop(page);
   const ratios = page.getByRole('group', { name: '比例' }).getByRole('button');
   await expect(ratios).toHaveText(['原始', '1:1', '自由', '5:4', '4:3', '3:2', '16:9']);
   await expect(button(page, '原始')).toHaveAttribute('aria-pressed', 'true');
-  for (const [name, ratio] of [
-    ['1:1', 1],
-    ['5:4', 5 / 4],
-    ['4:3', 4 / 3],
-    ['16:9', 16 / 9],
-    ['3:2', 3 / 2],
-  ] as const) {
-    await button(page, name).click();
-    await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
-    const { width, height } = await settledFrame(page);
-    expect(width / height).toBeCloseTo(ratio, 2);
-  }
-  await button(page, isPhone(page) ? '直橫' : '直橫互換').click();
+  await button(page, '直橫互換').click();
   await expect(ratios).toHaveText(['原始', '1:1', '自由', '4:5', '3:4', '2:3', '9:16']);
-  const standing = await settledFrame(page);
-  expect(standing.height / standing.width).toBeCloseTo(3 / 2, 2);
   await button(page, '9:16').click();
-  const before = await crop(page);
+  await expect(button(page, '9:16')).toHaveAttribute('aria-pressed', 'true');
+  const standing = await settledFrame(page);
+  expect(standing.width / standing.height).toBeCloseTo(9 / 16, 2);
+  const resetCrop = page.getByRole('complementary').getByRole('button', { name: '還原裁切' });
+  await resetCrop.click();
+  await expect(resetCrop).toBeDisabled();
   await button(page, '自由').click();
-  expect((await crop(page))?.frame).toEqual(before?.frame);
-  expect(await names(page)).toEqual([
-    '打開照片',
-    '比例 1:1',
-    '比例 5:4',
-    '比例 4:3',
-    '比例 16:9',
-    '比例 3:2',
-    '直橫互換',
-    '比例 9:16',
-    '比例 自由',
-  ]);
-});
-
-test('edges and corners change the frame, and the opposite side stays', async ({ page }) => {
-  await openCrop(page);
-  await button(page, '自由').click();
+  expect(await names(page)).toEqual(['打開照片', '直橫互換', '比例 9:16', '還原裁切', '比例 自由']);
   const whole = await settledFrame(page);
   const right = { x: whole.right, y: whole.top + whole.height * 0.3 };
   await drag(page, right, -whole.width / 4, 0, true);
@@ -146,7 +95,6 @@ test('edges and corners change the frame, and the opposite side stays', async ({
   expect(held.height).toBeCloseTo(whole.height, 0);
   // Pixels of the photo, not of the screen.
   await expect(page.getByText('72 × 64')).toBeVisible();
-  expect(await names(page)).toHaveLength(2);
   await page.mouse.up();
   await expect(page.getByText('72 × 64')).toBeHidden();
   const after = await settledFrame(page);
@@ -164,159 +112,10 @@ test('edges and corners change the frame, and the opposite side stays', async ({
   const { frame: last } = (await crop(page)) ?? {};
   expect(last?.width).toBeCloseTo(0.375, 2);
   expect(last?.height).toBeCloseTo(0.75, 2);
-  expect(last?.x).toBeCloseTo(0.75 - 0.375 / 2, 2);
-});
-
-test('a locked ratio also holds for an edge', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  await drag(page, { x: whole.left + whole.width * 0.4, y: whole.bottom }, 0, -whole.height / 2);
-  const { frame: half } = (await crop(page)) ?? {};
-  expect(half?.height).toBeCloseTo(0.5, 2);
-  expect(half?.width).toBeCloseTo(0.5, 2);
-  expect(half?.x).toBeCloseTo(0.5, 2);
-});
-
-test('pulling a small frame outwards shows more, up to the whole photo', async ({ page }) => {
-  await openCrop(page);
-  await page.evaluate(() => {
-    const { getState, setParams } = window.__anthotype;
-    const small = { x: 0.5, y: 0.5, width: 0.25, height: 0.25 };
-    setParams({ ...getState().params, crop: { frame: small, chosen: small } });
-  });
-  const start = await settledFrame(page);
-  const before = await canvasSize(page);
-  await drag(page, { x: start.right, y: start.bottom }, 25, 25, true);
-  // Nothing moves over the padding, and the photo gets smaller instead.
-  const held = await frame(page);
-  expect(held.right).toBeCloseTo(start.right, 0);
-  await expect.poll(async () => (await canvasSize(page)).width).toBeLessThan(before.width / 2);
-  expect((await frame(page)).left).toBeCloseTo(start.left, 0);
-  // From the center, there is half of the photo in this direction, and the
-  // eighth that was on the other side.
-  await expect.poll(async () => (await crop(page))?.frame.width).toBeCloseTo(0.625, 2);
-  // Only let go at the end of the photo. What is missing here would also be
-  // missing from the whole photo below.
-  const right = async () => {
-    const { x, width } = (await crop(page))?.frame ?? { x: 0, width: 0 };
-    return x + width / 2;
-  };
-  await expect.poll(right).toBeGreaterThan(1 - 5e-7);
-  await page.mouse.up();
-  const next = await settledFrame(page);
-  await drag(page, { x: next.left, y: next.top }, -25, -25, true);
-  await expect.poll(async () => (await crop(page))?.frame.width ?? 1).toBeCloseTo(1, 6);
-  await page.mouse.up();
-  expect((await names(page)).slice(2)).toEqual(['調整裁切框', '調整裁切框']);
-  // This is no crop at all.
-  expect(await crop(page)).toBeNull();
-});
-
-test('the photo moves below the frame', async ({ page }) => {
-  await openCrop(page);
-  await button(page, '1:1').click();
-  const square = await settledFrame(page);
-  const middle = { x: square.left + square.width / 2, y: square.top + square.height / 2 };
-  const before = await canvasSize(page);
-  await drag(page, middle, 30, 40);
-  // There is nothing above or below, so it only moves to the side.
-  const after = await canvasSize(page);
-  expect(after.x).toBeCloseTo(before.x + 30, 0);
-  expect(after.y).toBeCloseTo(before.y, 0);
-  expect(await settledFrame(page)).toEqual(square);
-  await drag(page, middle, 2000);
-  expect((await canvasSize(page)).x).toBeCloseTo(square.left, 0);
-  expect((await names(page)).slice(2)).toEqual(['移動裁切', '移動裁切']);
-  // A press without a move is no step.
-  await page.mouse.click(middle.x, middle.y);
-  expect(await names(page)).toHaveLength(4);
-});
-
-test('turning the wheel is one step', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  await page.mouse.move(whole.left + whole.width / 2, whole.top + whole.height / 2);
-  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -200);
-  // e^(-600 * 0.0008)
-  await expect.poll(async () => (await crop(page))?.frame.width).toBeCloseTo(0.619, 2);
-  await expect.poll(() => names(page)).toEqual(['打開照片', '調整裁切框']);
-  // Undo does not have to wait until the step is made. Both at once, as the
-  // step would be made after a moment.
-  await page.evaluate(() => {
-    const options = { bubbles: true, cancelable: true };
-    document
-      .querySelector('#view')
-      ?.dispatchEvent(new WheelEvent('wheel', { deltaY: 2000, ...options }));
-    if (window.__anthotype.getState().params.crop) throw new Error('not the whole photo');
-    dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, ...options }));
-  });
-  expect((await crop(page))?.frame.width).toBeCloseTo(0.619, 2);
-  expect(await names(page)).toHaveLength(3);
-});
-
-test('two fingers zoom around the middle of the frame', { tag: '@phone' }, async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  const middle = { x: whole.left + whole.width / 2, y: whole.top + whole.height / 2 };
-  const session = await page.context().newCDPSession(page);
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', distance?: number) =>
-    session.send('Input.dispatchTouchEvent', {
-      type,
-      touchPoints: distance
-        ? [-1, 1].map((side, id) => ({ id, x: middle.x + (side * distance) / 2, y: middle.y }))
-        : [],
-    });
-  await touch('touchStart', 80);
-  for (const distance of [100, 130, 160]) await touch('touchMove', distance);
-  await touch('touchEnd');
-  const { frame: half } = (await crop(page)) ?? {};
-  expect(half?.width).toBeCloseTo(0.5, 1);
-  expect(half?.x).toBeCloseTo(0.5, 3);
-  expect(await names(page)).toEqual(['打開照片', '調整裁切框']);
-});
-
-test('undo, reset and compare', async ({ page }) => {
-  await open(page);
-  await choose(page, 'white-xy.dng');
-  await (await slider(page, '曝光')).focus();
-  await page.keyboard.press('Shift+ArrowRight');
-  await setCropping(page, true);
-  const resetCrop = button(page, isPhone(page) ? '還原' : '還原裁切');
-  await expect(resetCrop).toBeDisabled();
-  await button(page, '1:1').click();
-  const square = await crop(page);
-
-  await resetCrop.click();
-  expect(await params(page)).toEqual({ ...defaultParams(), exposure: 0.5 });
-  expect((await names(page)).at(-1)).toBe('還原裁切');
-  await button(page, '復原').click();
-  expect(await crop(page)).toEqual(square);
-  // Neither undo nor redo goes to another page.
-  await setCropping(page, false);
-  await button(page, '復原').click();
-  expect(await crop(page)).toBeNull();
-  await expect(page.locator('#crop-frame')).toBeHidden();
-  await button(page, '重做').click();
-  await expect(page.locator('#crop-frame')).toBeHidden();
-  await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
-
-  // Gray 160 in the third column and last row, half a stop brighter: 187.
-  const canvas = await canvasSize(page);
-  const patch = { x: canvas.x + canvas.width * (24 / 64), y: canvas.y + canvas.height * (54 / 64) };
-  const expectGray = (value: number) =>
-    expect
-      .poll(async () => Math.abs((await screenColor(page, patch)) - value))
-      .toBeLessThanOrEqual(1);
-  await expectGray(187);
-  const at = await middleOf(button(page, '比較'));
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await expectGray(160);
-  expect(await canvasSize(page)).toEqual(canvas);
-  await page.mouse.up();
-
-  await page.getByRole('banner').getByRole('button', { name: '重設' }).click();
-  expect(await params(page)).toEqual(defaultParams());
+  expect(last?.x).toBeCloseTo(0.375 + 0.375 / 2, 2);
+  // A click before the frame is back in the middle does not stop it there.
+  await page.mouse.click(after.left + after.width / 2, after.top - 24);
+  await settledFrame(page);
 });
 
 test('places on the photo match its crop', async ({ page }) => {
@@ -343,112 +142,117 @@ test('places on the photo match its crop', async ({ page }) => {
   await expectRow({ left: x, top: y, width, height });
 });
 
-test('a crop survives a lost device', async ({ page }) => {
+test('the ruler, its keys and a line turn the photo', async ({ page }) => {
   await openCrop(page);
-  await button(page, '1:1').click();
-  const before = await getState(page);
-  await page.evaluate(() => window.__anthotype.simulateDeviceLoss());
-  await page.waitForFunction(() => window.__anthotype.getState().deviceLosses === 1);
-  await waitUntilIdle(page);
-  const after = await getState(page);
-  expect([after.params, after.history]).toEqual([before.params, before.history]);
-  await settledFrame(page);
-  await setCropping(page, false);
-  await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
-});
-
-test('dragging the frame does not draw the photo again', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  const draws = () => page.evaluate(() => window.__anthotype.getDraws());
-  // Opening the crop draws the whole photo, which is done after the first drag.
-  await drag(page, { x: whole.left, y: whole.top }, 60, 60);
-  const part = await settledFrame(page);
-  const before = await draws();
-  await drag(page, { x: part.left, y: part.top }, 60, 60);
-  await settledFrame(page);
-  expect(await draws()).toBe(before);
-});
-
-/** Leaves the page of the crop in the middle of a drag. */
-async function leaveWhileDragging(page: Page): Promise<void> {
-  // A second finger can do this on a phone, and the key R on a wide screen.
-  if (isPhone(page)) await page.getByRole('tab', { name: '亮度' }).dispatchEvent('click');
-  else await page.keyboard.press('r');
+  const angle = async () => (await crop(page))?.angle ?? 0;
+  const ruler = page.getByRole('slider', { name: '角度' });
+  /** How many lines are over the frame. */
+  const lines = () =>
+    page
+      .locator('#crop-frame path')
+      .nth(1)
+      .evaluate((grid) => (grid.getAttribute('d') ?? '').split('M').length - 1);
+  expect(await lines()).toBe(4);
+  await drag(page, await middleOf(ruler), 40, 0, true);
+  // More lines to compare with, for as long as it is held.
+  expect(await lines()).toBe(16);
+  await page.mouse.up();
+  expect(await lines()).toBe(4);
+  expect(await angle()).not.toBe(0);
+  // The engine refuses a frame with an empty corner.
+  expect((await getState(page)).error).toBeNull();
+  await ruler.dblclick();
+  expect(await crop(page)).toBeNull();
+  await ruler.press('Shift+ArrowRight');
+  expect(await angle()).toBe(1);
+  await ruler.press('Home');
+  expect(await angle()).toBe(-45);
+  await expect.poll(async () => (await getState(page)).error).toBeNull();
+  // Leaving in the middle of a drag makes a step.
+  await ruler.dblclick();
+  const steps = (await names(page)).length;
+  await drag(page, await middleOf(ruler), 40, 0, true);
+  await page.keyboard.press('r');
   await expect(page.locator('#crop-frame')).toBeHidden();
-}
+  await page.mouse.up();
+  expect(await names(page)).toHaveLength(steps + 1);
+  await button(page, '復原').click();
+  expect(await crop(page)).toBeNull();
+  // Undo does not go to another page.
+  await expect(page.locator('#crop-frame')).toBeHidden();
+  await page.keyboard.press('r');
 
-test('leaving in the middle of a drag makes a step, and nothing changes after', async ({
-  page,
-}) => {
+  const level = page.getByRole('button', { name: '畫線拉平' });
+  const { left, top, width, height } = await settledFrame(page);
+  const middle = { x: left + width / 2, y: top + height / 2 };
+  await level.click();
+  await level.click();
+  await expect(level).toHaveAttribute('aria-pressed', 'false');
+  await level.click();
+  await expect(level).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('沿著地平線或牆邊畫一條線')).toBeVisible();
+  await drag(page, middle, 100, 10, true);
+  await expect(page.locator('#crop-frame path')).toHaveCount(4);
+  await page.keyboard.press('Escape');
+  await expect(level).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#crop-frame path')).toHaveCount(3);
+  await page.mouse.up();
+  expect(await angle()).toBe(0);
+
+  await level.click();
+  // Down to the right by 5.7 degrees, so the photo turns back by as much.
+  await drag(page, middle, 100, 10);
+  expect(await angle()).toBe(-5.7);
+  await expect(level).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('turns and flips keep what is in the frame', async ({ page }) => {
   await openCrop(page);
   await page.evaluate(() => {
     const { getState, setParams } = window.__anthotype;
-    const small = { x: 0.5, y: 0.5, width: 0.1, height: 0.1 };
-    setParams({ ...getState().params, crop: { frame: small, chosen: small } });
+    // Around a corner of four patches, off the middle of the photo.
+    const part = { x: 0.35, y: 0.55, width: 0.25, height: 0.375 };
+    const crop = { ratio: 'free' as const, angle: 10, frame: part, chosen: part };
+    setParams({ ...getState().params, crop });
   });
-  const start = await settledFrame(page);
-  // Held outside, where it goes on by itself.
-  await drag(page, { x: start.right, y: start.bottom }, 25, 25, true);
-  await leaveWhileDragging(page);
-  const left = await crop(page);
-  expect(left?.frame.width).toBeGreaterThan(0.1);
-  await page.mouse.move(start.left, start.top, { steps: 5 });
-  await page.mouse.up();
-  expect(await crop(page)).toEqual(left);
-  expect(await names(page)).toEqual(['打開照片', '設定參數', '調整裁切框']);
-  await button(page, '復原').click();
-  expect((await crop(page))?.frame.width).toBe(0.1);
-});
+  const places: [number, number][] = [
+    [0.15, 0.15],
+    [0.85, 0.15],
+    [0.15, 0.85],
+    [0.85, 0.85],
+  ];
+  const colors = async (move: (x: number, y: number) => readonly [number, number]) => {
+    const { left, top, width, height } = await settledFrame(page);
+    const found: number[] = [];
+    for (const place of places) {
+      const [x, y] = move(...place);
+      found.push(await screenColor(page, { x: left + x * width, y: top + y * height }));
+    }
+    return found;
+  };
+  const before = await colors((x, y) => [x, y]);
+  // Else this would not notice a wrong direction.
+  expect(new Set(before.map((color) => Math.round(color / 8))).size).toBeGreaterThanOrEqual(3);
+  const expectSame = async (move: Parameters<typeof colors>[0]) =>
+    // The canvas is drawn with the next frame.
+    expect
+      .poll(async () => {
+        const after = await colors(move);
+        return Math.max(...after.map((color, i) => Math.abs(color - (before[i] ?? 0))));
+      })
+      .toBeLessThanOrEqual(1);
 
-test('leaving while the angle is dragged makes a step', async ({ page }) => {
-  await openCrop(page);
-  await drag(page, await middleOf(page.getByRole('slider', { name: '角度' })), 30, 0, true);
-  await leaveWhileDragging(page);
-  await page.mouse.up();
-  expect(await names(page)).toEqual(['打開照片', expect.stringMatching(/^角度 /)]);
-  await button(page, '復原').click();
+  await button(page, '右轉').click();
+  await expectSame((x, y) => [1 - y, x]);
+  await button(page, '翻轉').click();
+  await expectSame((x, y) => [y, x]);
+  await button(page, '左轉').click();
+  await expectSame((x, y) => [x, 1 - y]);
+  expect((await names(page)).slice(-3)).toEqual(['向右轉 90°', '左右翻轉', '向左轉 90°']);
+  expect((await getState(page)).error).toBeNull();
+
+  // All of this belongs to the crop.
+  await button(page, '還原裁切').click();
   expect(await crop(page)).toBeNull();
-});
-
-test('losing the device in the middle of a drag keeps the crop and the steps', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  await drag(page, { x: whole.left, y: whole.top }, 60, 40, true);
-  await page.evaluate(() => window.__anthotype.simulateDeviceLoss());
-  await page.waitForFunction(() => {
-    const { busy, deviceLosses } = window.__anthotype.getState();
-    return deviceLosses === 1 && !busy;
-  });
-  await page.mouse.up();
-  const kept = await crop(page);
-  expect(kept?.frame.width).toBeLessThan(1);
-  expect(await names(page)).toEqual(['打開照片', '調整裁切框']);
-  await settledFrame(page);
-  expect(await crop(page)).toEqual(kept);
-});
-
-test('a lost device keeps the place that a cropped photo is zoomed to', async ({ page }) => {
-  await openCrop(page);
-  await button(page, '1:1').click();
-  await setCropping(page, false);
-  await expect.poll(async () => (await getState(page)).size).toEqual({ width: 64, height: 64 });
-  const { x, y, width, height } = await canvasSize(page);
-  await page.mouse.dblclick(x + width / 2, y + height / 2);
-  const zoomed = await canvasSize(page);
-  expect(zoomed.width).toBeGreaterThan(width * 1.5);
-  await page.evaluate(() => window.__anthotype.simulateDeviceLoss());
-  await page.waitForFunction(() => {
-    const { busy, deviceLosses } = window.__anthotype.getState();
-    return deviceLosses === 1 && !busy;
-  });
-  expect(await canvasSize(page)).toEqual(zoomed);
-});
-
-test('a click right after a drag leaves the frame in the middle', async ({ page }) => {
-  await openCrop(page);
-  const whole = await settledFrame(page);
-  await drag(page, { x: whole.left, y: whole.top }, 60, 40);
-  await page.mouse.click(whole.left + whole.width / 2, whole.top - 24);
-  await settledFrame(page);
+  expect((await names(page)).at(-1)).toBe('還原裁切');
 });

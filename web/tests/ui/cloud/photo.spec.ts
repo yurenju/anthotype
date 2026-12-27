@@ -89,6 +89,8 @@ class Fingers {
 test('the thumbnail is there at once, and the preview takes its place without moving it', async ({
   page,
 }, info) => {
+  const files: string[] = [];
+  page.on('request', (request) => files.push(request.url()));
   const photos = await open(page, 60);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -146,6 +148,7 @@ test('the thumbnail is there at once, and the preview takes its place without mo
     const { width, height } = await boxOf(page);
     expect(Math.abs(width / height / ((ratio ?? 0) / 1000) - 1)).toBeLessThan(0.01);
   }
+  expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
 });
 
 test('a finger pulls the next photo onto the screen', { tag: '@phone' }, async ({ page }) => {
@@ -400,7 +403,10 @@ async function download(page: Page, press: () => Promise<void>) {
   return { name: file.suggestedFilename(), hash: sha256(readFileSync(await file.path())) };
 }
 
-test('originals come back as they were, and with two files someone chooses', async ({ page }) => {
+test('originals come back as they were, and with two files someone chooses', async ({
+  page,
+  context,
+}) => {
   await openEmpty(page);
   const exif = { capturedAt: EVENING };
   const files = {
@@ -453,6 +459,11 @@ test('originals come back as they were, and with two files someone chooses', asy
   });
   expect(later.hash).toBe(sha256(files['IMG (2).jpg']));
   await expect(picture(page)).toBeVisible();
+
+  await context.setOffline(true);
+  await button(page, '原檔').click();
+  await expect(originals.getByRole('alert')).toContainText('連不到伺服器');
+  await context.setOffline(false);
 });
 
 const hasPreviewAtAll = (page: Page) =>
@@ -466,25 +477,6 @@ test('an original that is not in the cloud says so', async ({ page }) => {
   const file = panel(page, '原檔').getByRole('button').first();
   await expect(file).toBeDisabled();
   await expect(file).toContainText('還沒備份，備份好才能下載');
-});
-
-test('a download that cannot start says why', async ({ page, context }) => {
-  const photos = await open(page, 60);
-  const single = withDatabase((database) =>
-    database
-      .prepare(
-        `SELECT photo_id FROM files WHERE stored_at IS NOT NULL
-         GROUP BY photo_id HAVING count(*) = 1 ORDER BY captured_at DESC`,
-      )
-      .get(),
-  ) as { photo_id: string };
-  expect(photos.length).toBe(60);
-  await page.goto(`./#photo=${single.photo_id}`);
-  await hasPreviewAtAll(page);
-  await context.setOffline(true);
-  await button(page, '原檔').click();
-  await expect(panel(page, '原檔').getByRole('alert')).toContainText('連不到伺服器');
-  await context.setOffline(false);
 });
 
 test('going back closes the panel first and then the photo', async ({ page }) => {
@@ -553,7 +545,9 @@ test('going back closes the panel first and then the photo', async ({ page }) =>
   await expect(tile(page, photos[current + 1]?.id)).toBeInViewport({ ratio: 1 });
 });
 
-test('an address of a photo that the list does not have yet', async ({ page }) => {
+test('an address of a photo that the list does not have yet, or that does not exist', async ({
+  page,
+}) => {
   const { photos: made } = await fillCloud({ photos: 4000 });
   const photos = made.toReversed();
   await logIn(page);
@@ -579,10 +573,7 @@ test('an address of a photo that the list does not have yet', async ({ page }) =
   await page.keyboard.press('Escape');
   await expect(tile(page, photos[3001]?.id)).toBeFocused();
   await expect(tile(page, photos[3001]?.id)).toBeInViewport({ ratio: 1 });
-});
 
-test('an address of a photo that does not exist leads to the library', async ({ page }) => {
-  await open(page, 20);
   await page.goto('./#photo=99999999-0000-4000-8000-000000000001');
   await expect(page.getByText('這張照片已經不在圖庫')).toBeVisible();
   await expect(one(page)).toBeHidden();
@@ -644,14 +635,4 @@ test('without the preview it says so, and tries again', async ({ page }) => {
   await button(page, '再試一次').click();
   await hasPreview(page, photos[2]?.id);
   await expect(status).toBeEmpty();
-});
-
-test('looking at photos loads no engine or decoder', async ({ page }) => {
-  const files: string[] = [];
-  page.on('request', (request) => files.push(request.url()));
-  const photos = await open(page, 20);
-  await tile(page, photos[1]?.id).click();
-  await waitForPreviews(page, 3);
-  await button(page, '資訊').click();
-  expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
 });

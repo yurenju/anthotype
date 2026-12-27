@@ -123,8 +123,13 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
 });
 
 /** How the server shows a photo: sizes, and the colors at these places (0 to 1). */
-async function look(page: Page, kind: 'thumbnail' | 'preview', places: [number, number][]) {
-  const id = await photos(page).first().getAttribute('data-photo');
+async function look(
+  page: Page,
+  name: string,
+  kind: 'thumbnail' | 'preview',
+  places: [number, number][],
+) {
+  const id = stored().find((file) => file.name === name)?.photo_id;
   return page.evaluate(
     async ({ id, kind, places }) => {
       const photo = await (await fetch(`/api/photos/${id}`)).json();
@@ -151,27 +156,41 @@ const expectColor = (actual: number[] | undefined, expected: number[], tolerance
   }
 };
 
-test('a JPEG gets a thumbnail and a preview that stand upright', async ({ page }, info) => {
+test('a JPEG gets pictures that stand upright, and what cannot be drawn is backed up', async ({
+  page,
+}, info) => {
   await logIn(page);
   await open(page);
   // 6: what is stored on the left is shown at the top.
   const exif = { capturedAt: EVENING, orientation: 6 };
-  await choose(page, info, {
+  const files = {
+    'IMG_1.HEIC': Buffer.from(makeHeic({ capturedAt: '2026:12:23 12:00:00' })),
     'a.jpg': await drawJpeg(page, { width: 3000, height: 2000, exif }),
-  });
+    'damaged.dng': readFileSync(samplePath('damaged.dng')),
+  };
+  await choose(page, info, files);
   await importNow(page).click();
   await waitUntilSafe(page);
   const places: [number, number][] = [
     [0.5, 0.2],
     [0.5, 0.8],
   ];
-  const thumbnail = await look(page, 'thumbnail', places);
+  const thumbnail = await look(page, 'a.jpg', 'thumbnail', places);
   expect(thumbnail).toMatchObject({ type: 'image/webp', width: 267, height: 400 });
-  const preview = await look(page, 'preview', places);
+  const preview = await look(page, 'a.jpg', 'preview', places);
   expect(preview).toMatchObject({ type: 'image/webp', width: 1707, height: 2560 });
   for (const { colors } of [thumbnail, preview]) {
     expectColor(colors[0], [0xcc, 0x33, 0x33]);
     expectColor(colors[1], [0x33, 0x66, 0xcc]);
+  }
+
+  await expect(photos(page)).toHaveCount(3);
+  await expect(photos(page).filter({ hasText: 'IMG_1.HEIC' })).toHaveAccessibleName(
+    '2026 年 12 月 23 日 週三 12:00，IMG_1.HEIC，不能顯示',
+  );
+  for (const { name, hash, stored: isStored } of stored()) {
+    expect(isStored).toBe(1);
+    expect(await download(page, hash)).toBe(sha256(files[name as keyof typeof files]));
   }
 });
 
@@ -202,14 +221,14 @@ function withoutWebGpu() {
   };
 }
 
-for (const backend of ['webgpu', 'webgl2']) {
-  test(`a RAW looks like on the edit page before any edit, with ${backend}`, async ({
-    page,
-  }, info) => {
-    await logIn(page);
-    if (backend === 'webgl2') await page.addInitScript(withoutWebGpu);
-    const raw = makeDng({ capturedAt: EVENING, orientation: 6 });
-    const file = path.join(writeFiles(info, { 'a.dng': raw }), 'a.dng');
+test('a RAW looks like on the edit page before any edit, also without WebGPU', async ({
+  page,
+  context,
+}, info) => {
+  await logIn(page);
+  const looks = async (page: Page, name: string, capturedAt: string) => {
+    const raw = makeDng({ capturedAt, orientation: 6 });
+    const file = path.join(writeFiles(info, { [name]: raw }), name);
     await page.goto('./edit?backend=webgpu');
     await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
     await page.locator('#file').setInputFiles(file);
@@ -228,43 +247,23 @@ for (const backend of ['webgpu', 'webgl2']) {
     }, places);
 
     await open(page);
-    await choose(page, info, { 'a.dng': raw });
+    await choose(page, info, { [name]: raw });
     await importNow(page).click();
     await waitUntilSafe(page);
-    const preview = await look(page, 'preview', places);
+    const preview = await look(page, name, 'preview', places);
     expect(preview).toMatchObject({ width: edit.width, height: edit.height });
     expect(preview.height).toBeGreaterThan(preview.width);
-    if (backend === 'webgl2') {
-      expect(await page.evaluate(() => sessionStorage.getItem('contexts'))).toContain('webgl2');
-    }
     // The picture is tiny, so WebP mixes the colors of small patches a little more.
     for (const [index, color] of edit.colors.entries()) {
       expectColor(preview.colors[index], color, 20);
     }
-  });
-}
-
-test('what cannot be drawn is backed up all the same', async ({ page }, info) => {
-  await logIn(page);
-  await open(page);
-  const files = {
-    'IMG_1.HEIC': Buffer.from(makeHeic({ capturedAt: EVENING })),
-    'broken.jpg': Buffer.from('not a picture'),
-    'damaged.dng': readFileSync(samplePath('damaged.dng')),
-    'x-trans.dng': readFileSync(samplePath('x-trans.dng')),
   };
-  await choose(page, info, files);
-  await importNow(page).click();
-  await waitUntilSafe(page);
-  await expect(photos(page)).toHaveCount(4);
-  await expect(photos(page).filter({ hasText: 'IMG_1.HEIC' })).toHaveAccessibleName(
-    '2026 年 12 月 24 日 週四 18:30，IMG_1.HEIC，不能顯示',
-  );
-  await expect(photos(page).filter({ hasText: 'x-trans.dng' })).toHaveAccessibleName(/不能顯示$/);
-  for (const { name, hash, stored: isStored } of stored()) {
-    expect(isStored).toBe(1);
-    expect(await download(page, hash)).toBe(sha256(files[name as keyof typeof files]));
-  }
+  await looks(page, 'a.dng', EVENING);
+  await page.close();
+  const other = await context.newPage();
+  await other.addInitScript(withoutWebGpu);
+  await looks(other, 'b.dng', LATER);
+  expect(await other.evaluate(() => sessionStorage.getItem('contexts'))).toContain('webgl2');
 });
 
 test(
@@ -275,6 +274,7 @@ test(
     await open(page);
     // The empty library leads there.
     await expect(page.getByRole('heading', { name: '還沒有照片' })).toBeVisible();
+    await expect(page.getByRole('slider')).toHaveCount(0);
     const start = page.getByRole('button', { name: '選擇照片' });
     if (isMobile) {
       const [chooser] = await Promise.all([page.waitForEvent('filechooser'), start.click()]);
@@ -330,14 +330,29 @@ test(
     await expect(
       page.getByText(isMobile ? '已經存好，開始上傳' : '可以拔掉記憶卡了'),
     ).toBeVisible();
-    const mine = page.getByRole('button', { name: /12 月 24 日 週四 19:00，還沒備份/ });
+    // After a reload, its name is also said when the library knew the photo before
+    // the thumbnail had arrived there, however fast that was.
+    const mine = page.getByRole('button', {
+      name: /12 月 24 日 週四 19:00(，P1\.JPG)?，還沒備份/,
+    });
     const isShown = () =>
       expect
         .poll(() => mine.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBe(300);
     await isShown();
+    // Only what a crash has left behind is removed.
+    const recorded = await copies(page);
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const folder = await root.getDirectoryHandle('originals');
+      const half = await folder.getFileHandle('half-of-a-file', { create: true });
+      const stream = await half.createWritable();
+      await stream.write('half');
+      await stream.close();
+    });
     await page.reload();
     await isShown();
+    await expect.poll(() => copies(page)).toEqual(recorded);
     await page.getByRole('button', { name: '0 / 1' }).click();
     const panel = page.getByRole('dialog', { name: '備份' });
     await expect(panel).toContainText(
@@ -468,27 +483,6 @@ test('another tab shows what waits, and goes on when the first one is closed', a
   expect(await copies(other)).toEqual([]);
 });
 
-test('only what a crash has left behind is removed', async ({ page }, info) => {
-  await logIn(page);
-  await open(page);
-  await page.route('**/api/files/*', (route) =>
-    route.request().method() === 'PUT' ? new Promise(() => {}) : route.continue(),
-  );
-  await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
-  await importNow(page).click();
-  await waitUntilCopied(page);
-  const [recorded] = await copies(page);
-  await page.evaluate(async () => {
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('originals');
-    const half = await folder.getFileHandle('half-of-a-file', { create: true });
-    const stream = await half.createWritable();
-    await stream.write('half');
-    await stream.close();
-  });
-  await page.reload();
-  await expect.poll(() => copies(page)).toEqual([recorded]);
-});
-
 test('the page can be scrolled while files are read, hashed and decoded', async ({
   page,
 }, info) => {
@@ -525,20 +519,4 @@ test('the page can be scrolled while files are read, hashed and decoded', async 
   // left on the page is drawing, which is slow without a graphics card.
   expect(Math.max(0, ...tasks)).toBeLessThan(150);
   expect(steps).toBeGreaterThan(20);
-});
-
-const panel = (page: Page) => page.getByRole('dialog', { name: '備份' });
-test('a page that is closed while it copies says later what is not here', async ({
-  page,
-}, info) => {
-  await logIn(page);
-  await open(page);
-  await page.route('**/web-hash*', () => new Promise(() => {}));
-  await choose(page, info, { 'P1.JPG': await drawJpeg(page, { exif: { capturedAt: LATER } }) });
-  await importNow(page).click();
-  await expect(page.getByRole('button', { name: '匯入中' })).toBeVisible();
-  await page.reload();
-  await page.getByRole('button', { name: '1 個沒匯入' }).click();
-  await expect(panel(page).getByRole('alert')).toContainText('P1.JPG');
-  await expect(panel(page).getByRole('alert')).toContainText('匯入到一半');
 });

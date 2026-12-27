@@ -2,11 +2,18 @@ import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { editor, soak } from './app.ts';
+import { tryDecodeRaw } from './decoder.ts';
 import { createDiagnostics } from './diagnostics.ts';
-import type { Backend } from './engine.ts';
+import { type Backend, curveOutputs, Screen } from './engine.ts';
 import { completeParams } from './params.ts';
 import { App } from './ui/App.tsx';
 import { CrashGuard } from './ui/CrashGuard.tsx';
+
+editor.connect({
+  openScreen: (backend) => Screen.open(backend),
+  tryDecodeRaw: (file) => tryDecodeRaw(file),
+  curveOutputs,
+});
 
 /** For browser tests and `pnpm debug:browser`. */
 const api = {

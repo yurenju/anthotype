@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures.ts';
+import { expect, test } from '../fixtures.ts';
 
 const shot = 'PXL_20261226_010203456';
 
@@ -22,9 +22,7 @@ test('new photos are found without choosing the folder again', async ({
   playwright,
   launchOptions,
   baseURL,
-  backend,
 }, testInfo) => {
-  test.skip(backend !== 'webgpu', 'does not use the GPU');
   // A normal profile, because Chromium 153 crashes when a page in a private
   // window, which is what tests get, reads a saved folder back.
   const context = await playwright.chromium.launchPersistentContext(

@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 
 const tiles = (page: Page) => page.locator('main button[data-photo]').count();
 
-test('the first thumbnails need at most 700 KB, and no engine or decoder', async ({
+test('the first thumbnails need at most 700 KB, and the next visit only asks for changes', async ({
   page,
 }, info) => {
   const files: string[] = [];
@@ -51,6 +51,28 @@ test('the first thumbnails need at most 700 KB, and no engine or decoder', async
   expect(imageBytes / images.length).toBeGreaterThan(12_000);
   await waitForList(page);
   expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
+
+  const lists: { url: string; bytes: number }[] = [];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  // The photos are there before the server has said anything.
+  await page.route(/\/api\/(photos(\?|$|\/changes)|login)/, async (route) => {
+    await held;
+    const response = await route.fetch();
+    lists.push({ url: route.request().url(), bytes: (await response.body()).length });
+    await route.fulfill({ response });
+  });
+  const start = Date.now();
+  await page.goto('./', { waitUntil: 'commit' });
+  await waitForThumbnails(page);
+  console.log(`${info.project.name}, next visit: thumbnails after ${Date.now() - start} ms`);
+  expect(lists).toEqual([]);
+  release();
+  await expect.poll(() => lists.length).toBe(1);
+  await page.waitForLoadState('networkidle');
+  expect(lists).toHaveLength(1);
+  expect(lists[0]?.url).toContain('/api/photos/changes?');
+  expect(lists[0]?.bytes).toBeLessThan(500);
 });
 
 test('there are never more than 200 photos in the page, wherever it is', async ({ page }, info) => {
@@ -103,31 +125,4 @@ test('dragging through the years loads no thumbnails on the way', async ({ page 
   await page.mouse.up();
   await waitForThumbnails(page);
   expect(requests.length).toBeLessThanOrEqual(await tiles(page));
-});
-
-test('opening it again without changes does not fetch the list again', async ({ page }, info) => {
-  await page.goto('./');
-  await waitForList(page);
-  await waitForThumbnails(page);
-  const lists: { url: string; bytes: number }[] = [];
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  // The photos are there before the server has said anything.
-  await page.route(/\/api\/(photos(\?|$|\/changes)|login)/, async (route) => {
-    await held;
-    const response = await route.fetch();
-    lists.push({ url: route.request().url(), bytes: (await response.body()).length });
-    await route.fulfill({ response });
-  });
-  const start = Date.now();
-  await page.goto('./', { waitUntil: 'commit' });
-  await waitForThumbnails(page);
-  console.log(`${info.project.name}, next visit: thumbnails after ${Date.now() - start} ms`);
-  expect(lists).toEqual([]);
-  release();
-  await expect.poll(() => lists.length).toBe(1);
-  await page.waitForLoadState('networkidle');
-  expect(lists).toHaveLength(1);
-  expect(lists[0]?.url).toContain('/api/photos/changes?');
-  expect(lists[0]?.bytes).toBeLessThan(500);
 });
