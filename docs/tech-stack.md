@@ -48,7 +48,10 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 - **捲動不經過 React**：`Grid`（`grid.ts`）直接管理縮圖的元件，最多 200 個，重複使用。捲得很快或拖年份時只顯示代表色，停下來才載入縮圖，先載入看得到的，再載入附近的。離開畫面的縮圖會取消載入。
 - **第一個畫面不等其他東西**：`index.html` 在程式載入前就先要第一批照片。選單、對話框和 passkey 的程式，還有其他批照片，都等第一個畫面的縮圖出現才載入。加新功能時，用 `library.afterFirstScreen` 延後載入。
 - **還沒傳完的照片**：用 `library.setLocal()` 放進清單，會和雲端的照片一起排列，並顯示裝置上的縮圖和狀態圖示。
-- **打開的照片寫在網址**：`address.ts` 用 `#photo=<編號>`，所以系統的返回鍵可以關掉它。圖庫留在後面，關掉時回到同一張並取得 focus。
+- **打開的照片寫在網址**：`address.ts` 用 `#photo=<編號>`，所以系統的返回鍵可以關掉它。面板也是瀏覽紀錄的一筆，所以返回時先收起面板。圖庫留在後面，關掉時回到同一張並取得 focus。切換照片只取代網址，不增加紀錄。
+- **放大看**：`previews.ts` 只載入目前這張和前後各一張的預覽圖，先載入目前這張，其他的取消並釋放。按住方向鍵經過的照片不會發請求。預覽圖解碼完才換掉縮圖。`stage.ts` 直接移動照片，處理縮放和滑動，縮放的計算和修圖頁共用 `view.ts`。
+- **還沒傳完的照片**的預覽圖和檔案從匯入的佇列拿（`queued.ts`）。登記後雲端可能給另一個編號，這時網址跟著換。
+- **下載原檔**：`download.ts` 先問一次 API 再打開連結，因為登入過期時，連結只會得到一段錯誤。
 - **登出會清掉裝置上的清單和快取的縮圖**，其他分頁也一起登出。只用 `Clear-Site-Data: "cache"`，不用 `"storage"`，因為等待上傳的檔案在 OPFS，那是唯一的一份。還有照片沒上傳時會先提醒。
 
 ### 匯入和備份
@@ -170,7 +173,7 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 | Worker、D1、R2 | Vitest，在本機的 Workers 環境裡跑 |
 | passkey | Playwright 的虛擬 passkey，加上真機試一次 |
 
-需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要照片時呼叫 `fillCloud()`，它放進和 `pnpm dev:fill` 一樣的假照片和縮圖，兩萬兩千張約一秒。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
+需要 Worker 的瀏覽器測試放在 `web/tests/ui/cloud`，從 `web/tests/cloud.ts` 拿 `test`，就會連到本機的 Worker、D1 和 R2。每個測試開始時清空 D1，R2 的檔案留到這次執行結束。需要照片時呼叫 `fillCloud()`，它放進和 `pnpm dev:fill` 一樣的假照片、縮圖和預覽圖，沒有原檔，兩萬兩千張約一秒。需要登入的測試先呼叫 `logIn(page)`，它會直接登入並加上虛擬 passkey。Vitest 用 `worker/tests/client.ts` 的 `createLoggedIn()`，每個測試的 D1 和 R2 都是空的。匯入和上傳用 `worker/tests/photos.ts` 的 `createDevice()`。
 
 跟算圖有關的瀏覽器測試，WebGPU 和 WebGL2 都跑，放在 `web/tests`。只跟畫面有關的放在 `web/tests/ui`，手機和電腦兩種大小各跑一次，後端固定用 WebGPU。
 
