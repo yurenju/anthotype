@@ -1,6 +1,7 @@
-import { findMismatch } from '../../scripts/chromium.ts';
+import { findMismatch, requireChromium } from '../../scripts/chromium.ts';
 
-export default async function warnAboutChromium(): Promise<void> {
+export default async function checkChromium(): Promise<void> {
+  requireChromium();
   const warning = await findMismatch();
   if (warning) console.warn(warning);
 }

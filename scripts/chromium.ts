@@ -9,9 +9,9 @@ export type Backend = 'webgpu' | 'webgl2';
 /** Chromium that can run both backends on a machine without a GPU. */
 export function chromiumOptions(): LaunchOptions {
   const executablePath = findChromium();
-  if (!executablePath) throw new Error('Chromium is missing. Run `pnpm setup:dev` first.');
   return {
-    executablePath,
+    // Without one, tests can still be listed, see `requireChromium`.
+    ...(executablePath && { executablePath }),
     args: [
       '--enable-unsafe-webgpu',
       '--use-webgpu-adapter=swiftshader',
@@ -23,6 +23,10 @@ export function chromiumOptions(): LaunchOptions {
       '--enable-unsafe-swiftshader',
     ],
   };
+}
+
+export function requireChromium(): void {
+  if (!findChromium()) throw new Error('Chromium is missing. Run `pnpm setup:dev` first.');
 }
 
 const majorOf = (version: string): string | undefined => /(\d+)\.\d+\.\d+\.\d+/.exec(version)?.[1];
