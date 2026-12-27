@@ -1,15 +1,36 @@
 import { type RefObject, useEffect } from 'react';
+import { snap } from '../adjustments.ts';
 import { canEdit, editor, showToast } from '../app.ts';
 import { type Camera, EdgeDrag, fitFrame, type Handle, hitFrame } from '../crop-drag.ts';
-import { commitWheel, cropOf, finishWheel, writeCrop } from '../crop-editing.ts';
-import { boxOf, movePhoto, turnedSize, withBox, zoomPhoto } from '../crop.ts';
+import {
+  ANGLE,
+  commitWheel,
+  cropOf,
+  finishWheel,
+  isLeveling,
+  levelAlong,
+  onLevelingChange,
+  setLeveling,
+  setTurning,
+  writeCrop,
+} from '../crop-editing.ts';
+import { boxOf, movePhoto, setAngle, tilt, turnedSize, withBox, zoomPhoto } from '../crop.ts';
 import type { Crop } from '../params.ts';
 import type { Store } from '../store.ts';
 import { fit, type Point, type Size } from '../view.ts';
+import { turnCursor } from './turn-cursor.ts';
 import { wheelPixels } from './wheel.ts';
 
-/** In CSS pixels. The position is the center, counted from the center of the stage. */
-export interface ShownFrame extends Point, Size {}
+/** In CSS pixels. Positions count from the center of the stage, and that of the frame is its center. */
+export interface ShownFrame extends Point, Size {
+  /** The line that is drawn to make it level. */
+  line: Line | null;
+}
+
+export interface Line {
+  from: Point;
+  to: Point;
+}
 
 /** How far from the frame a press still takes its side, in both directions. */
 const REACH = { mouse: 12, touch: 26 };
@@ -20,6 +41,9 @@ const SETTLE_MS = 180;
 type Gesture =
   | { kind: 'edge'; drag: EdgeDrag }
   | { kind: 'move'; from: Point; crop: Crop }
+  /** `angle` is not rounded. `at` is the last direction from the frame to the pointer. */
+  | { kind: 'turn'; angle: number; at: number }
+  | { kind: 'line'; from: Point }
   | { kind: 'pinch'; distance: number; crop: Crop };
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -28,6 +52,9 @@ const cursorOf = ({ x, y }: Handle): string => {
   if (x && y) return x === y ? 'nwse-resize' : 'nesw-resize';
   return x ? 'ew-resize' : 'ns-resize';
 };
+
+/** Clockwise from the right, in degrees. The frame is in the middle of the stage. */
+const directionOf = ({ x, y }: Point): number => (Math.atan2(y, x) * 180) / Math.PI;
 
 /**
  * Changes the crop on the photo. The whole photo is on the canvas already, so
@@ -122,6 +149,21 @@ export function useCropGestures(
         y: event.clientY - box.top - box.height / 2,
       };
     };
+    const showAngle = () => showToast(ANGLE.format(current().crop.angle));
+    /** Ends a drag without a step. */
+    const drop = () => {
+      if (!gesture) return;
+      gesture = null;
+      setTurning(false);
+      shown.set({ line: null });
+    };
+    const setCursor = (at: Point, event: PointerEvent) => {
+      const target = isLeveling() ? 'line' : hit(at, event);
+      if (target === 'line') stage.style.cursor = 'crosshair';
+      else if (target === 'inside') stage.style.cursor = 'move';
+      else if (target === 'outside') stage.style.cursor = turnCursor(directionOf(at) + 90);
+      else stage.style.cursor = cursorOf(target);
+    };
     const hit = (at: Point, event: PointerEvent) =>
       hitFrame(
         at,
@@ -162,16 +204,26 @@ export function useCropGestures(
       pointers.set(event.pointerId, at);
       const { crop, photo } = current();
       if (pointers.size === 2) {
+        drop();
         gesture = { kind: 'pinch', distance: fingerDistance(), crop };
         return;
       }
       if (pointers.size > 2) return;
       cancelAnimationFrame(animation);
       before = crop;
+      if (isLeveling()) {
+        gesture = { kind: 'line', from: at };
+        return;
+      }
       const target = hit(at, event);
       if (target === 'inside') {
         gesture = { kind: 'move', from: at, crop };
-      } else if (target !== 'outside') {
+      } else if (target === 'outside') {
+        gesture = { kind: 'turn', angle: crop.angle, at: directionOf(at) };
+        setTurning(true);
+        setCursor(at, event);
+        showAngle();
+      } else {
         const options = { crop, photo, camera, stage: stageSize(), padding, at };
         const drag = new EdgeDrag({ ...options, handle: target });
         gesture = { kind: 'edge', drag };
@@ -181,13 +233,11 @@ export function useCropGestures(
     const onMove = (event: PointerEvent) => {
       const at = place(event);
       if (!pointers.has(event.pointerId)) {
-        const target = hit(at, event);
-        if (target === 'inside') stage.style.cursor = 'move';
-        else stage.style.cursor = target === 'outside' ? '' : cursorOf(target);
+        setCursor(at, event);
         return;
       }
       pointers.set(event.pointerId, at);
-      const { photo } = current();
+      const { crop: now, photo } = current();
       if (gesture?.kind === 'pinch') {
         write(zoomPhoto(gesture.crop, photo, fingerDistance() / gesture.distance));
         showSize();
@@ -197,20 +247,41 @@ export function useCropGestures(
         const { from, crop } = gesture;
         const by = { x: (at.x - from.x) / camera.scale, y: (at.y - from.y) / camera.scale };
         write(movePhoto(crop, photo, by), camera);
+      } else if (gesture?.kind === 'turn') {
+        const direction = directionOf(at);
+        const by = direction - gesture.at;
+        // The shorter way, where the direction goes from 180 to -180.
+        gesture.angle += by - 360 * Math.round(by / 360);
+        gesture.at = direction;
+        write(setAngle(now, photo, snap(ANGLE, gesture.angle)));
+        stage.style.cursor = turnCursor(direction + 90);
+        showAngle();
+      } else if (gesture?.kind === 'line') {
+        const { from } = gesture;
+        shown.set({ line: { from, to: at } });
+        showToast(ANGLE.format(tilt(from, at)));
       }
     };
     const onUp = (event: PointerEvent) => {
       if (!pointers.delete(event.pointerId) || !gesture) return;
       // A second finger is gone, and the first one still drags.
       if (pointers.size && gesture.kind !== 'pinch') return;
-      const { kind } = gesture;
-      gesture = null;
+      const last = gesture;
+      drop();
       showToast(null);
       if (event.type === 'pointercancel') {
         if (before) write(before);
         return;
       }
-      editor.commit(kind === 'move' ? '移動裁切' : '調整裁切框');
+      if (last.kind === 'line') {
+        levelAlong(last.from, place(event));
+        return;
+      }
+      if (last.kind === 'turn') {
+        editor.commit(`${ANGLE.label} ${ANGLE.format(current().crop.angle)}`);
+        return;
+      }
+      editor.commit(last.kind === 'move' ? '移動裁切' : '調整裁切框');
       animate();
     };
     const onWheel = (event: WheelEvent) => {
@@ -235,12 +306,24 @@ export function useCropGestures(
       ({ params } = editor.state);
       if (isWriting) return;
       // Such as undo, or a button.
-      gesture = null;
+      drop();
       settle();
     });
+    const unsubscribeTool = onLevelingChange(() => {
+      stage.style.cursor = isLeveling() ? 'crosshair' : '';
+      if (gesture?.kind === 'line') drop();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLeveling(false);
+    };
+    addEventListener('keydown', onKeyDown);
     settle();
     return () => {
       finishWheel();
+      unsubscribeTool();
+      removeEventListener('keydown', onKeyDown);
+      setLeveling(false);
+      setTurning(false);
       cancelAnimationFrame(animation);
       stage.style.cursor = '';
       stage.removeEventListener('pointerdown', onDown);

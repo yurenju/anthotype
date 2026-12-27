@@ -1,7 +1,8 @@
 import { type RefObject, useState } from 'react';
+import { useCropTool } from '../crop-editing.ts';
 import { Store, useStore } from '../store.ts';
 import type { Size } from '../view.ts';
-import { type ShownFrame, useCropGestures } from './use-crop-gestures.ts';
+import { type Line, type ShownFrame, useCropGestures } from './use-crop-gestures.ts';
 import styles from './CropFrame.module.css';
 
 interface Props {
@@ -13,9 +14,12 @@ interface Props {
 
 /** The frame of the crop over the photo, with everything that a pointer does there. */
 export function CropFrame({ stageRef, photoRef, padding }: Props) {
-  const [shown] = useState(() => new Store<ShownFrame>({ x: 0, y: 0, width: 0, height: 0 }));
+  const [shown] = useState(
+    () => new Store<ShownFrame>({ x: 0, y: 0, width: 0, height: 0, line: null }),
+  );
   useCropGestures(stageRef, photoRef, padding, shown);
-  const { x, y, width, height } = useStore(shown, (frame) => frame);
+  const turning = useCropTool((state) => state.turning);
+  const { x, y, width, height, line } = useStore(shown, (frame) => frame);
   const [left, top] = [x - width / 2, y - height / 2];
   return (
     <svg id="crop-frame" className={styles.frame} aria-hidden="true">
@@ -23,12 +27,15 @@ export function CropFrame({ stageRef, photoRef, padding }: Props) {
         className={styles.shade}
         d={`M-9999-9999H9999V9999H-9999ZM${left} ${top}h${width}v${height}h${-width}Z`}
       />
-      <path className={styles.grid} d={gridPath(left, top, { width, height }, 3)} />
+      <path className={styles.grid} d={gridPath(left, top, { width, height }, turning ? 9 : 3)} />
       <rect className={styles.border} x={left} y={top} width={width} height={height} />
       <path className={styles.handles} d={handlePath(left, top, { width, height })} />
+      {line && <path className={styles.line} d={linePath(line)} />}
     </svg>
   );
 }
+
+const linePath = ({ from, to }: Line): string => `M${from.x} ${from.y}L${to.x} ${to.y}`;
 
 function gridPath(left: number, top: number, { width, height }: Size, parts: number): string {
   return Array.from({ length: parts - 1 }, (_, i) => (i + 1) / parts)

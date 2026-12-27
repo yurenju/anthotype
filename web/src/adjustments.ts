@@ -16,7 +16,7 @@ export interface Adjustment {
   format: (value: number) => string;
 }
 
-const signed = (digits: number) => (value: number) => {
+export const signed = (digits: number) => (value: number) => {
   const text = value.toFixed(digits);
   // Rounding must not show "-0" or "+0.00".
   if (Number(text) === 0) return (0).toFixed(digits);

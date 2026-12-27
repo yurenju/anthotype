@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   boxOf,
+  flip,
   isInside,
   movePhoto,
   originalSize,
@@ -10,6 +11,8 @@ import {
   setAngle,
   setRatio,
   swapSides,
+  tilt,
+  turn,
   turnedSize,
   wholeCrop,
   withBox,
@@ -42,6 +45,26 @@ function corners(crop: Crop): [number, number][] {
       frame.x * size.width + x * Math.cos(angle) + y * Math.sin(angle),
       frame.y * size.height - x * Math.sin(angle) + y * Math.cos(angle),
     ];
+  });
+}
+
+/** What is at the corners of the frame, as places of the photo before any turn. */
+function contents(crop: Crop): [number, number][] {
+  return corners(crop).map(([x, y]) => {
+    let width = turnedSize(photo, crop.turns).width;
+    for (let i = 0; i < crop.turns; i++) {
+      // A clockwise turn brought the left side to the top, and the bottom to the left.
+      [x, y] = [y, width - x];
+      width = width === photo.width ? photo.height : photo.width;
+    }
+    return [crop.flip ? photo.width - x : x, y];
+  });
+}
+
+function assertSamePlaces(actual: [number, number][], expected: [number, number][]): void {
+  expected.forEach(([x, y], i) => {
+    near(actual[i]?.[0] ?? Number.NaN, x);
+    near(actual[i]?.[1] ?? Number.NaN, y);
   });
 }
 
@@ -181,6 +204,8 @@ test('no order of changes leaves the photo', () => {
     (crop) => swapSides(crop, photo),
     (crop) => movePhoto(crop, photo, { x: random() * 4000 - 2000, y: random() * 4000 - 2000 }),
     (crop) => zoomPhoto(crop, photo, 0.3 + random() * 2),
+    (crop) => turn(crop, random() < 0.5 ? 1 : -1),
+    flip,
   ];
   let crop = whole;
   for (let i = 0; i < 3000; i++) {
@@ -189,4 +214,69 @@ test('no order of changes leaves the photo', () => {
     assertCovered(crop, `step ${i}, change ${change}`);
     assert.ok(isInside(boxOf(crop, photo), crop.angle, turnedSize(photo, crop.turns)));
   }
+});
+
+/** Off the middle, at an angle, and not square. */
+const special = movePhoto(
+  zoomPhoto(setAngle(setRatio(whole, photo, '16:9'), photo, 12.5), photo, 2),
+  photo,
+  { x: 300, y: -150 },
+);
+
+test('quarter turns keep what is in the frame', () => {
+  for (const crop of [whole, special, flip(special)]) {
+    const [topLeft, topRight, bottomRight, bottomLeft] = contents(crop) as [
+      [number, number],
+      [number, number],
+      [number, number],
+      [number, number],
+    ];
+    assertSamePlaces(contents(turn(crop, 1)), [bottomLeft, topLeft, topRight, bottomRight]);
+    assertSamePlaces(contents(turn(crop, -1)), [topRight, bottomRight, bottomLeft, topLeft]);
+    assert.ok(sameCrop(turn(turn(crop, 1), -1), crop));
+    assert.ok(sameCrop(turn(turn(turn(turn(crop, 1), 1), 1), 1), crop));
+  }
+  // The ratio stands now, and stays locked.
+  const turned = turn(special, 1);
+  assert.equal(ratioName(turned.ratio, turned.landscape), '9:16');
+  const { width, height } = boxOf(turned, photo);
+  near(width / height, 9 / 16);
+});
+
+test('a flip is the mirror image of the frame', () => {
+  for (const crop of [whole, special, turn(special, 1), turn(special, -1)]) {
+    const [topLeft, topRight, bottomRight, bottomLeft] = contents(crop) as [
+      [number, number],
+      [number, number],
+      [number, number],
+      [number, number],
+    ];
+    const flipped = flip(crop);
+    assertSamePlaces(contents(flipped), [topRight, topLeft, bottomLeft, bottomRight]);
+    assert.equal(flipped.angle, 0 - crop.angle);
+    assert.ok(sameCrop(flip(flipped), crop));
+  }
+});
+
+test('after a quarter turn or a flip, turning back to 0 still gives the size back', () => {
+  const small = setAngle(setRatio(whole, photo, '1:1'), photo, 20);
+  for (const change of [flip, (crop: Crop) => turn(crop, 1), (crop: Crop) => turn(crop, -1)]) {
+    near(boxOf(setAngle(change(small), photo, 0), photo).width, 3000);
+  }
+});
+
+test('a line decides the angle that makes it level or upright', () => {
+  // Going down to the right by 3.4 degrees, from either end.
+  const at = (degrees: number, length = 100) => ({
+    x: length * Math.cos((degrees * Math.PI) / 180),
+    y: length * Math.sin((degrees * Math.PI) / 180),
+  });
+  const origin = { x: 0, y: 0 };
+  near(tilt(origin, at(3.4)), 3.4);
+  near(tilt(at(3.4), origin), 3.4);
+  near(tilt(origin, at(-3.4)), -3.4);
+  // Closer to upright.
+  near(tilt(origin, at(93.4)), 3.4);
+  near(tilt(origin, at(-86.6)), 3.4);
+  near(tilt(origin, at(80)), -10);
 });

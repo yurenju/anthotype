@@ -1,10 +1,29 @@
-import { ArrowLeftRight, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  RotateCcw,
+  RotateCcwSquare,
+  RotateCwSquare,
+  Ruler as RulerIcon,
+  SquareAxisDashedVertical,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useCanEdit, useEditor } from '../app.ts';
-import { changeCrop, cropOf, finishWheel, resetCrop } from '../crop-editing.ts';
-import { RATIOS, ratioName, setRatio, swapSides } from '../crop.ts';
+import {
+  ANGLE,
+  changeCrop,
+  cropOf,
+  finishWheel,
+  isLeveling,
+  resetCrop,
+  setLeveling,
+  setTurning,
+  useCropTool,
+} from '../crop-editing.ts';
+import { flip, RATIOS, ratioName, setRatio, swapSides, turn } from '../crop.ts';
 import type { Crop } from '../params.ts';
 import { ICON } from './icon.ts';
+import { Ruler } from './Ruler.tsx';
+import { Slider } from './Slider.tsx';
 import styles from './CropPanel.module.css';
 
 function useCrop(): Crop {
@@ -14,6 +33,17 @@ function useCrop(): Crop {
 }
 
 const swap = () => changeCrop(swapSides, () => '直橫互換');
+const turnLeft = () =>
+  changeCrop(
+    (crop) => turn(crop, -1),
+    () => '向左轉 90°',
+  );
+const turnRight = () =>
+  changeCrop(
+    (crop) => turn(crop, 1),
+    () => '向右轉 90°',
+  );
+const mirror = () => changeCrop(flip, () => '左右翻轉');
 
 /** On a phone: one row for each kind of control, below the photo. */
 export function PhoneCropPanel() {
@@ -21,10 +51,15 @@ export function PhoneCropPanel() {
     // Whatever is used here ends the step of the wheel before.
     <div onPointerDownCapture={finishWheel} onKeyDownCapture={finishWheel}>
       <Ratios className={styles.row} />
+      <Turning className={styles.ruler}>
+        <Ruler adjustment={ANGLE} />
+      </Turning>
       <div className={styles.tools}>
+        <LevelTool label="拉平" className={styles.tool} />
         <Tool label="直橫" onClick={swap}>
           <ArrowLeftRight {...ICON} />
         </Tool>
+        <Directions />
         <ResetCrop label="還原" className={styles.tool} />
       </div>
     </div>
@@ -42,6 +77,17 @@ export function DesktopCropPanel() {
           <ArrowLeftRight {...ICON} />
           直橫互換
         </button>
+      </Section>
+      <Section title="轉正">
+        <Turning>
+          <Slider adjustment={ANGLE} />
+        </Turning>
+        <LevelTool label="畫線拉平" className={styles.wide} />
+      </Section>
+      <Section title="方向">
+        <div className={styles.directions}>
+          <Directions />
+        </div>
       </Section>
       <div className={styles.section}>
         <ResetCrop label="還原裁切" className={styles.wide} />
@@ -81,6 +127,56 @@ function Ratios({ className }: { className: string | undefined }) {
         </button>
       ))}
     </div>
+  );
+}
+
+/** Shows more lines on the photo for as long as the control in it is dragged. */
+function Turning({ className, children }: { className?: string; children: ReactNode }) {
+  const stop = () => setTurning(false);
+  return (
+    <div
+      className={className}
+      onPointerDown={() => setTurning(true)}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onLostPointerCapture={stop}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Draws a line on the photo that becomes level. */
+function LevelTool({ label, className }: { label: string; className: string | undefined }) {
+  const disabled = !useCanEdit();
+  const leveling = useCropTool((state) => state.leveling);
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-pressed={leveling}
+      disabled={disabled}
+      onClick={() => setLeveling(!isLeveling())}
+    >
+      <RulerIcon {...ICON} />
+      {label}
+    </button>
+  );
+}
+
+function Directions() {
+  return (
+    <>
+      <Tool label="左轉" onClick={turnLeft}>
+        <RotateCcwSquare {...ICON} />
+      </Tool>
+      <Tool label="右轉" onClick={turnRight}>
+        <RotateCwSquare {...ICON} />
+      </Tool>
+      <Tool label="翻轉" onClick={mirror}>
+        <SquareAxisDashedVertical {...ICON} />
+      </Tool>
+    </>
   );
 }
 

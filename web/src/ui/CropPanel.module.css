@@ -57,6 +57,18 @@
   line-height: 1;
 }
 
+/* The scale is as high as below the other adjustments. */
+.ruler {
+  display: grid;
+  height: 78px;
+}
+
+.directions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+
 .wide {
   display: flex;
   gap: 8px;

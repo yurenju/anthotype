@@ -22,7 +22,7 @@ const SIDES: Record<Ratio, readonly [long: number, short: number] | null> = {
 /** In the order of the page. */
 export const RATIOS = Object.keys(SIDES) as Ratio[];
 
-const MAX_ANGLE = 45;
+export const MAX_ANGLE = 45;
 /**
  * How far a frame may reach out of the photo because of rounding, as a share of
  * the photo. Below what `sameCrop` and the engine ignore.
@@ -209,4 +209,41 @@ export function zoomPhoto(crop: Crop, photo: Size, factor: number): Crop {
   const least = Math.min(smallestSide(photo) / Math.min(box.width, box.height), 1);
   const next = scaled(box, Math.max(1 / factor, least));
   return withBox(crop, photo, settle(next, crop.angle, turnedSize(photo, crop.turns)));
+}
+
+const turnFrame = ({ x, y, width, height }: Frame, direction: 1 | -1): Frame => ({
+  x: direction === 1 ? 1 - y : y,
+  y: direction === 1 ? x : 1 - x,
+  width: height,
+  height: width,
+});
+
+/** A quarter turn of the picture, clockwise for 1. The frame keeps what is in it. */
+export const turn = (crop: Crop, direction: 1 | -1): Crop => ({
+  ...crop,
+  turns: (crop.turns + 4 + direction) % 4,
+  landscape: !crop.landscape,
+  frame: turnFrame(crop.frame, direction),
+  chosen: turnFrame(crop.chosen, direction),
+});
+
+/** The mirror image of the picture. The frame keeps what is in it. */
+export function flip(crop: Crop): Crop {
+  const mirrored = (frame: Frame): Frame => ({ ...frame, x: 1 - frame.x });
+  return {
+    ...crop,
+    flip: !crop.flip,
+    // The photo is flipped before it is turned, so everything after goes the other way.
+    turns: (4 - crop.turns) % 4,
+    // Not `-crop.angle`, which can be -0.
+    angle: 0 - crop.angle,
+    frame: mirrored(crop.frame),
+    chosen: mirrored(crop.chosen),
+  };
+}
+
+/** Degrees that a line is away from level or upright, whichever is closer. */
+export function tilt(from: Point, to: Point): number {
+  const degrees = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
+  return degrees - 90 * Math.round(degrees / 90);
 }
