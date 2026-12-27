@@ -100,6 +100,9 @@ for (const [name, field] of [
   ['陰影', 'shadows'],
   ['白色', 'whites'],
   ['黑色', 'blacks'],
+  ['紋理', 'texture'],
+  ['清晰度', 'clarity'],
+  ['去朦朧', 'dehaze'],
   ['鮮豔度', 'vibrance'],
   ['飽和度', 'saturation'],
 ] as const) {
@@ -110,6 +113,8 @@ for (const [name, field] of [
     const places: [number, number][] = [8, 40, 56, 72, 88].flatMap((x) => [
       [x, 8],
       [x, 56],
+      // Next to other patches, for what depends on the surroundings.
+      [x + 6, 22],
     ]);
     const before = await readColors(page, places);
     const control = await slider(page, name);

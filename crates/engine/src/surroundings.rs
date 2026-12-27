@@ -18,72 +18,96 @@ pub(crate) const LONG_EDGE: u32 = 320;
 const RADIUS: f64 = 1.0 / 32.0;
 /// Differences well above the square root of this, in stops, count as an edge,
 /// and those well below as texture.
-const TEXTURE_VARIANCE: f64 = 0.15;
-/// Darker pixels count as this dark. Same as in develop.wgsl.
+pub(crate) const TEXTURE_VARIANCE: f64 = 0.15;
+/// Darker pixels count as this dark. Same as in develop.wgsl and
+/// detail-lines.wgsl.
 const DARKEST: f64 = 1.0 / 4096.0;
 
 pub(crate) struct Surroundings {
     /// Slope and offset.
     pub texture: Texture,
+    /// What they were measured from, in stops.
+    pub brightness: Texture,
 }
 
 impl Surroundings {
     /// Every pixel is its own neighborhood.
     pub fn none(gpu: &Gpu) -> Result<Self> {
-        Self::upload(gpu, &[[f16::ONE, f16::ZERO]], (1, 1))
+        Self::upload(gpu, &[[f16::ONE, f16::ZERO]], &[0.0], (1, 1))
     }
 
     /// From linear Rec.2020 pixels before the exposure.
     pub fn new(gpu: &Gpu, pixels: &[[f16; 4]], size: (u32, u32)) -> Result<Self> {
-        let luminance = color::rec2020_luminance();
         let stops: Vec<f64> = pixels
             .iter()
-            .map(|pixel| {
-                let brightness: f64 = (0..3).map(|c| luminance[c] * pixel[c].to_f64()).sum();
-                brightness.max(DARKEST).log2()
-            })
+            .map(|pixel| luminance(pixel).max(DARKEST).log2())
             .collect();
-        let lines: Vec<_> = guided_filter(&stops, size.0 as usize)
-            .into_iter()
-            .map(|line| line.map(f16::from_f64))
-            .collect();
-        Self::upload(gpu, &lines, size)
+        let lines: Vec<_> = guided_filter(
+            &stops,
+            &stops,
+            size.0 as usize,
+            radius_of(RADIUS, size),
+            TEXTURE_VARIANCE,
+        )
+        .into_iter()
+        .map(|line| line.map(f16::from_f64))
+        .collect();
+        Self::upload(gpu, &lines, &stops, size)
     }
 
-    fn upload(gpu: &Gpu, lines: &[[f16; 2]], size: (u32, u32)) -> Result<Self> {
+    fn upload(gpu: &Gpu, lines: &[[f16; 2]], stops: &[f64], size: (u32, u32)) -> Result<Self> {
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
         let texture = gpu.texture("surroundings", size, TextureFormat::Rg16Float, usage)?;
         gpu.upload(&texture, size, lines);
-        Ok(Self { texture })
+        let brightness = gpu.texture("brightness", size, TextureFormat::R16Float, usage)?;
+        let stops: Vec<_> = stops.iter().map(|v| f16::from_f64(*v)).collect();
+        gpu.upload(&brightness, size, &stops);
+        Ok(Self {
+            texture,
+            brightness,
+        })
     }
 }
 
-/// Slope and offset for each value.
-fn guided_filter(values: &[f64], width: usize) -> Vec<[f64; 2]> {
-    let height = values.len() / width;
-    let radius = ((width.max(height) as f64 * RADIUS).round() as usize).max(1);
+/// Of a linear Rec.2020 pixel.
+pub(crate) fn luminance(pixel: &[f16; 4]) -> f64 {
+    let shares = color::rec2020_luminance();
+    (0..3).map(|c| shares[c] * pixel[c].to_f64()).sum()
+}
+
+/// Lines from `guide` to `values` in the neighborhood of each pixel, as slope
+/// and offset. A variance of the guide well above `edge_variance` is an edge.
+pub(crate) fn guided_filter(
+    guide: &[f64],
+    values: &[f64],
+    width: usize,
+    radius: usize,
+    edge_variance: f64,
+) -> Vec<[f64; 2]> {
     let mean = |values: &[f64]| box_mean(values, width, radius);
-    let averages = mean(values);
-    let squares = mean(&values.iter().map(|v| v * v).collect::<Vec<_>>());
-    let slopes: Vec<f64> = averages
-        .iter()
-        .zip(&squares)
-        .map(|(average, square)| {
-            let variance = (square - average * average).max(0.0);
-            variance / (variance + TEXTURE_VARIANCE)
+    let product =
+        |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a * b).collect() };
+    let (guide_mean, value_mean) = (mean(guide), mean(values));
+    let squares = mean(&product(guide, guide));
+    let products = mean(&product(guide, values));
+    let (slopes, offsets): (Vec<f64>, Vec<f64>) = (0..guide.len())
+        .map(|i| {
+            let variance = (squares[i] - guide_mean[i].powi(2)).max(0.0);
+            let slope = (products[i] - guide_mean[i] * value_mean[i]) / (variance + edge_variance);
+            (slope, value_mean[i] - slope * guide_mean[i])
         })
-        .collect();
-    let offsets: Vec<f64> = averages
-        .iter()
-        .zip(&slopes)
-        .map(|(average, slope)| (1.0 - slope) * average)
-        .collect();
+        .unzip();
     let (slopes, offsets) = (mean(&slopes), mean(&offsets));
     slopes
         .into_iter()
         .zip(offsets)
-        .map(|(a, b)| [a, b])
+        .map(|(slope, offset)| [slope, offset])
         .collect()
+}
+
+/// Pixels for a share of the longest side, and at least one.
+pub(crate) fn radius_of(share: f64, (width, height): (u32, u32)) -> usize {
+    ((f64::from(width.max(height)) * share).round() as usize).max(1)
 }
 
 /// Mean of the square around each value. At the borders, of what is there.
@@ -143,7 +167,9 @@ mod tests {
 
     /// Brightness around each value of one row.
     fn around(values: &[f64]) -> Vec<f64> {
-        let lines = guided_filter(values, values.len());
+        let width = values.len();
+        let radius = radius_of(RADIUS, (width as u32, 1));
+        let lines = guided_filter(values, values, width, radius, TEXTURE_VARIANCE);
         let apply = |(v, [slope, offset]): (&f64, [f64; 2])| slope * v + offset;
         values.iter().zip(lines).map(apply).collect()
     }

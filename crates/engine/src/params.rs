@@ -28,6 +28,12 @@ pub struct Params {
     #[serde(default)]
     pub blacks: f64,
     #[serde(default)]
+    pub texture: f64,
+    #[serde(default)]
+    pub clarity: f64,
+    #[serde(default)]
+    pub dehaze: f64,
+    #[serde(default)]
     pub vibrance: f64,
     #[serde(default)]
     pub saturation: f64,
@@ -57,6 +63,9 @@ impl Default for Params {
             shadows: 0.0,
             whites: 0.0,
             blacks: 0.0,
+            texture: 0.0,
+            clarity: 0.0,
+            dehaze: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
             curve: Curves::default(),
@@ -98,6 +107,9 @@ impl Params {
             ("shadows", params.shadows),
             ("whites", params.whites),
             ("blacks", params.blacks),
+            ("texture", params.texture),
+            ("clarity", params.clarity),
+            ("dehaze", params.dehaze),
             ("vibrance", params.vibrance),
             ("saturation", params.saturation),
         ] {
@@ -147,8 +159,20 @@ mod tests {
                 "exposure",
             ),
             (
-                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"clarity":1}"#,
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"sharpness":1}"#,
+                "sharpness",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"clarity":-101}"#,
                 "clarity",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"dehaze":100.5}"#,
+                "dehaze",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"texture":"x"}"#,
+                "texture",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"shadows":101}"#,

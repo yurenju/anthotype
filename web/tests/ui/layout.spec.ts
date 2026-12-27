@@ -39,11 +39,32 @@ test('groups of the panel can be closed', async ({ page, hasTouch }) => {
   test.skip(hasTouch, 'only for wide screens');
   await open(page);
   const exposure = page.getByRole('slider', { name: '曝光' });
-  await page.getByRole('button', { name: '亮度' }).click();
+  const heading = page.getByRole('button', { name: '亮度' });
+  await expect(heading).toHaveAttribute('aria-expanded', 'true');
+  await expect(heading).toHaveAttribute('title', '收合');
+  const arrow = heading.locator('svg');
+  await expect(arrow).toHaveClass(/lucide-chevron-up/);
+  await heading.click();
   await expect(exposure).toBeHidden();
+  await expect(heading).toHaveAttribute('aria-expanded', 'false');
+  await expect(heading).toHaveAttribute('title', '展開');
+  await expect(arrow).toHaveClass(/lucide-chevron-down/);
   await expect(page.getByRole('slider', { name: '色溫' })).toBeVisible();
-  await page.getByRole('button', { name: '亮度' }).click();
+  await heading.press('Enter');
   await expect(exposure).toBeVisible();
+});
+
+test('effects come after the colors and before the curve', async ({ page, hasTouch }) => {
+  await open(page);
+  const names = hasTouch
+    ? page.getByRole('tab')
+    : page.getByRole('complementary', { name: '調整' }).getByRole('heading');
+  await expect(names).toHaveText(['亮度', '顏色', '效果', '曲線']);
+  if (hasTouch) await page.getByRole('tab', { name: '效果' }).click();
+  const effects = hasTouch
+    ? page.getByRole('group', { name: '調整項目' }).getByRole('button')
+    : page.getByRole('region', { name: '效果' }).getByRole('slider');
+  await expect(effects).toHaveText([/^紋理/, /^清晰度/, /^去朦朧/]);
 });
 
 test('the panel only scrolls up and down', async ({ page, hasTouch }) => {

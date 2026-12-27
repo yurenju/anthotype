@@ -15,6 +15,8 @@ async function openCurve(page: Page): Promise<Locator> {
 
 /** Where an input and an output are on the screen. */
 async function onChart(chart: Locator, [input, output]: CurvePoint) {
+  // Below the other groups of a wide screen, it can be out of sight.
+  await chart.scrollIntoViewIfNeeded();
   const box = await chart.boundingBox();
   if (!box) throw new Error('no curve');
   // The frame is 16 pixels inside.
@@ -277,7 +279,7 @@ test('pulling only works while the curve is open', async ({ page, hasTouch }) =>
   await openCurve(page);
   await page.getByRole('button', { name: '在照片上拉' }).click();
   if (hasTouch) await page.getByRole('tab', { name: '亮度' }).click();
-  else await page.getByRole('button', { name: /^曲線 / }).click();
+  else await page.getByRole('button', { name: '曲線', exact: true }).click();
   await drag(page, await patchAt(page, 3, 3), 0, -26);
   // Pulling would have asked the GPU by then.
   await readColors(page, [[0, 0]]);
