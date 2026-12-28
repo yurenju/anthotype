@@ -486,7 +486,7 @@ test('after a reset, the image of this device stays until the same one of the cl
 
 test('a preview that takes long leaves a record of where the time went', async () => {
   await all.look(B);
-  assert.deepEqual(all.records, []);
+  assert.equal(all.records.length, 0);
   await showInCloud('v1', true);
   const arrive = hold(all.slow, A);
   const decode = hold(all.slowToDecode, A);
