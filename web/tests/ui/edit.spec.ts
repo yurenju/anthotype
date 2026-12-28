@@ -100,6 +100,18 @@ test('every slider changes the photo', async ({ page }) => {
     expect(await params(page)).toEqual(defaultParams());
     expect(await readColors(page, places), name).toEqual(before);
   }
+
+  // This one only takes noise away, and starts at its lowest value.
+  await choose(page, 'noisy.dng');
+  const noisy = await readColors(page, places);
+  const denoise = await slider(page, '降噪');
+  await denoise.focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowRight');
+  await expect(denoise).toHaveAttribute('aria-valuetext', '60');
+  expect(await params(page)).toEqual({ ...defaultParams(), denoise: 60 });
+  expect(await readColors(page, places)).not.toEqual(noisy);
+  await denoise.dblclick();
+  expect(await readColors(page, places)).toEqual(noisy);
 });
 
 /** A TIFF whose one entry claims four billion values, more than the memory can hold. */

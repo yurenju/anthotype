@@ -8,6 +8,8 @@ pub const TEMPERATURE_RANGE: std::ops::RangeInclusive<f64> = 2000.0..=50_000.0;
 pub const TINT_RANGE: std::ops::RangeInclusive<f64> = -150.0..=150.0;
 /// For everything that has no unit.
 pub const AMOUNT_RANGE: std::ops::RangeInclusive<f64> = -100.0..=100.0;
+/// For what can only be added.
+pub const STRENGTH_RANGE: std::ops::RangeInclusive<f64> = 0.0..=100.0;
 
 /// All edits of one photo. Holds no pixels and nothing tied to a resolution.
 /// 0 or a missing field means no change.
@@ -34,6 +36,8 @@ pub struct Params {
     pub clarity: f64,
     #[serde(default)]
     pub dehaze: f64,
+    #[serde(default)]
+    pub denoise: f64,
     #[serde(default)]
     pub vibrance: f64,
     #[serde(default)]
@@ -70,6 +74,7 @@ impl Default for Params {
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
+            denoise: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
             curve: Curves::default(),
@@ -120,6 +125,7 @@ impl Params {
         ] {
             check(name, amount, &AMOUNT_RANGE)?;
         }
+        check("denoise", params.denoise, &STRENGTH_RANGE)?;
         params.curve.check()?;
         if let Some(crop) = &params.crop {
             crop.check()?;
@@ -178,6 +184,10 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"dehaze":100.5}"#,
                 "dehaze",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"denoise":-1}"#,
+                "denoise",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"texture":"x"}"#,

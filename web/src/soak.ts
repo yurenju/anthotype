@@ -127,6 +127,7 @@ async function runSoak(
       texture: Math.round(100 * wave(0.75)),
       clarity: Math.round(100 * wave(0.65)),
       dehaze: Math.round(100 * wave(0.55)),
+      denoise: Math.round(50 + 50 * wave(0.85)),
       vibrance: Math.round(60 * wave(0.5)),
       saturation: Math.round(40 * wave(1)),
       curve: {

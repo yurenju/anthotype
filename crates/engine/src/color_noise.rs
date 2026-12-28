@@ -29,7 +29,7 @@ pub(crate) const BORDER: u32 = (ROUNDS[0].0 * ROUNDS[0].1 + ROUNDS[1].0 * ROUNDS
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Uniforms {
-    luminance: [f32; 4],
+    pub luminance: [f32; 4],
     shot: [f32; 4],
     read: [f32; 4],
     pub origin: [i32; 2],
@@ -73,6 +73,12 @@ impl Uniforms {
             count: 0,
         }
     }
+
+    /// The two parts of the variance of the brightness, for gray places.
+    pub fn of_brightness(&self) -> (f32, f32) {
+        let sum = |parts: &[f32; 4]| (0..3).map(|c| self.luminance[c].powi(2) * parts[c]).sum();
+        (sum(&self.shot), sum(&self.read))
+    }
 }
 
 pub(crate) struct ColorNoise {
@@ -83,7 +89,9 @@ pub(crate) struct ColorNoise {
 
 /// Reused for every tile.
 pub(crate) struct Cells {
-    means: Texture,
+    /// After `draw`, the color of every cell without noise. Alpha is the lens
+    /// shading factor.
+    pub means: Texture,
     smoothed: Texture,
 }
 

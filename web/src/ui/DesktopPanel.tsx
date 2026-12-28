@@ -1,7 +1,7 @@
 import { Collapsible } from '@base-ui/react/collapsible';
 import { ChevronDown, ChevronUp, Crop, SlidersVertical } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
+import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, exporter, useEditor } from '../app.ts';
 import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
@@ -71,6 +71,11 @@ function Adjustments({ cropping }: { cropping: boolean }) {
       </Group>
       <Group title="效果">
         {EFFECTS.map((adjustment) => (
+          <Slider key={adjustment.id} adjustment={adjustment} />
+        ))}
+      </Group>
+      <Group title="細節">
+        {DETAIL.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
       </Group>

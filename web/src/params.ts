@@ -54,6 +54,8 @@ export interface Params {
   texture: number;
   clarity: number;
   dehaze: number;
+  /** From 0 to 100, because there is nothing to take away. */
+  denoise: number;
   vibrance: number;
   saturation: number;
   /** Points from left to right. A curve is flat outside of them. */
@@ -100,6 +102,7 @@ export const defaultParams = (): Params => ({
   texture: 0,
   clarity: 0,
   dehaze: 0,
+  denoise: 0,
   vibrance: 0,
   saturation: 0,
   curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },

@@ -9,7 +9,14 @@ test(
     await choose(page, 'white-xy.dng');
     const width = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await width()).toBeLessThanOrEqual(360);
-    await expect(page.getByRole('tab')).toHaveText(['亮度', '顏色', '效果', '曲線', '裁切']);
+    await expect(page.getByRole('tab')).toHaveText([
+      '亮度',
+      '顏色',
+      '效果',
+      '細節',
+      '曲線',
+      '裁切',
+    ]);
     for (const name of ['曝光', '色溫', '色調']) {
       await expect(await slider(page, name)).toBeInViewport({ ratio: 1 });
     }
@@ -68,7 +75,7 @@ test('another tab does not make the photo jump', { tag: '@phone' }, async ({ pag
 test('the panel has its groups in order, and they can be closed', async ({ page }) => {
   await open(page);
   const panel = page.getByRole('complementary', { name: '調整' });
-  await expect(panel.getByRole('heading')).toHaveText(['亮度', '顏色', '效果', '曲線']);
+  await expect(panel.getByRole('heading')).toHaveText(['亮度', '顏色', '效果', '細節', '曲線']);
   // It only scrolls up and down. Test browsers hide scroll bars. On Windows,
   // one takes 17 pixels.
   const [content, visible] = await panel.evaluate((element) => {

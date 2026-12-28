@@ -3,9 +3,11 @@
 //! colors chosen here.
 
 mod dng;
+mod random;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
 use dng::Value;
+pub use random::Random;
 
 /// Olympus E-M5 Mark II under D65, as published by Adobe.
 pub const XYZ_TO_CAMERA: Mat3 = [
@@ -14,7 +16,7 @@ pub const XYZ_TO_CAMERA: Mat3 = [
     [-0.0512, 0.1354, 0.5512],
 ];
 
-/// Size of the shown area, and the masked border around the active area.
+/// Size of the shown area unless `Sample::times` is larger, and the masked border around the active area.
 pub const WIDTH: u32 = 96;
 pub const HEIGHT: u32 = 64;
 pub const PATCH: u32 = 16;
@@ -66,6 +68,10 @@ pub enum Scene {
 #[derive(Clone)]
 pub struct Sample {
     pub scene: Scene,
+    /// The photo has this many times the normal width and height.
+    pub times: u32,
+    /// Adds the noise of a small sensor at ISO 3200.
+    pub noise: bool,
     /// Colors of the 2 x 2 block at the corner of the active area.
     pub cfa: &'static str,
     /// Left and top border outside the active area.
@@ -99,6 +105,8 @@ impl Default for Sample {
     fn default() -> Self {
         Self {
             scene: Scene::Patches,
+            times: 1,
+            noise: false,
             cfa: "RGGB",
             border: [0, 0],
             black: [256; 4],
@@ -131,7 +139,16 @@ pub const LOCAL_GAIN_WEIGHTS: [f32; 5] = [0.1, 0.25, 0.05, 0.2, 0.4];
 /// Hues, saturations and values of the look table.
 const LOOK_SIZE: [u32; 3] = [6, 3, 5];
 
+/// Variance of a noisy sample as `SHOT * sample + READ`. Samples go from 0 at
+/// black to 1 at white.
+pub const SHOT: f64 = 0.002;
+pub const READ: f64 = 0.000_01;
+
 impl Sample {
+    fn size(&self) -> [u32; 2] {
+        [WIDTH * self.times, HEIGHT * self.times]
+    }
+
     /// Camera color of a neutral surface. The largest channel is 1.
     pub fn neutral(&self) -> Vec3 {
         let neutral = color::apply(&XYZ_TO_CAMERA, color::xy_to_xyz(self.white_xy));
@@ -163,12 +180,13 @@ impl Sample {
 
     /// Color of the scene as linear sRGB. 1 is white at exposure 0.
     pub fn scene_color(&self, x: u32, y: u32) -> Vec3 {
+        let patch = PATCH * self.times;
         match self.scene {
             Scene::Patches => {
-                let index = (y / PATCH).min(3) * 6 + (x / PATCH).min(5);
+                let index = (y / patch).min(3) * 6 + (x / patch).min(5);
                 PATCHES[index as usize].map(|v| color::srgb_decode(f64::from(v) / 255.0))
             }
-            Scene::Overexposed => [4.0 * f64::from(x) / f64::from(WIDTH); 3],
+            Scene::Overexposed => [4.0 * f64::from(x) / f64::from(self.size()[0]); 3],
         }
     }
 
@@ -181,9 +199,11 @@ impl Sample {
         let scale = 1.0 / white.iter().copied().fold(0.0, f64::max);
 
         let [left, top] = self.border;
+        let [width, height] = self.size();
+        let mut random = Random::new(1);
         let mut out = Vec::new();
-        for row in 0..HEIGHT + top {
-            for column in 0..WIDTH + left {
+        for row in 0..height + top {
+            for column in 0..width + left {
                 if row < top || column < left {
                     out.push(self.black[0]);
                     continue;
@@ -196,7 +216,10 @@ impl Sample {
                 let mut value = color::apply(&to_camera, self.scene_color(x, y))[channel] * scale;
                 if self.gain_map {
                     let center = |v: u32, size: u32| (f64::from(v) + 0.5) / f64::from(size);
-                    value /= Self::gain(position, center(x, WIDTH), center(y, HEIGHT));
+                    value /= Self::gain(position, center(x, width), center(y, height));
+                }
+                if self.noise {
+                    value += (SHOT * value + READ).sqrt() * random.normal();
                 }
                 let black = f64::from(self.black[position]);
                 let white = f64::from(self.white);
@@ -294,7 +317,8 @@ impl Sample {
 
     pub fn to_dng(&self) -> Vec<u8> {
         let [left, top] = self.border;
-        let (width, height) = (WIDTH + left, HEIGHT + top);
+        let [shown_width, shown_height] = self.size();
+        let (width, height) = (shown_width + left, shown_height + top);
         let cfa = self.cfa.bytes().map(|c| match c {
             b'R' => 0,
             b'G' => 1,
@@ -320,7 +344,7 @@ impl Sample {
             (50714, Value::Short(self.black.to_vec())),
             (50717, Value::Long(vec![self.white.into()])),
             (50719, Value::Long(vec![0, 0])),
-            (50720, Value::Long(vec![WIDTH, HEIGHT])),
+            (50720, Value::Long(vec![shown_width, shown_height])),
             (50829, Value::Long(vec![top, left, height, width])),
         ];
         match self.white_balance {
@@ -494,6 +518,12 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         white_xy: [0.4000, 0.3900],
         ..Default::default()
     };
+    // Large enough to measure the noise.
+    let noisy = Sample {
+        times: 3,
+        noise: true,
+        ..Default::default()
+    };
     let neutral = Sample {
         cfa: "GRBG",
         // Every position differs, and the odd border shifts the pattern.
@@ -527,6 +557,7 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
     let mut damaged = neutral.to_dng();
     damaged.truncate(damaged.len() / 2);
     vec![
+        ("noisy.dng", noisy.to_dng()),
         ("white-xy.dng", white_xy.to_dng()),
         ("neutral.dng", neutral.to_dng()),
         ("gain-map.dng", gain_map.to_dng()),

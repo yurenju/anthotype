@@ -24,7 +24,8 @@ const RADIUS: f64 = 1.0 / 320.0;
 const WIDE_RADIUS: f64 = 1.0 / 32.0;
 
 pub(crate) struct Details {
-    /// Fine and larger details, in stops.
+    /// Fine and larger details, in stops. First as the photo is, and then with
+    /// all of its grain taken away, which must not come back as a detail.
     pub texture: Texture,
 }
 
@@ -32,8 +33,8 @@ impl Details {
     /// A photo without details.
     pub fn none(gpu: &Gpu) -> Result<Self> {
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-        let texture = gpu.texture("details", (1, 1), TextureFormat::Rg16Float, usage)?;
-        gpu.upload(&texture, (1, 1), &[[f16::ZERO; 2]]);
+        let texture = gpu.texture("details", (1, 1), TextureFormat::Rgba16Float, usage)?;
+        gpu.upload(&texture, (1, 1), &[[f16::ZERO; 4]]);
         Ok(Self { texture })
     }
 }
@@ -62,17 +63,19 @@ impl DetailPasses {
         }
     }
 
-    /// `photo` is in linear Rec.2020, before the exposure.
+    /// Both are in linear Rec.2020, before the exposure.
     pub fn run(
         &mut self,
         gpu: &Gpu,
         photo: &Texture,
+        denoised: &Texture,
         surroundings: &Surroundings,
     ) -> Result<Details> {
         let size = (photo.width(), photo.height());
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
-        let lines = gpu.texture("detail-lines", size, TextureFormat::Rgba16Float, usage)?;
-        let texture = gpu.texture("details", size, TextureFormat::Rg16Float, usage)?;
+        let lines = || gpu.texture("detail-lines", size, TextureFormat::Rgba16Float, usage);
+        let (lines, denoised_lines) = (lines()?, lines()?);
+        let texture = gpu.texture("details", size, TextureFormat::Rgba16Float, usage)?;
         let [r, g, b] = color::rec2020_luminance().map(|v| v as f32);
         let uniforms = Uniforms {
             luminance: [r, g, b, 0.0],
@@ -81,8 +84,10 @@ impl DetailPasses {
             wide_radius: WIDE_RADIUS as f32,
             padding: 0,
         };
-        self.lines.draw(gpu, &uniforms, &[photo], &lines, None);
-        let inputs = [&lines, &surroundings.brightness];
+        for (from, to) in [(photo, &lines), (denoised, &denoised_lines)] {
+            self.lines.draw(gpu, &uniforms, &[from], to, None);
+        }
+        let inputs = [&lines, &surroundings.brightness, &denoised_lines];
         self.details.draw(gpu, &uniforms, &inputs, &texture, None);
         gpu.check()?;
         Ok(Details { texture })

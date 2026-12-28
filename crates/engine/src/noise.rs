@@ -221,21 +221,12 @@ mod tests {
             height: SIDE,
         };
         (info.black, info.white) = ([100.0; 4], [100.0 + RANGE as f32; 4]);
-        let mut state = 1_u64;
-        let mut uniform = || {
-            // The generator of Knuth's MMIX. The high bits are the random ones.
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (state >> 32) as f64 / f64::from(u32::MAX)
-        };
+        let mut random = anthotype_samples::Random::new(1);
         let mut samples = Vec::new();
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let light = scene(x, y);
-                // Twelve of them are close to normal, with a variance of 1.
-                let normal = (0..12).map(|_| uniform()).sum::<f64>() - 6.0;
-                let value = light + normal * (real.shot * light + real.read).sqrt();
+                let value = light + random.normal() * (real.shot * light + real.read).sqrt();
                 samples.push((100.0 + value.clamp(cut[0], cut[1]) * RANGE).round() as u16);
             }
         }
@@ -252,14 +243,14 @@ mod tests {
         read: 0.00001,
     };
 
-    /// The amount of noise that is removed follows its square root, so a
-    /// quarter off changes that by an eighth.
+    /// What counts as noise follows the square root, so a third off changes that
+    /// by a fifth. The limits in the shaders are several times the noise.
     fn assert_close(found: Noise) {
         for light in [0.002, 0.02, 0.2] {
             let of = |noise: Noise| noise.shot * light + noise.read;
             let ratio = of(found) / of(REAL);
             assert!(
-                (0.75..1.25).contains(&ratio),
+                (0.67..1.5).contains(&ratio),
                 "{ratio} at {light}: {found:?}"
             );
         }

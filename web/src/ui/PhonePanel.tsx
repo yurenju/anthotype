@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs';
-import { Aperture, Crop, Droplet, Spline, Sun } from 'lucide-react';
+import { Aperture, Crop, Droplet, Focus, Spline, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { type Adjustment, COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
+import { type Adjustment, COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { asShotLight, editor, useCanEdit, useEditor } from '../app.ts';
 import { PhoneCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
@@ -13,6 +13,7 @@ const TABS = [
   { id: 'light', label: '亮度', Icon: Sun },
   { id: 'color', label: '顏色', Icon: Droplet },
   { id: 'effects', label: '效果', Icon: Aperture },
+  { id: 'detail', label: '細節', Icon: Focus },
   { id: 'curve', label: '曲線', Icon: Spline },
   { id: 'crop', label: '裁切', Icon: Crop },
 ];
@@ -40,6 +41,9 @@ export function PhonePanel() {
       </Tabs.Panel>
       <Tabs.Panel value="effects" keepMounted>
         <OneAtATime adjustments={EFFECTS} />
+      </Tabs.Panel>
+      <Tabs.Panel value="detail" keepMounted>
+        <OneAtATime adjustments={DETAIL} />
       </Tabs.Panel>
       {/* Not kept, because dragging on the photo depends on it being open. */}
       <Tabs.Panel value="curve">

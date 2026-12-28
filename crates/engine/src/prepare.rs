@@ -4,6 +4,7 @@
 
 use crate::color_noise::{self, CELL, Cells, ColorNoise};
 use crate::gpu::Gpu;
+use crate::grain::{self, Grain, GrainTile};
 use crate::noise::Noise;
 use crate::pass::Pass;
 use crate::platform;
@@ -18,7 +19,7 @@ const TILE: u32 = 1024;
 const DEMOSAIC_BORDER: i32 = 2;
 const HIGHLIGHT_BORDER: i32 = 1;
 /// Extra pixels that removing the noise reads around a tile.
-const NOISE_BORDER: u32 = color_noise::BORDER;
+const NOISE_BORDER: u32 = color_noise::BORDER + grain::BORDER;
 
 /// Side of the textures for a tile with this many pixels. There is room for the
 /// pixels around it, and both ends are at a whole cell of the color noise.
@@ -65,7 +66,16 @@ pub(crate) struct Prepare {
     mosaic: Pass,
     demosaic: Pass,
     color_noise: ColorNoise,
+    grain: Grain,
     resize: Pass,
+}
+
+/// A photo that is ready to draw.
+pub(crate) struct Prepared {
+    /// Balanced camera color. Alpha tells how much of a pixel is blown out.
+    pub preview: Texture,
+    /// What denoising takes from every channel. See grain.rs.
+    pub grain: Texture,
 }
 
 /// The tile textures, reused for every tile.
@@ -77,6 +87,7 @@ pub(crate) struct TileTextures {
     /// Balanced camera color without color noise. Alpha tells how much of a
     /// pixel is blown out.
     pub clean: Texture,
+    pub grain: GrainTile,
     gains: Texture,
     noise: Noise,
 }
@@ -112,6 +123,7 @@ impl TileTextures {
             rgb: gpu.texture("rgb", (width, height), TextureFormat::Rgba16Float, target)?,
             cells: Cells::new(gpu, (width, height))?,
             clean: gpu.texture("clean", (width, height), TextureFormat::Rgba16Float, target)?,
+            grain: GrainTile::new(gpu, (width, height))?,
             gains,
             noise: Noise::measure(info, samples),
         })
@@ -132,6 +144,7 @@ impl Drop for TileTextures {
             texture.destroy();
         }
         self.cells.destroy();
+        self.grain.destroy();
     }
 }
 
@@ -183,12 +196,12 @@ impl Prepare {
             mosaic: Pass::new(gpu, "mosaic", include_str!("mosaic.wgsl")),
             demosaic: Pass::new(gpu, "demosaic", include_str!("demosaic.wgsl")),
             color_noise: ColorNoise::new(gpu),
+            grain: Grain::new(gpu),
             resize: Pass::new(gpu, "resize", include_str!("resize.wgsl")),
         }
     }
 
-    /// Returns balanced camera color, scaled to `long_edge`. Alpha tells how
-    /// much of a pixel is blown out.
+    /// Returns the photo scaled to `long_edge`.
     pub async fn run(
         &mut self,
         gpu: &Gpu,
@@ -196,7 +209,7 @@ impl Prepare {
         samples: &[u16],
         long_edge: Option<u32>,
         mut sink: Option<&mut StageSink>,
-    ) -> Result<Texture> {
+    ) -> Result<Prepared> {
         check_samples(info, samples)?;
         let crop = info.crop;
         let size = preview_size(crop, long_edge);
@@ -208,6 +221,8 @@ impl Prepare {
                 | TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::COPY_SRC,
         )?;
+        let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+        let grain = gpu.texture("grain", size, TextureFormat::R16Float, usage)?;
         let tiles = TileTextures::new(
             gpu,
             info,
@@ -247,8 +262,9 @@ impl Prepare {
                     padding: 0,
                 };
                 let region = Some([x, y, width, height]);
-                self.resize
-                    .draw(gpu, &uniforms, &[&tiles.clean], &preview, region);
+                for (from, to) in [(&tiles.clean, &preview), (&tiles.grain.grain, &grain)] {
+                    self.resize.draw(gpu, &uniforms, &[from], to, region);
+                }
                 gpu.check()?;
                 platform::yield_now().await;
             }
@@ -256,7 +272,7 @@ impl Prepare {
         if let Some(sink) = sink {
             sink.add_whole(gpu, Stage::Resize, &preview).await?;
         }
-        Ok(preview)
+        Ok(Prepared { preview, grain })
     }
 
     /// A smaller copy of a prepared photo. Each pixel is the mean of its area.
@@ -299,8 +315,8 @@ impl Prepare {
         self.resize.draw(gpu, &uniforms, &[picture], target, region);
     }
 
-    /// Fills `tiles.clean` with this area of the sensor and some pixels around
-    /// it. Returns the texel where the area starts.
+    /// Fills `tiles.clean` and `tiles.grain` with this area of the sensor and some
+    /// pixels around it. Returns the texel where the area starts.
     pub async fn draw_tile(
         &mut self,
         gpu: &Gpu,
@@ -386,6 +402,13 @@ impl Prepare {
             &tiles.gains,
             &tiles.cells,
             &tiles.clean,
+        );
+        self.grain.draw(
+            gpu,
+            &color_noise,
+            &tiles.clean,
+            &tiles.cells.means,
+            &tiles.grain,
         );
         if let Some(sink) = sink {
             sink.add_tile(gpu, Stage::Demosaic, &tiles.rgb, before, area)

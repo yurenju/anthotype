@@ -1,37 +1,14 @@
 //! Adds a known noise to a clean scene. What comes out has to be closer to the
 //! clean scene, which is therefore the expected result.
 
-use anthotype_engine::{Engine, FullSize, Stage, StageImage};
+use anthotype_engine::{Engine, FullSize, Params, Stage, StageImage};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{GainMap, RawInfo, Rect};
-use anthotype_samples::Sample;
+use anthotype_samples::{READ, Random, SHOT, Sample};
 use pollster::block_on;
 
 const BLACK: f64 = 500.0;
 const WHITE: f64 = 16_000.0;
-/// Variance of a sample from 0 to 1, about that of a small sensor at ISO 3200.
-const SHOT: f64 = 0.002;
-const READ: f64 = 0.000_01;
-
-/// Random numbers that are the same in every run.
-struct Random(u64);
-
-impl Random {
-    fn uniform(&mut self) -> f64 {
-        // SplitMix64.
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        (z ^ (z >> 31)) as f64 / u64::MAX as f64
-    }
-
-    /// Normally distributed, with a variance of 1.
-    fn normal(&mut self) -> f64 {
-        let radius = (-2.0 * self.uniform().max(1e-300).ln()).sqrt();
-        radius * (std::f64::consts::TAU * self.uniform()).cos()
-    }
-}
 
 fn info(width: u32, height: u32) -> RawInfo {
     let sample = Sample::default().to_dng();
@@ -63,7 +40,7 @@ fn gain_map() -> GainMap {
 /// What the sensor sees of a scene in balanced camera color. `noise` multiplies
 /// the standard deviation.
 fn samples(info: &RawInfo, noise: f64, scene: impl Fn(u32, u32) -> Vec3) -> Vec<u16> {
-    let mut random = Random(1);
+    let mut random = Random::new(1);
     let mut out = Vec::new();
     for y in 0..info.height {
         for x in 0..info.width {
@@ -300,25 +277,28 @@ fn a_clean_photo_hardly_changes() {
 
 /// Another crop puts the edges of the tiles somewhere else.
 #[test]
-fn removing_color_noise_leaves_no_seams() {
+fn removing_noise_leaves_no_seams() {
     let (width, height) = (1500, 1100);
     let mut info = info(width, height);
     info.gain_map = Some(gain_map());
     let scene = |x: u32, y: u32| COLORS[((x / 37 + y / 53) % 6) as usize];
     let samples = samples(&info, 1.0, scene);
-    let whole = Result::new(&info, &samples).after;
+    let denoised = |info: &RawInfo| drawn(info, &samples, 100.0, Stage::Denoise, None);
+    let whole = [Result::new(&info, &samples).after, denoised(&info)];
     info.crop = Rect {
         x: 301,
         y: 45,
         width: width - 301,
         height: height - 45,
     };
-    let part = Result::new(&info, &samples).after;
-    for y in 0..part.height {
-        for x in 0..part.width {
-            let expected = pixel(&whole, x + info.crop.x, y + info.crop.y);
-            let actual = pixel(&part, x, y);
-            assert_eq!(actual, expected, "at {x}, {y}");
+    let part = [Result::new(&info, &samples).after, denoised(&info)];
+    for (whole, part) in whole.iter().zip(&part) {
+        for y in 0..part.height {
+            for x in 0..part.width {
+                let expected = pixel(whole, x + info.crop.x, y + info.crop.y);
+                let actual = pixel(part, x, y);
+                assert_eq!(actual, expected, "at {x}, {y}");
+            }
         }
     }
 }
@@ -348,9 +328,192 @@ fn an_export_has_as_little_noise() {
     info.gain_map = Some(gain_map());
     let samples = samples(&info, 1.0, |x, y| COLORS[((x / 37 + y / 53) % 6) as usize]);
     let mut engine = block_on(Engine::headless()).unwrap();
+    let params = Params {
+        denoise: 100.0,
+        ..Params::default()
+    };
+    engine.set_params(params).unwrap();
     block_on(engine.load_raw(info, &samples, None)).unwrap();
     let whole = block_on(engine.read_pixels()).unwrap();
     let parts = block_on(engine.read_whole_full_size(&samples, FullSize::default())).unwrap();
     assert_eq!((parts.width, parts.height), (whole.width, whole.height));
     assert!(parts.pixels == whole.pixels);
+}
+
+/// One step of drawing a photo in all its pixels, or with a shorter long edge.
+fn drawn(
+    info: &RawInfo,
+    samples: &[u16],
+    denoise: f64,
+    stage: Stage,
+    long_edge: Option<u32>,
+) -> StageImage {
+    let params = Params {
+        denoise,
+        ..Params::default()
+    };
+    drawn_with(info, samples, params, stage, long_edge)
+}
+
+fn drawn_with(
+    info: &RawInfo,
+    samples: &[u16],
+    params: Params,
+    stage: Stage,
+    long_edge: Option<u32>,
+) -> StageImage {
+    let mut engine = block_on(Engine::headless()).unwrap();
+    engine.set_params(params).unwrap();
+    let images = block_on(engine.dump_stages(info.clone(), samples, long_edge)).unwrap();
+    images.into_iter().find(|i| i.stage == stage).unwrap()
+}
+
+/// Mean and standard deviation.
+fn spread(values: &[f64]) -> (f64, f64) {
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    let squares = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
+    (mean, (squares / values.len() as f64).sqrt())
+}
+
+fn rec2020_brightness(v: Vec3) -> f64 {
+    let shares = color::rec2020_luminance();
+    (0..3).map(|c| shares[c] * v[c]).sum()
+}
+
+#[test]
+fn more_denoising_leaves_less_grain() {
+    let info = info(3 * PATCH, 2 * PATCH);
+    let samples = samples(&info, 1.0, patches);
+    let grain = [0.0, 25.0, 50.0, 100.0].map(|denoise| {
+        let image = drawn(&info, &samples, denoise, Stage::Denoise, None);
+        [0, 1, 2, 3, 4, 5].map(|i| {
+            let (left, top) = (i % 3 * PATCH, i / 3 * PATCH);
+            let values: Vec<f64> = (top + 8..top + PATCH - 8)
+                .flat_map(|y| (left + 8..left + PATCH - 8).map(move |x| (x, y)))
+                .map(|(x, y)| rec2020_brightness(pixel(&image, x, y)))
+                .collect();
+            spread(&values)
+        })
+    });
+    for patch in 0..COLORS.len() {
+        let [none, quarter, half, all] = [0, 1, 2, 3].map(|amount| grain[amount][patch]);
+        // The amount is the share that goes, apart from what is always left.
+        assert!(quarter.1 < 0.85 * none.1, "patch {patch}: {grain:?}");
+        assert!(half.1 < 0.65 * none.1, "patch {patch}: {grain:?}");
+        // Four times less looks as smooth as a photo with an ISO of a sixteenth.
+        assert!(all.1 < none.1 / 4.0, "patch {patch}: {grain:?}");
+        // No place gets brighter or darker by a step of 8 bits, which is 1%.
+        assert!(
+            (all.0 / none.0 - 1.0).abs() < 0.01,
+            "patch {patch}: {grain:?}"
+        );
+    }
+}
+
+#[test]
+fn denoising_keeps_strong_edges_in_place() {
+    let info = info(200, 160);
+    // At a cell of the color noise and between two.
+    for edge in [100, 102] {
+        let scene = |x: u32, _| if x < edge { [0.05; 3] } else { [0.3; 3] };
+        let samples = samples(&info, 1.0, scene);
+        // Where the brightness is halfway, between the middles of two pixels.
+        let place = |denoise| {
+            let image = drawn(&info, &samples, denoise, Stage::Denoise, None);
+            let row = |x| rec2020_brightness(mean((8..152).map(|y| pixel(&image, x, y))));
+            let left = (edge - 4..edge + 4).rfind(|x| row(*x) < 0.175).unwrap();
+            f64::from(left) + (0.175 - row(left)) / (row(left + 1) - row(left))
+        };
+        let (before, after) = (place(0.0), place(100.0));
+        // A tenth of a pixel is less than anyone can see.
+        assert!(
+            (after - before).abs() < 0.1,
+            "the edge at {edge} went from {before} to {after}"
+        );
+        // Blurring would mix some of the other side into the pixels next to it.
+        let image = drawn(&info, &samples, 100.0, Stage::Denoise, None);
+        for (x, clean) in [(edge - 3, 0.05), (edge + 2, 0.3)] {
+            let actual = rec2020_brightness(mean((8..152).map(|y| pixel(&image, x, y))));
+            assert!(
+                (actual - clean).abs() < 0.25 / 20.0,
+                "column {x}: {actual} instead of {clean}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_denoising_leaves_all_the_grain() {
+    let info = info(3 * PATCH, 2 * PATCH);
+    let samples = samples(&info, 1.0, patches);
+    let [camera, drawn] =
+        [Stage::Resize, Stage::Denoise].map(|stage| drawn(&info, &samples, 0.0, stage, None));
+    let as_shot = &info.as_shot;
+    let to_rec2020 = info
+        .color
+        .balanced_to_rec2020(as_shot.white_xy, as_shot.neutral)
+        .unwrap();
+    for y in 0..info.height {
+        for x in 0..info.width {
+            let expected = color::apply(&to_rec2020, pixel(&camera, x, y));
+            let actual = pixel(&drawn, x, y);
+            // Half floats have 11 bits, and all channels are mixed.
+            let limit = 0.002 * distance(expected, [0.0; 3]) + 1e-4;
+            assert!(
+                distance(actual, expected) < limit,
+                "at {x}, {y}: {actual:?} instead of {expected:?}"
+            );
+        }
+    }
+}
+
+/// Texture and clarity must not bring back the grain that is gone, and must not
+/// take it away twice.
+#[test]
+fn details_do_not_bring_back_the_grain() {
+    let info = info(3 * PATCH, 2 * PATCH);
+    let samples = samples(&info, 1.0, |_, _| [0.2; 3]);
+    let grain = |texture, clarity| {
+        let params = Params {
+            denoise: 100.0,
+            texture,
+            clarity,
+            ..Params::default()
+        };
+        let image = drawn_with(&info, &samples, params, Stage::Details, None);
+        let values: Vec<f64> = (8..info.height - 8)
+            .flat_map(|y| (8..info.width - 8).map(move |x| (x, y)))
+            .map(|(x, y)| rec2020_brightness(pixel(&image, x, y)))
+            .collect();
+        spread(&values).1
+    };
+    let plain = grain(0.0, 0.0);
+    // At 100, both add twice the details they find. What is left of the grain
+    // may grow by that, but the rest of it stays away.
+    assert!(grain(100.0, 0.0) < 3.0 * plain);
+    assert!(grain(0.0, 100.0) < 3.0 * plain);
+    assert!(grain(-100.0, 0.0) < 1.1 * plain);
+}
+
+/// What denoising does is found in all pixels, so a small picture shows the same
+/// as a small copy of the large one.
+#[test]
+fn denoising_is_the_same_at_every_size() {
+    let info = info(480, 320);
+    let samples = samples(&info, 1.0, patches);
+    let large = drawn(&info, &samples, 100.0, Stage::Denoise, None);
+    let small = drawn(&info, &samples, 100.0, Stage::Denoise, Some(120));
+    for y in 0..small.height {
+        for x in 0..small.width {
+            let pixels = (0..4).flat_map(|v| (0..4).map(move |u| (4 * x + u, 4 * y + v)));
+            let expected = mean(pixels.map(|(x, y)| pixel(&large, x, y)));
+            let actual = pixel(&small, x, y);
+            // Half floats have 11 bits, and both take a few steps.
+            let limit = 0.002 * expected[0].abs() + 1e-4;
+            assert!(
+                distance(actual, expected) < limit,
+                "at {x}, {y}: {actual:?} instead of {expected:?}"
+            );
+        }
+    }
 }

@@ -156,6 +156,7 @@ const PICTURES = [
   ['gain-map.dng'],
   ['overexposed.dng'],
   ['look.dng'],
+  ['noisy.dng'],
   ['look.dng', 'cropped'],
   ['look.dng', 'turned'],
 ] as const;
@@ -177,6 +178,7 @@ test('photos look the same as on the command line', async ({ page, backend }, te
       texture: 60,
       clarity: 80,
       dehaze: 50,
+      denoise: 60,
       vibrance: 40,
       saturation: -10,
       curve: {
