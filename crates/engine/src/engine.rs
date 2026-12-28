@@ -2,16 +2,17 @@ use crate::chart::Chart;
 use crate::crop::{Crop, Framing, Picture};
 use crate::curve::Curves;
 use crate::details::{self, DetailPasses, Details};
-use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Sources};
+use crate::develop::{CurveTexture, Develop, DevelopSettings, LookTextures, Part, Sources};
+use crate::full_size::{FullSize, FullSizeTextures, Plan};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
 use crate::params::{Params, WhiteBalance};
-use crate::prepare::{Prepare, scaled_size};
+use crate::prepare::{Prepare, check_samples, scaled_size};
 use crate::stages::{Stage, StageImage, StageSink};
 use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
-use anthotype_frame::{Error, ErrorCode, RawInfo, Result, temperature};
+use anthotype_frame::{Error, ErrorCode, RawInfo, Rect, Result, temperature};
 use half::f16;
 use wgpu::{TextureFormat, TextureUsages};
 
@@ -38,9 +39,28 @@ struct Photo {
     surroundings: Surroundings,
     details: Details,
     haze: Haze,
+    /// Kept between the parts of a full-size picture.
+    full_size: Option<FullSizeTextures>,
 }
 
 impl Photo {
+    fn sources<'a>(
+        &'a self,
+        preview: &'a wgpu::Texture,
+        part: Part,
+        curves: &'a CurveTexture,
+    ) -> Sources<'a> {
+        Sources {
+            preview,
+            part,
+            look: &self.look,
+            surroundings: &self.surroundings,
+            details: &self.details,
+            haze: &self.haze,
+            curves,
+        }
+    }
+
     fn picture(&self, crop: Option<&Crop>, framing: Framing) -> Result<Picture> {
         let preview = (self.preview.width(), self.preview.height());
         let (photo, orientation) = match &self.raw {
@@ -50,8 +70,20 @@ impl Photo {
         Picture::new(preview, photo, orientation, crop, framing)
     }
 
+    /// The finished picture with all pixels of the photo.
+    fn full_picture(&self, crop: Option<&Crop>) -> Result<(Picture, &RawInfo)> {
+        let raw = self.raw.as_ref().ok_or_else(no_samples)?;
+        let photo = (raw.crop.width, raw.crop.height);
+        let picture = Picture::new(photo, photo, raw.orientation, crop, Framing::Crop)?;
+        Ok((picture, raw))
+    }
+
     fn settings(&self, params: &Params, framing: Framing) -> Result<DevelopSettings> {
         let picture = self.picture(params.crop.as_ref(), framing)?;
+        self.settings_for(params, picture)
+    }
+
+    fn settings_for(&self, params: &Params, picture: Picture) -> Result<DevelopSettings> {
         let Some(raw) = &self.raw else {
             return Ok(DevelopSettings {
                 rebalance: [1.0; 3],
@@ -181,6 +213,7 @@ impl Engine {
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
             haze: Haze::none(&self.gpu)?,
+            full_size: None,
         });
         self.gpu.check()
     }
@@ -250,6 +283,7 @@ impl Engine {
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
             haze: Haze::none(&self.gpu)?,
+            full_size: None,
         };
         self.measure(&mut photo).await?;
         self.photo = Some(photo);
@@ -297,14 +331,7 @@ impl Engine {
             picture: Picture::stored(size),
             ..as_shot.clone()
         };
-        let sources = Sources {
-            preview: &small,
-            look: &photo.look,
-            surroundings: &photo.surroundings,
-            details: &photo.details,
-            haze: &photo.haze,
-            curves: &self.curves,
-        };
+        let sources = photo.sources(&small, Part::whole(&small), &self.curves);
         let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
         self.develop.draw(
             &self.gpu,
@@ -313,6 +340,7 @@ impl Engine {
             Stage::LocalGain,
             area,
             &target,
+            None,
         )?;
         Ok(target)
     }
@@ -378,6 +406,102 @@ impl Engine {
             height: size.1,
             pixels: self.gpu.read(&target, size).await?,
         })
+    }
+
+    /// Size of the finished picture when it is computed from all pixels of the
+    /// photo, also when only a smaller preview was loaded.
+    pub fn full_size(&self, options: FullSize) -> Result<(u32, u32)> {
+        let photo = self.photo.as_ref().ok_or_else(no_image)?;
+        let (picture, _) = photo.full_picture(self.params.crop.as_ref())?;
+        Ok(options.size(picture.size))
+    }
+
+    /// Parts for `read_full_size` that cover the whole picture, row by row. All
+    /// of a row have the same height.
+    pub fn full_size_tiles(&self, options: FullSize) -> Result<Vec<Rect>> {
+        let photo = self.photo.as_ref().ok_or_else(no_image)?;
+        let (picture, _) = photo.full_picture(self.params.crop.as_ref())?;
+        Ok(options.tiles(picture.size))
+    }
+
+    /// Computes a part of the finished picture from all pixels of the photo, and
+    /// nothing around it. `samples` are those that the photo was loaded from.
+    /// Highlights, haze and everything else that looks at the whole photo use
+    /// what `load_raw` measured, so parts fit together and look like the preview.
+    ///
+    /// Keeps its textures for the next part, until `free_full_size`.
+    pub async fn read_full_size(
+        &mut self,
+        samples: &[u16],
+        options: FullSize,
+        area: Rect,
+    ) -> Result<Rgba8Image> {
+        self.gpu.check()?;
+        let photo = self.photo.as_mut().ok_or_else(no_image)?;
+        let kept = photo.full_size.take();
+        let (picture, info) = photo.full_picture(self.params.crop.as_ref())?;
+        check_samples(info, samples)?;
+        check_area(area, options.size(picture.size))?;
+        let size = (info.crop.width, info.crop.height);
+        let plan = Plan::new(&picture, size, options, area);
+
+        let textures = match kept.filter(|kept| kept.fit(&plan)) {
+            Some(kept) => kept,
+            None => FullSizeTextures::new(&self.gpu, info, &plan)?,
+        };
+        let on_sensor = Rect {
+            x: info.crop.x + plan.source.x,
+            y: info.crop.y + plan.source.y,
+            ..plan.source
+        };
+        self.prepare
+            .draw_tile(&self.gpu, info, samples, &textures.tiles, on_sensor, None)
+            .await?;
+
+        let settings = photo.settings_for(&self.params, plan.picture)?;
+        let part = Part {
+            area: plan.source,
+            photo: size,
+        };
+        let developed = textures.developed.as_ref().unwrap_or(&textures.output);
+        let (width, height) = (developed.width() as f32, developed.height() as f32);
+        self.develop.draw(
+            &self.gpu,
+            photo.sources(&textures.tiles.rgb, part, &self.curves),
+            &settings,
+            Stage::Curve,
+            // One pixel of the target for each one of the picture.
+            [0.0, 0.0, width, height],
+            developed,
+            Some([0, 0, plan.developed.0, plan.developed.1]),
+        )?;
+        if textures.developed.is_some() {
+            self.prepare.reduce(
+                &self.gpu,
+                developed,
+                plan.reduce_origin,
+                plan.reduce_scale,
+                &textures.output,
+                (area.width, area.height),
+            );
+        }
+        let pixels = self
+            .gpu
+            .read(&textures.output, (area.width, area.height))
+            .await?;
+        photo.full_size = Some(textures);
+        Ok(Rgba8Image {
+            width: area.width,
+            height: area.height,
+            pixels,
+        })
+    }
+
+    /// Frees the memory that `read_full_size` keeps.
+    pub fn free_full_size(&mut self) {
+        if let Some(photo) = &mut self.photo {
+            photo.full_size = None;
+        }
     }
 
     /// Starts to count the current picture. `take_histogram` has the result
@@ -453,18 +577,12 @@ impl Engine {
         let settings = photo.settings(&self.params, framing)?;
         self.develop.draw(
             &self.gpu,
-            Sources {
-                preview: &photo.preview,
-                look: &photo.look,
-                surroundings: &photo.surroundings,
-                details: &photo.details,
-                haze: &photo.haze,
-                curves: &self.curves,
-            },
+            photo.sources(&photo.preview, Part::whole(&photo.preview), &self.curves),
             &settings,
             stage,
             area,
             target,
+            None,
         )
     }
 
@@ -486,6 +604,22 @@ fn take(gpu: &Gpu, readback: &mut Option<Readback>) -> Result<Option<Vec<[f16; 4
         *readback = Some(running);
     }
     Ok(pixels)
+}
+
+fn check_area(area: Rect, (width, height): (u32, u32)) -> Result<()> {
+    let fits = |start: u32, length: u32, max: u32| {
+        length > 0 && start.checked_add(length).is_some_and(|end| end <= max)
+    };
+    if fits(area.x, area.width, width) && fits(area.y, area.height, height) {
+        return Ok(());
+    }
+    let message = format!("{area:?} is not inside of a picture of {width} x {height}");
+    Err(Error::new(ErrorCode::ParamsInvalid, "full-size", message))
+}
+
+fn no_samples() -> Error {
+    let message = "the test chart has no full size";
+    Error::new(ErrorCode::NoImage, "full-size", message)
 }
 
 fn no_image() -> Error {

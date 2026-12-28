@@ -1,0 +1,353 @@
+//! Pictures that are put together from parts, computed from all pixels of the
+//! photo. They have to be the same as one that is computed at once.
+
+use anthotype_engine::{Crop, Engine, Frame, FullSize, Params, Rgba8Image};
+use anthotype_frame::{ErrorCode, RawInfo, Rect};
+use anthotype_samples::Sample;
+use pollster::block_on;
+
+/// A scene in linear light, without anything of a camera that changes it. Its
+/// stored size is `width` x `height`, with a border on the sensor.
+fn scene(
+    (width, height): (u32, u32),
+    orientation: u8,
+    light: impl Fn(f64, f64) -> [f64; 3],
+) -> (RawInfo, Vec<u16>) {
+    let mut info = anthotype_raw::decode(Sample::default().to_dng())
+        .unwrap()
+        .info;
+    // Odd, so that a wrong corner also gives wrong colors.
+    let (left, top) = (5, 3);
+    (info.width, info.height) = (width + 12, height + 8);
+    info.active_area = Rect {
+        x: 1,
+        y: 1,
+        width: width + 10,
+        height: height + 6,
+    };
+    info.crop = Rect {
+        x: left,
+        y: top,
+        width,
+        height,
+    };
+    info.orientation = orientation;
+    info.as_shot.neutral = [1.0; 3];
+    (info.black, info.white) = ([0.0; 4], [60_000.0; 4]);
+    let samples = (0..info.width * info.height)
+        .map(|i| {
+            let (x, y) = (i % info.width, i / info.width);
+            let at = |n: u32, corner: u32| f64::from(n) - f64::from(corner) + 0.5;
+            // RGGB, counted from the corner of the sensor.
+            let channel = (x % 2 + y % 2) as usize;
+            (light(at(x, left), at(y, top))[channel] * 60_000.0) as u16
+        })
+        .collect();
+    (info, samples)
+}
+
+/// Light areas next to dark ones, with fine structure in every direction.
+fn landscape(x: f64, y: f64) -> [f64; 3] {
+    let stops = 0.4 * (x / 5.0).sin() + 0.8 * (y / 12.0 + x / 40.0).sin() + (x / 90.0).cos() - 3.0;
+    let warm = 0.15 * (y / 30.0).sin();
+    [stops + warm, stops, stops - warm].map(f64::exp2)
+}
+
+/// Everything that looks at what is around a pixel, and curves the colors.
+fn wide_edits(crop: Option<Crop>) -> Params {
+    Params {
+        exposure: 0.3,
+        highlights: -100.0,
+        shadows: 100.0,
+        texture: 60.0,
+        clarity: 100.0,
+        dehaze: 80.0,
+        contrast: 20.0,
+        saturation: 10.0,
+        crop,
+        ..Default::default()
+    }
+}
+
+fn cropped(flip: bool, turns: u8, angle: f64, [x, y, width, height]: [f64; 4]) -> Option<Crop> {
+    let frame = Frame {
+        x,
+        y,
+        width,
+        height,
+    };
+    Some(Crop {
+        flip,
+        turns,
+        angle,
+        frame,
+        ..Default::default()
+    })
+}
+
+fn load(info: &RawInfo, samples: &[u16], long_edge: Option<u32>) -> Engine {
+    let mut engine = block_on(Engine::headless()).unwrap();
+    block_on(engine.load_raw(info.clone(), samples, long_edge)).unwrap();
+    engine
+}
+
+/// Puts these parts together.
+fn from_parts(
+    engine: &mut Engine,
+    samples: &[u16],
+    options: FullSize,
+    parts: impl IntoIterator<Item = Rect>,
+) -> Rgba8Image {
+    let (width, height) = engine.full_size(options).unwrap();
+    let mut pixels = vec![0; (width * height * 4) as usize];
+    for area in parts {
+        let part = block_on(engine.read_full_size(samples, options, area)).unwrap();
+        assert_eq!((part.width, part.height), (area.width, area.height));
+        for y in 0..area.height {
+            let from = (y * area.width * 4) as usize;
+            let to = (((area.y + y) * width + area.x) * 4) as usize;
+            let length = (area.width * 4) as usize;
+            pixels[to..to + length].copy_from_slice(&part.pixels[from..from + length]);
+        }
+    }
+    Rgba8Image {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// Parts of this size, so that a small photo has many seams.
+fn grid((width, height): (u32, u32), (across, down): (u32, u32)) -> Vec<Rect> {
+    (0..height)
+        .step_by(down as usize)
+        .flat_map(|y| (0..width).step_by(across as usize).map(move |x| (x, y)))
+        .map(|(x, y)| Rect {
+            x,
+            y,
+            width: across.min(width - x),
+            height: down.min(height - y),
+        })
+        .collect()
+}
+
+/// The largest difference of any channel, of 255.
+fn largest_difference(a: &Rgba8Image, b: &Rgba8Image) -> u8 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let pairs = a.pixels.iter().zip(&b.pixels);
+    pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+/// Both sides use the same shader and measurements. Positions are rounded a bit
+/// differently, which can move a value over the line between two steps. A seam
+/// would be more.
+const ROUNDING: u8 = 1;
+
+#[test]
+fn parts_are_the_same_as_the_whole_picture() {
+    let crops = [
+        None,
+        // Up to the corner of the photo.
+        cropped(false, 0, 0.0, [0.25, 0.25, 0.5, 0.5]),
+        cropped(true, 1, 0.0, [0.7, 0.6, 0.6, 0.8]),
+        cropped(false, 2, 9.0, [0.52, 0.47, 0.6, 0.6]),
+        cropped(true, 3, -31.0, [0.5, 0.5, 0.5, 0.5]),
+        // Its corners touch the edges of the photo.
+        cropped(false, 0, 45.0, [0.5, 0.5, 0.5656, 0.5656]),
+    ];
+    for orientation in 1..=8 {
+        let (info, samples) = scene((180, 120), orientation, landscape);
+        let mut engine = load(&info, &samples, None);
+        for crop in &crops {
+            engine.set_params(wide_edits(crop.clone())).unwrap();
+            let whole = block_on(engine.read_pixels()).unwrap();
+            for margin in [0, 7, 64] {
+                let options = FullSize {
+                    long_edge: None,
+                    margin,
+                };
+                let size = engine.full_size(options).unwrap();
+                let parts = grid(size, (61, 47));
+                let image = from_parts(&mut engine, &samples, options, parts);
+                let difference = largest_difference(&whole, &image);
+                assert!(
+                    difference <= ROUNDING,
+                    "orientation {orientation}, {crop:?}, margin {margin}: {difference}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_large_photo_has_no_seams() {
+    let (info, samples) = scene((2300, 1200), 1, landscape);
+    let mut engine = load(&info, &samples, None);
+    for crop in [None, cropped(false, 0, 20.0, [0.5, 0.5, 0.6, 0.6])] {
+        engine.set_params(wide_edits(crop)).unwrap();
+        let whole = block_on(engine.read_pixels()).unwrap();
+        let options = FullSize {
+            long_edge: None,
+            margin: 64,
+        };
+        let tiles = engine.full_size_tiles(options).unwrap();
+        assert!(tiles.len() > 1);
+        let image = from_parts(&mut engine, &samples, options, tiles);
+        assert!(largest_difference(&whole, &image) <= ROUNDING);
+    }
+}
+
+#[test]
+fn a_part_from_the_middle_needs_no_other() {
+    let (info, samples) = scene((180, 120), 6, landscape);
+    let mut engine = load(&info, &samples, None);
+    engine.set_params(wide_edits(None)).unwrap();
+    let whole = block_on(engine.read_pixels()).unwrap();
+    let area = Rect {
+        x: 50,
+        y: 70,
+        width: 20,
+        height: 30,
+    };
+    let part = block_on(engine.read_full_size(&samples, FullSize::default(), area)).unwrap();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            let i = ((y * area.width + x) * 4) as usize;
+            let j = (((area.y + y) * whole.width + area.x + x) * 4) as usize;
+            for c in 0..4 {
+                assert!(part.pixels[i + c].abs_diff(whole.pixels[j + c]) <= ROUNDING);
+            }
+        }
+    }
+}
+
+/// The preview is what the user edits, so the result has to look like it.
+#[test]
+fn it_looks_like_the_preview() {
+    // Smooth from pixel to pixel, because the preview is made smaller before the
+    // edits and not after them.
+    let smooth = |x: f64, y: f64| landscape(x / 12.0, y / 12.0);
+    let (info, samples) = scene((1440, 960), 1, smooth);
+    let mut engine = load(&info, &samples, Some(480));
+    for crop in [None, cropped(false, 1, 7.0, [0.5, 0.5, 0.6, 0.6])] {
+        engine.set_params(wide_edits(crop)).unwrap();
+        let preview = block_on(engine.read_pixels()).unwrap();
+        let options = FullSize {
+            long_edge: Some(preview.width.max(preview.height)),
+            margin: 0,
+        };
+        let tiles = engine.full_size_tiles(options).unwrap();
+        let image = from_parts(&mut engine, &samples, options, tiles);
+        assert_eq!((image.width, image.height), (preview.width, preview.height));
+        // One more than rounding, because the order of edits and averages differs.
+        let difference = largest_difference(&preview, &image);
+        assert!(difference <= ROUNDING + 1, "{difference}");
+    }
+}
+
+#[test]
+fn smaller_pictures_keep_the_light() {
+    // Columns of white and black, 16 pixels wide. Each pixel of the smaller
+    // picture has as much of both.
+    let stripes = |x: f64, _: f64| [if x.rem_euclid(32.0) < 16.0 { 0.8 } else { 0.0 }; 3];
+    let (info, samples) = scene((1600, 800), 1, stripes);
+    let mut engine = load(&info, &samples, Some(400));
+    let options = FullSize {
+        long_edge: Some(50),
+        margin: 0,
+    };
+    assert_eq!(engine.full_size(options).unwrap(), (50, 25));
+    let parts = grid((50, 25), (17, 11));
+    let image = from_parts(&mut engine, &samples, options, parts);
+    // Demosaicing makes the edges a bit brighter or darker, as much as
+    // the display can show. A mean of display values would be 115, not 170.
+    let expected = (1.055 * 0.4_f64.powf(1.0 / 2.4) - 0.055) * 255.0;
+    for (i, pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+        // The sensor goes on after the edge of the photo, but not the picture.
+        for value in &pixel[..3] {
+            let difference = (f64::from(*value) - expected).abs();
+            assert!(difference < 3.0, "pixel {i}: {value}, not {expected}");
+        }
+    }
+}
+
+#[test]
+fn sizes_that_do_not_divide_evenly_have_no_seams() {
+    let (info, samples) = scene((370, 250), 1, landscape);
+    let mut engine = load(&info, &samples, None);
+    engine
+        .set_params(wide_edits(cropped(false, 0, 5.0, [0.5, 0.5, 0.8, 0.8])))
+        .unwrap();
+    let options = FullSize {
+        long_edge: Some(101),
+        margin: 3,
+    };
+    let (width, height) = engine.full_size(options).unwrap();
+    assert_eq!(width, 101);
+    let whole = grid((width, height), (width, height));
+    let at_once = from_parts(&mut engine, &samples, options, whole);
+    let image = from_parts(
+        &mut engine,
+        &samples,
+        options,
+        grid((width, height), (17, 13)),
+    );
+    assert!(largest_difference(&at_once, &image) <= ROUNDING);
+}
+
+#[test]
+fn a_picture_never_gets_larger() {
+    let (info, samples) = scene((180, 120), 6, landscape);
+    let engine = load(&info, &samples, Some(60));
+    let size = |long_edge| {
+        let margin = 0;
+        engine.full_size(FullSize { long_edge, margin }).unwrap()
+    };
+    assert_eq!(size(None), (120, 180));
+    assert_eq!(size(Some(90)), (60, 90));
+    assert_eq!(size(Some(2048)), (120, 180));
+}
+
+/// Such as after a cancelled export.
+#[test]
+fn the_photo_can_be_edited_afterwards() {
+    let (info, samples) = scene((180, 120), 1, landscape);
+    let mut engine = load(&info, &samples, Some(90));
+    let before = block_on(engine.read_pixels()).unwrap();
+    let options = FullSize::default();
+    let first = engine.full_size_tiles(options).unwrap()[0];
+    block_on(engine.read_full_size(&samples, options, first)).unwrap();
+    engine.free_full_size();
+    let after = block_on(engine.read_pixels()).unwrap();
+    assert!(before.pixels == after.pixels);
+}
+
+#[test]
+fn wrong_requests_are_errors() {
+    let area = |x, width| Rect {
+        x,
+        y: 0,
+        width,
+        height: 10,
+    };
+    let options = FullSize::default();
+    let mut engine = block_on(Engine::headless()).unwrap();
+    let error = block_on(engine.read_full_size(&[], options, area(0, 10)));
+    assert_eq!(error.err().unwrap().code, ErrorCode::NoImage);
+    engine.load_chart().unwrap();
+    assert_eq!(
+        engine.full_size(options).unwrap_err().code,
+        ErrorCode::NoImage
+    );
+
+    let (info, samples) = scene((180, 120), 1, landscape);
+    let mut engine = load(&info, &samples, None);
+    for wrong in [area(171, 10), area(0, 0), area(u32::MAX, 2)] {
+        let error = block_on(engine.read_full_size(&samples, options, wrong));
+        assert_eq!(error.err().unwrap().code, ErrorCode::ParamsInvalid);
+    }
+    let error = block_on(engine.read_full_size(&samples[1..], options, area(0, 10)));
+    assert_eq!(error.err().unwrap().code, ErrorCode::RawCorrupt);
+    // And then it still works.
+    block_on(engine.read_full_size(&samples, options, area(170, 10))).unwrap();
+}

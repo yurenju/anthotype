@@ -20,7 +20,7 @@ struct Uniforms {
     local_gain_size: vec4u,
     // Shares of red, green, blue and the smallest channel in the brightness.
     local_gain_weights: vec4f,
-    // Grid position of the preview's corner, and its size in grid steps.
+    // Grid position of the photo's corner, and its size in grid steps.
     local_gain_origin: vec2f,
     local_gain_extent: vec2f,
     // Where the corner of the picture is in the preview, and the steps there for
@@ -64,6 +64,12 @@ struct Uniforms {
     haze_light: f32,
     // 1 when the picture is turned, so that its pixels are between others.
     is_between: u32,
+    // The preview can be a part of the photo. This is where its corner is, and
+    // the size of the whole photo, both in pixels of the preview.
+    part_origin: vec2f,
+    photo_size: vec2f,
+    // Texels of the preview that belong to the photo.
+    part_size: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -123,7 +129,7 @@ fn point_gain(column: u32, row: u32, step: f32) -> f32 {
     return mix(a, b, step - f32(low));
 }
 
-// `at` is the position in the preview, from 0 to 1.
+// `at` is the position in the photo, from 0 to 1.
 fn local_gain(color: vec3f, at: vec2f) -> f32 {
     let size = u.local_gain_size;
     let c = max(transform(u.to_prophoto, color), vec3f(0.0));
@@ -211,8 +217,8 @@ fn apply_table(color: vec3f) -> vec3f {
     return from_hsv(vec3f(hue, clamp(hsv.y * change.y, 0.0, 1.0), value));
 }
 
-// The first two channels of a map that covers the preview, between its texels.
-// `at` is the position in the preview, from 0 to 1.
+// The first two channels of a map that covers the photo, between its texels.
+// `at` is the position in the photo, from 0 to 1.
 fn map_at(map: texture_2d<f32>, at: vec2f) -> vec2f {
     let size = vec2f(textureDimensions(map));
     let grid = clamp(at * size - 0.5, vec2f(0.0), size - 1.0);
@@ -397,7 +403,7 @@ fn rebalance(camera: vec4f) -> vec3f {
 
 // The balanced preview at any position, which counts pixels from the corner.
 fn preview_between(position: vec2f) -> vec3f {
-    let last = vec2i(textureDimensions(preview)) - 1;
+    let last = vec2i(u.part_size) - 1;
     let first = floor(position - 0.5);
     let f = position - 0.5 - first;
     var across = shares(f.x);
@@ -433,7 +439,7 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         balanced = preview_between(source);
     }
     var color = transform(u.to_rec2020, balanced);
-    let at = source / vec2f(textureDimensions(preview));
+    let at = (source + u.part_origin) / u.photo_size;
     if u.last_stage >= 1u && u.local_gain_size.z > 0u {
         color *= local_gain(color, at);
     }

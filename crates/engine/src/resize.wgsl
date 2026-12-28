@@ -1,4 +1,5 @@
-// Averages the area of the full-size photo that each preview pixel covers.
+// Averages the area of the full-size photo that each preview pixel covers. Also
+// makes finished pictures smaller.
 
 struct Uniforms {
     // Sensor position of the preview's corner, and sensor pixels per pixel.
@@ -6,6 +7,9 @@ struct Uniforms {
     scale: vec2f,
     // Sensor position of the first texel of the source.
     source_origin: vec2i,
+    // 1 when the source is a finished picture, with sRGB encoded values. Those
+    // are averaged as light, or fine lines and small lights would get darker.
+    is_display: u32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -14,6 +18,17 @@ struct Uniforms {
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+fn decode(v: vec4f) -> vec4f {
+    let light = select(pow((v.rgb + 0.055) / 1.055, vec3f(2.4)), v.rgb / 12.92, v.rgb <= vec3f(0.04045));
+    return vec4f(light, v.a);
+}
+
+fn encode(light: vec4f) -> vec4f {
+    let v = light.rgb;
+    let encoded = select(1.055 * pow(v, vec3f(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3f(0.0031308));
+    return vec4f(encoded, light.a);
 }
 
 @fragment
@@ -30,9 +45,16 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
             let weight = width * height;
             // Rounding can add a sliver past the edge. Its weight is near 0.
             let at = clamp(vec2i(x, y) - u.source_origin, vec2i(0), size - 1);
-            sum += textureLoad(source, at, 0) * weight;
+            var value = textureLoad(source, at, 0);
+            if u.is_display == 1u {
+                value = decode(value);
+            }
+            sum += value * weight;
             total += weight;
         }
+    }
+    if u.is_display == 1u {
+        return encode(sum / total);
     }
     return sum / total;
 }

@@ -238,6 +238,8 @@ impl Gpu {
             platform::yield_now().await;
         }
         let pixels = readback.pixels()?;
+        // Frees the memory now and not with the next garbage collection.
+        readback.buffer.destroy();
         self.check()?;
         Ok(pixels)
     }
