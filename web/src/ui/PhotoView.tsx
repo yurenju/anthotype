@@ -1,10 +1,11 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { editor, exporter, useEditor, useToast } from '../app.ts';
+import { editor, exporter, useCanEdit, useEditor, useToast } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { useStore } from '../store.ts';
+import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
 import { CropFrame } from './CropFrame.tsx';
 import { ICON } from './icon.ts';
 import { usePhotoGestures } from './use-photo-gestures.ts';
@@ -31,9 +32,32 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
       <div ref={photo} className={styles.photo} />
       {cropping && <CropFrame stageRef={stage} photoRef={photo} padding={cropPadding} />}
+      {!cropping && <Zoom />}
       <Message onChoose={onChoose} />
       <div role="status">{toast && <span className={styles.toast}>{toast}</span>}</div>
     </main>
+  );
+}
+
+/** How large the photo is shown, or the way to see its details. */
+function Zoom() {
+  const canEdit = useCanEdit();
+  const ratio = useZoom(ratioText);
+  const isOffered = useZoom(offersFullSize);
+  if (!canEdit) return null;
+  return (
+    <>
+      {ratio && (
+        <span id="ratio" className={styles.ratio}>
+          {ratio}
+        </span>
+      )}
+      {isOffered && (
+        <button type="button" className={styles.full} onClick={zoomToFullSize}>
+          放大到 100%
+        </button>
+      )}
+    </>
   );
 }
 

@@ -6,6 +6,7 @@ let lastFrame = 0;
 
 const saved = new Map<string, string>();
 Object.assign(globalThis, {
+  devicePixelRatio: 1,
   // The page asks the GPU now and then whether it is still there. A test does
   // that itself, and could not end otherwise.
   setInterval: () => 0,

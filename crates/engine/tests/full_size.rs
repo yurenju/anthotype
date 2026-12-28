@@ -1,7 +1,7 @@
 //! Pictures that are put together from parts, computed from all pixels of the
 //! photo. They have to be the same as one that is computed at once.
 
-use anthotype_engine::{Crop, Engine, Frame, FullSize, Params, Rgba8Image};
+use anthotype_engine::{Crop, Engine, Frame, FullSize, Params, Rgba8Image, View};
 use anthotype_frame::{ErrorCode, RawInfo, Rect};
 use anthotype_samples::Sample;
 use pollster::block_on;
@@ -372,4 +372,154 @@ fn wrong_requests_are_errors() {
     assert_eq!(error.err().unwrap().code, ErrorCode::RawCorrupt);
     // And then it still works.
     block_on(engine.read_full_size(&samples, options, area(170, 10))).unwrap();
+}
+
+/// Computes what a view shows, and stops after some pieces.
+fn compute_closeup(engine: &mut Engine, info: &RawInfo, samples: &[u16], view: View, most: usize) {
+    engine.start_closeup(view).unwrap();
+    let mut computed = 0;
+    while let Some(rows) = engine.next_closeup().unwrap() {
+        if computed == most {
+            return;
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let row = |y: u32| (y * info.width) as usize;
+        let part = &samples[row(rows.start)..row(rows.end)];
+        engine.compute_closeup(part).unwrap();
+        computed += 1;
+    }
+}
+
+fn pixel_view([x, y, width, height]: [u32; 4]) -> View {
+    View {
+        area: [x, y, width, height].map(f64::from),
+        size: (width, height),
+    }
+}
+
+/// The same place of the finished picture, as an export has it.
+fn exported(engine: &mut Engine, samples: &[u16], [x, y, width, height]: [u32; 4]) -> Rgba8Image {
+    let area = Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let part = engine.read_full_size(samples, FullSize::default(), area);
+    let part = block_on(part).unwrap();
+    engine.free_full_size();
+    part
+}
+
+/// The mean difference of all channels, of 255.
+fn mean_difference(a: &Rgba8Image, b: &Rgba8Image) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let pairs = a.pixels.iter().zip(&b.pixels);
+    let sum: u32 = pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+    f64::from(sum) / a.pixels.len() as f64
+}
+
+#[test]
+fn a_view_at_100_percent_has_the_pixels_of_the_export() {
+    for (orientation, crop) in [
+        (1, None),
+        (6, cropped(true, 0, 0.0, [0.5, 0.5, 0.9, 0.8])),
+        (3, cropped(false, 1, 0.0, [0.45, 0.5, 0.8, 0.9])),
+        // Between the pixels of the photo, but at the same places as the export.
+        (1, cropped(false, 0, 7.0, [0.5, 0.5, 0.7, 0.7])),
+    ] {
+        let (info, samples) = scene((900, 700), orientation, landscape);
+        let mut engine = load(&info, &samples, Some(300));
+        let edits = Params {
+            denoise: 50.0,
+            sharpen: 100.0,
+            ..wide_edits(crop.clone())
+        };
+        engine.set_params(edits).unwrap();
+        // Then moves, so that a part of it is used again.
+        for place in [[100, 60, 300, 250], [130, 170, 300, 250]] {
+            let view = pixel_view(place);
+            compute_closeup(&mut engine, &info, &samples, view, usize::MAX);
+            let shown = block_on(engine.read_view(view)).unwrap();
+            let expected = exported(&mut engine, &samples, place);
+            let most = largest_difference(&shown, &expected);
+            // Turned, both read between pixels, and round positions differently.
+            let allowed = u8::from(crop.as_ref().is_some_and(|crop| crop.angle != 0.0));
+            assert!(most <= allowed, "{most} of 255 at {place:?} with {crop:?}");
+        }
+    }
+}
+
+#[test]
+fn full_pixels_are_where_the_preview_was() {
+    // Smooth, so that the preview can show it as well.
+    let (info, samples) = scene((1200, 900), 6, |x, y| {
+        [(x / 60.0).sin(), (y / 45.0).sin(), 0.0].map(|v| 0.2 + 0.1 * v)
+    });
+    for angle in [0.0, 5.0] {
+        let mut engine = load(&info, &samples, Some(600));
+        let crop = cropped(true, 1, angle, [0.5, 0.5, 0.8, 0.8]);
+        engine.set_params(wide_edits(crop)).unwrap();
+        for zoom in [0.6, 1.0, 1.7] {
+            let size = (400, 300);
+            let area = [120.5, 90.25, 400.0 / zoom, 300.0 / zoom];
+            let view = View { area, size };
+            engine.free_closeup();
+            let before = block_on(engine.read_view(view)).unwrap();
+            compute_closeup(&mut engine, &info, &samples, view, 1);
+            let between = block_on(engine.read_view(view)).unwrap();
+            compute_closeup(&mut engine, &info, &samples, view, usize::MAX);
+            let after = block_on(engine.read_view(view)).unwrap();
+            for (name, one) in [("partly", &between), ("before", &before)] {
+                let mean = mean_difference(one, &after);
+                // Moved by half a pixel of the preview, it would be 0.27.
+                assert!(mean < 0.1, "{name} {mean} of 255 at {zoom}, turned {angle}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_closeup_that_was_left_early_shows_the_preview_elsewhere() {
+    let (info, samples) = scene((1500, 1100), 1, landscape);
+    let mut engine = load(&info, &samples, Some(400));
+    let view = pixel_view([200, 100, 900, 700]);
+    let preview = block_on(engine.read_view(view)).unwrap();
+    let expected = exported(&mut engine, &samples, [200, 100, 900, 700]);
+    compute_closeup(&mut engine, &info, &samples, view, 1);
+    let started = block_on(engine.read_view(view)).unwrap();
+    let blurred = mean_difference(&preview, &expected);
+    let left = mean_difference(&started, &expected);
+    assert!(left > 0.0 && left < 0.9 * blurred, "{left} of {blurred}");
+
+    // Other edits apply at once, without computing anything.
+    let brighter = Params {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    engine.set_params(brighter).unwrap();
+    let brighter = block_on(engine.read_view(view)).unwrap();
+    let expected = exported(&mut engine, &samples, [200, 100, 900, 700]);
+    engine.free_closeup();
+    let preview = block_on(engine.read_view(view)).unwrap();
+    let left = mean_difference(&brighter, &expected);
+    assert!(left < 0.9 * mean_difference(&preview, &expected));
+
+    // Another size keeps the last complete one until it is complete itself.
+    compute_closeup(&mut engine, &info, &samples, view, usize::MAX);
+    assert_eq!(
+        largest_difference(&block_on(engine.read_view(view)).unwrap(), &expected),
+        0
+    );
+    let smaller = View {
+        area: view.area,
+        size: (600, 467),
+    };
+    engine.start_closeup(smaller).unwrap();
+    assert_eq!(
+        largest_difference(&block_on(engine.read_view(view)).unwrap(), &expected),
+        0
+    );
 }

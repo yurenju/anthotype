@@ -16,12 +16,14 @@ import {
   steps,
   toLevels,
 } from '../testing/edit-page.ts';
+import { offersFullSize, ratioText, setZoom, zoomState, zoomToFullSize } from '../zoom.ts';
 import { followPhoto } from './use-photo-gestures.ts';
 
 let stage: FakeStage;
 let leave: () => void;
 beforeEach(async () => {
-  await openPhoto();
+  // 2880 x 1920 pixels, so 100% is three times as large as the whole photo.
+  await openPhoto('photo.dng', 30);
   selectChannel('all');
   stage = new FakeStage();
   leave = followPhoto(stage as unknown as HTMLElement, stage.photo as unknown as HTMLElement, 36);
@@ -33,11 +35,7 @@ afterEach(() => {
 
 /** Center and scale of the photo. */
 function view() {
-  const [x = 0, y = 0, scale = 0] =
-    /translate\((.*)px, (.*)px\) scale\((.*)\) /
-      .exec(stage.photo.style.transform ?? '')
-      ?.slice(1)
-      .map(Number) ?? [];
+  const { x, y, scale } = zoomState().view;
   return { x: Math.round(x), y: Math.round(y), scale };
 }
 const doubleTap = (at: readonly [number, number]) => {
@@ -54,6 +52,76 @@ test('a double tap shows details at its place, and the next one the whole photo'
   assert.deepEqual(view(), { x: -430, y: 0, scale: 3 });
   doubleTap([240, 0]);
   assert.deepEqual(view(), { x: 0, y: 0, scale: 1 });
+});
+
+test('a photo that is larger than 100% already is still zoomed', async () => {
+  await openPhoto('photo.dng', 1);
+  doubleTap([0, 0]);
+  assert.equal(view().scale, 1.5);
+  assert.equal(ratioText(zoomState()), '1500%');
+  await settle();
+  // All of its pixels are on the canvas already.
+  assert.equal(editor.state.section, null);
+  doubleTap([0, 0]);
+  assert.equal(view().scale, 1);
+});
+
+test('the ratio counts pixels of the screen, and hides with the whole photo', (t) => {
+  assert.equal(ratioText(zoomState()), null);
+  doubleTap([0, 0]);
+  assert.equal(ratioText(zoomState()), '100%');
+  doubleTap([0, 0]);
+  t.after(() => void Object.assign(globalThis, { devicePixelRatio: 1 }));
+  Object.assign(globalThis, { devicePixelRatio: 2 });
+  doubleTap([0, 0]);
+  assert.equal(view().scale, 1.5);
+  assert.equal(ratioText(zoomState()), '100%');
+});
+
+test('100% is offered for the details, while the whole photo is shown', async (t) => {
+  t.after(() => setZoom({ detailOpen: false }));
+  const isOffered = () => offersFullSize(zoomState());
+  assert.equal(isOffered(), false);
+  setZoom({ detailOpen: true });
+  assert.equal(isOffered(), true);
+  zoomToFullSize();
+  assert.deepEqual(view(), { x: 0, y: 0, scale: 3 });
+  assert.equal(isOffered(), false);
+  doubleTap([0, 0]);
+  assert.equal(isOffered(), true);
+  // There is nothing more to see.
+  await openPhoto('photo.dng', 1);
+  assert.equal(isOffered(), false);
+});
+
+test('the canvas has the visible part, and moves with the photo until it is drawn again', async () => {
+  doubleTap([240, 0]);
+  await settle();
+  const { section } = editor.state;
+  // At 100%, a stage of 1032 x 712 shows as many pixels of the photo. It is 480
+  // pixels to the left, so 1440 - 516 + 480 are left of the stage.
+  assert.deepEqual(section, { area: [1404, 604, 1032, 712], width: 1032, height: 712 });
+  assert.deepEqual(gpus.screen.shown?.section, [1404, 604, 1032, 712, 1032, 712]);
+  const { style } = stage.photo;
+  assert.equal(style.transform, 'translate(-516px, -356px) scale(1)');
+  stage.drag([0, 0], [100, 40]);
+  assert.equal(style.transform, 'translate(-416px, -316px) scale(1)');
+  await settle();
+  assert.deepEqual(editor.state.section?.area, [1304, 564, 1032, 712]);
+  assert.equal(style.transform, 'translate(-516px, -356px) scale(1)');
+  doubleTap([0, 0]);
+  await settle();
+  // The preview of this photo is tiny, so all of it is drawn from its pixels too.
+  assert.deepEqual(editor.state.section?.area, [0, 0, 2880, 1920]);
+  assert.equal(style.width, '960px');
+});
+
+test('a small crop that is enlarged gets its pixels without zooming', async () => {
+  // 192 x 128 pixels, of which the preview has 96 x 64.
+  await openPhoto('photo.dng', 2);
+  await settle();
+  assert.deepEqual(editor.state.section, { area: [0, 0, 192, 128], width: 960, height: 640 });
+  assert.equal(view().scale, 1);
 });
 
 test('edits and a lost device keep the place, a new photo starts over', async () => {
@@ -84,10 +152,11 @@ test('a cropped photo also keeps its place when the device is lost', async (t) =
   editor.setParams({ ...params(), crop });
   await settle();
   doubleTap([0, 0]);
-  assert.equal(view().scale, 3);
+  // The photo is 2880 high now, and 640 on the stage.
+  assert.equal(view().scale, 4.5);
   editor.simulateDeviceLoss();
   await settle();
-  assert.equal(view().scale, 3);
+  assert.equal(view().scale, 4.5);
 });
 
 test('two fingers zoom, and the one that stays moves the photo', () => {

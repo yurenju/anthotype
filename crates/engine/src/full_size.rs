@@ -4,6 +4,7 @@
 
 use crate::crop::Picture;
 use crate::gpu::Gpu;
+use crate::noise::Noise;
 use crate::prepare::{TileTextures, covered, scale, scaled_size};
 use anthotype_frame::{RawInfo, Rect, Result};
 use wgpu::{Texture, TextureFormat, TextureUsages};
@@ -175,7 +176,7 @@ pub(crate) struct FullSizeTextures {
 }
 
 impl FullSizeTextures {
-    pub fn new(gpu: &Gpu, info: &RawInfo, samples: &[u16], plan: &Plan) -> Result<Self> {
+    pub fn new(gpu: &Gpu, info: &RawInfo, noise: Noise, plan: &Plan) -> Result<Self> {
         let room = plan.room;
         let target = TextureUsages::RENDER_ATTACHMENT;
         let developed = plan.is_smaller().then(|| {
@@ -184,7 +185,7 @@ impl FullSizeTextures {
             gpu.texture("developed", room.developed, format, usage)
         });
         Ok(Self {
-            tiles: TileTextures::new(gpu, info, samples, room.source)?,
+            tiles: TileTextures::new(gpu, info, noise, room.source)?,
             developed: developed.transpose()?,
             output: gpu.texture(
                 "output",

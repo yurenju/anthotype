@@ -55,5 +55,7 @@ createRoot(root).render(
 addEventListener('error', (event) => editor.recordBug(event.error ?? event.message));
 addEventListener('unhandledrejection', (event) => editor.recordBug(event.reason));
 
-const requested = new URLSearchParams(location.search).get('backend');
+const options = new URLSearchParams(location.search);
+editor.limitPreview(Number(options.get('preview')));
+const requested = options.get('backend');
 await editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);

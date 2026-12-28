@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  detailScale,
   FITTED,
   fit,
+  fullScale,
   keepInside,
+  maxScale,
   MAX_SCALE,
   pinch,
+  placeSection,
   spread,
   toPhoto,
+  visibleSection,
   wheelScale,
   zoom,
 } from './view.ts';
@@ -73,4 +78,69 @@ test('a wheel, lines and the fingers on a trackpad zoom at a useful speed', () =
   // But a real wheel with Ctrl is not ten times faster.
   assert.equal(wheelScale({ ...wheel, ctrlKey: true }), wheelScale(wheel));
   assert.ok(wheelScale({ ...wheel, deltaY: 100 }) < 1);
+});
+
+test('100% is one pixel of the photo on one of the screen', () => {
+  const photo = { width: 8160, height: 6120 };
+  const phone = fit(photo, { width: 412, height: 600 }, 0);
+  // 412 CSS pixels are 1081.5 of the screen.
+  assert.ok(Math.abs(fullScale(phone, photo, 2.625) - 8160 / 1081.5) < 1e-9);
+  assert.ok(Math.abs(fullScale(phone, photo, 1) - 8160 / 412) < 1e-9);
+  // More than the usual limit, which other photos keep.
+  assert.ok(maxScale(8160 / 412) > 19);
+  assert.equal(maxScale(2), MAX_SCALE);
+});
+
+test('a double tap goes to 100%, or a bit closer when the photo is there already', () => {
+  assert.equal(detailScale(7.5), 7.5);
+  // A small crop fills more pixels of the screen than it has.
+  for (const scale of [1.1, 1, 0.2]) assert.equal(detailScale(scale), 1.5);
+});
+
+test('at 100% every pixel of the canvas is a whole one of the photo', () => {
+  const full = { width: 8160, height: 6120 };
+  for (const density of [1, 1.5, 2.625]) {
+    const stage = { left: 0, top: 56, width: 412, height: 601 };
+    const fitted = fit(full, stage, 0);
+    const view = { scale: fullScale(fitted, full, density), x: 123.4, y: -77.7 };
+    const seen = { view, fitted, full, stage, density };
+    const section = visibleSection(seen);
+    assert.ok(section.area.every(Number.isInteger), `${section.area.join()} at ${density}`);
+    assert.deepEqual(section.area.slice(2), [section.width, section.height]);
+    // The canvas covers the stage, and begins on a pixel of the screen.
+    const place = placeSection(section, seen);
+    const left = (stage.left + stage.width / 2 + place.x) * density;
+    const top = (stage.top + stage.height / 2 + place.y) * density;
+    for (const edge of [left, top]) assert.ok(Math.abs(edge - Math.round(edge)) < 1e-6);
+    assert.ok(left <= stage.left * density && top <= stage.top * density);
+    assert.ok(left + section.width >= (stage.left + stage.width) * density - 1e-6);
+    assert.equal(place.scale, 1 / density);
+    assert.equal(place.width, section.width);
+  }
+});
+
+test('a photo that does not fill the stage has no canvas next to it', () => {
+  const full = { width: 4000, height: 1000 };
+  const stage = { left: 0, top: 0, width: 400, height: 600 };
+  const fitted = fit(full, stage, 0);
+  const section = visibleSection({
+    view: zoom(FITTED, 4, { x: 0, y: 0 }),
+    fitted,
+    full,
+    stage,
+    density: 1,
+  });
+  assert.deepEqual(section, { area: [1500, 0, 1000, 1000], width: 400, height: 400 });
+});
+
+test('a part from before stays on its place while zooming', () => {
+  const full = { width: 4000, height: 3000 };
+  const box = { left: 0, top: 0, ...stage };
+  const seen = { view: { scale: 10, x: 0, y: 0 }, fitted, full, stage: box, density: 1 };
+  const section = visibleSection(seen);
+  const closer = { ...seen, view: { scale: 20, x: 0, y: 0 } };
+  const place = placeSection(section, closer);
+  assert.equal(place.scale, 2);
+  // Twice as large around the middle.
+  assert.deepEqual([place.x, place.y], [-400, -600]);
 });

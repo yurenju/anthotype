@@ -3,7 +3,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use anthotype_engine::{
-    Backend, Curve, CurvePoint, DeviceHandle, Engine, Framing, FullSize, Params, Tones,
+    Backend, Curve, CurvePoint, DeviceHandle, Engine, Framing, FullSize, Params, Tones, View,
 };
 use anthotype_export::Export;
 use anthotype_frame::{Error, ErrorCode, Shot};
@@ -16,6 +16,24 @@ fn start() {
 
 fn throw(error: Error) -> JsValue {
     JsValue::from_str(&error.to_json())
+}
+
+fn view(area: &[f64], size: (u32, u32)) -> Result<View, JsValue> {
+    let area = area.try_into().map_err(|_| {
+        let message = "an area has four numbers";
+        throw(Error::new(ErrorCode::ParamsInvalid, "view", message))
+    })?;
+    Ok(View { area, size })
+}
+
+/// Fails when there is not enough memory, instead of ending the program.
+fn copy(samples: &js_sys::Uint16Array) -> Result<Vec<u16>, JsValue> {
+    let length = samples.length() as usize;
+    let mut copy = Vec::new();
+    anthotype_export::reserve(&mut copy, length).map_err(throw)?;
+    copy.resize(length, 0);
+    samples.copy_to(&mut copy);
+    Ok(copy)
 }
 
 fn framing(whole: bool) -> Framing {
@@ -217,6 +235,43 @@ impl WebEngine {
         self.engine.present(framing(whole)).map_err(throw)
     }
 
+    /// Like `present`, for a part of the finished picture. `area` is its left,
+    /// top, width and height in pixels of `fullSize`. It fills a canvas of
+    /// `width` x `height`, with what `computeCloseup` has.
+    #[wasm_bindgen(js_name = presentView)]
+    pub fn present_view(&mut self, area: &[f64], width: u32, height: u32) -> Result<(), JsValue> {
+        let view = view(area, (width, height))?;
+        self.engine.present_view(view).map_err(throw)
+    }
+
+    /// Prepares to compute that part from all pixels of the photo. What is there
+    /// already stays.
+    #[wasm_bindgen(js_name = startCloseup)]
+    pub fn start_closeup(&mut self, area: &[f64], width: u32, height: u32) -> Result<(), JsValue> {
+        let view = view(area, (width, height))?;
+        self.engine.start_closeup(view).map_err(throw)
+    }
+
+    /// The first row of the sensor that the next piece needs, and the one after
+    /// the last. Both are 0 while the GPU still works. Nothing when all is done.
+    #[wasm_bindgen(js_name = nextCloseup)]
+    pub fn next_closeup(&mut self) -> Result<Option<Vec<u32>>, JsValue> {
+        let rows = self.engine.next_closeup().map_err(throw)?;
+        Ok(rows.map(|rows| vec![rows.start, rows.end]))
+    }
+
+    /// Computes a piece from the samples of these rows.
+    #[wasm_bindgen(js_name = computeCloseup)]
+    pub fn compute_closeup(&mut self, samples: &js_sys::Uint16Array) -> Result<(), JsValue> {
+        let samples = copy(samples)?;
+        self.engine.compute_closeup(&samples).map_err(throw)
+    }
+
+    #[wasm_bindgen(js_name = freeCloseup)]
+    pub fn free_closeup(&mut self) {
+        self.engine.free_closeup();
+    }
+
     #[wasm_bindgen(js_name = readPixels)]
     pub async fn read_pixels(&mut self) -> Result<Pixels, JsValue> {
         let image = self.engine.read_pixels().await.map_err(throw)?;
@@ -259,12 +314,8 @@ impl WebEngine {
                 "the shot is not readable",
             ))
         })?;
-        let length = samples.length() as usize;
-        let mut copy = Vec::new();
-        anthotype_export::reserve(&mut copy, length).map_err(throw)?;
-        copy.resize(length, 0);
-        samples.copy_to(&mut copy);
-        self.export = Some(Export::new(&self.engine, copy, long_edge, &shot).map_err(throw)?);
+        let samples = copy(samples)?;
+        self.export = Some(Export::new(&self.engine, samples, long_edge, &shot).map_err(throw)?);
         Ok(())
     }
 

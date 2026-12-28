@@ -237,6 +237,70 @@ impl Picture {
         }
     }
 
+    /// A part that starts at `corner` and has `size` pixels, each `scale` as large
+    /// as those of this picture.
+    pub fn section(&self, corner: [f64; 2], scale: [f64; 2], size: (u32, u32)) -> Self {
+        Self {
+            size,
+            origin: self.at(corner[0], corner[1]),
+            step_x: self.step_x.map(|v| v * scale[0]),
+            step_y: self.step_y.map(|v| v * scale[1]),
+            is_between: true,
+        }
+    }
+
+    /// The same picture on a photo with fewer pixels, `scale` of these for each.
+    pub fn on_smaller(self, scale: [f64; 2]) -> Self {
+        let shrink = |v: [f64; 2]| [v[0] / scale[0], v[1] / scale[1]];
+        Self {
+            origin: shrink(self.origin),
+            step_x: shrink(self.step_x),
+            step_y: shrink(self.step_y),
+            ..self
+        }
+    }
+
+    /// The pixels (x, y, width, height) that can show something of a photo with
+    /// this size. `None` when there are none.
+    pub fn shows(&self, photo: (u32, u32)) -> Option<[u32; 4]> {
+        let [[a, b], [c, d]] = [self.step_x, self.step_y];
+        let determinant = a * d - b * c;
+        let corners = [(0, 0), (photo.0, 0), (0, photo.1), photo].map(|(x, y)| {
+            let (x, y) = (f64::from(x) - self.origin[0], f64::from(y) - self.origin[1]);
+            [(d * x - c * y) / determinant, (a * y - b * x) / determinant]
+        });
+        let range = |i: usize, length: u32| {
+            let ends = corners.map(|corner| corner[i]);
+            let low = ends.into_iter().fold(f64::INFINITY, f64::min);
+            let high = ends.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            // One more on each side, for rounding.
+            let from = (low.floor() - 1.0).clamp(0.0, length.into()) as u32;
+            let to = (high.ceil() + 1.0).clamp(0.0, length.into()) as u32;
+            (from < to).then(|| (from, to - from))
+        };
+        let (x, width) = range(0, self.size.0)?;
+        let (y, height) = range(1, self.size.1)?;
+        Some([x, y, width, height])
+    }
+
+    /// Finds out whether its pixels are exactly those of the photo. Reading
+    /// between them would make them softer.
+    pub fn aligned(self) -> Self {
+        let is_whole = |v: f64| (v - v.round()).abs() < 1e-4;
+        let is_step =
+            |[x, y]: [f64; 2]| is_whole(x) && is_whole(y) && (x.abs() + y.abs()).round() == 1.0;
+        let is_aligned =
+            self.origin.into_iter().all(is_whole) && is_step(self.step_x) && is_step(self.step_y);
+        let whole = |v: [f64; 2]| if is_aligned { v.map(f64::round) } else { v };
+        Self {
+            origin: whole(self.origin),
+            step_x: whole(self.step_x),
+            step_y: whole(self.step_y),
+            is_between: !is_aligned,
+            ..self
+        }
+    }
+
     /// The same picture on a preview whose corner is somewhere else.
     pub fn moved(self, by: [f64; 2]) -> Self {
         Self {

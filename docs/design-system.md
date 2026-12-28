@@ -1,6 +1,6 @@
 # 介面樣式
 
-介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前四批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
+介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前五批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)、[#63](https://github.com/yurenju/anthotype/issues/63)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
 
 樣子可以看[樣式比較頁](https://claude.ai/artifact/NWMyzGQuow8arrNo3HmKm7)（只有擁有者的帳號打得開），選「B 深灰、A 圓點、B 一行、B 加圖示」。頁面和這份文件不同時，以文件為準。
 
@@ -102,6 +102,8 @@
 - **開關**：44 × 26 px，關是 `track` 底加 `thumb` 圓點，開是 `text` 底加 `on-primary` 圓點。整列都可以按，說明放在名稱下面。不能用時整列變淡，說明改成原因。
 - **匯出面板**：樣子和選單一樣，右上角有關閉按鈕。匯出時沒有關閉按鈕，只有「取消」，後面變暗。進度條和備份面板的一樣。完成和失敗時，圖示在左，右邊是標題和說明，按鈕在下面占滿整列，主要的在上。面板開著時不能改後面的東西。完成或失敗時，按到面板外面不會關掉。
 - **提示訊息**：放在照片上方中間，半透明黑底。只用來顯示拖拉中的數值和剛完成的動作，不用來顯示錯誤。
+- **放大的比例**：放大時放在照片左下角，樣子和提示訊息一樣，不能按。看整張和裁切時不顯示。
+- **「放大到 100%」**：照片下緣中間，`overlay` 底，只用文字。只在「細節」打開、看整張，而且放大後看得到更多時出現。
 - **對話框**：樣子和選單一樣，放在畫面中間，後面變暗。標題在左上，關閉按鈕在右上。一定要處理完才能繼續的，例如登入過期，沒有關閉按鈕。
 - **縮圖（圖庫）**：照日期分組，日期一行高 44 px，張數用 `text-muted`。照片保持比例排滿整列，沒有圓角，間隔手機 2 px、電腦 4 px。最後一列不硬撐滿。列高大約是：
 

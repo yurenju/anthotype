@@ -1,11 +1,13 @@
 import { AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import { failed, ok, type Result } from '../../shared/result.ts';
+import { Closeup } from './closeup.ts';
 import type { Raw, RawInfo } from './decoder.ts';
 import type { Backend, GpuInfo, Screen } from './engine.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
 import { type Channel, type CurvePoint, defaultParams, type Params, sameParams } from './params.ts';
 import { Store } from './store.ts';
+import { sameSection, type Section, type Size } from './view.ts';
 
 /** Longest side of the picture. Keeps the original off a phone's GPU. */
 const PREVIEW_LONG_EDGE = 2560;
@@ -36,7 +38,11 @@ export interface State {
   gpu: GpuInfo | null;
   photo: Photo | null;
   /** Of the picture on the canvas, also of the chart. */
-  size: { width: number; height: number } | null;
+  size: Size | null;
+  /** Of the finished picture with all pixels of the photo. The chart has none. */
+  fullSize: Size | null;
+  /** The part of it that is on the canvas, or null for all of it. */
+  section: Section | null;
   /** Goes up with every opened file. */
   opened: number;
   /** What is drawn. During a drag, this is ahead of the last step. */
@@ -64,16 +70,21 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
     Engine,
     | 'asShotLight'
     | 'check'
+    | 'computeCloseup'
     | 'endExport'
     | 'exportNext'
     | 'exportProgress'
+    | 'freeCloseup'
     | 'fullSize'
     | 'loadChart'
     | 'loadRaw'
+    | 'nextCloseup'
     | 'outputSize'
     | 'present'
+    | 'presentView'
     | 'readPixels'
     | 'setParams'
+    | 'startCloseup'
     | 'startExport'
     | 'startHistogram'
     | 'startPick'
@@ -101,6 +112,9 @@ interface ExportOptions {
   isCancelled: () => boolean;
 }
 
+const sameSize = (a: Size | null, b: Size | null): boolean =>
+  a?.width === b?.width && a?.height === b?.height;
+
 const isDeviceLost = (thrown: unknown): boolean =>
   toAppError(thrown, 'gpu').code === 'GPU_DEVICE_LOST';
 
@@ -112,6 +126,8 @@ export class Editor {
     gpu: null,
     photo: null,
     size: null,
+    fullSize: null,
+    section: null,
     opened: 0,
     params: defaultParams(),
     history: newHistory(defaultParams()),
@@ -134,6 +150,16 @@ export class Editor {
   #loaded = false;
   /** The parameters that the canvas shows, or null when it has to be drawn. */
   #drawn: string | null = null;
+  /** The part of the picture that the page wants on the canvas. */
+  #section: Section | null = null;
+  #previewLongEdge = PREVIEW_LONG_EDGE;
+  readonly #closeup = new Closeup(
+    () => this.#requestDraw(),
+    (error) => {
+      if (error.code === 'GPU_DEVICE_LOST') this.#recoverOrFail(error);
+      else this.#keepPreview(error);
+    },
+  );
   #meter = new UpdateMeter();
   #queue: Promise<unknown> = Promise.resolve();
   #frame: number | null = null;
@@ -161,6 +187,11 @@ export class Editor {
 
   get state(): State {
     return this.store.get();
+  }
+
+  /** For browser tests, whose small photos would have no more pixels than the preview. */
+  limitPreview(longEdge: number): void {
+    if (longEdge > 0) this.#previewLongEdge = Math.min(longEdge, PREVIEW_LONG_EDGE);
   }
 
   /** Puts the canvas into `host`, now and whenever it is replaced. */
@@ -202,6 +233,7 @@ export class Editor {
         updateRate: null,
       });
       this.#meter = new UpdateMeter();
+      this.#closeup.allow();
       await this.#replaceSource(raw.value);
       const timings = {
         decodeMs: Math.round(decoded - start),
@@ -256,6 +288,18 @@ export class Editor {
   setCropping(cropping: boolean): void {
     if (cropping === this.state.cropping) return;
     this.store.set({ cropping });
+    this.#requestDraw();
+  }
+
+  /**
+   * Draws only this part of the picture, with as many pixels as the screen has.
+   * Null is all of it. `State.section` says when it is on the canvas.
+   */
+  setSection(section: Section | null): void {
+    // While the photo is prepared again, the page has nothing to zoom either.
+    if (!section && !this.state.busy) this.#closeup.allow();
+    if (sameSection(section, this.#section)) return;
+    this.#section = section;
     this.#requestDraw();
   }
 
@@ -392,6 +436,8 @@ export class Editor {
     engine.setParams(JSON.stringify(this.state.params));
     const { place, ...others } = source.shot;
     const shot = JSON.stringify({ ...others, place: withPlace ? place : null });
+    // Leaves the memory to the export. The next frame starts it again.
+    this.#closeup.show(null);
     // The browser can move blobs out of the memory.
     const parts: Blob[] = [];
     try {
@@ -427,6 +473,7 @@ export class Editor {
   #run(stage: string, action: () => Promise<void>): Promise<void> {
     const result = this.#queue.then(async () => {
       this.store.set({ busy: true });
+      this.#closeup.pause();
       try {
         await action();
         this.store.set({ error: null });
@@ -458,6 +505,7 @@ export class Editor {
   }
 
   #close(): void {
+    this.#closeup.forget();
     this.#screen?.close();
     this.#screen = null;
     this.#loaded = false;
@@ -492,12 +540,14 @@ export class Editor {
     this.#loaded = false;
     this.#drawn = null;
     this.#histogram.running = false;
-    this.store.set({ photo: null, size: null, histogram: null });
+    this.#closeup.forget();
+    this.#section = null;
+    this.store.set({ photo: null, size: null, fullSize: null, section: null, histogram: null });
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {
       try {
-        await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
+        await engine.loadRaw(source.infoJson, source.samples, this.#previewLongEdge);
       } catch (thrown) {
         await this.#throwLoss(engine);
         throw thrown;
@@ -512,7 +562,7 @@ export class Editor {
       // The photo is fine. The next frame reports the parameters again.
       if (toAppError(thrown, 'render').code !== 'PARAMS_INVALID') throw thrown;
       // Unlike drawing, this does not need parameters that fit the photo.
-      if (source) this.#showSize(true);
+      if (source) this.store.set(this.#sizes(true));
     }
   }
 
@@ -555,21 +605,58 @@ export class Editor {
     // the user drags the frame or turns the photo.
     const flipAndTurns = { flip: crop?.flip ?? false, turns: crop?.turns ?? 0 };
     const drawn = JSON.stringify(whole ? { ...params, crop: flipAndTurns, whole } : params);
-    if (drawn !== this.#drawn || !whole) {
-      engine.present(whole);
+    const isChanged = drawn !== this.#drawn;
+    if (isChanged || !whole) {
+      this.#present(whole, isChanged);
       this.#drawn = drawn;
       this.draws++;
-      this.#showSize(whole);
     }
-    this.#histogram.outdated = true;
+    // Looking somewhere else counts the same pixels.
+    if (isChanged || !this.#section) this.#histogram.outdated = true;
     this.#scheduleHistogram();
   }
 
-  #showSize(whole: boolean): void {
-    const [width = 0, height = 0] = this.#requireScreen().engine.outputSize(whole);
-    const { size } = this.state;
-    if (size?.width === width && size.height === height) return;
-    this.store.set({ size: { width, height } });
+  #present(whole: boolean, isChanged: boolean): void {
+    const { engine } = this.#requireScreen();
+    const before = this.state;
+    const sizes = isChanged ? this.#sizes(whole) : before;
+    // Another crop has other places. The page chooses one after this frame.
+    if (whole || !sameSize(sizes.fullSize, before.fullSize)) this.#section = null;
+    const section = this.#section;
+    if (section) {
+      engine.presentView(new Float64Array(section.area), section.width, section.height);
+    } else {
+      engine.present(whole);
+    }
+    const isSame =
+      section === before.section &&
+      sameSize(sizes.size, before.size) &&
+      sameSize(sizes.fullSize, before.fullSize);
+    if (!isSame) this.store.set({ size: sizes.size, fullSize: sizes.fullSize, section });
+    this.#showCloseup(section);
+  }
+
+  /** Has the visible part computed. The preview has too few pixels for it. */
+  #showCloseup(section: Section | null): void {
+    const { engine } = this.#requireScreen();
+    const { params } = this.state;
+    const source = this.#source;
+    if (!section) {
+      this.#closeup.show(null);
+    } else if (source && source !== 'chart') {
+      const crop = JSON.stringify(params.crop);
+      const { samples, info } = source;
+      this.#closeup.show({ engine, section, crop, samples, rowLength: info.width });
+    }
+  }
+
+  #sizes(whole: boolean): { size: Size; fullSize: Size | null } {
+    const { engine } = this.#requireScreen();
+    const toSize = ([width = 0, height = 0]: Uint32Array): Size => ({ width, height });
+    const size = toSize(engine.outputSize(whole));
+    // The chart has no other pixels than those of the preview.
+    const fullSize = this.state.photo ? toSize(engine.fullSize(null)) : null;
+    return { size, fullSize };
   }
 
   #scheduleHistogram(): void {
@@ -625,15 +712,27 @@ export class Editor {
     const screen = this.#screen;
     if (error.code === 'GPU_DEVICE_LOST' && screen) {
       void this.#run('recover', () => this.#rebuild(screen, error));
+    } else if (error.code !== 'PARAMS_INVALID' && this.#closeup.giveUp()) {
+      // Whoever asks first gets the errors of the GPU. Most likely, there was not
+      // enough memory for the closeup.
+      this.#keepPreview(error);
     } else {
       this.#fail(error);
     }
+  }
+
+  /** The closeup did not work, but everything else does. */
+  #keepPreview(error: AppError): void {
+    this.#remember(error);
+    this.#requestDraw();
   }
 
   /** Builds a new engine, on WebGL2 when the old backend does not hold. */
   async #rebuild(lost: EngineScreen, error: AppError): Promise<void> {
     // Two checks can notice the same loss.
     if (this.#screen !== lost) return;
+    // Or the zoom, which stays, would lose the new one in the same way.
+    this.#closeup.giveUp();
     const relapsed = performance.now() - this.#lastLoss < RELAPSE_MS;
     this.#lastLoss = performance.now();
     this.store.set({ deviceLosses: this.state.deviceLosses + 1 });

@@ -2,22 +2,34 @@ import { type RefObject, useEffect } from 'react';
 import { editor } from '../app.ts';
 import { isPulling, type Pull, startPull } from '../curve-editing.ts';
 import {
-  DETAIL_SCALE,
+  detailScale,
   DOUBLE_TAP_DISTANCE,
   DOUBLE_TAP_MS,
   FITTED,
   fit,
+  fullScale,
+  hasMoreDetail,
   keepInside,
+  maxScale,
   pinch,
+  placeSection,
   type Point,
+  type Section,
+  type Size,
   type Spread,
   TAP_DISTANCE,
   toPhoto,
   type View,
+  visibleSection,
+  wholeSection,
   wheelScale,
   zoom,
 } from '../view.ts';
+import { onZoomIn, setZoom } from '../zoom.ts';
 import { pinchOf, placeOn } from './pointers.ts';
+
+/** From here on, the whole photo looks blurred. */
+const ENLARGED = 1.25;
 
 type Gesture =
   | { kind: 'pan'; from: Point; view: View; moved: boolean }
@@ -31,7 +43,7 @@ type Gesture =
  */
 export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: number): () => void {
   let view = FITTED;
-  let { opened, size } = editor.state;
+  let { opened, size, fullSize, section } = editor.state;
   /** Also known while the photo is prepared again. */
   let lastSize = size;
   let gesture: Gesture | null = null;
@@ -40,27 +52,71 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
 
   const stageSize = () => ({ width: stage.clientWidth, height: stage.clientHeight });
   const fittedSize = () => fit(size ?? { width: 1, height: 1 }, stageSize(), padding);
-  const show = (next: View) => {
+  /** The scale of 100%. The chart has no more pixels than what is on the canvas. */
+  const full = () => {
+    const picture = fullSize ?? size ?? { width: 1, height: 1 };
+    return fullScale(fittedSize(), picture, devicePixelRatio);
+  };
+  const seen = (full: Size) => {
+    // Unlike `clientWidth`, this is not rounded, which would blur the pixels.
+    const box = stage.getBoundingClientRect();
+    return { view, fitted: fittedSize(), full, stage: box, density: devicePixelRatio };
+  };
+  /** The whole canvas, if the photo has no more pixels. */
+  const allPixels = () =>
+    size && fullSize && size.width === fullSize.width ? wholeSection(fullSize) : null;
+  /** Puts the canvas where its part of the picture belongs. */
+  const place = () => {
     const fitted = fittedSize();
-    view = keepInside(next, fitted, stageSize());
     // While a photo is prepared, the canvas still has the last one.
     photo.style.visibility = size ? '' : 'hidden';
+    photo.style.transformOrigin = '0 0';
+    // A canvas with all pixels of the photo has to be on those of the screen too.
+    const drawn = section ?? (view.scale > 1 ? allPixels() : null);
+    if (drawn && fullSize) {
+      const { x, y, width, height, scale } = placeSection(drawn, seen(fullSize));
+      photo.style.width = `${width}px`;
+      photo.style.height = `${height}px`;
+      photo.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+      return;
+    }
     photo.style.width = `${fitted.width}px`;
     photo.style.height = `${fitted.height}px`;
     photo.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(-50%, -50%)`;
-    photo.style.transformOrigin = '0 0';
   };
-  const place = (event: MouseEvent) => placeOn(stage, event);
+  const show = (next: View) => {
+    const fitted = fittedSize();
+    view = keepInside(next, fitted, stageSize());
+    // The canvas with the whole picture is enough while the screen shows no more
+    // pixels than it has, or the photo has no more.
+    let wanted: Section | null = null;
+    if (size && fullSize && size.width < fullSize.width) {
+      const pixels = fitted.width * view.scale * devicePixelRatio;
+      // A small crop is blurred without zooming. On a large screen, the whole
+      // photo has a few pixels too little, which is not worth computing it all.
+      if (pixels > size.width * (view.scale > 1 ? 1 : ENLARGED))
+        wanted = visibleSection(seen(fullSize));
+    }
+    editor.setSection(wanted);
+    place();
+    setZoom({ view, ratio: view.scale / full(), hasMore: size !== null && hasMoreDetail(full()) });
+  };
+  const placeOf = (event: MouseEvent) => placeOn(stage, event);
   const fingers = () => pinchOf(pointers);
   const startPan = (from: Point, moved: boolean) => {
     gesture = { kind: 'pan', from, view, moved };
+  };
+
+  const zoomIn = (at: Point) => {
+    const scale = full();
+    show(view.scale > 1 ? FITTED : zoom(view, detailScale(scale), at, maxScale(scale)));
   };
 
   const onDown = (event: PointerEvent) => {
     // Buttons of a message are inside of the stage too.
     if (event.button !== 0 || (event.target as Element).closest('button, [role=alert]')) return;
     stage.setPointerCapture(event.pointerId);
-    const point = place(event);
+    const point = placeOf(event);
     pointers.set(event.pointerId, point);
     if (pointers.size === 1) {
       const at = isPulling() && size && toPhoto(point, view, fittedSize());
@@ -75,11 +131,11 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   };
   const onMove = (event: PointerEvent) => {
     if (!pointers.has(event.pointerId)) return;
-    const point = place(event);
+    const point = placeOf(event);
     pointers.set(event.pointerId, point);
     if (gesture?.kind === 'pinch') {
       const to = fingers();
-      if (to) show(pinch(gesture.view, gesture.from, to));
+      if (to) show(pinch(gesture.view, gesture.from, to, maxScale(full())));
     } else if (gesture?.kind === 'pull') {
       gesture.pull.move(gesture.from.y - point.y);
     } else if (gesture?.kind === 'pan') {
@@ -109,10 +165,10 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     const isTap = gesture?.kind === 'pan' && !gesture.moved && event.type === 'pointerup';
     gesture = null;
     if (!isTap || !size) return;
-    const point = place(event);
+    const point = placeOf(event);
     const distance = Math.hypot(point.x - lastTap.point.x, point.y - lastTap.point.y);
     if (event.timeStamp - lastTap.at < DOUBLE_TAP_MS && distance < DOUBLE_TAP_DISTANCE) {
-      show(view.scale > 1 ? FITTED : zoom(view, DETAIL_SCALE, point));
+      zoomIn(point);
       lastTap = { at: Number.NEGATIVE_INFINITY, point };
     } else {
       lastTap = { at: event.timeStamp, point };
@@ -120,7 +176,7 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   };
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
-    show(zoom(view, view.scale * wheelScale(event), place(event)));
+    show(zoom(view, view.scale * wheelScale(event), placeOf(event), maxScale(full())));
   };
 
   stage.addEventListener('pointerdown', onDown);
@@ -129,11 +185,19 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   stage.addEventListener('pointercancel', onUp);
   // React registers wheel events as passive, which cannot stop the browser's zoom.
   stage.addEventListener('wheel', onWheel, { passive: false });
-  const observer = new ResizeObserver(() => show(view));
+  const refresh = () => show(view);
+  // Another screen can have more pixels in the same size.
+  addEventListener('resize', refresh);
+  const observer = new ResizeObserver(refresh);
   observer.observe(stage);
   const unsubscribe = editor.store.subscribe(() => {
     const { state } = editor;
-    if (state.size === size && state.opened === opened) return;
+    const isMoved = state.section !== section;
+    ({ section, fullSize } = state);
+    if (state.size === size && state.opened === opened) {
+      if (isMoved) place();
+      return;
+    }
     const isNew = state.opened !== opened;
     ({ size, opened } = state);
     // A crop with another shape has other places to look at.
@@ -141,13 +205,19 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     lastSize = size ?? lastSize;
     show(isNew || isReshaped ? FITTED : view);
   });
+  const leaveZoom = onZoomIn(() => zoomIn({ x: 0, y: 0 }));
   show(view);
   return () => {
+    leaveZoom();
+    // Whoever shows the photo next starts with all of it.
+    editor.setSection(null);
+    setZoom({ view: FITTED });
     stage.removeEventListener('pointerdown', onDown);
     stage.removeEventListener('pointermove', onMove);
     stage.removeEventListener('pointerup', onUp);
     stage.removeEventListener('pointercancel', onUp);
     stage.removeEventListener('wheel', onWheel);
+    removeEventListener('resize', refresh);
     observer.disconnect();
     unsubscribe();
   };
