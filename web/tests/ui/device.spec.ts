@@ -37,7 +37,7 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await open(page);
   await expect(page.getByText('選一張照片開始')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: '選擇 RAW' }).click();
+  await page.getByRole('button', { name: '選擇照片' }).click();
   await (await chooser).setFiles(samplePath('white-xy.dng'));
   await waitUntilStored(page);
   await (await slider(page, '曝光')).focus();

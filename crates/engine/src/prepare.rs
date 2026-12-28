@@ -106,8 +106,8 @@ pub(crate) struct TileTextures {
 }
 
 enum Input {
-    Raw(RawTile),
-    Image(ImageTile),
+    Raw(Box<RawTile>),
+    Image(Box<ImageTile>),
 }
 
 struct RawTile {
@@ -128,8 +128,10 @@ impl TileTextures {
             | TextureUsages::COPY_SRC;
         Ok(Self {
             input: match info {
-                PhotoInfo::Raw(raw) => Input::Raw(RawTile::new(gpu, raw, noise, size)?),
-                PhotoInfo::Image(image) => Input::Image(ImageTile::new(gpu, image, noise, size)?),
+                PhotoInfo::Raw(raw) => Input::Raw(Box::new(RawTile::new(gpu, raw, noise, size)?)),
+                PhotoInfo::Image(image) => {
+                    Input::Image(Box::new(ImageTile::new(gpu, image, noise, size)?))
+                }
             },
             clean: gpu.texture("clean", size, TextureFormat::Rgba16Float, usage)?,
             fine: FineTile::new(gpu, size)?,
