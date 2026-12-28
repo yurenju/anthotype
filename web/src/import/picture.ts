@@ -1,4 +1,5 @@
 // Which program can read which file.
+import { isHeic } from '../heic.ts';
 import type { ImagesRequest } from './images.worker.ts';
 
 /** `width` and `height` are of the whole photo, and `image` may be smaller. */
@@ -14,7 +15,7 @@ export interface SmallTiff {
 }
 
 interface Programs<Image> {
-  /** The decoder and the engine, for a RAW. */
+  /** The decoder and the engine, for a RAW or a HEIC. */
   develop(file: Blob): Promise<Picture<Image>>;
   /** No browser but Safari can read a TIFF. */
   decodeTiff(file: Blob): Promise<SmallTiff>;
@@ -28,7 +29,8 @@ export async function openPicture<Image extends { width: number; height: number 
   { kind, file }: ImagesRequest,
   programs: Programs<Image>,
 ): Promise<Picture<Image>> {
-  if (kind === 'raw') return programs.develop(file);
+  // Only Safari can read a HEIC, and on every device it should look the same.
+  if (kind === 'raw' || (kind !== 'tiff' && (await isHeic(file)))) return programs.develop(file);
   if (kind === 'tiff') {
     const { png, width, height } = await programs.decodeTiff(file);
     return { image: await programs.read(new Blob([png], { type: 'image/png' })), width, height };

@@ -89,6 +89,8 @@ export type ErrorCode =
   | 'IMPORT_INTERRUPTED'
   /** A part of the page could not be loaded: no network, or there is a newer version. */
   | 'PROGRAM_NOT_LOADED'
+  /** The same for the decoder for HEIC, which is downloaded for the first one. */
+  | 'DECODER_NOT_LOADED'
   /** The browser cannot draw it. */
   | 'IMAGE_UNREADABLE'
   /** A bug in the page or the Worker itself. */

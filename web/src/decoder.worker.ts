@@ -1,10 +1,13 @@
 import { AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import { decodeAvif } from './avif.ts';
 import type { Samples } from './decoder.ts';
+import { loadHeicDecoder } from './heic.ts';
 import type { PhotoKind } from './params.ts';
 import { whenLoaded } from './program.ts';
 import init, { decode, decodeTiff, formatName, readAvif } from './wasm/web-decoder.js';
 import wasmUrl from './wasm/web-decoder_bg.wasm?url';
+import initHeic, { decode as decodeHeic } from './wasm/web-heic.js';
+import heicUrl from './wasm/web-heic_bg.wasm?url';
 
 /** `longEdge`: it is a TIFF, and should become a picture that is at most this large. */
 export type Request = { file: Blob; longEdge?: number };
@@ -39,16 +42,25 @@ async function openAvif(file: Uint8Array<ArrayBuffer>): Promise<PhotoReply> {
   return { kind: 'image', info: details.info(width, height, isP3), shot: details.shot, samples };
 }
 
-async function openPhoto(file: Blob, setFormat: (name?: string) => void): Promise<PhotoReply> {
+/** The first time, this needs a network. */
+async function loadHeic(): Promise<void> {
+  try {
+    const address = new URL(heicUrl, location.href).href;
+    const fetch = (address: string) => self.fetch(address);
+    await initHeic({ module_or_path: await loadHeicDecoder(address, { caches, fetch }) });
+  } catch (thrown) {
+    throw new AppError({ code: 'DECODER_NOT_LOADED', stage: 'decode', message: String(thrown) });
+  }
+}
+
+async function openPhoto(file: Blob, format?: string): Promise<PhotoReply> {
   if (file.size > MAX_FILE) {
     const message = `the file has ${file.size} bytes, and at most ${MAX_FILE} fit`;
     throw new AppError({ code: 'IMAGE_TOO_LARGE', stage: 'decode', message });
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const format = formatName(bytes.subarray(0, 4096));
-  setFormat(format);
   if (format === 'AVIF') return openAvif(bytes);
-  const photo = decode(bytes);
+  const photo = format === 'HEIC' ? decodeHeic(bytes) : decode(bytes);
   // Makes room for the copy of the samples right now. Older browsers do it later.
   bytes.buffer.transfer?.(0);
   const samples = photo.takeSamples() as Samples;
@@ -59,16 +71,17 @@ self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
   let format: string | undefined;
   try {
     await whenLoaded(init({ module_or_path: wasmUrl }), 'decode');
-    reply({ ready: true });
     if (data.longEdge !== undefined) {
+      reply({ ready: true });
       const bytes = new Uint8Array(await data.file.arrayBuffer());
       const small = decodeTiff(bytes, data.longEdge);
       const png = small.takePng() as Uint8Array<ArrayBuffer>;
       return reply({ png, width: small.width, height: small.height }, [png.buffer]);
     }
-    const photo = await openPhoto(data.file, (name) => {
-      format = name;
-    });
+    format = formatName(new Uint8Array(await data.file.slice(0, 4096).arrayBuffer()));
+    if (format === 'HEIC') await loadHeic();
+    reply({ ready: true });
+    const photo = await openPhoto(data.file, format);
     reply(photo, [photo.samples.buffer]);
   } catch (thrown) {
     // A crash in the decoder surfaces as a WebAssembly trap, and only damaged

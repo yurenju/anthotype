@@ -2,7 +2,10 @@ import type { ErrorCode } from '../../shared/errors.ts';
 
 /** What the page shows for each error: what happened, and what to do now. */
 export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
-  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選 RAW、JPG、TIFF、PNG、WebP 或 AVIF。' },
+  RAW_UNSUPPORTED: {
+    title: '不支援這個檔案',
+    text: '請選 RAW、JPG、HEIC、TIFF、PNG、WebP 或 AVIF。',
+  },
   RAW_SENSOR_UNSUPPORTED: {
     title: '還不支援這種感光元件',
     text: '例如 Fujifilm 的 X-Trans。請選其他相機拍的 RAW。',
@@ -10,7 +13,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
   IMAGE_UNSUPPORTED: {
     title: '還不能修這種圖檔',
-    text: '目前可以修 RAW，以及大部分的 JPG、TIFF、PNG、WebP 和 AVIF。',
+    text: '目前可以修 RAW，以及大部分的 JPG、HEIC、TIFF、PNG、WebP 和 AVIF。',
   },
   IMAGE_COLORS_UNSUPPORTED: {
     title: '不能修 CMYK 的照片',
@@ -139,6 +142,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   PROGRAM_NOT_LOADED: {
     title: '程式沒有載入',
     text: '請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
+  },
+  DECODER_NOT_LOADED: {
+    title: '還不能打開 HEIC',
+    text: '第一次打開 HEIC 時，要連上網路下載需要的程式，之後離線也能用。請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
   },
   IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },

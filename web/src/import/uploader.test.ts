@@ -323,22 +323,25 @@ test('without a network, that happens as soon as it is back', async () => {
 });
 
 test('without the decoder, the original is backed up and its pictures come later', async () => {
-  device.add('P1.dng', 'raw');
-  device.draw = cannot('PROGRAM_NOT_LOADED');
-  const tab = await device.open();
-  await device.until(isStored('P1.dng'));
-  await device.pass(HOUR);
-  assert.equal(device.summary(tab).imagesLater, 1);
-  assert.deepEqual(device.summary(tab).withoutImages, []);
-  // They can only be made from it.
-  assert.equal(device.copies.size, 1);
-  tab.close();
-  device.draw = async () => drawn();
-  const next = await device.open();
-  await device.until(nothingLeft);
-  await device.settle();
-  assert.equal(await device.cloud.photoOf('P1.dng')?.preview?.text(), 'preview');
-  assert.equal(device.summary(next).imagesLater, 0);
+  for (const code of ['PROGRAM_NOT_LOADED', 'DECODER_NOT_LOADED'] as const) {
+    device = new Device();
+    device.add('P1.dng', 'raw');
+    device.draw = cannot(code);
+    const tab = await device.open();
+    await device.until(isStored('P1.dng'));
+    await device.pass(HOUR);
+    assert.equal(device.summary(tab).imagesLater, 1);
+    assert.deepEqual(device.summary(tab).withoutImages, []);
+    // They can only be made from it.
+    assert.equal(device.copies.size, 1);
+    tab.close();
+    device.draw = async () => drawn();
+    const next = await device.open();
+    await device.until(nothingLeft);
+    await device.settle();
+    assert.equal(await device.cloud.photoOf('P1.dng')?.preview?.text(), 'preview');
+    assert.equal(device.summary(next).imagesLater, 0);
+  }
 });
 
 test('closing the page while a picture is made does not count against the file', async () => {

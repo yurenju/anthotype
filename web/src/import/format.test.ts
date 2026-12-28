@@ -11,8 +11,9 @@ test('knows photos by their extension, whatever the case', () => {
   assert.equal(kind('PXL_1.RAW-02.ORIGINAL.dng'), 'raw true RAW');
   assert.equal(kind('a.JPEG'), 'jpeg true JPG');
   assert.equal(kind('scan.0001.tif'), 'tiff true TIFF');
+  assert.equal(kind('IMG_1.HEIC'), 'other true HEIC');
   // They are backed up although nobody can see them here.
-  assert.equal(kind('IMG_1.HEIC'), 'other false HEIC');
+  assert.equal(kind('a.jxl'), 'other false JXL');
   assert.equal(kind('Screenshot.png'), 'other true PNG');
 });
 

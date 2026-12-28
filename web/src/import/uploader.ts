@@ -381,7 +381,7 @@ export class Uploader {
     if (!made.ok) {
       const { code } = made.error;
       console.warn(made.error);
-      if (code === 'PROGRAM_NOT_LOADED') {
+      if (code === 'PROGRAM_NOT_LOADED' || code === 'DECODER_NOT_LOADED') {
         this.cannotDraw = true;
         this.#imagesFrom = this.#around.clock.now() + MINUTE;
         return this.#tryUpdate(file.id, { imageTries: file.imageTries });
