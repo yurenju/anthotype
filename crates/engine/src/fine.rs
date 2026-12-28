@@ -1,11 +1,14 @@
-//! Finds the grain of a photo: how much brighter or darker every pixel is than
-//! without noise. Denoising takes away as much of it as the user wants, so
-//! moving the slider never repeats this.
+//! Prepares denoising and sharpening, so that moving their sliders only decides
+//! how much of the result is used.
 //!
-//! Every pixel becomes a mean of the pixels around it that are as bright, apart
-//! from the noise. This runs a few times. Each time looks twice as far away and
-//! is stricter, because there is less noise left. Edges that are stronger than
-//! the noise stay where they are.
+//! First comes the brightness of every pixel without noise. It is the mean of
+//! the pixels around that are as bright, apart from the noise. This runs a few
+//! times. Each time looks twice as far away and is stricter, because there is
+//! less noise left. Edges that are stronger than the noise stay where they are.
+//! The difference to the photo is the grain, which denoising takes away.
+//!
+//! Sharpening is made from the brightness without noise as well. So it leaves
+//! the grain alone, and even places such as the sky do not get rougher.
 //!
 //! Works with all pixels, one tile at a time, after removing the color noise.
 
@@ -20,8 +23,11 @@ use wgpu::{Texture, TextureFormat, TextureUsages};
 const ROUNDS: [(u32, f32); 4] = [(1, 2.5), (2, 1.2), (4, 0.7), (8, 0.5)];
 /// Every round reads this many pixels in each direction. Same as in the shader.
 const COUNT: u32 = 2;
-/// Pixels around a place that its grain depends on.
-pub(crate) const BORDER: u32 = COUNT * (ROUNDS[0].0 + ROUNDS[1].0 + ROUNDS[2].0 + ROUNDS[3].0);
+/// Pixels that sharpening reads in each direction. Same as in the shader.
+const SHARPEN_COUNT: u32 = 2;
+/// Pixels around a place that the result depends on.
+pub(crate) const BORDER: u32 =
+    SHARPEN_COUNT + COUNT * (ROUNDS[0].0 + ROUNDS[1].0 + ROUNDS[2].0 + ROUNDS[3].0);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -34,41 +40,41 @@ struct Uniforms {
     different: f32,
 }
 
-pub(crate) struct Grain {
+pub(crate) struct Fine {
     brightness: Pass,
     smooth: Pass,
-    difference: Pass,
+    fine: Pass,
 }
 
 /// Reused for every tile.
-pub(crate) struct GrainTile {
+pub(crate) struct FineTile {
     brightness: Texture,
     smoothed: [Texture; 2],
-    /// The result.
-    pub grain: Texture,
+    /// The result: the grain, and what sharpening adds at 100.
+    pub fine: Texture,
 }
 
-impl GrainTile {
+impl FineTile {
     pub fn new(gpu: &Gpu, size: (u32, u32)) -> Result<Self> {
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
         let two = |label| gpu.texture(label, size, TextureFormat::Rg16Float, usage);
         Ok(Self {
             brightness: two("brightness")?,
             smoothed: [two("smoothed-a")?, two("smoothed-b")?],
-            grain: gpu.texture("tile-grain", size, TextureFormat::R16Float, usage)?,
+            fine: two("tile-fine")?,
         })
     }
 
     /// See `TileTextures`.
     pub fn destroy(&self) {
         let [a, b] = &self.smoothed;
-        for texture in [&self.brightness, a, b, &self.grain] {
+        for texture in [&self.brightness, a, b, &self.fine] {
             texture.destroy();
         }
     }
 }
 
-impl Grain {
+impl Fine {
     pub fn new(gpu: &Gpu) -> Self {
         Self {
             brightness: Pass::new(gpu, "brightness", include_str!("brightness.wgsl")),
@@ -77,11 +83,11 @@ impl Grain {
                 "brightness-smooth",
                 include_str!("brightness-smooth.wgsl"),
             ),
-            difference: Pass::new(gpu, "grain", include_str!("grain.wgsl")),
+            fine: Pass::new(gpu, "fine", include_str!("fine.wgsl")),
         }
     }
 
-    /// Fills `tile.grain`. `photo` and `cells` are the result of removing the
+    /// Fills `tile.fine`. `photo` and `cells` are the result of removing the
     /// color noise. Pixels closer to the border than `BORDER` are not right.
     pub fn draw(
         &mut self,
@@ -89,7 +95,7 @@ impl Grain {
         noise: &color_noise::Uniforms,
         photo: &Texture,
         cells: &Texture,
-        tile: &GrainTile,
+        tile: &FineTile,
     ) {
         let (shot, read) = noise.of_brightness();
         let mut uniforms = Uniforms {
@@ -107,7 +113,7 @@ impl Grain {
             (uniforms.stride, uniforms.different) = (stride as i32, different);
             self.smooth.draw(gpu, &uniforms, &[from], to, None);
         }
-        self.difference
-            .draw(gpu, &uniforms, &[photo, b], &tile.grain, None);
+        self.fine
+            .draw(gpu, &uniforms, &[&tile.brightness, b], &tile.fine, None);
     }
 }

@@ -1,4 +1,4 @@
-// First step of finding the grain, see grain.rs: the brightness of every pixel,
+// First step of finding the grain, see fine.rs: the brightness of every pixel,
 // and the lens shading factor there.
 
 struct Uniforms {

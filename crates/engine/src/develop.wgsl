@@ -1,4 +1,4 @@
-// Balanced camera color to the screen: denoise, color matrix, local gain, dehaze,
+// Balanced camera color to the screen: denoise, sharpen, color matrix, local gain, dehaze,
 // exposure, highlights and shadows, texture and clarity, look table, tone curve,
 // contrast, saturation, sRGB, curves. Runs on every slider change, so it reads
 // only the prepared preview. The look follows chapter 6 of the DNG
@@ -28,7 +28,7 @@ struct Uniforms {
     origin: vec2f,
     step_x: vec2f,
     step_y: vec2f,
-    // 0: denoise and Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
+    // 0: denoise, sharpen and Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
     // 4: + highlights and shadows, 5: + texture and clarity, 6: + look table,
     // 7: + tone curve, 8: + contrast, whites and blacks,
     // 9: + vibrance and saturation, 10: + sRGB display, 11: + curves.
@@ -73,6 +73,8 @@ struct Uniforms {
     // Texels of the preview that belong to the part, and the first of them.
     part_size: vec2f,
     part_start: vec2i,
+    // From 0 to 1.
+    sharpen: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -89,8 +91,8 @@ struct Uniforms {
 @group(0) @binding(7) var details: texture_2d<f32>;
 // See haze.rs.
 @group(0) @binding(8) var haze: texture_2d<f32>;
-// See grain.rs. As large as the preview.
-@group(0) @binding(9) var grain: texture_2d<f32>;
+// See fine.rs. As large as the preview.
+@group(0) @binding(9) var fine: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -407,14 +409,16 @@ fn rebalance(camera: vec4f) -> vec3f {
     return camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
 }
 
-// A pixel of the preview, counted from the start of the part, with less noise.
+// A pixel of the preview, counted from the start of the part, with less noise
+// and sharper.
 fn preview_at(at: vec2i) -> vec3f {
     let texel = at + u.part_start;
     var camera = textureLoad(preview, texel, 0);
-    if u.denoise > 0.0 {
+    if u.denoise > 0.0 || u.sharpen > 0.0 {
         // The same for all channels, which changes the brightness by as much and
         // leaves the color.
-        camera -= vec4f(vec3f(u.denoise * textureLoad(grain, texel, 0).r), 0.0);
+        let change = dot(vec2f(-u.denoise, u.sharpen), textureLoad(fine, texel, 0).rg);
+        camera += vec4f(vec3f(change), 0.0);
     }
     return rebalance(camera);
 }

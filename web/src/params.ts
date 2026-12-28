@@ -54,7 +54,8 @@ export interface Params {
   texture: number;
   clarity: number;
   dehaze: number;
-  /** From 0 to 100, because there is nothing to take away. */
+  // From 0 to 100, because there is nothing to take away.
+  sharpen: number;
   denoise: number;
   vibrance: number;
   saturation: number;
@@ -90,6 +91,7 @@ const STRAIGHT: readonly CurvePoint[] = [
   [1, 1],
 ];
 
+/** Those of a RAW that was just opened. Cameras leave it a little soft. */
 export const defaultParams = (): Params => ({
   version: 1,
   exposure: 0,
@@ -102,6 +104,7 @@ export const defaultParams = (): Params => ({
   texture: 0,
   clarity: 0,
   dehaze: 0,
+  sharpen: 40,
   denoise: 0,
   vibrance: 0,
   saturation: 0,
@@ -131,6 +134,8 @@ export const completeParams = (
   const defaults = defaultParams();
   return {
     ...defaults,
+    // The engine takes a missing one as 0.
+    sharpen: 0,
     ...params,
     curve: { ...defaults.curve, ...params.curve },
     crop: params.crop ? { ...DEFAULT_CROP, ...params.crop } : null,
