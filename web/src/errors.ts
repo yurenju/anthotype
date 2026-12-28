@@ -92,6 +92,14 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '裝置上的檔案不見了',
     text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
   },
+  EDITED_ELSEWHERE: {
+    title: '這張照片正在另一個分頁修',
+    text: '在這裡修的話，另一個分頁會停下來。調整會從最後存好的那一步接著。',
+  },
+  EDITS_TOO_NEW: {
+    title: '這張照片用新版修過',
+    text: '這個分頁還是舊版，看不懂新的調整。請重新整理來更新，照片和調整都還在。',
+  },
   IMPORT_INTERRUPTED: {
     title: '匯入到一半頁面就關掉了',
     text: '請從原本的地方再匯入一次。',

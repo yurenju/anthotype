@@ -1,12 +1,14 @@
 import { CircleAlert } from 'lucide-react';
-import { useEffect, useRef } from 'react';
-import { editor, exporter, useCanEdit, useEditor, useToast } from '../app.ts';
+import { type ReactNode, useEffect, useRef } from 'react';
+import type { ErrorCode } from '../../../shared/errors.ts';
+import { device, editor, exporter, useCanEdit, useDevice, useEditor, useToast } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
 import { CropFrame } from './CropFrame.tsx';
+import { UnsavedNote } from './DeviceNotes.tsx';
 import { ICON } from './icon.ts';
 import { usePhotoGestures } from './use-photo-gestures.ts';
 import styles from './PhotoView.module.css';
@@ -27,6 +29,7 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
     if (photo.current) editor.attach(photo.current);
   }, []);
   const toast = useToast();
+  const hasNote = useDevice((state) => (state.open?.unsaved ?? null) !== null);
   const pulling = useCurveEditing(isPulling);
   return (
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
@@ -34,7 +37,12 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
       {cropping && <CropFrame stageRef={stage} photoRef={photo} padding={cropPadding} />}
       {!cropping && <Zoom />}
       <Message onChoose={onChoose} />
-      <div role="status">{toast && <span className={styles.toast}>{toast}</span>}</div>
+      <UnsavedNote />
+      <div role="status">
+        {toast && (
+          <span className={`${styles.toast} ${hasNote ? styles.belowNote : ''}`}>{toast}</span>
+        )}
+      </div>
     </main>
   );
 }
@@ -61,15 +69,17 @@ function Zoom() {
   );
 }
 
-/** What is shown when there is no photo, or a problem with it. */
+/** What is shown while there is no photo, or a problem with it. */
 function Message({ onChoose }: { onChoose: () => void }) {
   const error = useEditor((state) => state.error);
   const busy = useEditor((state) => state.busy);
+  const opening = useDevice((state) => state.busy);
+  const problem = useDevice((state) => state.open?.problem ?? null);
   const hasPicture = useEditor((state) => state.size !== null);
   const exporting = useStore(exporter.store, (state) => state.step === 'running');
   // The panel shows how far it is.
   if (exporting) return null;
-  if (busy) {
+  if (busy || (opening && !hasPicture)) {
     return (
       <div className={styles.message}>
         <p className={`${styles.card} ${styles.overPhoto}`} role="status">
@@ -78,36 +88,62 @@ function Message({ onChoose }: { onChoose: () => void }) {
       </div>
     );
   }
-  if (!error && hasPicture) return null;
-  if (!error) {
+  if (error) {
     return (
-      <div className={styles.message}>
-        <div className={styles.card}>
-          <h2>選一張 RAW 開始</h2>
-          <p>照片只在這台裝置上處理，重新整理就會清空。</p>
-          <button type="button" className={styles.primary} onClick={onChoose}>
-            選擇 RAW
-          </button>
-        </div>
-      </div>
+      <Problem
+        code={error.code}
+        isOverPhoto={hasPicture}
+        detail={`${error.code}：${error.message}`}
+        action={<ErrorAction hasPicture={hasPicture} onChoose={onChoose} />}
+      />
     );
   }
-  const { title, text } = ERROR_TEXTS[error.code];
+  if (!problem) return null;
+  return <Problem code={problem} action={<DeviceAction problem={problem} onChoose={onChoose} />} />;
+}
+
+interface ProblemProps {
+  code: ErrorCode;
+  isOverPhoto?: boolean;
+  /** For a report. */
+  detail?: string;
+  action: ReactNode;
+}
+
+/** The usual text is about photos that wait for their upload. */
+const CHOOSE_AGAIN = '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
+
+function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {
+  const { title, text } = ERROR_TEXTS[code];
   return (
     <div className={styles.message}>
-      <div className={`${styles.card} ${hasPicture ? styles.overPhoto : ''}`} role="alert">
+      <div className={`${styles.card} ${isOverPhoto ? styles.overPhoto : ''}`} role="alert">
         <CircleAlert {...ICON} />
         <h2>{title}</h2>
         <p>
-          {text}
-          {error.code === 'INTERNAL' && '如果一直發生，請從選單複製診斷資訊回報。'}
+          {code === 'DEVICE_FILE_MISSING' ? CHOOSE_AGAIN : text}
+          {code === 'INTERNAL' && '如果一直發生，請從選單複製診斷資訊回報。'}
         </p>
-        <p className={styles.detail}>
-          {error.code}：{error.message}
-        </p>
-        <ErrorAction hasPicture={hasPicture} onChoose={onChoose} />
+        {detail && <p className={styles.detail}>{detail}</p>}
+        {action}
       </div>
     </div>
+  );
+}
+
+/** What helps when a stored photo cannot be edited here and now. */
+function DeviceAction({ problem, onChoose }: { problem: ErrorCode; onChoose: () => void }) {
+  const id = useDevice((state) => state.open?.id ?? '');
+  const [label, act] = (() => {
+    if (problem === 'EDITED_ELSEWHERE') return ['在這裡修', () => device.takeOver(id)] as const;
+    if (problem === 'EDITS_TOO_NEW') return ['重新整理', () => location.reload()] as const;
+    if (problem === 'DEVICE_FILE_MISSING') return ['選擇 RAW', onChoose] as const;
+    return ['再試一次', () => device.open(id)] as const;
+  })();
+  return (
+    <button type="button" className={styles.primary} onClick={act}>
+      {label}
+    </button>
   );
 }
 

@@ -1,8 +1,11 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { editor, soak } from './app.ts';
+import { closeOverlay } from './actions.ts';
+import { device, editor, showToast, soak } from './app.ts';
+import { finishWheel } from './crop-editing.ts';
 import { tryDecodeRaw } from './decoder.ts';
+import { browser } from './device/surroundings.ts';
 import { createDiagnostics } from './diagnostics.ts';
 import { type Backend, curveOutputs, Screen } from './engine.ts';
 import { completeParams } from './params.ts';
@@ -26,6 +29,9 @@ const api = {
   },
   switchBackend: (backend: Backend) => editor.switchBackend(backend),
   getState: () => editor.state,
+  getDevice: () => device.state,
+  /** Whether nothing is being opened, closed or built, whatever the result. */
+  isIdle: () => !editor.state.busy && !device.state.busy,
   getDraws: () => editor.draws,
   readPixels: () => editor.readPixels(),
   simulateDeviceLoss: () => editor.simulateDeviceLoss(),
@@ -58,4 +64,14 @@ addEventListener('unhandledrejection', (event) => editor.recordBug(event.reason)
 const options = new URLSearchParams(location.search);
 editor.limitPreview(Number(options.get('preview')));
 const requested = options.get('backend');
-await editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);
+const started = editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);
+void device.start({
+  ...browser,
+  page: {
+    finishEdits: finishWheel,
+    closeOverlay,
+    say: (text) => showToast(text, 2600),
+    recordBug: (thrown) => editor.recordBug(thrown),
+  },
+});
+await started;

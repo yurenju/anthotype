@@ -18,26 +18,6 @@ import {
   waitUntilIdle,
 } from '../fixtures.ts';
 
-test('without a photo, the page asks for one and nothing can be changed', async ({ page }) => {
-  await open(page);
-  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
-  for (const control of await page.getByRole('slider').all()) {
-    await expect(control).toHaveAttribute('aria-disabled', 'true');
-  }
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: '選擇 RAW' }).click();
-  await (await chooser).setFiles([]);
-  await page.getByRole('button', { name: '裁切', exact: true }).click();
-  for (const name of ['1:1', '自由', '直橫互換']) {
-    await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
-  }
-  await expect(page.locator('#crop-frame')).toBeHidden();
-  await page.getByRole('button', { name: '調整', exact: true }).click();
-
-  await choose(page, 'white-xy.dng');
-  await expect(page.getByText('選一張 RAW 開始')).toBeHidden();
-});
-
 test('sliders move from where they are, not to the finger', { tag: '@both' }, async ({ page }) => {
   await open(page);
   await choose(page, 'white-xy.dng');
@@ -154,7 +134,7 @@ test('bad files show a reason and the next file still works', async ({ page }) =
   await (await slider(page, '曝光')).focus();
   await page.keyboard.press('ArrowRight');
   await choose(page, 'damaged.dng');
-  await page.getByRole('button', { name: '回到照片' }).click();
+  await page.getByRole('button', { name: '回到照片', exact: true }).click();
   await expect(page.getByRole('alert')).toBeHidden();
   const { photo, params: kept } = await getState(page);
   expect(photo?.model).toBe('Synthetic');

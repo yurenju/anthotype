@@ -1,10 +1,10 @@
 // Copies chosen files to this device and calculates their hashes on the way,
-// so a file is only read once.
+// so a file is only read once. The name of this worker is the one of the folder.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
+import { edited, uploads } from '../copies.ts';
 import { whenLoaded } from '../program.ts';
 import init, { Hasher } from '../wasm/web-hash.js';
 import wasmUrl from '../wasm/web-hash_bg.wasm?url';
-import { openFolder, removeCopy } from './copies.ts';
 
 export interface SaveRequest {
   id: string;
@@ -14,6 +14,8 @@ export type SaveReply = { bytes: number } | { hash: string } | { error: ErrorInf
 
 /** Large enough to be fast, and small enough for a phone with a file of 100 MB. */
 const PIECE = 4 * 1024 * 1024;
+
+const folder = self.name === edited.name ? edited : uploads;
 
 const reply = (message: SaveReply) => self.postMessage(message);
 
@@ -43,7 +45,7 @@ loaded.catch(() => {});
 async function save({ id, file }: SaveRequest): Promise<string> {
   await loaded;
   const hasher = new Hasher();
-  const handle = await (await openFolder()).getFileHandle(id, { create: true });
+  const handle = await (await folder.open()).getFileHandle(id, { create: true });
   const copy = await handle.createSyncAccessHandle();
   try {
     let at = 0;
@@ -77,7 +79,7 @@ self.addEventListener('message', async ({ data }: MessageEvent<SaveRequest>) => 
   try {
     reply({ hash: await save(data) });
   } catch (thrown) {
-    await removeCopy(data.id);
+    await folder.remove(data.id);
     reply({ error: toDeviceError(thrown).toJSON() });
   }
 });

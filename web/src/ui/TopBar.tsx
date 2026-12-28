@@ -1,7 +1,7 @@
-import { History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-react';
+import { ArrowLeft, History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { redo, reset, undo } from '../actions.ts';
-import { canEdit, editor, showToast, useCanEdit, useEditor } from '../app.ts';
+import { canEdit, device, editor, showToast, useCanEdit, useDevice, useEditor } from '../app.ts';
 import { defaultParams, sameParams } from '../params.ts';
 import { ExportPanel } from './ExportPanel.tsx';
 import { ICON } from './icon.ts';
@@ -16,13 +16,24 @@ interface Props {
   onChoose: () => void;
 }
 
-export function TopBar({ isDesktop, ...menu }: Props) {
+export function TopBar({ isDesktop, canChoose, onChoose }: Props) {
   const ready = useCanEdit();
-  const isEdited = useEditor((state) => !sameParams(state.params, defaultParams()));
+  // The chart does not come from the list.
+  const hasList = useDevice((state) => state.open !== null);
   const canUndo = useEditor(({ history }) => history.current > 0);
   const canRedo = useEditor(({ history }) => history.current < history.steps.length - 1);
   return (
     <header className={styles.bar}>
+      <button
+        type="button"
+        className={styles.icon}
+        aria-label="回到照片清單"
+        title="回到照片清單"
+        disabled={!canChoose || !hasList}
+        onClick={device.close}
+      >
+        <ArrowLeft {...ICON} />
+      </button>
       <button
         type="button"
         className={styles.icon}
@@ -46,17 +57,9 @@ export function TopBar({ isDesktop, ...menu }: Props) {
       {!isDesktop && <StepsButton />}
       <span className={styles.gap} />
       <CompareButton disabled={!ready} />
-      <button
-        type="button"
-        className={styles.button}
-        disabled={!ready || !isEdited}
-        onClick={reset}
-      >
-        <RotateCcw {...ICON} />
-        重設
-      </button>
+      {isDesktop && <ResetButton className={styles.button}>重設</ResetButton>}
       <ExportPanel className={styles.button} isDesktop={isDesktop} />
-      <Menu className={styles.button} {...menu} />
+      <Menu className={styles.button} choose={{ isPossible: canChoose, onChoose }} />
     </header>
   );
 }
@@ -78,7 +81,22 @@ function StepsButton() {
       onOpenChange={setOpen}
     >
       <StepList />
+      {/* The bar of a phone has no room for it. */}
+      <div className={styles.below}>
+        <ResetButton className={styles.wide}>重設成沒有修圖</ResetButton>
+      </div>
     </Popup>
+  );
+}
+
+function ResetButton({ className, children }: { className: string | undefined; children: string }) {
+  const ready = useCanEdit();
+  const isEdited = useEditor((state) => !sameParams(state.params, defaultParams()));
+  return (
+    <button type="button" className={className} disabled={!ready || !isEdited} onClick={reset}>
+      <RotateCcw {...ICON} />
+      {children}
+    </button>
   );
 }
 

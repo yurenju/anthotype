@@ -1,3 +1,4 @@
+import { DevicePhotos, type DeviceState } from './device/photos.ts';
 import { Editor, type State } from './editor.ts';
 import { Exporter } from './export.ts';
 import { type Light, usableLight } from './params.ts';
@@ -7,6 +8,7 @@ import { Store, useStore } from './store.ts';
 
 /** What all components share. There is one page with one photo. */
 export const editor = new Editor();
+export const device = new DevicePhotos(editor);
 export const soak = new Soak(editor);
 export const exporter = new Exporter(editor, { save: saveFile, canShare, share: shareFile });
 
@@ -32,6 +34,9 @@ editor.store.subscribe(() => {
 export const useToast = () => useStore(toast, (state) => state.text);
 
 export const useEditor = <S>(select: (state: State) => S): S => useStore(editor.store, select);
+
+export const useDevice = <S>(select: (state: DeviceState) => S): S =>
+  useStore(device.store, select);
 
 export const isReady = ({ photo, gpu, busy }: State): boolean =>
   photo !== null && gpu !== null && !busy;

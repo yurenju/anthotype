@@ -1,4 +1,4 @@
-import { COPYING } from './copies.ts';
+import { uploads } from '../copies.ts';
 import type { SpaceReply, SpaceRequest } from './space.worker.ts';
 
 /**
@@ -7,7 +7,7 @@ import type { SpaceReply, SpaceRequest } from './space.worker.ts';
  */
 export async function measureSpace(wanted: number, signal: AbortSignal): Promise<number | null> {
   try {
-    return await navigator.locks.request(COPYING, { signal }, () => ask({ wanted }));
+    return await navigator.locks.request(uploads.lock, { signal }, () => ask({ wanted }));
   } catch (thrown) {
     if (!signal.aborted) console.warn(thrown);
     return null;

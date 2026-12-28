@@ -23,14 +23,15 @@
 
 單張修圖分批做，每一批輪到時才開 spec：
 
-1. **第一批**（[#17](https://github.com/yurenju/anthotype/issues/17)，完成）：修圖頁、基礎滑桿、曲線、復原和重設。照片和調整還不會儲存。
+1. **第一批**（[#17](https://github.com/yurenju/anthotype/issues/17)，完成）：修圖頁、基礎滑桿、曲線、復原和重設。那時照片和調整還不會儲存。
 2. **效果**（[#25](https://github.com/yurenju/anthotype/issues/25)，完成）：清晰度、紋理、去朦朧。
 3. **裁切和轉正**（[#38](https://github.com/yurenju/anthotype/issues/38)，完成）：裁切框、比例、轉正、轉 90 度和左右翻轉。
 4. **匯出 JPEG**（[#59](https://github.com/yurenju/anthotype/issues/59)，完成）：全尺寸或長邊 2048，寫入拍攝資料，可以決定要不要放地點，手機可以分享。
 5. **銳利化、降噪和放大到 100%**（[#63](https://github.com/yurenju/anthotype/issues/63)，完成）：彩色雜訊自動去除，降噪和銳利化各一條滑桿，不用 AI。點兩下放大到 100%，看得到的範圍會補算成完整畫素。
-6. **後面的批次**：輪到時再排順序。
+6. **儲存和離線**（[#78](https://github.com/yurenju/anthotype/issues/78)，進行中）：照片、調整和每一步都留在裝置上，關掉再打開能接著修，沒有網路也能用。
+7. **後面的批次**：輪到時再排順序。
    - 透視校正（把拍歪的建築拉正）。
-   - HSL、儲存和離線。
+   - HSL。
 
 雲端與圖庫也分批做：
 

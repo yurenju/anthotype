@@ -1,0 +1,123 @@
+// What is stored about the photos of the edit page, next to their originals in
+// OPFS. Only reads and writes: who may write what is decided in photos.ts.
+import { ok, type Result } from '../../../shared/result.ts';
+import { type Database, tryUse } from '../database.ts';
+import type { History } from '../history.ts';
+
+/** Without its steps, which only an open photo needs. */
+export interface DevicePhoto {
+  /** SHA-256 of the original. */
+  id: string;
+  /** Of the file that was chosen first. */
+  name: string;
+  /** Bytes of the original. */
+  size: number;
+  /** The original in OPFS. */
+  file: string;
+  addedAt: number;
+  /** When the last step was made or undone. */
+  editedAt: number;
+  /** The `editedAt` that the thumbnail shows. */
+  picturedAt: number;
+  /** Width by height of the thumbnail. Null before there is one. */
+  ratio: number | null;
+  /**
+   * Who may write. Everyone who opens the photo puts a new value here, so a
+   * tab that has lost the photo cannot replace what came after it.
+   */
+  owner: string;
+}
+export interface ListedPhoto extends DevicePhoto {
+  thumbnail: Blob | null;
+}
+
+export interface Change {
+  photo?: DevicePhoto;
+  history?: History;
+  thumbnail?: Blob;
+}
+/** What is stored. Another version may have written it. */
+export interface Stored {
+  photo: DevicePhoto | null;
+  history: unknown;
+}
+
+export interface Records {
+  tryList(): Promise<Result<ListedPhoto[]>>;
+  /**
+   * Reads and writes one photo without anyone else in between. Resolves when it
+   * is really on the disk. Its steps are only read for `all`.
+   */
+  tryChange<T>(
+    id: string,
+    reads: 'photo' | 'all',
+    work: (stored: Stored) => { result: T; change?: Change },
+  ): Promise<Result<T>>;
+  /** Another tab has changed something. */
+  onChange(listener: () => void): void;
+}
+
+const PHOTOS = 'photos';
+const STEPS = 'steps';
+const THUMBNAILS = 'thumbnails';
+const DATABASE: Database = {
+  name: 'anthotype-edits',
+  stores: [PHOTOS, STEPS, THUMBNAILS],
+  stage: 'edits',
+};
+
+function read<T>(request: IDBRequest, done: (value: T) => void): void {
+  request.onsuccess = () => done(request.result as T);
+}
+
+export function openRecords(): Records {
+  const channel = new BroadcastChannel(DATABASE.name);
+  return {
+    tryList: () =>
+      tryUse<ListedPhoto[]>(DATABASE, 'readonly', (transaction, done) => {
+        const thumbnails = transaction.objectStore(THUMBNAILS);
+        read<DevicePhoto[]>(transaction.objectStore(PHOTOS).getAll(), (photos) =>
+          read<IDBValidKey[]>(thumbnails.getAllKeys(), (keys) =>
+            read<Blob[]>(thumbnails.getAll(), (blobs) => {
+              const byId = new Map(keys.map((key, i) => [key, blobs[i]]));
+              done(photos.map((photo) => ({ ...photo, thumbnail: byId.get(photo.id) ?? null })));
+            }),
+          ),
+        );
+      }),
+    async tryChange<T>(
+      id: string,
+      reads: 'photo' | 'all',
+      work: (stored: Stored) => { result: T; change?: Change },
+    ) {
+      let isChanged = false;
+      const changed = await tryUse<{ result: T }>(
+        DATABASE,
+        'readwrite',
+        (transaction, done) => {
+          const [photos, steps, thumbnails] = [PHOTOS, STEPS, THUMBNAILS].map((name) =>
+            transaction.objectStore(name),
+          ) as [IDBObjectStore, IDBObjectStore, IDBObjectStore];
+          const decide = (stored: Stored) => {
+            const { result, change } = work(stored);
+            if (change?.photo) photos.put(change.photo, id);
+            if (change?.history) steps.put(change.history, id);
+            if (change?.thumbnail) thumbnails.put(change.thumbnail, id);
+            isChanged = change !== undefined;
+            done({ result });
+          };
+          read<DevicePhoto | undefined>(photos.get(id), (found) => {
+            const photo = found ?? null;
+            if (reads === 'photo') decide({ photo, history: null });
+            else read<unknown>(steps.get(id), (history) => decide({ photo, history }));
+          });
+        },
+        'strict',
+      );
+      if (!changed.ok) return changed;
+      if (isChanged) channel.postMessage(null);
+      return ok(changed.value.result);
+    },
+    onChange: (listener) => channel.addEventListener('message', listener),
+  };
+}

@@ -18,7 +18,7 @@ export async function open(page: Page, backend = 'webgpu'): Promise<void> {
 
 /** Waits for loading, switching or rebuilding to end, whatever the result. */
 export async function waitUntilIdle(page: Page): Promise<void> {
-  await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
+  await page.waitForFunction(() => window.__anthotype?.isIdle() === true);
 }
 
 export const samplePath = (name: string): string =>

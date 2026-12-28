@@ -61,7 +61,7 @@ page.on('console', (message) => log.push(`[${message.type()}] ${message.text()}`
 page.on('pageerror', (error) => log.push(`[pageerror] ${error.stack ?? error.message}`));
 
 await page.goto(`${server.resolvedUrls?.local[0]}edit?backend=${backend}`);
-const isIdle = () => window.__anthotype?.getState().busy === false;
+const isIdle = () => window.__anthotype?.isIdle() === true;
 await page.waitForFunction(isIdle);
 if (values.file) {
   // Fires the same events as choosing the file by hand.

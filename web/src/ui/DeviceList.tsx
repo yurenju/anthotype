@@ -1,0 +1,152 @@
+import { Image as ImageIcon } from 'lucide-react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { device, useDevice } from '../app.ts';
+import { bytesOf, groupPhotos } from '../device/list.ts';
+import type { ListedPhoto } from '../device/records.ts';
+import { describeBytes } from '../library/details.ts';
+import { fillRow, usableRatio } from '../library/layout.ts';
+import { ICON } from './icon.ts';
+import { Menu } from './Menu.tsx';
+import styles from './DeviceList.module.css';
+import barStyles from './TopBar.module.css';
+
+const GAP = 4;
+/** How high a row should be. */
+const TARGET = { phone: 150, desktop: 230 };
+
+interface Props {
+  isDesktop: boolean;
+  canChoose: boolean;
+  onChoose: () => void;
+}
+
+/** What someone sees first: the photos of this device, to go on with one of them. */
+export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
+  const photos = useDevice((state) => state.photos);
+  const isEmpty = photos?.length === 0;
+  return (
+    <div className={styles.page}>
+      <header className={`${barStyles.bar} ${styles.bar}`}>
+        <h1 className={styles.title}>
+          裝置上的照片
+          <small role="status">{describe(photos)}</small>
+        </h1>
+        <Menu className={barStyles.button} />
+        {photos && !isEmpty && <ChooseButton {...{ canChoose, onChoose }} />}
+      </header>
+      {isEmpty ? (
+        <Empty {...{ canChoose, onChoose }} />
+      ) : (
+        <Photos photos={photos ?? []} isDesktop={isDesktop} />
+      )}
+    </div>
+  );
+}
+
+function describe(photos: ListedPhoto[] | null): string {
+  if (!photos) return '載入中…';
+  if (photos.length === 0) return '還沒有照片';
+  return `${photos.length} 張，用了 ${describeBytes(bytesOf(photos))}`;
+}
+
+function ChooseButton({ canChoose, onChoose }: Omit<Props, 'isDesktop'>) {
+  return (
+    <button type="button" className={styles.primary} disabled={!canChoose} onClick={onChoose}>
+      選擇 RAW
+    </button>
+  );
+}
+
+function Empty(props: Omit<Props, 'isDesktop'>) {
+  const isStored = useDevice((state) => state.storageProblem === null);
+  return (
+    <main className={styles.empty}>
+      <h2>選一張 RAW 開始</h2>
+      <p>
+        {isStored
+          ? '照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修。'
+          : '這個瀏覽器現在不能存照片，關掉網頁後照片和調整就不見了。可以改用一般的視窗。'}
+      </p>
+      <ChooseButton {...props} />
+    </main>
+  );
+}
+
+function Photos({ photos, isDesktop }: { photos: ListedPhoto[]; isDesktop: boolean }) {
+  const canvas = useRef<HTMLDivElement>(null);
+  // It is there again whenever someone comes back to the list.
+  const [now] = useState(() => Date.now());
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const update = () => setWidth(element.clientWidth);
+    update();
+    const resizes = new ResizeObserver(update);
+    resizes.observe(element);
+    return () => resizes.disconnect();
+  }, []);
+  const shape = { width, gap: GAP, target: TARGET[isDesktop ? 'desktop' : 'phone'] };
+  return (
+    <main className={styles.scroller}>
+      <div ref={canvas}>
+        {width > 0 &&
+          groupPhotos(photos, now).map(({ title, photos }) => (
+            <section key={title} aria-label={title}>
+              <h2>{title}</h2>
+              {rowsOf(photos, shape).map(({ row, height }) => (
+                <div key={row[0]?.id} className={styles.row}>
+                  {row.map((photo) => (
+                    <Photo key={photo.id} photo={photo} height={height} />
+                  ))}
+                </div>
+              ))}
+            </section>
+          ))}
+      </div>
+    </main>
+  );
+}
+
+const ratioOf = (photo: ListedPhoto | undefined) => usableRatio(photo?.ratio ?? 0);
+
+function rowsOf(photos: ListedPhoto[], shape: Parameters<typeof fillRow>[3]) {
+  const rows: { row: ListedPhoto[]; height: number }[] = [];
+  for (let start = 0; start < photos.length;) {
+    const { after, height } = fillRow((i) => ratioOf(photos[i]), start, photos.length, shape);
+    rows.push({ row: photos.slice(start, after), height });
+    start = after;
+  }
+  return rows;
+}
+
+function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
+  const { id, name, thumbnail } = photo;
+  const showThumbnail = useCallback(
+    (image: HTMLImageElement) => {
+      if (!thumbnail) return;
+      image.src = URL.createObjectURL(thumbnail);
+      return () => URL.revokeObjectURL(image.src);
+    },
+    [thumbnail],
+  );
+  return (
+    <button
+      type="button"
+      className={styles.photo}
+      style={{ width: ratioOf(photo) * height, height }}
+      aria-label={name}
+      title={name}
+      onClick={() => device.open(id)}
+    >
+      {thumbnail ? (
+        <img ref={showThumbnail} alt="" draggable={false} />
+      ) : (
+        <span className={styles.blank}>
+          <ImageIcon {...ICON} />
+          {name}
+        </span>
+      )}
+    </button>
+  );
+}

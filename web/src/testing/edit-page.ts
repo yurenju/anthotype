@@ -3,7 +3,7 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import { editor } from '../app.ts';
 import { boxOf, originalSize, turnedSize } from '../crop.ts';
 import type { Raw } from '../decoder.ts';
-import type { EngineScreen } from '../editor.ts';
+import type { Editor, EngineScreen } from '../editor.ts';
 import type { Backend } from '../engine.ts';
 import type { Params } from '../params.ts';
 // The edit page without a GPU, a decoder and elements. The engine only knows
@@ -30,7 +30,7 @@ export const refuse = (code: ErrorCode): never => {
 };
 
 export class FakeScreen {
-  readonly canvas = {} as HTMLCanvasElement;
+  readonly canvas = { width: PHOTO.crop.width, height: PHOTO.crop.height } as HTMLCanvasElement;
   readonly gpu;
   isLost = false;
   isClosed = false;
@@ -221,10 +221,8 @@ export async function settle(): Promise<void> {
   nextFrame();
 }
 
-/** Starts the engine. The page keeps its photo and edits until another is opened. */
-export async function openPage(backend: Backend | null = 'webgpu'): Promise<void> {
-  gpus = new Gpus();
-  file.problem = null;
+/** Gives an editor what it needs. All of them share the GPUs. */
+export function connect(editor: Editor): void {
   editor.connect({
     openScreen: (wanted) => gpus.open(wanted),
     tryDecodeRaw,
@@ -238,6 +236,13 @@ export async function openPage(backend: Backend | null = 'webgpu'): Promise<void
         return from[1] + ((to[1] - from[1]) * (input - from[0])) / (to[0] - from[0]);
       }),
   });
+}
+
+/** Starts the engine. The page keeps its photo and edits until another is opened. */
+export async function openPage(backend: Backend | null = 'webgpu'): Promise<void> {
+  gpus = new Gpus();
+  file.problem = null;
+  connect(editor);
   await editor.start(backend);
 }
 
