@@ -2,13 +2,16 @@ import type { ErrorCode } from '../../shared/errors.ts';
 
 /** What the page shows for each error: what happened, and what to do now. */
 export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
-  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選相機或手機拍的 RAW 或 JPG。' },
+  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選 RAW、JPG、TIFF、PNG、WebP 或 AVIF。' },
   RAW_SENSOR_UNSUPPORTED: {
     title: '還不支援這種感光元件',
     text: '例如 Fujifilm 的 X-Trans。請選其他相機拍的 RAW。',
   },
   RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
-  IMAGE_UNSUPPORTED: { title: '還不能修這種圖檔', text: '目前可以修 RAW 和大部分的 JPG。' },
+  IMAGE_UNSUPPORTED: {
+    title: '還不能修這種圖檔',
+    text: '目前可以修 RAW、JPG、PNG、WebP、AVIF，以及 8 或 16 位元的 RGB 或灰階 TIFF。',
+  },
   IMAGE_COLORS_UNSUPPORTED: {
     title: '不能修 CMYK 的照片',
     text: '這是印刷用的色彩。請先用其他軟體轉成 RGB，再打開。',

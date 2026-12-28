@@ -7,8 +7,10 @@ use anthotype_frame::{
 };
 
 /// Bytes of the decoded picture: 133 million pixels with 8 bits, 67 million with
-/// 16. The file and its copies come on top, up to 1.6 GB together, and a page
-/// cannot rely on more.
+/// 16. The page also has the file twice and a second copy of the picture for a
+/// moment. That makes 1.2 GB for a TIFF without compression and 1.3 GB for a
+/// progressive JPEG, or 1.7 GB with 16 bits and transparency. A page cannot rely on
+/// more.
 pub const MAX_BYTES: usize = 400_000_000;
 
 pub fn corrupt(message: impl Into<String>) -> Error {
@@ -133,7 +135,7 @@ pub fn keep_rgb<S: Sample>(
 /// name that it has in a JPEG.
 pub fn read_exif(exif: &[u8]) -> (Shot, u8) {
     let exif = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
-    anthotype_raw::read_exif(&mut exif.to_vec())
+    anthotype_raw::read_exif(exif)
 }
 
 pub struct Picture {

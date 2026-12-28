@@ -116,8 +116,8 @@ struct Pieces {
     lengths: Vec<u32>,
 }
 
-pub fn decode(mut file: Vec<u8>) -> Result<PhotoFrame> {
-    let directory = Directory::first(&file).ok_or_else(|| corrupt("no directory"))?;
+pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
+    let directory = Directory::first(file).ok_or_else(|| corrupt("no directory"))?;
     let header = read_header(&directory)?;
     let mut warnings = Vec::new();
     let is_gray = matches!(header.colors, Colors::Gray | Colors::InvertedGray);
@@ -126,11 +126,11 @@ pub fn decode(mut file: Vec<u8>) -> Result<PhotoFrame> {
     let color = image_color(profile, is_gray, &mut warnings);
 
     let samples = if header.bits == 16 {
-        read_samples::<u16>(&file, &header)?.into()
+        read_samples::<u16>(file, &header)?.into()
     } else {
-        read_samples::<u8>(&file, &header)?.into()
+        read_samples::<u8>(file, &header)?.into()
     };
-    let exif = anthotype_raw::read_exif(&mut file);
+    let exif = anthotype_raw::read_exif(file);
     Ok(Picture {
         width: header.width,
         height: header.height,

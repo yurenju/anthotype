@@ -6,10 +6,6 @@ use anthotype_frame::{Error, PhotoFrame, Result};
 use image_webp::{DecodingError, WebPDecoder};
 use std::io::Cursor;
 
-/// Bytes for each pixel that the decoder asks for in the worst case, which is an
-/// animation.
-const WORKSPACE: usize = 8;
-
 fn map_error(error: DecodingError) -> Error {
     match error {
         DecodingError::ImageTooLarge | DecodingError::MemoryLimitExceeded => {
@@ -27,8 +23,10 @@ pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
     let pixels = check_size(width, height, 1)? / 3;
     let channels = if decoder.has_alpha() { 4 } else { 3 };
     let mut samples = zeros::<u8>(pixels * channels)?;
-    // The decoder ends the program when it runs out of memory.
-    drop(reserve::<u8>(pixels * WORKSPACE)?);
+    // The decoder ends the program when it runs out of memory. It needs one more
+    // copy with transparency, and for an animation two.
+    let workspace = if decoder.is_animated() { 8 } else { 4 };
+    drop(reserve::<u8>(pixels * workspace)?);
     // Of an animation this is the first picture.
     decoder.read_image(&mut samples).map_err(map_error)?;
     let samples = keep_rgb(samples, channels, Some((3, Alpha::Straight)));

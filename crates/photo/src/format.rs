@@ -43,8 +43,13 @@ impl Format {
         if file.get(4..8) == Some(b"ftyp") {
             return match file.get(8..12)? {
                 b"avif" | b"avis" => Some(Self::Avif),
-                b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => {
-                    Some(Self::Heic)
+                b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" => Some(Self::Heic),
+                // The general form of both. The other brands tell which one it is.
+                b"mif1" | b"msf1" => {
+                    let length = u32::from_be_bytes(*file.first_chunk()?) as usize;
+                    let brands = file.get(16..length.min(file.len())).unwrap_or_default();
+                    let is_avif = brands.chunks_exact(4).any(|v| v == b"avif" || v == b"avis");
+                    Some(if is_avif { Self::Avif } else { Self::Heic })
                 }
                 _ => None,
             };

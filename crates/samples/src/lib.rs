@@ -2,6 +2,7 @@
 //! sensor samples, the opposite way of the engine, so tests compare with the
 //! colors chosen here.
 
+mod avif;
 mod dng;
 mod picture;
 mod random;
@@ -593,6 +594,7 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         ("look.dng", look.to_dng()),
         ("damaged.dng", damaged),
         ("photo.jpg", photo.to_jpeg()),
+        ("photo.avif", photo.to_avif()),
         ("x-trans.dng", x_trans_dng()),
     ]
 }

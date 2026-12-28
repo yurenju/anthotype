@@ -9,8 +9,7 @@ pub struct Directory<'a> {
 
 pub struct Entry<'a> {
     pub tag: u16,
-    /// Where the entry is in the file. Its value comes 8 bytes later.
-    pub position: usize,
+    position: usize,
     kind: u16,
     count: u32,
     directory: &'a Directory<'a>,
@@ -105,6 +104,16 @@ impl<'a> Entry<'a> {
     /// The length of the value.
     pub fn bytes(&self) -> u64 {
         u64::from(self.count) * self.value_size()
+    }
+
+    /// Tag, type and count, as they are in the file.
+    pub fn header(&self) -> &'a [u8] {
+        &self.directory.file[self.position..self.position + 8]
+    }
+
+    /// The value when it is short, or else where it is.
+    pub fn inline(&self) -> &'a [u8] {
+        &self.directory.file[self.position + 8..self.position + 12]
     }
 
     /// The value, when all of it is there.
