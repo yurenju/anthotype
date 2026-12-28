@@ -45,6 +45,7 @@
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
 - `web/src/device`：修圖頁存在裝置上的照片和步驟，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
+- `web/src/sync`：把步驟送到雲端、接別台的步驟，做法見 `docs/tech-stack.md` 的「步驟的同步」。API 的格式和合併規則在 `shared/edits.ts`。
 - `web/src/offline`：修圖頁的 service worker、換新版和安裝，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
 - `web/edit.html`：修圖頁，在 GitHub Pages 是首頁（`pnpm build:pages`）。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
 

@@ -55,7 +55,10 @@ export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Rec
     const at = Math.max(cloud.editedAt, editedAt + 1);
     return { history: theirs, editedAt: at, sync: { ...sync, editedAt: at } };
   };
-  if (isSame(mine, before.ids) && history.current === before.current) return take();
+  // A lower number is from an older copy of the database, which may lack steps.
+  const isNext = revision > (known?.revision ?? 0);
+  const isUnchanged = isSame(mine, before.ids) && history.current === before.current;
+  if (isUnchanged && isNext) return take();
 
   const merged = mergeEdits({ ...history, editedAt }, { ...theirs, editedAt: cloud.editedAt });
   if (merged.steps.length === ids.length && merged.current === current) return take();

@@ -191,6 +191,8 @@ worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDAT
 
 R2 的檔案不會跟著還原。在那個時間之後匯入的照片，要重新匯入才會出現。
 
+那個時間之後的修圖步驟，還在裝置上的不會不見。在那台裝置再打開那張照片時，會重新送到雲端。
+
 ## passkey 全部遺失時
 
 照第 6 步產生一組**新的**設定碼，用「Edit」換掉原本的 `SETUP_CODE`，再打開網址重新設定。

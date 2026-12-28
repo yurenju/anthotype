@@ -40,7 +40,7 @@ export interface SyncText {
 const SENDING: SyncText = { icon: 'sending', text: '同步中…' };
 const WAITING: { [code in ErrorCode]?: Omit<SyncText, 'icon'> } = {
   OFFLINE: { text: '等網路，先存在這裡', short: '等網路同步' },
-  LOGIN_REQUIRED: { text: '登入後才能同步', needsLogin: true },
+  LOGIN_REQUIRED: { text: '登入後同步', needsLogin: true },
   FILE_UNKNOWN: { text: '等照片上傳，先存在這裡', short: '等照片上傳' },
   EDITS_TOO_NEW: { text: '更新頁面後才能同步' },
 };
