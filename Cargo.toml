@@ -12,6 +12,7 @@ publish = false
 anthotype-engine = { path = "crates/engine" }
 anthotype-export = { path = "crates/export" }
 anthotype-frame = { path = "crates/frame" }
+anthotype-photo = { path = "crates/photo" }
 anthotype-raw = { path = "crates/raw" }
 anthotype-samples = { path = "crates/samples" }
 base64 = "0.22"

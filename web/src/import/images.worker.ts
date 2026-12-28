@@ -3,8 +3,8 @@
 // only load for the first file that needs them.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
 import type { FileKind } from '../../../shared/library.ts';
-import { tryDecodeRaw, tryDecodeTiff } from '../decoder.ts';
-import { defaultParams } from '../params.ts';
+import { tryDecodePhoto, tryDecodeTiff } from '../decoder.ts';
+import { initialParams } from '../params.ts';
 import { whenLoaded } from '../program.ts';
 import { averageOf, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
@@ -49,12 +49,12 @@ const ready = () => self.postMessage({ ready: true } satisfies ImagesReply);
 
 async function develop(file: Blob): Promise<Picture> {
   const Engine = await whenLoaded(loadEngine(), 'images');
-  const raw = await tryDecodeRaw(file, ready);
-  if (!raw.ok) throw raw.error;
-  const { info, infoJson, samples } = raw.value;
+  const photo = await tryDecodePhoto(file, ready);
+  if (!photo.ok) throw photo.error;
+  const { info, infoJson, samples } = photo.value;
   engine ??= await openEngine(Engine);
-  await engine.loadRaw(infoJson, samples, PREVIEW);
-  engine.setParams(JSON.stringify(defaultParams()));
+  await engine.loadPhoto(info.kind, infoJson, samples, PREVIEW);
+  engine.setParams(JSON.stringify(initialParams(info.kind)));
   const pixels = await engine.readPixels();
   const { width, height } = pixels;
   const rgba = new Uint8ClampedArray(pixels.rgba8.buffer as ArrayBuffer);

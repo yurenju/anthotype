@@ -6,7 +6,8 @@ use anthotype_engine::{
     Backend, Curve, CurvePoint, DeviceHandle, Engine, Framing, FullSize, Params, Tones, View,
 };
 use anthotype_export::Export;
-use anthotype_frame::{Error, ErrorCode, Shot};
+use anthotype_frame::{Error, ErrorCode, ImageInfo, PhotoInfo, RawInfo, SampleData, Shot};
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(start)]
@@ -27,13 +28,30 @@ fn view(area: &[f64], size: (u32, u32)) -> Result<View, JsValue> {
 }
 
 /// Fails when there is not enough memory, instead of ending the program.
-fn copy(samples: &js_sys::Uint16Array) -> Result<Vec<u16>, JsValue> {
-    let length = samples.length() as usize;
-    let mut copy = Vec::new();
-    anthotype_export::reserve(&mut copy, length).map_err(throw)?;
-    copy.resize(length, 0);
+fn copy(samples: &JsSamples) -> Result<SampleData, JsValue> {
+    if let Some(samples) = samples.dyn_ref::<js_sys::Uint8Array>() {
+        let mut copy = zeros(samples.length())?;
+        samples.copy_to(&mut copy);
+        return Ok(copy.into());
+    }
+    let samples: &js_sys::Uint16Array = samples.unchecked_ref();
+    let mut copy = zeros(samples.length())?;
     samples.copy_to(&mut copy);
-    Ok(copy)
+    Ok(copy.into())
+}
+
+fn zeros<T: Clone + Default>(length: u32) -> Result<Vec<T>, JsValue> {
+    let mut zeros = Vec::new();
+    anthotype_export::reserve(&mut zeros, length as usize).map_err(throw)?;
+    zeros.resize(length as usize, T::default());
+    Ok(zeros)
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// The samples of a photo or some rows of them, as the decoder returns them.
+    #[wasm_bindgen(typescript_type = "Uint8Array | Uint16Array")]
+    pub type JsSamples;
 }
 
 fn framing(whole: bool) -> Framing {
@@ -152,23 +170,29 @@ impl WebEngine {
         WebDevice(self.engine.device())
     }
 
-    /// `info` is the JSON from the decoder.
-    #[wasm_bindgen(js_name = loadRaw)]
-    pub async fn load_raw(
+    /// `kind` and `info`, a JSON, are from the decoder.
+    #[wasm_bindgen(js_name = loadPhoto)]
+    pub async fn load_photo(
         &mut self,
+        kind: String,
         info: String,
-        samples: Vec<u16>,
+        samples: JsSamples,
         long_edge: u32,
     ) -> Result<(), JsValue> {
-        let info = serde_json::from_str(&info)
-            .map_err(|e| throw(Error::new(ErrorCode::RawCorrupt, "prepare", e.to_string())))?;
+        let info = match kind.as_str() {
+            "raw" => serde_json::from_str::<RawInfo>(&info).map(PhotoInfo::from),
+            _ => serde_json::from_str::<ImageInfo>(&info).map(PhotoInfo::from),
+        };
+        let info =
+            info.map_err(|e| throw(Error::new(ErrorCode::RawCorrupt, "prepare", e.to_string())))?;
+        let samples = copy(&samples)?;
         self.engine
-            .load_raw(info, &samples, Some(long_edge))
+            .load(info, &samples, Some(long_edge))
             .await
             .map_err(throw)
     }
 
-    /// `[temperature, tint]` of the shot, or nothing without a photo.
+    /// `[temperature, tint]` of the shot, or nothing without a RAW.
     #[wasm_bindgen(js_name = asShotLight)]
     pub fn as_shot_light(&self) -> Option<Vec<f64>> {
         let (temperature, tint) = self.engine.as_shot_light()?;
@@ -272,7 +296,7 @@ impl WebEngine {
         self.engine.start_closeup(view).map_err(throw)
     }
 
-    /// The first row of the sensor that the next piece needs, and the one after
+    /// The first row of the samples that the next piece needs, and the one after
     /// the last. Both are 0 while the GPU still works. Nothing when all is done.
     #[wasm_bindgen(js_name = nextCloseup)]
     pub fn next_closeup(&mut self) -> Result<Option<Vec<u32>>, JsValue> {
@@ -282,7 +306,7 @@ impl WebEngine {
 
     /// Computes a piece from the samples of these rows.
     #[wasm_bindgen(js_name = computeCloseup)]
-    pub fn compute_closeup(&mut self, samples: &js_sys::Uint16Array) -> Result<(), JsValue> {
+    pub fn compute_closeup(&mut self, samples: &JsSamples) -> Result<(), JsValue> {
         let samples = copy(samples)?;
         self.engine.compute_closeup(&samples).map_err(throw)
     }
@@ -321,7 +345,7 @@ impl WebEngine {
     #[wasm_bindgen(js_name = startExport)]
     pub fn start_export(
         &mut self,
-        samples: &js_sys::Uint16Array,
+        samples: &JsSamples,
         long_edge: Option<u32>,
         shot_json: &str,
     ) -> Result<(), JsValue> {

@@ -7,6 +7,11 @@ export type ErrorCode =
   | 'RAW_UNSUPPORTED'
   | 'RAW_SENSOR_UNSUPPORTED'
   | 'RAW_CORRUPT'
+  /** A picture in a format that cannot be edited. */
+  | 'IMAGE_UNSUPPORTED'
+  /** A picture in colors for printing. */
+  | 'IMAGE_COLORS_UNSUPPORTED'
+  | 'IMAGE_CORRUPT'
   | 'GPU_UNAVAILABLE'
   | 'GPU_DEVICE_LOST'
   | 'GPU_OUT_OF_MEMORY'

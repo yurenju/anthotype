@@ -12,7 +12,7 @@ use std::io::Cursor;
 fn load(sample: &Sample, params: Params) -> (Engine, Vec<u16>) {
     let frame = anthotype_raw::decode(sample.to_dng()).unwrap();
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine.set_params(params).unwrap();
     (engine, frame.samples)
 }
@@ -121,7 +121,7 @@ fn the_place_is_only_there_when_it_was_asked_for() {
     for original in [sample.to_dng(), orf()] {
         let frame = anthotype_raw::decode(original).unwrap();
         let mut engine = block_on(Engine::headless()).unwrap();
-        block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+        block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
         let mut write = |shot: &Shot| {
             let export = Export::new(&engine, frame.samples.clone(), None, shot).unwrap();
             finish(&mut engine, export)
@@ -169,7 +169,7 @@ fn a_failure_leaves_the_photo_usable() {
     assert_eq!(decode(&export(&mut engine, samples, None)).width(), WIDTH);
 
     let engine = block_on(Engine::headless()).unwrap();
-    let error = Export::new(&engine, Vec::new(), None, &Shot::default())
+    let error = Export::new(&engine, Vec::<u16>::new(), None, &Shot::default())
         .err()
         .unwrap();
     assert_eq!(error.code, ErrorCode::NoImage);

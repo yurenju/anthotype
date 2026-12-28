@@ -119,7 +119,7 @@ fn cropped(flip: bool, turns: u8, angle: f64, [x, y, width, height]: [f64; 4]) -
 
 fn load(info: &RawInfo, samples: &[u16], long_edge: Option<u32>) -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info.clone(), samples, long_edge)).unwrap();
+    block_on(engine.load(info.clone(), samples, long_edge)).unwrap();
     engine
 }
 
@@ -386,7 +386,7 @@ fn wrong_requests_are_errors() {
     };
     let options = FullSize::default();
     let mut engine = block_on(Engine::headless()).unwrap();
-    let error = block_on(engine.read_full_size(&[], options, area(0, 10)));
+    let error = block_on(engine.read_full_size([0_u16; 0].as_slice(), options, area(0, 10)));
     assert_eq!(error.err().unwrap().code, ErrorCode::NoImage);
     engine.load_chart().unwrap();
     assert_eq!(

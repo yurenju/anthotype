@@ -3,10 +3,12 @@
 //! colors chosen here.
 
 mod dng;
+mod picture;
 mod random;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
 use dng::Value;
+pub use picture::{Ink, Picture, Profile};
 pub use random::Random;
 
 /// Olympus E-M5 Mark II under D65, as published by Adobe.
@@ -567,6 +569,13 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         own_light: Some(color::D50),
         ..Default::default()
     };
+    // What a phone writes.
+    let photo = Picture {
+        profile: Some(Profile::DisplayP3),
+        orientation: 6,
+        shot: true,
+        ..Default::default()
+    };
     let mut damaged = neutral.to_dng();
     damaged.truncate(damaged.len() / 2);
     vec![
@@ -577,6 +586,7 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         ("overexposed.dng", overexposed.to_dng()),
         ("look.dng", look.to_dng()),
         ("damaged.dng", damaged),
+        ("photo.jpg", photo.to_jpeg()),
         ("x-trans.dng", x_trans_dng()),
     ]
 }

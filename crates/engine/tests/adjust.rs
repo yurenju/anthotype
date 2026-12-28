@@ -13,7 +13,7 @@ const MAX_DELTA_E: f64 = 1.0;
 fn sample_engine() -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
     let frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine
 }
 
@@ -261,7 +261,7 @@ fn scaled_gray_scene(scene: impl Fn(u32) -> f64, long_edge: Option<u32>) -> Engi
     (info.black, info.white) = ([0.0; 4], [60_000.0; 4]);
     let row: Vec<u16> = (0..WIDTH).map(|x| (scene(x) * 60_000.0) as u16).collect();
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info, &row.repeat(HEIGHT as usize), long_edge)).unwrap();
+    block_on(engine.load(info, &row.repeat(HEIGHT as usize), long_edge)).unwrap();
     engine
 }
 
@@ -607,7 +607,7 @@ fn hazy_engine() -> Engine {
         *sample = (black + 0.6 * (f64::from(*sample) - black) + 0.4 * haze).round() as u16;
     }
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine
 }
 
@@ -689,7 +689,7 @@ fn dehaze_leaves_colors_below_zero_alone() {
             *sample = (6_000.0 + 60_000.0 * color[channel]) as u16;
         }
         let mut engine = block_on(Engine::headless()).unwrap();
-        block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+        block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
         let before = render(&mut engine, Params::default());
         let after = render(&mut engine, dehaze(100.0));
         assert!(before.pixels == after.pixels, "{color:?}");

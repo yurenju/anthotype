@@ -91,7 +91,7 @@ function describe(photos: ListedPhoto[] | null): string {
 function ChooseButton({ canChoose, onChoose }: Omit<Props, 'isDesktop'>) {
   return (
     <button type="button" className={styles.primary} disabled={!canChoose} onClick={onChoose}>
-      選擇 RAW
+      選擇照片
     </button>
   );
 }
@@ -115,7 +115,7 @@ function Empty(props: Omit<Props, 'isDesktop'>) {
   }
   return (
     <main className={styles.empty}>
-      <h2>選一張 RAW 開始</h2>
+      <h2>選一張照片開始</h2>
       <p>
         照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修{isOfflineReady && '，沒有網路也可以'}
         。

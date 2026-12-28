@@ -1,4 +1,6 @@
 import { type ErrorInfo, toAppError } from '../../shared/errors.ts';
+import type { Samples } from './decoder.ts';
+import type { PhotoKind } from './params.ts';
 import { whenLoaded } from './program.ts';
 import init, { decode, decodeTiff } from './wasm/web-decoder.js';
 import wasmUrl from './wasm/web-decoder_bg.wasm?url';
@@ -11,13 +13,14 @@ export interface SmallPicture {
   width: number;
   height: number;
 }
-export interface RawReply {
+export interface PhotoReply {
+  kind: PhotoKind;
   info: string;
   shot: string;
-  samples: Uint16Array<ArrayBuffer>;
+  samples: Samples;
 }
 /** `ready` comes first, when the decoder is there and starts to read the file. */
-export type Reply = { ready: true } | RawReply | SmallPicture | { error: ErrorInfo };
+export type Reply = { ready: true } | PhotoReply | SmallPicture | { error: ErrorInfo };
 
 const reply = (message: Reply, transfer: Transferable[] = []) =>
   self.postMessage(message, { transfer });
@@ -32,9 +35,10 @@ self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
       const png = small.takePng() as Uint8Array<ArrayBuffer>;
       return reply({ png, width: small.width, height: small.height }, [png.buffer]);
     }
-    const raw = decode(bytes);
-    const samples = raw.takeSamples() as Uint16Array<ArrayBuffer>;
-    reply({ info: raw.info, shot: raw.shot, samples }, [samples.buffer]);
+    const photo = decode(bytes);
+    const samples = photo.takeSamples() as Samples;
+    const { info, shot } = photo;
+    reply({ kind: photo.kind as PhotoKind, info, shot, samples }, [samples.buffer]);
   } catch (thrown) {
     // A crash in the decoder surfaces as a WebAssembly trap, and only damaged
     // files are known to cause one.

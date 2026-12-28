@@ -55,7 +55,7 @@ export function Menu({ className, choose }: Props) {
             setOpen(false);
           }}
         >
-          選擇另一張 RAW
+          選擇另一張照片
         </button>
       )}
       {!device.isLibrary && (

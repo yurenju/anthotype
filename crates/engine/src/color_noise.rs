@@ -10,6 +10,7 @@
 //! Works on balanced camera color with all pixels, one tile at a time. The cells
 //! are aligned to the sensor, so the result does not depend on the tiles.
 
+use crate::fine::Grain;
 use crate::gpu::Gpu;
 use crate::noise::Noise;
 use crate::pass::Pass;
@@ -29,7 +30,7 @@ pub(crate) const BORDER: u32 = (ROUNDS[0].0 * ROUNDS[0].1 + ROUNDS[1].0 * ROUNDS
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Uniforms {
-    pub luminance: [f32; 4],
+    luminance: [f32; 4],
     shot: [f32; 4],
     read: [f32; 4],
     pub origin: [i32; 2],
@@ -74,10 +75,14 @@ impl Uniforms {
         }
     }
 
-    /// The two parts of the variance of the brightness, for gray places.
-    pub fn of_brightness(&self) -> (f32, f32) {
+    /// Of the brightness, for gray places.
+    pub fn grain(&self) -> Grain {
         let sum = |parts: &[f32; 4]| (0..3).map(|c| self.luminance[c].powi(2) * parts[c]).sum();
-        (sum(&self.shot), sum(&self.read))
+        Grain {
+            luminance: self.luminance,
+            shot: sum(&self.shot),
+            read: sum(&self.read),
+        }
     }
 }
 

@@ -35,7 +35,7 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   context,
 }) => {
   await open(page);
-  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  await expect(page.getByText('選一張照片開始')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '選擇 RAW' }).click();
   await (await chooser).setFiles(samplePath('white-xy.dng'));
@@ -140,6 +140,6 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await page.goBack();
   await remove();
   await page.reload();
-  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  await expect(page.getByText('選一張照片開始')).toBeVisible();
   await expect.poll(() => originalsOf(page)).toBe(0);
 });

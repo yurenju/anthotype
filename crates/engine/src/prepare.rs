@@ -1,15 +1,16 @@
-//! Turns sensor samples into the preview: everything that does not depend on
+//! Turns the samples of a photo into the preview: everything that does not depend on
 //! the parameters, so slider changes never repeat it. Works tile by tile, so
 //! the full-size photo is never on the GPU as a whole.
 
 use crate::color_noise::{self, CELL, Cells, ColorNoise};
 use crate::fine::{self, Fine, FineTile};
 use crate::gpu::Gpu;
+use crate::image::{self, ImageTile, Linear};
 use crate::noise::Noise;
 use crate::pass::Pass;
 use crate::platform;
 use crate::stages::{Stage, StageSink};
-use anthotype_frame::{Error, ErrorCode, RawInfo, Rect, Result};
+use anthotype_frame::{Error, ErrorCode, PhotoInfo, RawInfo, Rect, Result, Samples};
 use half::f16;
 use std::ops::Range;
 use wgpu::{Texture, TextureFormat, TextureUsages};
@@ -67,13 +68,15 @@ pub(crate) struct Prepare {
     mosaic: Pass,
     demosaic: Pass,
     color_noise: ColorNoise,
+    linear: Linear,
     fine: Fine,
     resize: Pass,
 }
 
 /// A photo that is ready to draw.
 pub(crate) struct Prepared {
-    /// Balanced camera color. Alpha tells how much of a pixel is blown out.
+    /// Balanced camera color, or linear Rec.2020 of an image. Alpha tells how much
+    /// of a pixel is blown out.
     pub preview: Texture,
     /// What denoising takes from every channel, and what sharpening adds. See
     /// fine.rs.
@@ -81,37 +84,61 @@ pub(crate) struct Prepared {
     pub noise: Noise,
 }
 
-/// Some rows of the sensor.
+/// Some rows of the samples.
 #[derive(Clone, Copy)]
-pub(crate) struct SensorRows<'a> {
+pub(crate) struct SampleRows<'a> {
     pub first: u32,
-    pub samples: &'a [u16],
+    pub samples: Samples<'a>,
 }
 
-impl<'a> SensorRows<'a> {
-    pub fn all(samples: &'a [u16]) -> Self {
+impl<'a> SampleRows<'a> {
+    pub fn all(samples: Samples<'a>) -> Self {
         Self { first: 0, samples }
     }
 }
 
 /// The tile textures, reused for every tile.
 pub(crate) struct TileTextures {
+    input: Input,
+    /// Like `Prepared::preview`, with all pixels.
+    pub clean: Texture,
+    pub fine: FineTile,
+}
+
+enum Input {
+    Raw(RawTile),
+    Image(ImageTile),
+}
+
+struct RawTile {
     samples: Texture,
     mosaic: Texture,
     rgb: Texture,
     cells: Cells,
-    /// Balanced camera color without color noise. Alpha tells how much of a
-    /// pixel is blown out.
-    pub clean: Texture,
-    pub fine: FineTile,
     gains: Texture,
     noise: Noise,
 }
 
 impl TileTextures {
     /// For tiles of at most this size.
-    pub fn new(gpu: &Gpu, info: &RawInfo, noise: Noise, largest: (u32, u32)) -> Result<Self> {
-        let (width, height) = (side_with_border(largest.0), side_with_border(largest.1));
+    pub fn new(gpu: &Gpu, info: &PhotoInfo, noise: Noise, largest: (u32, u32)) -> Result<Self> {
+        let size = (side_with_border(largest.0), side_with_border(largest.1));
+        let usage = TextureUsages::TEXTURE_BINDING
+            | TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::COPY_SRC;
+        Ok(Self {
+            input: match info {
+                PhotoInfo::Raw(raw) => Input::Raw(RawTile::new(gpu, raw, noise, size)?),
+                PhotoInfo::Image(image) => Input::Image(ImageTile::new(gpu, image, noise, size)?),
+            },
+            clean: gpu.texture("clean", size, TextureFormat::Rgba16Float, usage)?,
+            fine: FineTile::new(gpu, size)?,
+        })
+    }
+}
+
+impl RawTile {
+    fn new(gpu: &Gpu, info: &RawInfo, noise: Noise, (width, height): (u32, u32)) -> Result<Self> {
         let with_border = |border: i32| (width + 2 * border as u32, height + 2 * border as u32);
         let upload = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
         let target = TextureUsages::TEXTURE_BINDING
@@ -138,8 +165,6 @@ impl TileTextures {
             )?,
             rgb: gpu.texture("rgb", (width, height), TextureFormat::Rgba16Float, target)?,
             cells: Cells::new(gpu, (width, height))?,
-            clean: gpu.texture("clean", (width, height), TextureFormat::Rgba16Float, target)?,
-            fine: FineTile::new(gpu, (width, height))?,
             gains,
             noise,
         })
@@ -150,16 +175,16 @@ impl TileTextures {
 /// not know how large the textures are.
 impl Drop for TileTextures {
     fn drop(&mut self) {
-        for texture in [
-            &self.samples,
-            &self.mosaic,
-            &self.rgb,
-            &self.clean,
-            &self.gains,
-        ] {
-            texture.destroy();
+        match &self.input {
+            Input::Raw(raw) => {
+                for texture in [&raw.samples, &raw.mosaic, &raw.rgb, &raw.gains] {
+                    texture.destroy();
+                }
+                raw.cells.destroy();
+            }
+            Input::Image(image) => image.destroy(),
         }
-        self.cells.destroy();
+        self.clean.destroy();
         self.fine.destroy();
     }
 }
@@ -212,6 +237,7 @@ impl Prepare {
             mosaic: Pass::new(gpu, "mosaic", include_str!("mosaic.wgsl")),
             demosaic: Pass::new(gpu, "demosaic", include_str!("demosaic.wgsl")),
             color_noise: ColorNoise::new(gpu),
+            linear: Linear::new(gpu),
             fine: Fine::new(gpu),
             resize: Pass::new(gpu, "resize", include_str!("resize.wgsl")),
         }
@@ -221,13 +247,13 @@ impl Prepare {
     pub async fn run(
         &mut self,
         gpu: &Gpu,
-        info: &RawInfo,
-        samples: &[u16],
+        info: &PhotoInfo,
+        samples: Samples<'_>,
         long_edge: Option<u32>,
         mut sink: Option<&mut StageSink>,
     ) -> Result<Prepared> {
         check_samples(info, samples)?;
-        let crop = info.crop;
+        let crop = info.crop();
         let size = preview_size(crop, long_edge);
         let preview = gpu.texture(
             "preview",
@@ -239,7 +265,11 @@ impl Prepare {
         )?;
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
         let fine = gpu.texture("fine", size, TextureFormat::Rg16Float, usage)?;
-        let noise = Noise::measure(info, samples);
+        let noise = match (info, samples) {
+            (PhotoInfo::Raw(raw), Samples::Sixteen(samples)) => Noise::measure(raw, samples),
+            (PhotoInfo::Image(image), _) => Noise::measure_image(image, samples),
+            _ => return Err(wrong_samples(info)),
+        };
         let tiles = TileTextures::new(
             gpu,
             info,
@@ -268,9 +298,9 @@ impl Prepare {
                     y: crop.y + covered.y,
                     ..covered
                 };
-                let start = self.draw_tile(gpu, info, SensorRows::all(samples), &tiles, area);
-                if let Some(sink) = &mut sink {
-                    self.dump_tile(gpu, info, &tiles, area, sink).await?;
+                let start = self.draw_tile(gpu, info, SampleRows::all(samples), &tiles, area);
+                if let (Some(sink), PhotoInfo::Raw(raw)) = (&mut sink, info) {
+                    self.dump_tile(gpu, raw, &tiles, area, sink).await?;
                 }
                 let corner = [f64::from(crop.x), f64::from(crop.y)];
                 let source = [area.x as i32 - start[0], area.y as i32 - start[1]];
@@ -357,22 +387,46 @@ impl Prepare {
         self.resize.draw(gpu, &uniforms, &[picture], target, region);
     }
 
-    /// Fills `tiles.clean` and `tiles.fine` with this area of the sensor and some
+    /// Fills `tiles.clean` and `tiles.fine` with this area of the samples and some
     /// pixels around it. Returns the texel where the area starts.
     pub fn draw_tile(
         &mut self,
         gpu: &Gpu,
-        info: &RawInfo,
-        rows: SensorRows,
+        info: &PhotoInfo,
+        rows: SampleRows,
         tiles: &TileTextures,
         area: Rect,
     ) -> [i32; 2] {
         let origin = tile_origin(area);
-        upload_samples(gpu, info, rows, &tiles.samples, origin);
-        let uniforms = MosaicUniforms::new(info, &tiles.samples, origin);
-        let inputs = [&tiles.samples, &tiles.gains];
+        match (info, &tiles.input) {
+            (PhotoInfo::Raw(raw), Input::Raw(tile)) => {
+                self.draw_raw_tile(gpu, raw, rows, tile, tiles, origin);
+            }
+            (PhotoInfo::Image(image), Input::Image(tile)) => {
+                self.linear
+                    .draw(gpu, image, rows, tile, &tiles.clean, origin);
+                self.fine
+                    .draw(gpu, tile.grain, &tiles.clean, &tile.cells, &tiles.fine);
+            }
+            _ => unreachable!("the textures belong to this photo"),
+        }
+        tile_start(area, origin)
+    }
+
+    fn draw_raw_tile(
+        &mut self,
+        gpu: &Gpu,
+        info: &RawInfo,
+        rows: SampleRows,
+        tile: &RawTile,
+        tiles: &TileTextures,
+        origin: [i32; 2],
+    ) {
+        upload_samples(gpu, info, rows, &tile.samples, origin);
+        let uniforms = MosaicUniforms::new(info, &tile.samples, origin);
+        let inputs = [&tile.samples, &tile.gains];
         self.mosaic
-            .draw(gpu, &uniforms, &inputs, &tiles.mosaic, None);
+            .draw(gpu, &uniforms, &inputs, &tile.mosaic, None);
         let red = channels(&info.cfa)
             .iter()
             .position(|c| *c == 0)
@@ -384,10 +438,10 @@ impl Prepare {
             padding: [0; 2],
         };
         self.demosaic
-            .draw(gpu, &demosaic, &[&tiles.mosaic], &tiles.rgb, None);
+            .draw(gpu, &demosaic, &[&tile.mosaic], &tile.rgb, None);
         let mut color_noise = color_noise::Uniforms::new(
             info,
-            tiles.noise,
+            tile.noise,
             uniforms.gain_origin,
             uniforms.gain_density,
         );
@@ -395,19 +449,18 @@ impl Prepare {
         self.color_noise.draw(
             gpu,
             &color_noise,
-            &tiles.rgb,
-            &tiles.gains,
-            &tiles.cells,
+            &tile.rgb,
+            &tile.gains,
+            &tile.cells,
             &tiles.clean,
         );
         self.fine.draw(
             gpu,
-            &color_noise,
+            color_noise.grain(),
             &tiles.clean,
-            &tiles.cells.means,
+            &tile.cells.means,
             &tiles.fine,
         );
-        tile_start(area, origin)
     }
 
     /// Adds every step of the tile that `draw_tile` has just drawn.
@@ -422,8 +475,11 @@ impl Prepare {
         let origin = tile_origin(area);
         let before = tile_start(area, origin).map(|v| v as u32);
         let border = before.map(|v| v + DEMOSAIC_BORDER as u32);
-        let mut uniforms = MosaicUniforms::new(info, &tiles.samples, origin);
-        let inputs = [&tiles.samples, &tiles.gains];
+        let Input::Raw(tile) = &tiles.input else {
+            return Ok(());
+        };
+        let mut uniforms = MosaicUniforms::new(info, &tile.samples, origin);
+        let inputs = [&tile.samples, &tile.gains];
         for (last_stage, stage) in [
             Stage::Normalize,
             Stage::LensShading,
@@ -435,18 +491,18 @@ impl Prepare {
         {
             uniforms.last_stage = last_stage as u32;
             self.mosaic
-                .draw(gpu, &uniforms, &inputs, &tiles.mosaic, None);
-            sink.add_tile(gpu, stage, &tiles.mosaic, border, area)
+                .draw(gpu, &uniforms, &inputs, &tile.mosaic, None);
+            sink.add_tile(gpu, stage, &tile.mosaic, border, area)
                 .await?;
         }
-        sink.add_tile(gpu, Stage::Demosaic, &tiles.rgb, before, area)
+        sink.add_tile(gpu, Stage::Demosaic, &tile.rgb, before, area)
             .await?;
         sink.add_tile(gpu, Stage::ColorNoise, &tiles.clean, before, area)
             .await
     }
 }
 
-/// The sensor position of the first texel of `TileTextures::clean`.
+/// The position in the photo of the first texel of `TileTextures::clean`.
 fn tile_origin(area: Rect) -> [i32; 2] {
     let cell = CELL as i32;
     [area.x, area.y].map(|v| (v as i32 - NOISE_BORDER as i32).div_euclid(cell) * cell)
@@ -485,12 +541,34 @@ impl MosaicUniforms {
     }
 }
 
-pub(crate) fn check_samples(info: &RawInfo, samples: &[u16]) -> Result<()> {
-    if samples.len() == info.width as usize * info.height as usize {
+/// Whether these are all samples of the photo.
+pub(crate) fn check_samples(info: &PhotoInfo, samples: Samples) -> Result<()> {
+    check_rows(info, samples, info.rows())?;
+    if samples.len() == info.row() * info.rows() {
         return Ok(());
     }
+    Err(wrong_samples(info))
+}
+
+/// Whether they are at least this many rows of it.
+pub(crate) fn check_rows(info: &PhotoInfo, samples: Samples, rows: usize) -> Result<()> {
+    let is_kind = matches!(
+        (info, samples),
+        (PhotoInfo::Image(_), _) | (PhotoInfo::Raw(_), Samples::Sixteen(_))
+    );
+    if is_kind && samples.len() >= info.row() * rows {
+        return Ok(());
+    }
+    Err(wrong_samples(info))
+}
+
+fn wrong_samples(info: &PhotoInfo) -> Error {
+    let code = match info {
+        PhotoInfo::Raw(_) => ErrorCode::RawCorrupt,
+        PhotoInfo::Image(_) => ErrorCode::ImageCorrupt,
+    };
     let message = "the samples do not match the size of the photo";
-    Err(Error::new(ErrorCode::RawCorrupt, "prepare", message))
+    Error::new(code, "prepare", message)
 }
 
 /// Index of the color (0 red, 1 green, 2 blue) at each position of the block.
@@ -526,9 +604,17 @@ fn held_samples(info: &RawInfo, origin: [i32; 2], size: (u32, u32)) -> Rect {
     }
 }
 
-/// The rows of the sensor that `draw_tile` reads for this area, with textures
-/// for tiles of at most `largest` rows.
-pub(crate) fn sensor_rows(info: &RawInfo, area: Rect, largest: u32) -> Range<u32> {
+/// The rows of samples that `draw_tile` reads for this area, with textures for
+/// tiles of at most `largest` rows.
+pub(crate) fn sample_rows(info: &PhotoInfo, area: Rect, largest: u32) -> Range<u32> {
+    let info = match info {
+        PhotoInfo::Raw(raw) => raw,
+        PhotoInfo::Image(image) => {
+            let side = side_with_border(largest);
+            let held = image::held(image, tile_origin(area), (side, side));
+            return held.y..held.y + held.height;
+        }
+    };
     let border = (DEMOSAIC_BORDER + HIGHLIGHT_BORDER) as u32;
     let side = side_with_border(largest) + 2 * border;
     let held = held_samples(info, tile_origin(area), (side, side));
@@ -539,7 +625,7 @@ pub(crate) fn sensor_rows(info: &RawInfo, area: Rect, largest: u32) -> Range<u32
 fn upload_samples(
     gpu: &Gpu,
     info: &RawInfo,
-    rows: SensorRows,
+    rows: SampleRows,
     texture: &Texture,
     origin: [i32; 2],
 ) {
@@ -549,12 +635,15 @@ fn upload_samples(
         width,
         height,
     } = held_samples(info, origin, (texture.width(), texture.height()));
+    let Samples::Sixteen(samples) = rows.samples else {
+        unreachable!("`check_rows` accepts no others");
+    };
     let row = info.width as usize;
     let first = (y - rows.first) as usize * row + x as usize;
     let last = first + (height as usize - 1) * row + width as usize;
     gpu.queue.write_texture(
         texture.as_image_copy(),
-        bytemuck::cast_slice(&rows.samples[first..last]),
+        bytemuck::cast_slice(&samples[first..last]),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(info.width * 2),

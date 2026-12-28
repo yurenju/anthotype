@@ -109,6 +109,7 @@ version = "0.1.0"
 dependencies = [
  "anthotype-engine",
  "anthotype-frame",
+ "anthotype-photo",
  "anthotype-raw",
  "anthotype-samples",
  "clap",
@@ -148,7 +149,6 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "kamadak-exif",
- "moxcms",
  "pollster",
 ]
 
@@ -161,6 +161,20 @@ dependencies = [
  "half",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "anthotype-photo"
+version = "0.1.0"
+dependencies = [
+ "anthotype-engine",
+ "anthotype-frame",
+ "anthotype-raw",
+ "anthotype-samples",
+ "moxcms",
+ "pollster",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -180,14 +194,18 @@ name = "anthotype-samples"
 version = "0.1.0"
 dependencies = [
  "anthotype-frame",
+ "jpeg-encoder",
 ]
 
 [[package]]
 name = "anthotype-web-decoder"
 version = "0.1.0"
 dependencies = [
+ "anthotype-frame",
+ "anthotype-photo",
  "anthotype-raw",
  "console_error_panic_hook",
+ "js-sys",
  "serde_json",
  "wasm-bindgen",
 ]

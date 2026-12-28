@@ -4,10 +4,9 @@
 
 mod exif;
 mod jpeg;
-mod srgb;
 
 use anthotype_engine::{Engine, FullSize};
-use anthotype_frame::{Error, ErrorCode, Rect, Result, Shot};
+use anthotype_frame::{Error, ErrorCode, Rect, Result, SampleData, Shot};
 use jpeg::JpegWriter;
 
 /// Hard to tell from 95, which makes files about 60% larger.
@@ -18,7 +17,7 @@ const SPARE: usize = 48 << 20;
 
 /// One export. Call `next` until there is nothing left.
 pub struct Export {
-    samples: Vec<u16>,
+    samples: SampleData,
     options: FullSize,
     size: (u32, u32),
     tiles: Vec<Rect>,
@@ -34,7 +33,7 @@ impl Export {
     /// until the end. Everything in `shot` gets into the file.
     pub fn new(
         engine: &Engine,
-        samples: Vec<u16>,
+        samples: impl Into<SampleData>,
         long_edge: Option<u32>,
         shot: &Shot,
     ) -> Result<Self> {
@@ -51,7 +50,7 @@ impl Export {
         // could not be reported. What is freed here can be used again.
         reserve(&mut Vec::<u8>::new(), SPARE)?;
         Ok(Self {
-            samples,
+            samples: samples.into(),
             options,
             size,
             tiles,

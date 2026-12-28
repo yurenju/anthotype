@@ -425,6 +425,6 @@ impl Develop {
     }
 }
 
-fn gpu_rows(m: &Mat3) -> [[f32; 4]; 3] {
+pub(crate) fn gpu_rows(m: &Mat3) -> [[f32; 4]; 3] {
     m.map(|[a, b, c]| [a as f32, b as f32, c as f32, 0.0])
 }

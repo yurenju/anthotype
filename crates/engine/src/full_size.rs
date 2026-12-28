@@ -6,7 +6,7 @@ use crate::crop::Picture;
 use crate::gpu::Gpu;
 use crate::noise::Noise;
 use crate::prepare::{TileTextures, covered, scale, scaled_size};
-use anthotype_frame::{RawInfo, Rect, Result};
+use anthotype_frame::{PhotoInfo, Rect, Result};
 use wgpu::{Texture, TextureFormat, TextureUsages};
 
 /// Side of a tile, in pixels of the photo. Turned by 45 degrees and with a
@@ -176,7 +176,7 @@ pub(crate) struct FullSizeTextures {
 }
 
 impl FullSizeTextures {
-    pub fn new(gpu: &Gpu, info: &RawInfo, noise: Noise, plan: &Plan) -> Result<Self> {
+    pub fn new(gpu: &Gpu, info: &PhotoInfo, noise: Noise, plan: &Plan) -> Result<Self> {
         let room = plan.room;
         let target = TextureUsages::RENDER_ATTACHMENT;
         let developed = plan.is_smaller().then(|| {

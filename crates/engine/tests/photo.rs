@@ -28,7 +28,7 @@ fn decode(sample: &Sample) -> RawFrame {
 fn render(sample: &Sample, params: Params, long_edge: Option<u32>) -> Rgba8Image {
     let mut engine = engine();
     let frame = decode(sample);
-    block_on(engine.load_raw(frame.info, &frame.samples, long_edge)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, long_edge)).unwrap();
     engine.set_params(params).unwrap();
     block_on(engine.read_pixels()).unwrap()
 }

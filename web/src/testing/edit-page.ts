@@ -2,10 +2,10 @@ import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { editor } from '../app.ts';
 import { boxOf, originalSize, turnedSize } from '../crop.ts';
-import type { Raw } from '../decoder.ts';
+import type { Decoded, Samples } from '../decoder.ts';
 import type { Editor, EngineScreen } from '../editor.ts';
 import type { Backend } from '../engine.ts';
-import type { Params } from '../params.ts';
+import type { Params, PhotoKind } from '../params.ts';
 // The edit page without a GPU, a decoder and elements. The engine only knows
 // what was asked of it: whether the picture is right is tested in Rust.
 import { nextFrame } from './browser.ts';
@@ -43,7 +43,7 @@ export class FakeScreen {
   /** Pieces of the closeup that are computed, or null without one. */
   pieces: number | null = null;
   #params: Params | null = null;
-  #hasPhoto = false;
+  #kind: PhotoKind | null = null;
   readonly #gpus: Gpus;
   #export: { longEdge: number | null; shot: unknown; done: number } | null = null;
 
@@ -67,7 +67,7 @@ export class FakeScreen {
   readonly engine = {
     check: this.#check,
     loadChart: this.#check,
-    loadRaw: async () => {
+    loadPhoto: async (kind: PhotoKind) => {
       await this.#gpus.whileLoading?.();
       if (this.isLost) {
         // A lost device breaks what runs on it first, and is reported a moment later.
@@ -76,15 +76,19 @@ export class FakeScreen {
         refuse('GPU_FAILED');
       }
       if (this.#gpus.tooSmall.has(this.gpu.backend)) refuse('IMAGE_TOO_LARGE');
-      this.#hasPhoto = true;
+      this.#kind = kind;
     },
-    asShotLight: () => new Float64Array([AS_SHOT.temperature, AS_SHOT.tint]),
+    asShotLight: () =>
+      this.#kind === 'raw' ? new Float64Array([AS_SHOT.temperature, AS_SHOT.tint]) : undefined,
     setParams: (json: string) => {
       this.#check();
       const params = JSON.parse(json) as Params;
       const { whiteBalance } = params;
       // The matrix of some cameras gives less than no blue for such a light.
       if (whiteBalance.mode === 'custom' && whiteBalance.temperature < 2500) {
+        refuse('PARAMS_INVALID');
+      }
+      if (whiteBalance.mode === (this.#kind === 'raw' ? 'relative' : 'custom')) {
         refuse('PARAMS_INVALID');
       }
       this.#params = params;
@@ -111,7 +115,7 @@ export class FakeScreen {
       this.#check();
       return (this.pieces ?? CLOSEUP) < CLOSEUP ? new Uint32Array([2, 5]) : undefined;
     },
-    computeCloseup: (samples: Uint16Array) => {
+    computeCloseup: (samples: Samples) => {
       this.#check();
       this.#gpus.closeupSamples = samples;
       this.pieces = (this.pieces ?? 0) + 1;
@@ -122,7 +126,7 @@ export class FakeScreen {
     outputSize: (whole: boolean) => {
       const crop = this.#params?.crop;
       const size = originalSize(PHOTO);
-      if (!this.#hasPhoto) return new Uint32Array([0, 0]);
+      if (!this.#kind) return new Uint32Array([0, 0]);
       const { width, height } =
         crop && !whole ? boxOf(crop, size) : turnedSize(size, crop?.turns ?? 0);
       return new Uint32Array([Math.round(width), Math.round(height)]);
@@ -188,7 +192,7 @@ class Gpus {
   closeups = 0;
   /** Why none can be started. */
   closeupProblem: ErrorCode | null = null;
-  closeupSamples: Uint16Array = new Uint16Array();
+  closeupSamples: Samples = new Uint16Array();
   /** Size of the second piece of an export. */
   pieceBytes = 0;
   /** Gets the number of the piece, from 1. */
@@ -214,23 +218,35 @@ class Gpus {
 }
 
 export let gpus = new Gpus();
-/** Why the next file cannot be read, and what its decoder waits for. */
-export const file: { problem: ErrorCode | null; before: Promise<void> | null } = {
+/** Why the next file cannot be read, what its decoder waits for, and what it is. */
+export const file: {
+  problem: ErrorCode | null;
+  before: Promise<void> | null;
+  kind: PhotoKind;
+} = {
   problem: null,
+  kind: 'raw',
   before: null,
 };
 
-const tryDecodeRaw = async (): Promise<Result<Raw>> => {
+const tryDecodePhoto = async (): Promise<Result<Decoded>> => {
   if (file.before) await file.before;
   if (file.problem) {
     return failed(new AppError({ code: file.problem, stage: 'decode', message: '' }));
   }
+  const shot = { ...SHOT };
+  const common = { make: 'Test', model: 'Synthetic', ...PHOTO, warnings: [] };
+  if (file.kind === 'image') {
+    const color = { profile: 'Display P3' };
+    const info = { ...common, kind: file.kind, ...PHOTO.crop, color };
+    return ok({ info, infoJson: '{}', shot, samples: new Uint8Array(96 * 64 * 3) });
+  }
   const info = {
-    ...{ make: 'Test', model: 'Synthetic', width: 100, height: 70, ...PHOTO },
+    ...{ ...common, kind: file.kind, width: 100, height: 70 },
     asShot: { source: 'whiteXy', neutral: [], whiteXy: [0.33, 0.34] },
-    ...{ baselineExposure: 0, warnings: [] },
+    baselineExposure: 0,
   };
-  return ok({ info, infoJson: '{}', shot: { ...SHOT }, samples: new Uint16Array(100 * 70) });
+  return ok({ info, infoJson: '{}', shot, samples: new Uint16Array(100 * 70) });
 };
 
 /** Lets everything happen that is already under way, and draws. */
@@ -243,7 +259,7 @@ export async function settle(): Promise<void> {
 export function connect(editor: Editor): void {
   editor.connect({
     openScreen: (wanted) => gpus.open(wanted),
-    tryDecodeRaw,
+    tryDecodePhoto,
     // Straight lines between the points.
     curveOutputs: (points, inputs) =>
       inputs.map((input) => {
@@ -259,13 +275,18 @@ export function connect(editor: Editor): void {
 /** Starts the engine. The page keeps its photo and edits until another is opened. */
 export async function openPage(backend: Backend | null = 'webgpu'): Promise<void> {
   gpus = new Gpus();
-  file.problem = null;
+  Object.assign(file, { problem: null, kind: 'raw' });
   connect(editor);
   await editor.start(backend);
 }
 
-export async function openPhoto(name = 'photo.dng', fullScale = 1): Promise<void> {
+export async function openPhoto(
+  name = 'photo.dng',
+  fullScale = 1,
+  kind: PhotoKind = 'raw',
+): Promise<void> {
   await openPage();
+  file.kind = kind;
   gpus.fullScale = fullScale;
   await editor.loadFile(new File([], name));
   await settle();
