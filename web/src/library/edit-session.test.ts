@@ -463,7 +463,7 @@ test('a photo begins with the steps of the cloud', async () => {
   const { promise, resolve } = Promise.withResolvers<void>();
   network.before = promise;
   cloud = ok({
-    cloud: { library: 'l', revision: 1, write: 'w', history, editedAt: 1 },
+    cloud: { library: 'l', revision: 1, write: 'w', history, editedAt: 1, pictured: null },
     mayBeOld: false,
   });
   await start(A);

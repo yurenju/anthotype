@@ -7,11 +7,22 @@ import type { SaveReply, SaveRequest } from '../../import/save.worker.ts';
 import type { SaveWorker } from '../../import/saver.ts';
 import { sha256 } from '../../import/testing/cloud.ts';
 import type { Params } from '../../params.ts';
+import type { Look, ShownLook } from '../../sync/look.ts';
+import type { EditedPicture, Pictures } from '../../sync/pictures.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import { connect, gpus, settle } from '../../testing/edit-page.ts';
 import type { Browser } from '../address.ts';
 import { DevicePhotos, type DeviceSurroundings, type Hold } from '../photos.ts';
 import type { Records, StoredPhoto } from '../records.ts';
+
+/** The images only say which exposure they show. */
+export function lookOf(exposure: number): Look {
+  const file = (name: string) => {
+    const content = new TextEncoder().encode(`${name} ${exposure}`);
+    return { blob: new Blob([content], { type: 'image/webp' }), hash: sha256(content) };
+  };
+  return { thumbnail: file('thumbnail'), preview: file('preview'), ratio: 1.5, color: 0 };
+}
 
 export const NOON = new Date(2026, 11, 24, 12).getTime();
 
@@ -83,6 +94,10 @@ export class Tab {
   isHeld = false;
   said: string[] = [];
   bugs: unknown[] = [];
+  /** What this tab has shown in the library, by the hash of the original. */
+  looks: [id: string, look: ShownLook][] = [];
+  /** Then the library shows what the cloud says again. */
+  dropped: string[] = [];
   hide: () => void = () => {};
   /** What is not a step yet. */
   finishEdits: () => void = () => {};
@@ -140,10 +155,13 @@ export class Device {
   readonly files = new Map<string, File>();
   /** What a disk would hold, so nobody can change it by accident. */
   readonly stored = new Map<string, StoredPhoto>();
+  /** What the library shows, or is going to. */
+  readonly pictures = new Map<string, EditedPicture>();
   readonly tabs = new Set<Tab>();
   readonly #holds = new Map<string, { tab: Tab; onLost: () => void }>();
   /** Whose copies are not over, or have no record yet. One entry for each. */
   readonly #copying: Tab[] = [];
+  readonly #pictureListeners = new Map<Pictures, { tab: Tab; listener: () => void }>();
   readonly #listeners = new Map<Records, { tab: Tab; listener: () => void }>();
   /** Why records cannot be read or written. */
   readProblem: ErrorCode | null = null;
@@ -156,6 +174,10 @@ export class Device {
   beforeCopy: Promise<void> | null = null;
   /** Writes wait for it. */
   beforeWrite: Promise<void> | null = null;
+  /** Pictures for the library take until then. */
+  beforeLook: Promise<void> | null = null;
+  /** How many pictures for the library were drawn. */
+  drawings = 0;
   /** How many times steps were written. */
   writes = 0;
   isPersistent = false;
@@ -186,6 +208,8 @@ export class Device {
     this.tabs.delete(tab);
     for (const [records, { tab: other }] of this.#listeners)
       if (other === tab) this.#listeners.delete(records);
+    for (const [pictures, { tab: other }] of this.#pictureListeners)
+      if (other === tab) this.#pictureListeners.delete(pictures);
     for (const [id, hold] of this.#holds) if (hold.tab === tab) this.#holds.delete(id);
   }
 
@@ -234,6 +258,17 @@ export class Device {
       copyPicture: async (canvas) => {
         const screen = gpus.screens.find((screen) => screen.canvas === canvas);
         return new Blob([JSON.stringify(screen?.shown?.params.exposure)]);
+      },
+      pictures: this.picturesFor(tab),
+      drawLook: async (canvas) => {
+        const screen = gpus.screens.find((screen) => screen.canvas === canvas);
+        this.drawings++;
+        await this.beforeLook;
+        return lookOf(screen?.shown?.params.exposure ?? 0);
+      },
+      showLook: (id, look) => {
+        if (look) tab.looks.push([id, look]);
+        else tab.dropped.push(id);
       },
       persist: async () => void (this.isPersistent = true),
       holdPage: (isHeld) => (tab.isHeld = isHeld),
@@ -337,6 +372,29 @@ export class Device {
       onChange: (listener) => void this.#listeners.set(records, { tab, listener }),
     };
     return records;
+  }
+
+  /** Like `records`. */
+  picturesFor(tab: Tab): Pictures {
+    const pictures: Pictures = {
+      tryListIds: async () => ok([...this.pictures.keys()]),
+      tryRead: async (id) => ok(this.pictures.get(id) ?? null),
+      tryWrite: async (id, picture) => {
+        if (tab.isClosed) return new Promise(() => {});
+        if (this.writeProblem) return problem(this.writeProblem);
+        this.pictures.set(id, picture);
+        for (const [other, { listener }] of this.#pictureListeners) {
+          if (other !== pictures) listener();
+        }
+        return ok(null);
+      },
+      tryRemove: async (id, step) => {
+        if (this.pictures.get(id)?.step === step) this.pictures.delete(id);
+        return ok(null);
+      },
+      onWrite: (listener) => void this.#pictureListeners.set(pictures, { tab, listener }),
+    };
+    return pictures;
   }
 
   #tellOthers(records: Records): void {

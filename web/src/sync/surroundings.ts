@@ -3,13 +3,17 @@
 import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { openRecords } from '../device/records.ts';
 import { tryHoldNow } from '../device/surroundings.ts';
+import { library } from '../library/library.ts';
 import { me } from '../me.ts';
-import { clock } from '../page.ts';
+import { clock, onHide } from '../page.ts';
+import { openPictures } from './pictures.ts';
 import { syncing } from './status.ts';
 import type { SyncMessage, SyncSurroundings } from './syncer.ts';
 
 /** A slow phone sends half a megabyte in less than that. */
 const PATIENCE_MS = 60_000;
+/** Bytes in a millisecond. Pictures are larger, and get more time. */
+const SLOWEST = 10;
 
 const channel = new BroadcastChannel('anthotype-sync');
 
@@ -17,7 +21,15 @@ export const surroundings: SyncSurroundings = {
   ...{ status: syncing, me, clock, tryHold: tryHoldNow, ask: tryApi },
   // Its own, so that it also hears of the changes in this tab.
   records: openRecords(),
-  send: (path, init) => trySend(path, { ...init, signal: AbortSignal.timeout(PATIENCE_MS) }),
+  pictures: openPictures(),
+  onPicture: () => void library.refreshAgain(),
+  isHidden: () => document.visibilityState === 'hidden',
+  onHide,
+  send: (path, init) => {
+    const size = init?.body instanceof Blob ? init.body.size : 0;
+    const signal = AbortSignal.timeout(PATIENCE_MS + size / SLOWEST);
+    return trySend(path, { ...init, signal });
+  },
   lead: (work, onLost) => {
     let isWaiting = false;
     const request = (options: LockOptions) =>

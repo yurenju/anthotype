@@ -31,6 +31,10 @@ export class SyncedTab {
   readonly status = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
   /** The network or someone is back. */
   comeBack: () => void = () => {};
+  isHidden = false;
+  #onHide: () => void = () => {};
+  /** How often the library was told to look for new pictures. */
+  arrived = 0;
 
   constructor(machine: Machine, tab: Tab) {
     this.tab = tab;
@@ -58,6 +62,12 @@ export class SyncedTab {
         listen: (work) => machine.listeners.set(this, work),
       },
       onReturn: (work) => (this.comeBack = work),
+      pictures: machine.picturesFor(tab),
+      onPicture: () => {
+        this.arrived++;
+      },
+      isHidden: () => this.isHidden,
+      onHide: (work) => (this.#onHide = work),
     });
     this.syncer.connect(tab.photos);
     this.syncer.start();
@@ -101,7 +111,15 @@ export class SyncedTab {
     await settle();
     await settle();
   }
+  /** Someone looks at something else. */
+  async hide(): Promise<void> {
+    this.isHidden = true;
+    this.tab.hide();
+    this.#onHide();
+    for (let i = 0; i < 4; i++) await settle();
+  }
   async return(): Promise<void> {
+    this.isHidden = false;
     this.comeBack();
     for (let i = 0; i < 4; i++) await settle();
   }

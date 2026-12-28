@@ -46,6 +46,8 @@ interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more' | 'library'> {
   ids: string[];
   /** Also those that arrived early. */
   contents: Map<string, { id: string }>;
+  /** What the library shows of it, or null for the original. */
+  look: { thumbnail: string; preview: string; ratio: number } | null;
 }
 /** In one answer. */
 const BATCH = 3;
@@ -59,6 +61,7 @@ export class FakeCloud {
   readonly edits = new Map<string, CloudEdits>();
   /** Another one after an older copy of the database was put back. */
   libraryId = 'library';
+  readonly #previews = new Map<string, string>();
   readonly #uploads = new Map<string, { hash: string; parts: Map<number, Uint8Array> }>();
   /** `PUT /api/files/…`, in the order in which they arrived. */
   readonly requests: string[] = [];
@@ -130,7 +133,8 @@ export class FakeCloud {
     if (kind === 'files' && !id) return this.#add(json<AddFiles>());
     if (kind === 'files' && action === 'edits') {
       if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
-      if (number) return this.#stageSteps(id, json<SendSteps>());
+      if (number === 'steps') return this.#stageSteps(id, json<SendSteps>());
+      if (number) return this.#setPicture(id, number, searchParams, body);
       if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
       const known = searchParams.get('known')?.split(',') ?? [];
       return this.#readEdits(id, Number(searchParams.get('from')), known);
@@ -170,14 +174,22 @@ export class FakeCloud {
   }
 
   #editsOf(hash: string): CloudEdits {
-    const none = { revision: 0, write: null, current: 0, editedAt: 0, ids: [] };
+    const none = {
+      revision: 0,
+      write: null,
+      current: 0,
+      editedAt: 0,
+      ids: [],
+      pictured: null,
+      look: null,
+    };
     const photo = this.files.get(hash)?.photoId ?? '';
     const edits = this.edits.get(photo) ?? { ...none, contents: new Map() };
     this.edits.set(photo, edits);
     return edits;
   }
   #readEdits(hash: string, from: number, known: string[]): Response {
-    const { ids, contents, ...edits } = this.#editsOf(hash);
+    const { ids, contents, look: _, ...edits } = this.#editsOf(hash);
     const steps = ids.slice(from, from + BATCH).map((id) => contents.get(id));
     const library = this.libraryId;
     const more = from + BATCH < ids.length;
@@ -192,16 +204,42 @@ export class FakeCloud {
   }
   #storeEdits(hash: string, { write, after, keep, ids, steps, ...to }: SendEdits): Response {
     const edits = this.#editsOf(hash);
-    const { revision, contents } = edits;
+    const { revision, contents, pictured } = edits;
     const library = this.libraryId;
-    if (edits.write === write) return Response.json({ revision, library });
+    if (edits.write === write) return Response.json({ revision, library, pictured });
     if (edits.write !== after) return refusal('EDITS_CONFLICT', 409);
     const all = new Map([...steps.map((step) => [step.id, step] as const), ...contents]);
     const next = [...edits.ids.slice(0, keep), ...ids];
     if (next.some((id) => !all.has(id))) return refusal('EDITS_INCOMPLETE', 409);
     const photo = this.files.get(hash)?.photoId ?? '';
-    this.edits.set(photo, { ...to, write, revision: revision + 1, ids: next, contents: all });
-    return Response.json({ revision: revision + 1, library });
+    this.edits.set(photo, {
+      ...edits,
+      ...to,
+      write,
+      revision: revision + 1,
+      ids: next,
+      contents: all,
+    });
+    return Response.json({ revision: revision + 1, library, pictured });
+  }
+
+  #setPicture(hash: string, kind: string, query: URLSearchParams, content: Uint8Array): Response {
+    const edits = this.#editsOf(hash);
+    const text = Buffer.from(content).toString();
+    if (kind !== 'pictures' && sha256(content) !== query.get('hash')) {
+      return refusal('UPLOAD_CORRUPT', 422);
+    }
+    if (kind === 'preview') {
+      this.#previews.set(sha256(content).slice(0, 8), text);
+      return Response.json({ image: sha256(content).slice(0, 8) });
+    }
+    const step = query.get('step');
+    if (step !== edits.ids[edits.current]) return refusal('EDITS_CONFLICT', 409);
+    edits.pictured = step;
+    const preview = this.#previews.get(query.get('preview') ?? '') ?? '';
+    edits.look =
+      kind === 'pictures' ? null : { thumbnail: text, preview, ratio: Number(query.get('ratio')) };
+    return Response.json({});
   }
 
   #add({ importId, files }: AddFiles): Response {

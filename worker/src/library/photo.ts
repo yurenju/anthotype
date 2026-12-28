@@ -1,5 +1,6 @@
 import type { FileDetails, FileKind, Photo } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
+import { IS_EDITED, PHOTOS_WITH_EDITS } from './changes.ts';
 import { failure } from './failure.ts';
 import { isId } from './validate.ts';
 
@@ -10,8 +11,10 @@ interface PhotoRow {
   ratio: number | null;
   thumbnail: string | null;
   preview: string | null;
+  /** 1: `ratio` and the images show the edits. */
+  edited: 0 | 1;
   file: string | null;
-  revision: number;
+  revision: number | null;
   current: number;
 }
 interface FileRow {
@@ -33,9 +36,12 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
   if (!isId(id)) return missing;
   const [photos, files] = await DB.batch([
     DB.prepare(
-      `SELECT taken_at, taken_by_camera, utc_offset, ratio, thumbnail, preview,
-              file, revision, current
-       FROM photos LEFT JOIN edits ON photo_id = id AND revision > 0
+      `SELECT taken_at, taken_by_camera, utc_offset, file, revision, current,
+              ${IS_EDITED} AS edited,
+              iif(${IS_EDITED}, edited_ratio, ratio) AS ratio,
+              iif(${IS_EDITED}, edited_thumbnail, thumbnail) AS thumbnail,
+              iif(${IS_EDITED}, edited_preview, preview) AS preview
+       FROM ${PHOTOS_WITH_EDITS}
        WHERE id = ? AND deleted = 0`,
     ).bind(id),
     DB.prepare(
@@ -66,8 +72,14 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
       details: JSON.parse(file.details) as FileDetails,
       stored: file.stored_at !== null,
     })),
-    edits: photo.file
-      ? { file: photo.file, revision: photo.revision, current: photo.current }
-      : null,
+    edits:
+      photo.file && photo.revision
+        ? {
+            file: photo.file,
+            revision: photo.revision,
+            current: photo.current,
+            isShown: photo.edited === 1,
+          }
+        : null,
   });
 }

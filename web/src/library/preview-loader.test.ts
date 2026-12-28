@@ -1,13 +1,16 @@
 // Which image an open photo gets, from which place, and what is left of it when
 // something changes meanwhile.
+import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import type { Photo, PhotoRow } from '../../../shared/library.ts';
 import { tryApi } from '../cloud/api.ts';
+import { lookOf } from '../device/testing/device.ts';
 import { type ImportStatus, imports } from '../import/status.ts';
 import { refusal } from '../import/testing/cloud.ts';
 import { Device, EVENING } from '../import/testing/device.ts';
 import { Store } from '../store.ts';
+import { type Look, nameOf } from '../sync/look.ts';
 import { PhotoList } from './photo-list.ts';
 import { Previews } from './preview-loader.ts';
 
@@ -20,7 +23,11 @@ function setUp() {
   const { cloud } = device;
   const previews = new Map<string, string | null>(ids.map((id) => [id, 'v1']));
   const revisions = new Map<string, number>();
-  const library = new Store({ list: PhotoList.empty.with(ids.map(row)), local: new Map() });
+  const library = new Store({
+    list: PhotoList.empty.with(ids.map(row)),
+    local: new Map(),
+    looks: new Map(),
+  });
   const status = new Store<ImportStatus>({ ...imports.get() });
   const listeners = new Set<() => void>();
   const images: string[] = [];
@@ -244,6 +251,28 @@ test('a photo that is still uploading is shown from this device, also when it ar
   await device.settle();
   assert.equal(all.show(file.id).image, before);
   assert.equal(all.show(file.id).files?.[0]?.state, 'stored');
+});
+
+test('an edited photo is shown at once, and not loaded again when the cloud has it', async () => {
+  await all.look(A);
+  const look = lookOf(1);
+  const show = (looks: Map<string, Look>, thumbnail: string) => {
+    const row: PhotoRow = [A, EVENING, 1500, 0, thumbnail, 5];
+    const list = (all.library.get().list ?? PhotoList.empty).with([row]);
+    all.library.set({ list, looks });
+    return all.device.settle();
+  };
+  await show(new Map([[A, look]]), nameOf(look.thumbnail));
+  assert.deepEqual([all.show(A).src, all.show(A).state], ['blob', 'done']);
+  all.previews.set(A, nameOf(look.preview));
+  all.revisions.set(A, 1);
+  await show(new Map(), nameOf(look.thumbnail));
+  assert.equal(all.show(A).src, 'blob');
+  assert.deepEqual(all.images, [`/api/photos/${A}/preview/v1`, 'blob']);
+  // After a reset, there is the first one again.
+  all.previews.set(A, 'v1');
+  await show(new Map(), 'aabbccdd');
+  assert.equal(all.show(A).src, `/api/photos/${A}/preview/v1`);
 });
 
 test('a photo that gets another id in the cloud stays open', async () => {

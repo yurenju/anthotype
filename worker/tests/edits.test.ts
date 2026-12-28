@@ -47,6 +47,7 @@ test('nobody has edited a new photo', async () => {
     write: null,
     current: 0,
     editedAt: 0,
+    pictured: null,
     steps: [],
     more: false,
   };
@@ -69,10 +70,14 @@ test('steps are added at the end, and the photo gets a new change number', async
       write: second.write,
       current: 2,
       editedAt: NOON,
+      pictured: null,
       more: false,
     },
   });
-  expect((await device.photo(photo)).edits).toEqual({ file: hash, revision: 2, current: 2 });
+  expect((await device.photo(photo)).edits).toEqual({
+    ...{ file: hash, revision: 2, current: 2 },
+    isShown: false,
+  });
   expect((await device.changes(change)).photos.map(([id]) => id)).toEqual([photo]);
 });
 

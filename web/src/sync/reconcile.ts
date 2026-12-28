@@ -13,6 +13,8 @@ export interface CloudEdits {
   /** Also null when this device knows the write already. */
   history: History | null;
   editedAt: number;
+  /** The id of the step that the library shows. */
+  pictured: string | null;
 }
 export interface LocalEdits {
   history: History;
@@ -33,11 +35,11 @@ const isSame = (one: readonly string[], other: readonly string[]) =>
 
 export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Reconciled {
   const { history, editedAt, sync: known } = local;
-  const { library, write, revision, history: theirs } = cloud;
+  const { library, write, revision, pictured, history: theirs } = cloud;
   const apart = known?.apart ?? null;
   const know = (last: typeof NOTHING_KNOWN | NonNullable<SyncState['sending']>): Reconciled => {
     const { ids, current, editedAt: at } = last;
-    const sync = { ...{ library, write, revision, ids, current }, sending: null, apart };
+    const sync = { ...{ library, write, revision, ids, current, pictured }, sending: null, apart };
     return { history: null, editedAt, sync: { ...sync, editedAt: at } };
   };
   if (known?.write && write === known.write) return know(known);
@@ -49,7 +51,7 @@ export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Rec
 
   const [mine, ids] = [idsOf(history), idsOf(theirs)];
   const { current } = theirs;
-  const sync = { library, write, revision, ids, current, sending: null, apart };
+  const sync = { library, write, revision, ids, current, pictured, sending: null, apart };
   if (isSame(mine, ids) && history.current === current) {
     return { history: null, editedAt, sync: { ...sync, editedAt } };
   }

@@ -7,6 +7,7 @@ import type { Result } from '../../../shared/result.ts';
 import type { QueuedFile } from '../import/queue.ts';
 import type { ImportStatus } from '../import/status.ts';
 import { Store } from '../store.ts';
+import { nameOf } from '../sync/look.ts';
 import type { address } from './address.ts';
 import { mergeFiles, type ShownFile } from './files.ts';
 import type { Library } from './library.ts';
@@ -29,7 +30,7 @@ export interface Opened {
 /** Everything around it that a test replaces. The real one is in previews.ts. */
 export interface PreviewSurroundings {
   library: Pick<Library, 'revisionOf'> & {
-    readonly state: Pick<Library['state'], 'list' | 'local'>;
+    readonly state: Pick<Library['state'], 'list' | 'local' | 'looks'>;
     readonly store: Pick<Library['store'], 'subscribe'>;
   };
   queue: Queued & { subscribe(listener: () => void): void };
@@ -47,6 +48,8 @@ interface Entry extends Opened {
   id: string;
   /** Which preview `image` is. */
   source: string | null;
+  /** `image` comes from the edit page, and the cloud may not have it. */
+  isLook: boolean;
   queued: QueuedFile[];
   /** How the library shows it. When that changes, there may be more to know. */
   seen: string;
@@ -138,7 +141,14 @@ export class Previews {
         entry = {
           ...{ id, state: 'loading', image: null, error: null, photo: null, files: null },
           hasFileTime: false,
-          ...{ source: null, queued: [], seen: '', isLoading: false, isStale: false },
+          ...{
+            source: null,
+            isLook: false,
+            queued: [],
+            seen: '',
+            isLoading: false,
+            isStale: false,
+          },
           controller: new AbortController(),
         };
         this.#entries.set(id, entry);
@@ -173,14 +183,19 @@ export class Previews {
   async #loadOnce(entry: Entry, signal: AbortSignal): Promise<Opened['state']> {
     const { id } = entry;
     entry.queued = queuedFilesOf(this.#around.queue, id);
-    const blob = entry.image ? null : queuedPreviewOf(this.#around.queue, entry.queued);
-    if (blob) {
-      const url = URL.createObjectURL(blob);
-      entry.image = await this.#around.loadImage(url, signal);
-      URL.revokeObjectURL(url);
+    // Someone has just edited it here, and comes back from that.
+    const look = this.#around.library.state.looks.get(id);
+    if (look && entry.source !== nameOf(look.preview)) {
+      await this.#showBlob(entry, look.preview.blob, nameOf(look.preview), signal);
       if (signal.aborted) return 'done';
-      entry.source = 'device';
-      this.#publish();
+    }
+    // The edits may be gone again, and then only the file has the photo.
+    const isKnown = entry.image && (look || !entry.isLook);
+    entry.isLook = Boolean(look);
+    const blob = isKnown ? null : queuedPreviewOf(this.#around.queue, entry.queued);
+    if (blob) {
+      await this.#showBlob(entry, blob, 'device', signal);
+      if (signal.aborted) return 'done';
     }
     // Nobody else knows it yet.
     const isUnknown = ({ photoId, joins }: QueuedFile) => !photoId && !joins;
@@ -199,8 +214,11 @@ export class Previews {
       this.#publish();
       const { preview } = photo.value;
       if (!preview) return 'done';
-      // The one of this device shows the same.
-      if (entry.image && (entry.source === 'device' || entry.source === preview)) return 'done';
+      if (entry.image) {
+        // The one of this device shows the same, unless someone has edited the photo.
+        const isSame = entry.source === 'device' && !photo.value.edits?.isShown;
+        if (look || isSame || entry.source === preview) return 'done';
+      }
       const image = await this.#around.loadImage(previewPath(id, preview), signal);
       if (signal.aborted) return 'done';
       if (image) {
@@ -214,6 +232,15 @@ export class Previews {
         return 'failed';
       }
     }
+  }
+
+  async #showBlob(entry: Entry, blob: Blob, source: string, signal: AbortSignal): Promise<void> {
+    const url = URL.createObjectURL(blob);
+    const image = await this.#around.loadImage(url, signal);
+    URL.revokeObjectURL(url);
+    if (signal.aborted || !image) return;
+    Object.assign(entry, { image, source });
+    this.#publish();
   }
 
   /** The cloud does not know it. After a reload, this device may only find it now. */

@@ -11,6 +11,9 @@ const WAITING = 1;
 const UNDISPLAYABLE = 2;
 const HAS_THUMBNAIL = 4;
 const HAS_COLOR = 8;
+const EDITED = 16;
+/** In a row that the server sends. */
+const EDITED_ROW = 4;
 
 /** One array for each field. It can go into IndexedDB as it is. */
 interface Columns {
@@ -93,6 +96,7 @@ export class PhotoList {
       thumbnail: flag & HAS_THUMBNAIL ? hex(thumbnails[index]) : null,
       backedUp: !(flag & WAITING),
       displayable: !(flag & UNDISPLAYABLE),
+      edited: Boolean(flag & EDITED),
       name: names.get(id) ?? null,
     };
   }
@@ -192,6 +196,7 @@ export class PhotoList {
       next.thumbnails[to] = thumbnail ? Number.parseInt(thumbnail, 16) : 0;
       next.flags[to] =
         (flags & (WAITING | UNDISPLAYABLE)) |
+        (flags & EDITED_ROW ? EDITED : 0) |
         (thumbnail ? HAS_THUMBNAIL : 0) |
         (color === null ? 0 : HAS_COLOR);
       to++;

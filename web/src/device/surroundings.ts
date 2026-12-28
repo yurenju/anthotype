@@ -2,7 +2,10 @@
 // because unit tests replace all of it.
 import { edited } from '../copies.ts';
 import { measureSpace } from '../import/space.ts';
-import { clock, createHold } from '../page.ts';
+import { clock, createHold, onHide } from '../page.ts';
+import { averageOf, digest, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
+import type { Look } from '../sync/look.ts';
+import { openPictures } from '../sync/pictures.ts';
 import type { DeviceSurroundings, Hold } from './photos.ts';
 import { openRecords } from './records.ts';
 
@@ -65,24 +68,21 @@ async function takeOver(id: string, onLost: () => void): Promise<Hold | null> {
 /** Longest side of a thumbnail. Enough for a row of the list on a sharp screen. */
 const PICTURE_EDGE = 640;
 
-function copyPicture(canvas: HTMLCanvasElement): Promise<Blob> {
-  const scale = Math.min(1, PICTURE_EDGE / Math.max(canvas.width, canvas.height));
-  const [width, height] = [canvas.width, canvas.height].map((side) =>
-    Math.max(1, Math.round(side * scale)),
-  ) as [number, number];
-  const small = new OffscreenCanvas(width, height);
-  const context = small.getContext('2d');
-  if (!context) throw new Error('no 2D canvas');
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(canvas, 0, 0, width, height);
-  return encode(small);
-}
+const copyPicture = (canvas: HTMLCanvasElement): Promise<Blob> =>
+  encode(shrink(canvas, PICTURE_EDGE), 0.85, 0.85);
 
-async function encode(canvas: OffscreenCanvas): Promise<Blob> {
-  const picture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
-  // Safari cannot write WebP, and makes a much larger PNG of it.
-  if (picture.type === 'image/webp') return picture;
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+async function drawLook(canvas: HTMLCanvasElement): Promise<Look> {
+  const ratio = canvas.width / canvas.height;
+  const large = shrink(canvas, PREVIEW);
+  const small = shrink(large.canvas, THUMBNAIL);
+  const color = averageOf(small);
+  const read = async (encoding: Promise<Blob>) => {
+    const blob = await encoding;
+    return { blob, hash: await digest(await blob.arrayBuffer()) };
+  };
+  // The small one first, because it may be all that someone sees.
+  const thumbnail = await read(encode(small, 0.8, 0.8));
+  return { thumbnail, preview: await read(encode(large, 0.85, 0.9)), ratio, color };
 }
 
 export const browser: Omit<DeviceSurroundings, 'page'> = {
@@ -98,15 +98,15 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
   tryHold,
   takeOver,
   copyPicture,
+  pictures: openPictures(),
+  drawLook,
+  showLook: () => {},
   persist: async () => {
     // Browsers without it, or that refuse, keep the photos as long as they can.
     await navigator.storage.persist?.().catch(() => false);
   },
   holdPage: createHold(),
-  onHide: (work) =>
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') work();
-    }),
+  onHide,
   address: {
     history,
     location,

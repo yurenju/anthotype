@@ -46,8 +46,8 @@ const fromList = (photo: ListedPhoto): StagePhoto => ({
 /** From an address, before the list has come that far. */
 function fromDetails({ photo }: Opened): StagePhoto | null {
   if (!photo) return null;
-  const { id, takenAt, ratio, thumbnail, files } = photo;
-  const displayable = files.some((file) => file.displayable);
+  const { id, takenAt, ratio, thumbnail, files, edits } = photo;
+  const displayable = edits?.isShown || files.some((file) => file.displayable);
   return {
     ...{ id, ratio, color: null, displayable, label: describe(takenAt) },
     name: files[0]?.name ?? null,

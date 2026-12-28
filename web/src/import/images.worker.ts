@@ -6,6 +6,7 @@ import type { FileKind } from '../../../shared/library.ts';
 import { tryDecodeRaw, tryDecodeTiff } from '../decoder.ts';
 import { defaultParams } from '../params.ts';
 import { whenLoaded } from '../program.ts';
+import { averageOf, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
 import { openPicture, type Picture, type SmallTiff } from './picture.ts';
 
@@ -26,9 +27,6 @@ export interface Images {
 }
 /** `ready` comes first, when everything is loaded that this file needs. */
 export type ImagesReply = { ready: true } | Images | { error: ErrorInfo };
-
-const THUMBNAIL = 400;
-const PREVIEW = 2560;
 
 let engine: WebEngine | null = null;
 
@@ -84,36 +82,14 @@ const decodeTiff = async (file: Blob): Promise<SmallTiff> => {
   return small.value;
 };
 
-function draw(image: ImageBitmap | OffscreenCanvas, longEdge: number) {
-  const scale = Math.min(1, longEdge / Math.max(image.width, image.height));
-  const [width, height] = [image.width, image.height].map((side) =>
-    Math.max(1, Math.round(side * scale)),
-  ) as [number, number];
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('no 2d canvas');
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(image, 0, 0, width, height);
-  return { canvas, context };
-}
-
-function averageOf({ canvas, context }: ReturnType<typeof draw>): number {
-  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-  const sum = [0, 0, 0];
-  for (let at = 0; at < data.length; at += 4) {
-    for (const channel of [0, 1, 2]) sum[channel] = (sum[channel] ?? 0) + (data[at + channel] ?? 0);
-  }
-  return sum.reduce((color, value) => color * 256 + Math.round(value / (data.length / 4)), 0);
-}
-
 async function make(request: ImagesRequest): Promise<Images> {
   const { image, width, height } = await openPicture(request, { develop, decodeTiff, read, ready });
   try {
-    const preview = draw(image, PREVIEW);
-    const thumbnail = draw(preview.canvas, THUMBNAIL);
+    const preview = shrink(image, PREVIEW);
+    const thumbnail = shrink(preview.canvas, THUMBNAIL);
     return {
       thumbnail: await thumbnail.canvas.convertToBlob({ type: 'image/webp', quality: 0.8 }),
-      preview: await toPreview(preview.canvas),
+      preview: await encode(preview, 0.85, 0.9),
       color: averageOf(thumbnail),
       width,
       height,
@@ -121,13 +97,6 @@ async function make(request: ImagesRequest): Promise<Images> {
   } finally {
     image.close();
   }
-}
-
-/** Browsers that cannot write WebP answer with PNG, which is far too large. */
-async function toPreview(canvas: OffscreenCanvas): Promise<Blob> {
-  const preview = await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
-  if (preview.type === 'image/webp') return preview;
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
 }
 
 self.addEventListener('message', async ({ data }: MessageEvent<ImagesRequest>) => {

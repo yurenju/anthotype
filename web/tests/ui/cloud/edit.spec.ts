@@ -33,6 +33,13 @@ async function syncLine(page: Page) {
   return line;
 }
 
+const thumbnail = (page: Page) => page.locator('main [data-photo] img').first();
+async function backToLibrary(page: Page) {
+  await closeSteps(page);
+  await button(page, '完成').click();
+  await button(page, '回到圖庫').click();
+}
+
 test(
   'a photo of the library is downloaded, edited and exported',
   { tag: '@both' },
@@ -135,6 +142,8 @@ test(
     });
     const other = await context.newPage();
     await other.goto('./');
+    await expect(thumbnail(other)).toHaveAttribute('src', /^\/api/);
+    const original = (await thumbnail(other).getAttribute('src')) ?? '';
     await other.locator('main [data-photo]').first().click();
     await button(other, '修圖').click();
     await waitUntilEditing(other);
@@ -153,6 +162,25 @@ test(
     await expect(await syncLine(other)).toHaveText('已同步');
     await expect(other.getByText('分開修之前')).toBeVisible();
     expect((await getState(other)).history.steps).toHaveLength(4);
+
+    // The library shows what came of it, on both.
+    await backToLibrary(other);
+    await expect(thumbnail(other)).not.toHaveAttribute('src', original);
+    // Until the cloud has it, it comes from this device.
+    await expect(thumbnail(other)).not.toHaveAttribute('src', /^blob:/);
+    const edited = (await thumbnail(other).getAttribute('src')) ?? '';
+    await backToLibrary(page);
+    await page.reload();
+    await expect(thumbnail(page)).toHaveAttribute('src', edited);
+    await expect(thumbnail(page)).toHaveJSProperty('complete', true);
+    // Without its edits, it is the original one again.
+    await thumbnail(page).click();
+    await edit.click();
+    await waitUntilEditing(page);
+    if (hasTouch) await syncLine(page);
+    await page.getByRole('button', { name: hasTouch ? '重設成沒有修圖' : '重設' }).click();
+    await backToLibrary(page);
+    await expect(thumbnail(page)).toHaveAttribute('src', original);
     await context.close();
   },
 );

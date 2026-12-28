@@ -3,6 +3,7 @@
 import { tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
 import { clock, createHold } from '../page.ts';
+import { digest } from '../shrink.ts';
 import type { ChooserSurroundings } from './chooser.ts';
 import type { CopierSurroundings } from './copier.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
@@ -10,9 +11,6 @@ import type { Tabs } from './not-imported.ts';
 import { queue } from './queue.ts';
 import { measureSpace } from './space.ts';
 import type { UploaderSurroundings } from './uploader.ts';
-
-const hex = (bytes: ArrayBuffer) =>
-  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 function watchLeaving(onChange: (isLeaving: boolean) => void): () => void {
   const leave = () => onChange(true);
@@ -46,7 +44,7 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
   tryOpenCopy: uploads.tryOpen,
   removeCopy: uploads.remove,
   tryMakeImages,
-  digest: async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes)),
+  digest,
   tryApi,
   isOnline: async () => (await trySend('/api/login')).ok,
   storage: localStorage,

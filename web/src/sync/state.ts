@@ -18,6 +18,8 @@ export interface SyncState extends Write {
   library: string | null;
   /** On its way. Its answer may have got lost, so it may be in the cloud already. */
   sending: Write | null;
+  /** The id of the step that the library shows, as far as this device knows. */
+  pictured?: string | null;
   /** Another device has edited it at the same time. Until someone has been told. */
   apart: Author | null;
 }
@@ -25,6 +27,7 @@ export interface SyncState extends Write {
 /** With every field, for `hasOnly`. */
 export const EXAMPLE_SYNC: SyncState = {
   ...{ write: '', ids: [], current: 0, editedAt: 0, revision: 0, library: '' },
+  pictured: '',
   sending: { write: '', ids: [], current: 0, editedAt: 0 },
   apart: { device: '', kind: 'phone' },
 };

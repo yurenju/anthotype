@@ -7,10 +7,13 @@ import {
   type StoredEdits,
 } from '../../../shared/edits.ts';
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import type { StoredImage } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Author } from '../author.ts';
 import { json, type trySend } from '../cloud/api.ts';
 import { readHistory, type Step } from '../history.ts';
+import type { PictureFile } from './look.ts';
+import type { EditedPicture } from './pictures.ts';
 import type { CloudEdits } from './reconcile.ts';
 
 export const problem = (code: ErrorCode, message: string) =>
@@ -41,13 +44,13 @@ export async function tryFetchEdits(
       if (batch.value.write !== first.write) break;
       steps.push(...batch.value.steps);
       if (batch.value.more) continue;
-      const { library, revision, write, current, editedAt } = first;
+      const { library, revision, write, current, editedAt, pictured } = first;
       if (!write || steps.length === 0) {
-        return ok({ library, revision, write, history: null, editedAt });
+        return ok({ library, revision, write, history: null, editedAt, pictured });
       }
       const history = readHistory({ steps, current }, { by: me, at: editedAt });
       if (!history) return tooNew('the cloud');
-      return ok({ library, revision, write, history, editedAt });
+      return ok({ library, revision, write, history, editedAt, pictured });
     }
   }
   return problem('DATABASE_BUSY', 'other devices keep changing the steps');
@@ -85,4 +88,24 @@ export async function trySendEdits(
     if (!sent.ok) return sent;
   }
   return send(editsPath(hash), { ...json({ ...edits, steps: parts.at(-1) }), method: 'PUT' });
+}
+
+/** The library shows the edits from then on. Fails with EDITS_CONFLICT when there is a newer step. */
+export async function trySendPicture(
+  send: typeof trySend,
+  hash: string,
+  { step, isOriginal, thumbnail, preview, ratio, color }: EditedPicture,
+): Promise<Result<object>> {
+  const path = editsPath(hash);
+  if (isOriginal) return send(`${path}/pictures?step=${step}`, { method: 'DELETE' });
+  const tryPut = <T>(kind: string, { blob, hash }: PictureFile, more = {}) =>
+    send<T>(`${path}/${kind}?${new URLSearchParams({ hash, ...more })}`, {
+      method: 'PUT',
+      headers: { 'content-type': blob.type },
+      body: blob,
+    });
+  const stored = await tryPut<StoredImage>('preview', preview);
+  if (!stored.ok) return stored;
+  const shape = { ratio: String(ratio), color: String(color) };
+  return tryPut('thumbnail', thumbnail, { ...shape, step, preview: stored.value.image });
 }

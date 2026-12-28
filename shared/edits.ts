@@ -12,6 +12,19 @@
 // the steps is their order. When they are too large for one request, they go
 // ahead with `POST /api/files/:hash/edits/steps`, where nobody sees them yet.
 //
+// Then the device sends how the photo looks now, so that the library can show it:
+//
+// 1. `PUT /api/files/:hash/edits/preview?hash=…`: nobody sees it yet.
+// 2. `PUT /api/files/:hash/edits/thumbnail?hash=…&ratio=…&color=…&step=…&preview=…`
+//    shows both at once. `step` is the id of the step that they show, and
+//    `preview` the name that the first answer said.
+// 3. For a step that looks like the original, only
+//    `DELETE /api/files/:hash/edits/pictures?step=…`.
+//
+// When `step` is not the current one anymore, the answer is EDITS_CONFLICT, so
+// a picture that comes late never replaces a newer one. Until a new one comes,
+// the library shows the last one.
+//
 // The Worker does not know what is in a step. A newer version of the page may
 // put more into it, and gets that back as it was.
 
@@ -35,6 +48,8 @@ export interface PhotoEdits {
   revision: number;
   /** The position of the step that is shown. 0 is the opened photo. */
   current: number;
+  /** Whether the thumbnail and the preview are the edited ones. */
+  isShown: boolean;
 }
 
 /** `POST /api/files/:hash/edits/steps` */
@@ -60,6 +75,8 @@ export interface StoredEdits {
   revision: number;
   /** Another one when someone has put back an older copy of the database. */
   library: string;
+  /** As in `EditsBatch`. Another device may have sent a picture in the meantime. */
+  pictured: string | null;
 }
 
 /**
@@ -73,6 +90,8 @@ export interface EditsBatch {
   write: string | null;
   current: number;
   editedAt: number;
+  /** The id of the step that the library shows. Null before there was a picture. */
+  pictured: string | null;
   steps: unknown[];
   /** Ask again from the next position. If `write` is another one then, start over. */
   more: boolean;

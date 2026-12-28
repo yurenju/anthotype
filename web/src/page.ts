@@ -13,6 +13,12 @@ export const clock: Clock = {
   },
 };
 
+/** Nobody looks at the page anymore. It may be over at any moment. */
+export const onHide = (work: () => void): void =>
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') work();
+  });
+
 /**
  * Whether the browser asks before it closes the page. One for each reason,
  * because an import can end while a photo is not stored yet.

@@ -10,6 +10,7 @@ import type { AppError } from '../../../shared/errors.ts';
 import {
   type Changes,
   type FirstBatch,
+  type ListedPhoto,
   type PhotoBatch,
   type PhotoRow,
   thumbnailPath,
@@ -17,9 +18,10 @@ import {
 import { ok, type Result } from '../../../shared/result.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
 import { Store, useStore } from '../store.ts';
+import { type Look, nameOf, type ShownLook } from '../sync/look.ts';
 import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
 import { type Months, monthsMissing } from './layout.ts';
-import { PhotoList } from './photo-list.ts';
+import { PhotoList, type SavedList } from './photo-list.ts';
 
 /**
  * A photo whose files are still on this device. Use the id that the server has
@@ -50,14 +52,30 @@ interface State {
    */
   confirmed: boolean;
   local: ReadonlyMap<string, LocalPhoto>;
+  /** How photos look that were edited in this tab, until the server shows it too. */
+  looks: ReadonlyMap<string, Look>;
   /** Photos that are not backed up, and this device can do nothing for them. */
   waitingElsewhere: number;
 }
 
 const NOTHING: State = {
   ...{ list: null, missing: [], error: null, confirmed: false },
-  ...{ local: new Map(), waitingElsewhere: 0 },
+  ...{ local: new Map(), looks: new Map(), waitingElsewhere: 0 },
 };
+
+/** What the server has said about a photo before this tab has shown its own look. */
+interface Shown {
+  thumbnail: string | null;
+  edited: boolean;
+}
+interface OwnLook {
+  look: Look;
+  url: string;
+  /** Null while the list does not have the photo. */
+  before: Shown | null;
+  /** Thumbnails of this tab that came before it. The server may still get to them. */
+  earlier: ReadonlySet<string>;
+}
 
 /** Tells index.html and other tabs that this device has a list. */
 const KEPT = 'library';
@@ -109,6 +127,12 @@ const copyOf = (first: FirstBatch): SavedLibrary => ({
   list: PhotoList.empty.with(first.photos).save(),
 });
 
+function shownIn(saved: SavedList, id: string): Shown | null {
+  const list = PhotoList.restore(saved);
+  const index = list.indexOf(id);
+  return index < 0 ? null : list.at(index);
+}
+
 const toRow = (photo: LocalPhoto): PhotoRow => [
   photo.id,
   photo.takenAt,
@@ -133,6 +157,7 @@ export class Library {
   readonly #revisions = new Map<string, number>();
   /** Of the local thumbnails. */
   readonly #urls = new Map<string, { blob: Blob; url: string }>();
+  readonly #looks = new Map<string, OwnLook>();
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
 
@@ -152,7 +177,8 @@ export class Library {
   /** Call it once. */
   async start(): Promise<void> {
     this.#around.onReturn(() => this.#returned());
-    this.#around.onOnline(() => void this.#reconnected());
+    // A request that still runs may be one that the old network has lost.
+    this.#around.onOnline(() => void this.refreshAgain());
     cloud.subscribe(() => {
       if (cloud.get().state === 'logged-in' && !this.state.list) void this.refresh();
     });
@@ -171,6 +197,12 @@ export class Library {
    */
   revisionOf = (id: string): number => this.#revisions.get(id) ?? 0;
 
+  /** Unlike `refresh`, it does not join a request that may be too old already. */
+  refreshAgain = async (): Promise<void> => {
+    await this.#refreshing;
+    await this.refresh();
+  };
+
   #returned(): void {
     // It may have been hours.
     this.store.set({ confirmed: false });
@@ -183,12 +215,6 @@ export class Library {
     } else {
       void this.refresh();
     }
-  }
-
-  async #reconnected(): Promise<void> {
-    // A request that still runs may be one that the old network has lost.
-    await this.#refreshing;
-    await this.refresh();
   }
 
   /** Fetches what is new. Only one at a time; a second call joins the first. */
@@ -294,9 +320,12 @@ export class Library {
       if (index < 0) mine.push(photo);
       else both.push(index);
     }
+    this.#dropOldLooks(theirs);
+    // The server may know the photo, but not yet the file that waits here.
+    const all = theirs.withWaiting(both).with(mine.map(toRow));
     this.store.set({
-      // The server may know the photo, but not yet the file that waits here.
-      list: theirs.withWaiting(both).with(mine.map(toRow)),
+      list: all.with(this.#rowsWithLooks(all)),
+      looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
       local,
       waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
@@ -314,9 +343,68 @@ export class Library {
     this.#merge(local);
   }
 
+  /**
+   * Someone has just edited the photo here. The library shows it at once, and
+   * everyone else when it has arrived in the cloud. Null: what the server says.
+   */
+  showLook(id: string, look: ShownLook | null): void {
+    const last = this.#looks.get(id);
+    const now = this.#saved && shownIn(this.#saved.list, id);
+    if (!look || (look.isOriginal && now && !now.edited)) {
+      this.#dropLook(id);
+      this.#merge();
+      return;
+    }
+    const earlier = new Set(last && [...last.earlier, nameOf(last.look.thumbnail)]);
+    const before = last?.before ?? now;
+    this.#dropLook(id);
+    const url = URL.createObjectURL(look.thumbnail.blob);
+    this.#looks.set(id, { look, url, before, earlier });
+    this.#merge();
+  }
+
+  #dropLook(id: string): void {
+    const own = this.#looks.get(id);
+    if (own) URL.revokeObjectURL(own.url);
+    this.#looks.delete(id);
+  }
+
+  /** The server shows the same by now, or something newer from another device. */
+  #dropOldLooks(theirs: PhotoList): void {
+    for (const [id, own] of this.#looks) {
+      const now = shownIn(theirs.save(), id);
+      if (!now) continue;
+      const hasArrived = now.edited && now.thumbnail === nameOf(own.look.thumbnail);
+      const { thumbnail, edited } = own.before ?? now;
+      const isAsBefore = now.edited === edited && (!edited || now.thumbnail === thumbnail);
+      // Not the last one that this tab has sent.
+      const isEarlier = now.edited && own.earlier.has(now.thumbnail ?? '');
+      if (!hasArrived && (isAsBefore || isEarlier)) own.before = now;
+      else this.#dropLook(id);
+    }
+  }
+
+  #rowsWithLooks(list: PhotoList): PhotoRow[] {
+    return [...this.#looks].flatMap(([id, { look }]): PhotoRow[] => {
+      const index = list.indexOf(id);
+      if (index < 0) return [];
+      const { takenAt, backedUp } = list.at(index);
+      const { thumbnail, ratio, color } = look;
+      const flags = (backedUp ? 0 : 1) + 4;
+      return [[id, takenAt, Math.round(ratio * 1000), color, nameOf(thumbnail), flags]];
+    });
+  }
+
   /** The address of a thumbnail, or null when there is none yet. */
-  thumbnailOf({ id, thumbnail }: { id: string; thumbnail: string | null }): string | null {
-    const blob = this.state.local.get(id)?.thumbnail;
+  thumbnailOf({
+    id,
+    thumbnail,
+    edited,
+  }: Pick<ListedPhoto, 'id' | 'thumbnail' | 'edited'>): string | null {
+    const own = this.#looks.get(id);
+    if (own) return own.url;
+    // What waits for its upload was not edited when it was imported.
+    const blob = edited ? null : this.state.local.get(id)?.thumbnail;
     if (!blob) return thumbnail && thumbnailPath(id, thumbnail);
     let known = this.#urls.get(id);
     if (!known) {
@@ -354,6 +442,7 @@ export class Library {
     this.#refreshing = null;
     for (const { url } of this.#urls.values()) URL.revokeObjectURL(url);
     this.#urls.clear();
+    for (const id of this.#looks.keys()) this.#dropLook(id);
     this.#revisions.clear();
     this.store.set(NOTHING);
   }
