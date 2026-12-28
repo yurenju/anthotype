@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { hideAddresses, parseConfig, withDeployment } from './deploy-config.ts';
-import { root, wrangler } from './tools.ts';
+import { root, run as runCommand, wrangler } from './tools.ts';
 
 // GitHub passes what is not set as an empty text.
 const setting = (key: string): string | undefined => process.env[key]?.trim() || undefined;
@@ -74,7 +74,10 @@ if (!existsSync(path.join(root, 'web/dist/index.html'))) {
 }
 await ensureBucket();
 const base = parseConfig(readFileSync(path.join(root, 'worker/wrangler.jsonc'), 'utf8'));
-const config = withDeployment(base, { name, domain, databaseId: await databaseId() });
+// The same as in the page, see web/vite.config.ts.
+const revision = await runCommand('git', ['rev-parse', '--short', 'HEAD']);
+const commit = revision.code === 0 ? revision.output.trim() : undefined;
+const config = withDeployment(base, { name, domain, commit, databaseId: await databaseId() });
 // Beside the original, because the paths inside are relative to it.
 const file = 'worker/wrangler.deploy.json';
 writeFileSync(path.join(root, file), JSON.stringify(config, null, 2));

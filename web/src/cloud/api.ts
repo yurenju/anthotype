@@ -1,5 +1,6 @@
 // How the page talks to the Worker.
 import type { Failure, Login } from '../../../shared/api.ts';
+import { OPERATION_HEADER, SENDER_HEADER, type ShortId } from '../../../shared/diagnostics.ts';
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { Store, useStore } from '../store.ts';
@@ -43,9 +44,26 @@ declare global {
   }
 }
 
+let sender: string | null = null;
+/** From now on, requests say which device sends them, for the log of the Worker. */
+export const nameSender = (name: string): void => {
+  sender = name;
+};
+const signed = (init?: RequestInit): RequestInit => {
+  const headers = new Headers(init?.headers);
+  if (sender) headers.set(SENDER_HEADER, sender);
+  return { ...init, headers };
+};
+/** The request is part of this operation, see diagnostics/operation.ts. */
+export function withOperation(id: ShortId, init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers);
+  headers.set(OPERATION_HEADER, id);
+  return { ...init, headers };
+}
+
 function send(path: string, init?: RequestInit): Promise<Response> {
   const early = window.__early;
-  if (early?.path !== path) return fetch(path, init);
+  if (early?.path !== path) return fetch(path, signed(init));
   window.__early = undefined;
   return early.response;
 }
@@ -74,7 +92,7 @@ export async function tryReceive(
   onBytes: (bytes: number) => void,
 ): Promise<Result<Blob>> {
   try {
-    const response = await fetch(path, init);
+    const response = await fetch(path, signed(init));
     if (!response.ok || !response.body) {
       return failed(toFailure(response.status, await response.json().catch(() => null)));
     }

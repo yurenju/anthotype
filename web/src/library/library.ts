@@ -21,6 +21,7 @@ import { Store, useStore } from '../store.ts';
 import { type Look, nameOf, type ShownLook } from '../sync/look.ts';
 import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
 import { type Months, monthsMissing } from './layout.ts';
+import { isListKept, LIST_KEPT, setListKept } from './list-kept.ts';
 import { PhotoList, type SavedList } from './photo-list.ts';
 
 /**
@@ -77,8 +78,6 @@ interface OwnLook {
   earlier: ReadonlySet<string>;
 }
 
-/** Tells index.html and other tabs that this device has a list. */
-const KEPT = 'library';
 /** If the thumbnails never arrive, the other photos should. */
 const LONGEST_WAIT = 5000;
 
@@ -100,15 +99,15 @@ const browser: LibrarySurroundings = {
   tryRead: tryReadLibrary,
   trySave: trySaveLibrary,
   tryRemove: tryRemoveLibrary,
-  isKept: () => Boolean(localStorage.getItem(KEPT)),
-  setKept: (isKept) => (isKept ? localStorage.setItem(KEPT, '1') : localStorage.removeItem(KEPT)),
+  isKept: isListKept,
+  setKept: setListKept,
   onReturn: (work) => {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') work();
     });
     // Another tab has logged out.
     addEventListener('storage', ({ key, newValue }) => {
-      if (key === KEPT && newValue === null) work();
+      if (key === LIST_KEPT && newValue === null) work();
     });
     // The browser has kept this page as it was when someone left it.
     addEventListener('pageshow', ({ persisted }) => {

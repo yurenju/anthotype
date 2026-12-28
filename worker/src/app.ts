@@ -8,7 +8,7 @@ import type { Session } from './login/session.ts';
 export interface AppBindings {
   Bindings: Env;
   /** Set on every route that is not public, see login/guard.ts. */
-  Variables: { session: Session };
+  Variables: { session: Session; /** Why the answer is a failure. */ failure: ErrorCode };
 }
 export type AppContext = Context<AppBindings>;
 
@@ -41,8 +41,10 @@ const STATUS_CODES: Partial<Record<ErrorCode, ContentfulStatusCode>> = {
 };
 
 /** Its message goes to the browser, so it must not contain details. */
-export const answerFailure = (c: AppContext, error: AppError): Response =>
-  c.json<Failure>({ error: error.toJSON() }, STATUS_CODES[error.code] ?? 500);
+export function answerFailure(c: AppContext, error: AppError): Response {
+  c.set('failure', error.code);
+  return c.json<Failure>({ error: error.toJSON() }, STATUS_CODES[error.code] ?? 500);
+}
 
 /** An app without routes: what all answers have in common. */
 export function createApp() {

@@ -3,6 +3,7 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { recorder } from './diagnostics/diagnostics.ts';
 import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
@@ -63,6 +64,7 @@ void whenReady
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 followAddress();
+recorder.start();
 void library.start();
 createRoot(root).render(
   <StrictMode>

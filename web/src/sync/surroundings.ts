@@ -3,6 +3,7 @@
 import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { openRecords } from '../device/records.ts';
 import { tryHoldNow } from '../device/surroundings.ts';
+import { begin, recorder } from '../diagnostics/diagnostics.ts';
 import { library } from '../library/library.ts';
 import { me } from '../me.ts';
 import { clock, onHide } from '../page.ts';
@@ -25,6 +26,7 @@ const channel = new BroadcastChannel('anthotype-sync');
 
 export const surroundings: SyncSurroundings = {
   ...{ status: syncing, me, clock, tryHold: tryHoldNow, ask: tryApi },
+  ...{ begin, record: recorder.record },
   // Its own, so that it also hears of the changes in this tab.
   records: openRecords(),
   pictures: openPictures(),

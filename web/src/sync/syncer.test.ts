@@ -266,6 +266,79 @@ test('without a step apart, the photo just goes on where the other device was', 
   assert.equal(page.tab.state.open?.apart, null);
 });
 
+test('a request without an answer shows up in the records', async () => {
+  const page = await edited(phone, 0.5);
+  page.records.length = 0;
+  const lost = Promise.withResolvers<Response>();
+  const operations: (string | null)[] = [];
+  cloud.override(
+    PUT,
+    (init) => {
+      operations.push(new Headers(init.headers).get('x-operation'));
+      return lost.promise;
+    },
+    1,
+  );
+  await page.edit(1);
+  await phone.wait(29_000);
+  assert.deepEqual(
+    page.records.map(({ is }) => is),
+    ['start'],
+  );
+  await phone.wait(1000);
+  const [start, ...stuck] = page.records;
+  const photo = hashOf('a.dng').slice(0, 8);
+  assert.ok(start && 'operation' in start);
+  const { operation } = start;
+  assert.deepEqual(start, { is: 'start', work: 'sync', operation, photo, attempt: 1 });
+  // The Worker writes the same into its own record.
+  assert.deepEqual(operations, [operation]);
+  assert.deepEqual(new Set(stuck), new Set(page.records.slice(1)));
+  assert.deepEqual(
+    stuck.find(({ is }) => is === 'stuck'),
+    { is: 'stuck', work: 'sync', operation, photo, step: 'request', ms: 30_000 },
+  );
+  assert.deepEqual(
+    stuck.find(({ is }) => is === 'waits'),
+    { is: 'waits', photos: 1, ms: 30_000, leads: true, runs: true },
+  );
+
+  await phone.wait(5000);
+  lost.resolve(refusal('DATABASE_BUSY', 503));
+  await settled();
+  const end = page.records.findLast(({ is }) => is === 'end');
+  assert.deepEqual(end, {
+    ...{ is: 'end', work: 'sync', operation, photo, attempt: 1, result: 'failed' },
+    ...{ code: 'DATABASE_BUSY', step: 'request', ms: 35_000 },
+    ...{ slowest: 'request', slowestMs: 35_000 },
+  });
+  await phone.wait(5000);
+  const last = page.records.findLast((record) => record.is === 'end' && record.work === 'sync');
+  assert.ok(last?.is === 'end' && last.result === 'done' && last.attempt === 2);
+});
+
+test('steps that nobody sends show up as well', async () => {
+  const page = await edited(phone, 0.5);
+  await phone.wait(10_000);
+  page.records.length = 0;
+  // Another tab has the lock and does nothing with it.
+  phone.lead({ page, work: () => {}, onLost: () => {} })();
+  await page.edit(1);
+  await phone.wait(60_000);
+  assert.deepEqual(page.records, [
+    { is: 'waits', photos: 1, ms: 30_000, leads: false, runs: false },
+  ]);
+});
+
+test('nothing is written down when there is nothing to send', async () => {
+  const page = await edited(phone, 0.5);
+  // The picture for the library comes a bit later.
+  await phone.wait(10_000);
+  page.records.length = 0;
+  await phone.wait(10 * 60_000);
+  assert.deepEqual(page.records, []);
+});
+
 test('one tab sends for all of them', async () => {
   const first = await phone.visit();
   const second = await edited(phone, 0.5);
