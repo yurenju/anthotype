@@ -153,7 +153,34 @@
   flex: none;
 }
 
+/* The way of the original to the editor. It hides what is said about the preview. */
+.wait {
+  flex-wrap: wrap;
+  gap: 0 8px;
+  justify-content: space-between;
+  width: min(340px, calc(100% - 32px));
+  padding: 4px 12px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wait button {
+  margin-right: -12px;
+  font-weight: 600;
+}
+
+.wait > :last-child:not(button) {
+  width: 100%;
+}
+
+.cover {
+  position: absolute;
+  inset: 0;
+  background: var(--color-canvas);
+  --padding: 0px;
+}
+
 /* Most previews are there before anyone could read it. */
+.wait[data-step='preparing'],
 .loading {
   animation: appear 0s 600ms both;
 }
@@ -164,7 +191,7 @@
   }
 }
 
-/* -- What can be done with it. Editing, rating and deleting come here later. -- */
+/* -- What can be done with it. Rating and deleting come here later. -- */
 
 .actions {
   grid-area: actions;
@@ -189,6 +216,7 @@
   line-height: 1;
 }
 
+.actions button[aria-pressed='true'],
 .actions button[aria-expanded='true'] {
   background: var(--color-selected);
   color: var(--color-text);
@@ -312,7 +340,33 @@
   margin: 8px 0 0 -12px;
 }
 
+/* Everything else is as in the edit page. */
+.editing {
+  position: absolute;
+  inset: 0;
+  background: var(--color-canvas);
+}
+
+/* The last column of that screen. */
+.editing .actions {
+  grid-area: auto;
+}
+
+.editing .states {
+  position: absolute;
+  inset: 0;
+}
+
+.actions button[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
 @media (min-width: 900px) {
+  .cover {
+    --padding: 20px;
+  }
+
   .one {
     grid-template:
       'bar bar bar' auto

@@ -1,8 +1,9 @@
-import { ArrowLeft, CircleAlert, Download, Info } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
 import { cloud } from '../../cloud/api.ts';
+import { describeError } from '../../errors.ts';
 import { announce } from '../../import/status.ts';
 import {
   address,
@@ -16,14 +17,20 @@ import {
 } from '../../library/address.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
 import { tryDownload } from '../../library/download.ts';
+import { describeEditing, describeObstacle, useEditing } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
+import { useStore } from '../../store.ts';
 import { ICON } from '../icon.ts';
+import { Later } from '../Later.tsx';
+import { ProgressBar } from '../ProgressBar.tsx';
+import { useIsDesktop } from '../use-is-desktop.ts';
+import { cancelEditing, EditPart, retryEditing, startEditing } from './edit-part.ts';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
-import { PhotoStage, type StagePhoto } from './PhotoStage.tsx';
+import { PhotoStage, Slide, type StagePhoto } from './PhotoStage.tsx';
 import barStyles from '../TopBar.module.css';
 import libraryStyles from './library.module.css';
 import styles from './one-photo.module.css';
@@ -105,6 +112,8 @@ export function OnePhoto({ id }: { id: string }) {
     const onKeyDown = (event: KeyboardEvent) => {
       // The question for the passkey is over everything.
       if (cloud.get().expired || event.defaultPrevented) return;
+      // The sliders need the arrows, and Escape ends a crop.
+      if (address.get().panel === 'edit') return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === 'Escape') closeNext();
       else if (event.key === 'ArrowLeft') switchBy(-1);
@@ -114,8 +123,23 @@ export function OnePhoto({ id }: { id: string }) {
     return () => removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Also after a reload, and forward in the history.
+  useEffect(() => {
+    if (panel === 'edit') void startEditing(id);
+  }, [panel, id]);
+  const isLoaded = useStore(EditPart.store, ({ View }) => View !== null);
+  const isEditing = panel === 'edit' && isLoaded;
+  const isOnItsWay = useEditing(
+    ({ photo, step, error }) => photo === id && (step !== 'idle' || error !== null),
+  );
+  const isDesktop = useIsDesktop();
+
   const back = useRef<HTMLButtonElement>(null);
+  const place = useRef<HTMLElement>(null);
   useEffect(() => back.current?.focus(), []);
+  useEffect(() => {
+    if (isEditing) place.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [isEditing]);
   const actions = useRef<HTMLDivElement>(null);
   const lastPanel = useRef<Panel | null>(null);
   useEffect(() => {
@@ -132,6 +156,77 @@ export function OnePhoto({ id }: { id: string }) {
   const files = opened?.files;
   const only = files?.length === 1 && files[0]?.state === 'stored' ? files[0] : null;
   const backName = panel ? '收起面板' : '回到圖庫';
+  const obstacle = describeObstacle(opened);
+  const actionButtons = (
+    <div ref={actions} className={styles.actions} role="group" aria-label="這張照片">
+      <button
+        type="button"
+        data-panel="edit"
+        aria-pressed={isEditing}
+        aria-disabled={obstacle !== null}
+        title={obstacle ?? undefined}
+        onClick={() => {
+          if (obstacle) announce(obstacle);
+          else if (isEditing) closeNext();
+          else void startEditing(id);
+        }}
+      >
+        <SlidersVertical {...ICON} />
+        修圖
+      </button>
+      <button
+        type="button"
+        data-panel="info"
+        aria-expanded={panel === 'info'}
+        aria-controls="photo-panel"
+        onClick={() => togglePanel('info')}
+      >
+        <Info {...ICON} />
+        資訊
+      </button>
+      <button
+        type="button"
+        data-panel="original"
+        aria-expanded={only && panel !== 'original' ? undefined : panel === 'original'}
+        aria-controls={only ? undefined : 'photo-panel'}
+        onClick={() => {
+          if (only && panel !== 'original') download.start(only);
+          else togglePanel('original');
+        }}
+      >
+        <Download {...ICON} />
+        原檔
+      </button>
+    </div>
+  );
+  const editState = <EditState id={id} />;
+  if (isEditing) {
+    return (
+      <section ref={place} className={styles.editing} aria-label="照片">
+        <Later
+          part={EditPart}
+          props={{
+            id,
+            isDesktop,
+            picture: photo && (
+              <Slide
+                key={photo.id}
+                photo={photo}
+                position={0}
+                image={opened?.image ?? null}
+                onBroken={onBroken}
+              />
+            ),
+            state: editState,
+            actions: actionButtons,
+            hasPrevious: slides.previous !== null,
+            hasNext: slides.next !== null,
+            onSwitch: switchBy,
+          }}
+        />
+      </section>
+    );
+  }
   return (
     <section className={styles.one} aria-label="照片">
       <header className={`${barStyles.bar} ${styles.bar}`}>
@@ -157,32 +252,11 @@ export function OnePhoto({ id }: { id: string }) {
         onSwitch={switchBy}
         onBroken={onBroken}
       />
-      <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
-      <div ref={actions} className={styles.actions} role="group" aria-label="這張照片">
-        <button
-          type="button"
-          data-panel="info"
-          aria-expanded={panel === 'info'}
-          aria-controls="photo-panel"
-          onClick={() => togglePanel('info')}
-        >
-          <Info {...ICON} />
-          資訊
-        </button>
-        <button
-          type="button"
-          data-panel="original"
-          aria-expanded={only && panel !== 'original' ? undefined : panel === 'original'}
-          aria-controls={only ? undefined : 'photo-panel'}
-          onClick={() => {
-            if (only && panel !== 'original') download.start(only);
-            else togglePanel('original');
-          }}
-        >
-          <Download {...ICON} />
-          原檔
-        </button>
-      </div>
+      {!isOnItsWay && (
+        <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
+      )}
+      {editState}
+      {actionButtons}
       {panel === 'info' && <InfoPanel takenAt={takenAt} opened={opened} />}
       {panel === 'original' && (
         <OriginalPanel
@@ -220,6 +294,37 @@ function useDownload(id: string) {
     running: isCurrent ? state.running : null,
     error: isCurrent ? state.error : null,
   };
+}
+
+/** How far the original is on its way to the editor, or why it did not come. */
+function EditState({ id }: { id: string }) {
+  const status = useEditing((status) => status);
+  const isShown = status.photo === id;
+  const text = isShown ? describeEditing(status) : null;
+  const error = isShown && status.step === 'idle' ? status.error : null;
+  const isDownloading = status.step === 'downloading';
+  return (
+    <div className={styles.states}>
+      {text && (
+        <div key={status.step} className={`${styles.state} ${styles.wait}`} data-step={status.step}>
+          <p role={isDownloading ? undefined : 'status'}>{text}</p>
+          <button type="button" onClick={cancelEditing}>
+            取消
+          </button>
+          {isDownloading && <ProgressBar name="下載原檔" done={status.done} all={status.all} />}
+        </div>
+      )}
+      {error && (
+        <div className={styles.state} role="alert">
+          <CircleAlert {...ICON} />
+          <p>{error === 'OFFLINE' ? '沒有網路，不能下載原檔' : describeError(error)}</p>
+          <button type="button" onClick={() => void retryEditing(id)}>
+            再試一次
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface StateProps {

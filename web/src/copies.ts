@@ -64,7 +64,7 @@ export class CopyFolder {
 
 /** What waits for its upload. When it may be removed is explained in import/queue.ts. */
 export const uploads = new CopyFolder('originals', 'anthotype-copying');
-/** The photos of the edit page. This is the only copy that the page has. */
+/** Photos that were edited on this device. For those of the edit page, there is no other copy. */
 export const edited = new CopyFolder('edited-originals', 'anthotype-edited-copying');
 
 /** For a worker, which only gets the name. */

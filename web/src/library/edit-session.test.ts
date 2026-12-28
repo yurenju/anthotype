@@ -1,0 +1,435 @@
+// From a photo that is looked at to one that is edited, and back. The edits are
+// kept by the real `DevicePhotos` on a device in memory, see device/testing.
+import '../testing/browser.ts';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
+import { Device, type Tab } from '../device/testing/device.ts';
+import { sha256 } from '../import/testing/cloud.ts';
+import { Store } from '../store.ts';
+import { file as decoder, settle } from '../testing/edit-page.ts';
+import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
+import { EditPlace, EditSession } from './edit-session.ts';
+import { editing, NOTHING } from './edit-status.ts';
+import type { ShownFile } from './files.ts';
+import type { Opened } from './preview-loader.ts';
+import { type FakeHistory, visit } from './testing/history.ts';
+
+const ids = [1, 2, 3, 4].map((digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`);
+/** A and B have a RAW, C only has a JPG. The content of an original is its name. */
+const [A, B, C, RENAMED] = ids as [string, string, string, string];
+const hashOf = (content: string) => sha256(new TextEncoder().encode(content));
+
+const shown = (name: string, change: Partial<ShownFile> = {}): ShownFile => ({
+  ...{ name, hash: hashOf(name), size: name.length, details: {}, state: 'stored', copy: null },
+  kind: name.endsWith('.jpg') ? 'jpeg' : 'raw',
+  ...change,
+});
+const opened = (files: ShownFile[] | null, change: Partial<Opened> = {}): Opened => ({
+  ...{ state: 'done', image: null, error: null, photo: null, hasFileTime: false, files },
+  ...change,
+});
+
+let device: Device;
+let tab: Tab;
+let session: EditSession;
+let history: FakeHistory;
+let previews: Store<{ opened: ReadonlyMap<string, Opened> }>;
+/** Every original that was asked for. */
+let fetched: string[];
+/** What the next ones wait for, and why they fail. */
+let network: { before: Promise<void> | null; problem: ErrorCode | null; content: string | null };
+/** What the import still has. */
+let copies: Map<string, string>;
+/** Resolves to why nobody knows what waits on this device. */
+let queueKnown: Promise<ErrorCode | null>;
+/** The ids that the server has replaced. */
+let renamed: Map<string, string>;
+let engine: Promise<Result<null>>;
+let stop: () => void;
+
+const status = () => editing.get();
+const setPhoto = (id: string, photo: Opened) =>
+  previews.set({ opened: new Map(previews.get().opened).set(id, photo) });
+const start = async (id: string) => {
+  void session.start(id);
+  await rest();
+};
+/** Some of it takes one step after the other. */
+const rest = async () => {
+  for (let i = 0; i < 4; i++) await settle();
+};
+
+beforeEach(async () => {
+  mock.method(console, 'warn', () => {});
+  Object.assign(decoder, { problem: null, before: null });
+  history = visit();
+  openPhoto(A);
+  editing.set(NOTHING);
+  previews = new Store({
+    opened: new Map([
+      [A, opened([shown('a.jpg'), shown('a.dng')])],
+      [B, opened([shown('b.dng')])],
+      [C, opened([shown('c.jpg')])],
+    ]),
+  });
+  fetched = [];
+  network = { before: null, problem: null, content: null };
+  copies = new Map();
+  queueKnown = Promise.resolve(null);
+  renamed = new Map();
+  engine = Promise.resolve(ok(null));
+  device = new Device();
+  const place = new EditPlace();
+  tab = await device.open('', true, place);
+  stop = () => {};
+  session = new EditSession(
+    {
+      status: editing,
+      device: tab.photos,
+      address: {
+        get: () => address.get(),
+        // The next test has another session at the same address.
+        subscribe: (listener) => (stop = address.subscribe(listener)),
+      },
+      ...{ openPanel, openPhoto, switchPhoto, closeNext },
+      previews: { store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
+      newIdOf: (id) => renamed.get(id) ?? null,
+      tryStartEngine: () => engine,
+      readCopy: async (copy, name) => {
+        const content = copies.get(copy);
+        return content === undefined ? null : new File([content], name);
+      },
+      tryFetch: async (_, { name, size }, onBytes, signal): Promise<Result<File>> => {
+        fetched.push(name);
+        onBytes(1);
+        const aborted = new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve()),
+        );
+        await Promise.race([network.before, aborted]);
+        const code = signal.aborted ? 'OFFLINE' : network.problem;
+        if (code) return failed(new AppError({ code, stage: 'test', message: '' }));
+        onBytes(size);
+        return ok(new File([network.content ?? name], name));
+      },
+    },
+    place,
+  );
+});
+afterEach(() => {
+  stop();
+  assert.deepEqual(tab.bugs, []);
+  mock.restoreAll();
+});
+
+const isEditing = (id: string) => {
+  assert.deepEqual(address.get(), { photo: id, panel: 'edit' });
+  assert.deepEqual([status().photo, status().step], [id, 'open']);
+  assert.notEqual(tab.editor.state.photo, null);
+};
+const isLooking = (id: string, error: ErrorCode | null = null) => {
+  assert.deepEqual(address.get(), { photo: id, panel: null });
+  assert.deepEqual([status().step, status().error], ['idle', error]);
+  assert.equal(tab.state.open, null);
+  assert.equal(tab.editor.state.photo, null);
+};
+
+test('the RAW is downloaded once, and its steps are there the next time', async () => {
+  const slow = Promise.withResolvers<void>();
+  network.before = slow.promise;
+  await start(A);
+  // Until it is here, the photo is only looked at.
+  assert.deepEqual(address.get(), { photo: A, panel: null });
+  assert.deepEqual(status(), { photo: A, step: 'downloading', done: 1, all: 5, error: null });
+  slow.resolve();
+  await rest();
+  isEditing(A);
+  await tab.edit(0.5);
+  closeNext();
+  await rest();
+  isLooking(A);
+  await start(A);
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.deepEqual(fetched, ['a.dng']);
+  // The first entry is the library, then the photo, then editing.
+  assert.equal(history.entries.length, 3);
+});
+
+test('a cancelled download leaves nothing behind', async () => {
+  network.before = new Promise(() => {});
+  await start(A);
+  session.cancel();
+  await rest();
+  isLooking(A);
+  network.before = null;
+  await start(A);
+  isEditing(A);
+});
+
+test('someone who cancels while the photo is prepared does not see it later', async () => {
+  const slow = Promise.withResolvers<void>();
+  decoder.before = slow.promise;
+  await start(A);
+  assert.equal(status().step, 'preparing');
+  session.cancel();
+  slow.resolve();
+  await rest();
+  isLooking(A);
+  assert.equal(device.files.size, 0);
+});
+
+test('the download ends when someone looks at another photo', async () => {
+  network.before = new Promise(() => {});
+  await start(A);
+  switchPhoto(B);
+  await rest();
+  assert.equal(status().step, 'idle');
+  assert.deepEqual(address.get(), { photo: B, panel: null });
+  assert.equal(device.files.size, 0);
+});
+
+test('a broken connection and wrong content lead back to the photo, with the reason', async () => {
+  network.problem = 'OFFLINE';
+  await start(A);
+  isLooking(A, 'OFFLINE');
+  Object.assign(network, { problem: null, content: 'other' });
+  await start(A);
+  isLooking(A, 'ORIGINAL_CORRUPT');
+  assert.equal(device.files.size, 0);
+  assert.equal(device.stored.size, 0);
+  network.content = null;
+  await start(A);
+  isEditing(A);
+});
+
+test('a photo that waits for its upload uses the file of the import', async () => {
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting', copy: 'queued' })]));
+  copies.set('queued', 'a.dng');
+  await start(A);
+  isEditing(A);
+  assert.deepEqual(fetched, []);
+  // The upload is over, so the import has removed it.
+  copies.clear();
+  await tab.edit(1);
+  closeNext();
+  await rest();
+  await start(A);
+  assert.equal(tab.params.exposure, 1);
+  assert.deepEqual(fetched, []);
+});
+
+test('a file that the import has just removed is downloaded', async () => {
+  setPhoto(A, opened([shown('a.dng', { copy: 'queued' })]));
+  await start(A);
+  isEditing(A);
+  assert.deepEqual(fetched, ['a.dng']);
+});
+
+test('the next photo is edited too, and one without a RAW is only looked at', async () => {
+  await start(A);
+  await tab.edit(0.5);
+  switchPhoto(B);
+  await rest();
+  isEditing(B);
+  assert.equal(tab.params.exposure, 0);
+  switchPhoto(A);
+  await rest();
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+  switchPhoto(C);
+  await rest();
+  isLooking(C);
+  assert.deepEqual(fetched, ['a.dng', 'b.dng']);
+});
+
+test('when the next photo cannot be downloaded, it is looked at', async () => {
+  await start(A);
+  network.problem = 'OFFLINE';
+  switchPhoto(B);
+  await rest();
+  isLooking(B, 'OFFLINE');
+});
+
+test('going on quickly only opens the last photo', async () => {
+  await start(A);
+  switchPhoto(B);
+  switchPhoto(A);
+  switchPhoto(B);
+  await rest();
+  await rest();
+  isEditing(B);
+});
+
+test('another panel ends the editing', async () => {
+  await start(A);
+  openPanel('info');
+  await rest();
+  assert.deepEqual(address.get(), { photo: A, panel: 'info' });
+  assert.equal(tab.state.open, null);
+});
+
+test('forward in the history edits it again', async () => {
+  await start(A);
+  closeNext();
+  await rest();
+  isLooking(A);
+  history.go(1);
+  await rest();
+  isEditing(A);
+});
+
+test('back closes what is over the photo first', async () => {
+  await start(A);
+  tab.hasOverlay = true;
+  history.go(-1);
+  await rest();
+  isEditing(A);
+  history.go(-1);
+  await rest();
+  isLooking(A);
+});
+
+test('steps that cannot be stored are not left without a question', async () => {
+  await start(A);
+  device.writeProblem = 'DEVICE_STORAGE_FAILED';
+  await tab.edit(0.5);
+  for (const leave of [() => history.go(-1), () => switchPhoto(B)]) {
+    leave();
+    await rest();
+    assert.equal(tab.state.question, 'leave');
+    isEditing(A);
+    tab.photos.answer('no');
+    await rest();
+    isEditing(A);
+    assert.equal(tab.params.exposure, 0.5);
+  }
+  history.go(-1);
+  await rest();
+  tab.photos.answer('yes');
+  await rest();
+  isLooking(A);
+});
+
+test('another id for the same photo changes nothing for who edits it', async () => {
+  await start(A);
+  tab.step(0.5);
+  setPhoto(RENAMED, opened([shown('a.dng')]));
+  switchPhoto(RENAMED);
+  await rest();
+  isEditing(RENAMED);
+  assert.deepEqual(tab.steps, ['打開照片', '曝光 0.5']);
+  assert.equal(tab.editor.state.opened, 1);
+  closeNext();
+  await rest();
+  isLooking(RENAMED);
+});
+
+test('another id while the photo is prepared does not end it', async () => {
+  const files = [shown('a.dng', { state: 'waiting', copy: 'queued' })];
+  setPhoto(A, opened([shown('a.jpg')], { state: 'loading' }));
+  copies.set('queued', 'a.dng');
+  await start(A);
+  renamed.set(A, RENAMED);
+  previews.set({ opened: new Map([[RENAMED, opened(null, { state: 'loading' })]]) });
+  switchPhoto(RENAMED);
+  setPhoto(RENAMED, opened(files));
+  await rest();
+  isEditing(RENAMED);
+});
+
+test('after a reload, it waits until the import knows what it still has', async () => {
+  const queue = Promise.withResolvers<null>();
+  queueKnown = queue.promise;
+  copies.set('queued', 'a.dng');
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  assert.equal(status().step, 'preparing');
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting', copy: 'queued' })]));
+  queue.resolve(null);
+  await rest();
+  isEditing(A);
+  assert.deepEqual(fetched, []);
+});
+
+test('someone can stop waiting for the import, and edit another photo', async () => {
+  queueKnown = new Promise(() => {});
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  session.cancel();
+  isLooking(A);
+  switchPhoto(B);
+  await start(B);
+  isEditing(B);
+});
+
+test('when the import cannot be read, nobody says that the original is elsewhere', async () => {
+  queueKnown = Promise.resolve('DEVICE_STORAGE_FAILED');
+  network.problem = 'ORIGINAL_ELSEWHERE';
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  isLooking(A, 'DEVICE_STORAGE_FAILED');
+});
+
+test('without an engine, the download does not go on', async () => {
+  network.before = new Promise(() => {});
+  const starting = Promise.withResolvers<Result<null>>();
+  engine = starting.promise;
+  await start(A);
+  assert.equal(status().step, 'downloading');
+  starting.resolve(failed(new AppError({ code: 'GPU_UNAVAILABLE', stage: 'test', message: '' })));
+  await rest();
+  isLooking(A, 'GPU_UNAVAILABLE');
+});
+
+test('it waits until the files of the photo are known', async () => {
+  setPhoto(A, opened([shown('a.jpg')], { state: 'loading' }));
+  await start(A);
+  assert.equal(status().step, 'preparing');
+  setPhoto(A, opened([shown('a.jpg'), shown('a.dng')]));
+  await rest();
+  isEditing(A);
+});
+
+test('a photo that another tab edits says so, and can be taken over', async () => {
+  const other = await device.open();
+  await other.choose('a.dng');
+  await other.edit(0.5);
+  await start(A);
+  assert.deepEqual(address.get(), { photo: A, panel: 'edit' });
+  assert.equal(tab.state.open?.problem, 'EDITED_ELSEWHERE');
+  void tab.photos.takeOver(hashOf('a.dng'));
+  await rest();
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+});
+
+test('an original that is gone after all is downloaded once more', async () => {
+  await start(A);
+  await tab.edit(0.5);
+  closeNext();
+  await rest();
+  const { files } = device;
+  const [[name, original] = ['', new File([], '')]] = files;
+  // Between the look for it and its use.
+  mock.method(tab.photos, 'isHere', async () => {
+    files.delete(name);
+    return original !== undefined;
+  });
+  await start(A);
+  assert.equal(tab.state.open?.problem, 'DEVICE_FILE_MISSING');
+  mock.restoreAll();
+  mock.method(console, 'warn', () => {});
+  const slow = Promise.withResolvers<void>();
+  network.before = slow.promise;
+  void session.restart();
+  await rest();
+  // What was wrong does not stay over the progress.
+  assert.equal(tab.state.open, null);
+  assert.deepEqual([address.get().panel, status().step], ['edit', 'downloading']);
+  slow.resolve();
+  await rest();
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+});

@@ -41,6 +41,46 @@ function send(path: string, init?: RequestInit): Promise<Response> {
 const isFailure = (body: unknown): body is Failure =>
   typeof (body as Failure | null)?.error?.code === 'string';
 
+function toFailure(status: number, body: unknown): AppError {
+  if (isFailure(body)) return new AppError(body.error);
+  // Not from our Worker, for example on a host that only has the page.
+  const isCloud = status === 429 || status >= 500;
+  const code = status === 404 ? 'NOT_FOUND' : isCloud ? 'CLOUD_UNAVAILABLE' : 'INTERNAL';
+  return new AppError({ code, stage: 'api', message: `status ${status}` });
+}
+
+const toOffline = (thrown: unknown) =>
+  new AppError({ code: 'OFFLINE', stage: 'api', message: String(thrown) });
+
+/**
+ * A whole file, piece by piece. Like `trySend`, this does not bring back the
+ * login. `onBytes` gets how many bytes are here.
+ */
+export async function tryReceive(
+  path: string,
+  init: RequestInit,
+  onBytes: (bytes: number) => void,
+): Promise<Result<Blob>> {
+  try {
+    const response = await fetch(path, init);
+    if (!response.ok || !response.body) {
+      return failed(toFailure(response.status, await response.json().catch(() => null)));
+    }
+    const pieces: Uint8Array<ArrayBuffer>[] = [];
+    let bytes = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return ok(new Blob(pieces));
+      pieces.push(value);
+      bytes += value.length;
+      onBytes(bytes);
+    }
+  } catch (thrown) {
+    return failed(toOffline(thrown));
+  }
+}
+
 /** One request, whatever the login. Paths start with `/api/`. */
 export async function trySend<T>(path: string, init?: RequestInit): Promise<Result<T>> {
   let response: Response;
@@ -49,15 +89,10 @@ export async function trySend<T>(path: string, init?: RequestInit): Promise<Resu
     response = await send(path, init);
     body = await response.json().catch(() => null);
   } catch (thrown) {
-    return failed(new AppError({ code: 'OFFLINE', stage: 'api', message: String(thrown) }));
+    return failed(toOffline(thrown));
   }
   if (response.ok && body !== null) return ok(body as T);
-  if (isFailure(body)) return failed(new AppError(body.error));
-  // Not from our Worker, for example on a host that only has the page.
-  const { status } = response;
-  const isCloud = status === 429 || status >= 500;
-  const code = status === 404 ? 'NOT_FOUND' : isCloud ? 'CLOUD_UNAVAILABLE' : 'INTERNAL';
-  return failed(new AppError({ code, stage: 'api', message: `status ${response.status}` }));
+  return failed(toFailure(response.status, body));
 }
 
 /** Asks the Worker what to show. */

@@ -13,10 +13,14 @@ export const clock: Clock = {
   },
 };
 
-const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
-/** Whether the browser asks before it closes the page. */
-export function holdPage(isHeld: boolean): void {
-  if (isHeld) addEventListener('beforeunload', askBeforeClosing);
-  else removeEventListener('beforeunload', askBeforeClosing);
+/**
+ * Whether the browser asks before it closes the page. One for each reason,
+ * because an import can end while a photo is not stored yet.
+ */
+export function createHold(): (isHeld: boolean) => void {
+  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+  return (isHeld) => {
+    if (isHeld) addEventListener('beforeunload', ask);
+    else removeEventListener('beforeunload', ask);
+  };
 }

@@ -2,7 +2,7 @@
 // because unit tests replace all of it.
 import { edited } from '../copies.ts';
 import { measureSpace } from '../import/space.ts';
-import { clock, holdPage } from '../page.ts';
+import { clock, createHold } from '../page.ts';
 import type { DeviceSurroundings, Hold } from './photos.ts';
 import { openRecords } from './records.ts';
 
@@ -77,6 +77,7 @@ async function encode(canvas: OffscreenCanvas): Promise<Blob> {
 }
 
 export const browser: Omit<DeviceSurroundings, 'page'> = {
+  isLibrary: false,
   records: openRecords(),
   originals: edited,
   startSaveWorker: () =>
@@ -92,7 +93,7 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
     // Browsers without it, or that refuse, keep the photos as long as they can.
     await navigator.storage.persist?.().catch(() => false);
   },
-  holdPage,
+  holdPage: createHold(),
   onHide: (work) =>
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') work();

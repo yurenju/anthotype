@@ -188,12 +188,13 @@ export class Device {
     for (const [id, hold] of this.#holds) if (hold.tab === tab) this.#holds.delete(id);
   }
 
-  async open(address: string | FakeHistory = ''): Promise<Tab> {
+  async open(address: string | FakeHistory = '', isLibrary = false, place?: Browser): Promise<Tab> {
     const tab = new Tab(this, typeof address === 'string' ? new FakeHistory(address) : address);
     this.tabs.add(tab);
     connect(tab.editor);
     void tab.editor.start('webgpu');
     void tab.photos.start({
+      isLibrary,
       records: this.#records(tab),
       originals: {
         tryOpen: async (file) => {
@@ -236,7 +237,7 @@ export class Device {
       persist: async () => void (this.isPersistent = true),
       holdPage: (isHeld) => (tab.isHeld = isHeld),
       onHide: (work) => (tab.hide = work),
-      address: tab.address,
+      address: place ?? tab.address,
       clock: this.clock,
       page: {
         finishEdits: () => tab.finishEdits(),

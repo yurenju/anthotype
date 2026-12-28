@@ -12,7 +12,7 @@ export interface DevicePhoto {
   name: string;
   /** Bytes of the original. */
   size: number;
-  /** The original in OPFS. */
+  /** The original in OPFS. Empty when only the steps are stored. */
   file: string;
   addedAt: number;
   /** When the last step was made or undone. */

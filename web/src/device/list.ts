@@ -31,5 +31,6 @@ export function groupPhotos<P extends DevicePhoto>(sorted: readonly P[], now: nu
   return groups;
 }
 
+/** What their originals take here. Of some, only the steps are stored. */
 export const bytesOf = (photos: readonly DevicePhoto[]): number =>
-  photos.reduce((sum, { size }) => sum + size, 0);
+  photos.reduce((sum, { file, size }) => sum + (file ? size : 0), 0);

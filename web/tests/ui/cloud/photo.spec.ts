@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { CDPSession, Page } from '@playwright/test';
 import { expireSessions, fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
 import { expect } from '../../fixtures.ts';
-import { drawJpeg, makeDng, sha256 } from '../../photos.ts';
+import { drawJpeg, importFiles, makeDng, openEmpty, sha256, waitUntilSafe } from '../../photos.ts';
 
 const one = (page: Page) => page.getByRole('region', { name: '照片' });
 const picture = (page: Page) => one(page).getByRole('img');
@@ -364,6 +364,11 @@ test(
     await page.goto(`./#photo=${photos[0]?.id}`);
     await button(page, '資訊').click();
     await expect(facts.getByRole('listitem').first()).toContainText('還沒備份');
+    await button(page, '原檔').click();
+    const file = panel(page, '原檔').getByRole('button').first();
+    await expect(file).toBeDisabled();
+    await expect(file).toContainText('還沒備份，備份好才能下載');
+    await button(page, '資訊').click();
     await page.keyboard.press('ArrowRight');
     await expect(facts).toBeVisible();
     const { name } = withDatabase((database) =>
@@ -377,26 +382,6 @@ test(
 
 const EVENING = '2026:12:24 18:30:05';
 
-async function importFiles(page: Page, files: Record<string, Buffer>) {
-  await page
-    .getByLabel('要匯入的檔案')
-    .first()
-    .setInputFiles(Object.entries(files).map(([name, buffer]) => ({ name, buffer, mimeType: '' })));
-  const confirm = page.getByRole('region', { name: '匯入' });
-  await expect(confirm.getByRole('heading')).toHaveText(/^選了/);
-  await confirm.getByRole('button', { name: /^匯入/ }).click();
-}
-async function openEmpty(page: Page) {
-  await logIn(page);
-  await page.goto('./');
-  await page.waitForFunction(() => window.__library?.getState().imports.uploading);
-}
-const waitUntilSafe = (page: Page) =>
-  page.waitForFunction(() => {
-    const { local, imports, photos } = window.__library.getState();
-    return photos && !imports.copying?.running && !imports.uploading?.busy && local === 0;
-  });
-
 /** Presses it, and returns the name and the content that arrive. */
 async function download(page: Page, press: () => Promise<void>) {
   const [file] = await Promise.all([page.waitForEvent('download'), press()]);
@@ -407,6 +392,7 @@ test('originals come back as they were, and with two files someone chooses', asy
   page,
   context,
 }) => {
+  await logIn(page);
   await openEmpty(page);
   const exif = { capturedAt: EVENING };
   const files = {
@@ -468,16 +454,6 @@ test('originals come back as they were, and with two files someone chooses', asy
 
 const hasPreviewAtAll = (page: Page) =>
   expect(picture(page).locator('[data-preview] img')).toBeAttached();
-
-test('an original that is not in the cloud says so', async ({ page }) => {
-  const photos = await open(page, 60);
-  await tile(page, photos[0]?.id).click();
-  await hasPreview(page, photos[0]?.id);
-  await button(page, '原檔').click();
-  const file = panel(page, '原檔').getByRole('button').first();
-  await expect(file).toBeDisabled();
-  await expect(file).toContainText('還沒備份，備份好才能下載');
-});
 
 test('going back closes the panel first and then the photo', async ({ page }) => {
   const photos = await open(page, 400);
