@@ -9,7 +9,7 @@ import { defaultParams } from '../params.ts';
 import { AS_SHOT, Hand, keyEvent, openPhoto, params, steps } from '../testing/edit-page.ts';
 import { newSliding, slidingEvents } from './sliding.ts';
 
-beforeEach(openPhoto);
+beforeEach(() => openPhoto());
 afterEach(() => {
   soak.store.set({ running: false });
 });

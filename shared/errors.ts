@@ -12,6 +12,10 @@ export type ErrorCode =
   | 'GPU_OUT_OF_MEMORY'
   | 'GPU_FAILED'
   | 'IMAGE_TOO_LARGE'
+  /** Not enough memory outside of the GPU. */
+  | 'OUT_OF_MEMORY'
+  /** The picture could not be written as a file. */
+  | 'EXPORT_FAILED'
   | 'NO_IMAGE'
   // From the API.
   | 'NOT_FOUND'

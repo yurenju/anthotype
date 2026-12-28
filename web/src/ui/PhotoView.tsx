@@ -1,9 +1,10 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { editor, useEditor, useToast } from '../app.ts';
+import { editor, exporter, useEditor, useToast } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
+import { useStore } from '../store.ts';
 import { CropFrame } from './CropFrame.tsx';
 import { ICON } from './icon.ts';
 import { usePhotoGestures } from './use-photo-gestures.ts';
@@ -41,6 +42,9 @@ function Message({ onChoose }: { onChoose: () => void }) {
   const error = useEditor((state) => state.error);
   const busy = useEditor((state) => state.busy);
   const hasPicture = useEditor((state) => state.size !== null);
+  const exporting = useStore(exporter.store, (state) => state.step === 'running');
+  // The panel shows how far it is.
+  if (exporting) return null;
   if (busy) {
     return (
       <div className={styles.message}>

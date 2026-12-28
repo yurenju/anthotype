@@ -21,6 +21,8 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '顯示卡記憶體不夠',
     text: '請關掉其他分頁或程式，再試一次。',
   },
+  OUT_OF_MEMORY: { title: '記憶體不夠', text: '請關掉其他分頁或程式，再試一次。' },
+  EXPORT_FAILED: { title: '寫不出 JPEG', text: '調整還在，可以再試一次。' },
   PARAMS_INVALID: {
     title: '不能用這組色溫和色調',
     text: '這台相機算不出這種光線，畫面停在上一組。',

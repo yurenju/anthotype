@@ -1,4 +1,4 @@
-import { canEdit, editor, showToast } from './app.ts';
+import { canEdit, canExport, editor, exporter, showToast } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { selectPoint } from './curve-editing.ts';
 import { defaultParams } from './params.ts';
@@ -17,6 +17,8 @@ export function showStep(index: number): void {
 
 /** By this many steps. */
 function go(by: number): void {
+  // Behind the panel, nobody would see it.
+  if (exporter.isOpen) return;
   // What the wheel did is a step of its own, also when it is not over yet.
   finishWheel();
   showStep(editor.state.history.current + by);
@@ -31,4 +33,10 @@ export function reset(): void {
   selectPoint(null);
   editor.commit('重設');
   showToast('已重設，可以按復原', DONE_MS);
+}
+
+export function openExport(): void {
+  if (!canExport()) return;
+  finishWheel();
+  exporter.open();
 }

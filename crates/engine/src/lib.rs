@@ -23,7 +23,7 @@ pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use crop::{Crop, Frame, Framing, Ratio};
 pub use curve::{Curve, CurvePoint, Curves};
 pub use engine::{Engine, Rgba8Image};
-pub use full_size::FullSize;
+pub use full_size::{FullSize, TILE_ROWS};
 pub use gpu::{Backend, DeviceHandle, GpuInfo};
 pub use histogram::{HISTOGRAM_BINS, Histogram, Tones};
 pub use params::{Params, WhiteBalance};

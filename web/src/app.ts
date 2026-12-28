@@ -1,11 +1,14 @@
 import { Editor, type State } from './editor.ts';
+import { Exporter } from './export.ts';
 import { type Light, usableLight } from './params.ts';
+import { saveFile } from './save-file.ts';
 import { Soak } from './soak.ts';
 import { Store, useStore } from './store.ts';
 
 /** What all components share. There is one page with one photo. */
 export const editor = new Editor();
 export const soak = new Soak(editor);
+export const exporter = new Exporter(editor, saveFile);
 
 const toast = new Store<{ text: string | null }>({ text: null });
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -38,6 +41,13 @@ export const canEdit = (): boolean => isReady(editor.state) && !soak.store.get()
 export const useCanEdit = (): boolean => {
   const running = useStore(soak.store, (state) => state.running);
   return useEditor(isReady) && !running;
+};
+
+/** Not while the page explains a problem, such as a white balance that cannot be drawn. */
+export const canExport = (): boolean => canEdit() && editor.state.error === null;
+export const useCanExport = (): boolean => {
+  const hasError = useEditor((state) => state.error !== null);
+  return useCanEdit() && !hasError;
 };
 
 /** The light of the shot, or a normal one without a photo. */

@@ -1,0 +1,22 @@
+[package]
+name = "anthotype-export"
+description = "Turns the edited photo into a JPEG, piece by piece"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anthotype-engine.workspace = true
+anthotype-frame.workspace = true
+jpeg-encoder = "0.7.1"
+
+[dev-dependencies]
+anthotype-raw.workspace = true
+anthotype-samples.workspace = true
+image = { workspace = true, features = ["jpeg"] }
+moxcms = "0.8"
+pollster.workspace = true
+
+[lints]
+workspace = true

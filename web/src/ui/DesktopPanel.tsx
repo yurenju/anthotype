@@ -2,7 +2,7 @@ import { Collapsible } from '@base-ui/react/collapsible';
 import { ChevronDown, ChevronUp, Crop, SlidersVertical } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
-import { editor, useEditor } from '../app.ts';
+import { editor, exporter, useEditor } from '../app.ts';
 import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
@@ -29,6 +29,7 @@ function ModeSwitch({ cropping }: { cropping: boolean }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'r' || event.repeat) return;
+      if (exporter.isOpen) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if ((event.target as Element).closest('input, textarea')) return;
       editor.setCropping(!editor.state.cropping);
