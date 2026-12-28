@@ -6,6 +6,7 @@ import { type AppBindings, type AppContext, answerFailure } from '../app.ts';
 import { tryAddFiles } from './add.ts';
 import { listFirst, tryListChanges, tryListMore } from './changes.ts';
 import { checkFiles } from './check.ts';
+import { tryReadEdits, tryStageSteps, tryStoreEdits } from './edits.ts';
 import { failure, invalid } from './failure.ts';
 import { tryReadImage, tryStoreImage } from './images.ts';
 import { tryReadOriginal } from './original.ts';
@@ -57,6 +58,16 @@ library.put('/api/files/:hash', async (c) =>
 );
 library.get('/api/files/:hash', async (c) =>
   answerFile(c, await tryReadOriginal(c, c.req.param('hash'))),
+);
+
+library.get('/api/files/:hash/edits', async (c) =>
+  answerJson(c, await tryReadEdits(c.env.DB, c.req.param('hash'), c.req.query('from'))),
+);
+library.put('/api/files/:hash/edits', limited, async (c) =>
+  answer(c, await tryStoreEdits(c.env.DB, c.req.param('hash'), await readJson(c))),
+);
+library.post('/api/files/:hash/edits/steps', limited, async (c) =>
+  answer(c, await tryStageSteps(c.env.DB, c.req.param('hash'), await readJson(c))),
 );
 
 library.put('/api/uploads/:id', limited, async (c) => {

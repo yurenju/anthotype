@@ -10,6 +10,9 @@ interface PhotoRow {
   ratio: number | null;
   thumbnail: string | null;
   preview: string | null;
+  file: string | null;
+  revision: number;
+  current: number;
 }
 interface FileRow {
   hash: string;
@@ -30,8 +33,10 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
   if (!isId(id)) return missing;
   const [photos, files] = await DB.batch([
     DB.prepare(
-      `SELECT taken_at, taken_by_camera, utc_offset, ratio, thumbnail, preview
-       FROM photos WHERE id = ? AND deleted = 0`,
+      `SELECT taken_at, taken_by_camera, utc_offset, ratio, thumbnail, preview,
+              file, revision, current
+       FROM photos LEFT JOIN edits ON photo_id = id AND revision > 0
+       WHERE id = ? AND deleted = 0`,
     ).bind(id),
     DB.prepare(
       `SELECT hash, name, size, modified_at, kind, displayable, captured_at, utc_offset, details,
@@ -61,5 +66,8 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
       details: JSON.parse(file.details) as FileDetails,
       stored: file.stored_at !== null,
     })),
+    edits: photo.file
+      ? { file: photo.file, revision: photo.revision, current: photo.current }
+      : null,
   });
 }

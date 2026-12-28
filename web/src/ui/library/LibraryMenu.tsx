@@ -4,6 +4,7 @@ import type { AppError } from '../../../../shared/errors.ts';
 import { tryLogOut } from '../../cloud/session.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { countUnsynced, useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
@@ -82,9 +83,11 @@ export function LibraryMenu({ size, onSize }: Props) {
 function LogOut() {
   const [error, setError] = useState<AppError | null>(null);
   const [asked, setAsked] = useState(false);
-  const waiting = useLibrary((state) => state.local.size);
+  const unsent = useLibrary((state) => state.local.size);
+  const unsynced = useSyncing(countUnsynced);
+  const isWaiting = unsent + unsynced > 0;
   const logOut = async () => {
-    if (waiting && !asked) return setAsked(true);
+    if (isWaiting && !asked) return setAsked(true);
     const result = await tryLogOut();
     if (result.ok) await library.clear();
     else setError(result.error);
@@ -92,12 +95,21 @@ function LogOut() {
   return (
     <>
       <button type="button" className={menuStyles.row} onClick={logOut}>
-        {asked && waiting ? '還是要登出' : '登出'}
+        {asked && isWaiting ? '還是要登出' : '登出'}
       </button>
-      {asked && waiting > 0 && (
-        <p className={menuStyles.status} role="alert">
-          還有 {waiting} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。
-        </p>
+      {asked && isWaiting && (
+        <div role="alert">
+          {unsent > 0 && (
+            <p className={menuStyles.status}>
+              還有 {unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。
+            </p>
+          )}
+          {unsynced > 0 && (
+            <p className={menuStyles.status}>
+              還有 {unsynced} 張照片的修改沒有同步。登出後它們會留在這台裝置，再登入才會接著送。
+            </p>
+          )}
+        </div>
       )}
       {error && <ErrorNote error={error} />}
     </>

@@ -12,17 +12,22 @@
 //   explained in deletion.ts.
 // - An original of the library can be downloaded again. So without room for it,
 //   only its steps are stored, and nobody has to decide anything.
+// - The steps of other devices come in through `receive`, see sync/syncer.ts.
 //
 // Everything of the browser comes in through `DeviceSurroundings`.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
+import type { Author } from '../author.ts';
 import { asNew, type Beginning, type Editor } from '../editor.ts';
-import { type History, readHistory } from '../history.ts';
+import { hasNoIds, type History, readHistory } from '../history.ts';
 import type { SaveRequest } from '../import/save.worker.ts';
 import { Saver, type SaveWorker } from '../import/saver.ts';
 import type { Clock } from '../page.ts';
 import { hasOnly, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
+import { type Received, versionOf } from '../sync/receive.ts';
+import { type CloudEdits, reconcile } from '../sync/reconcile.ts';
+import { EXAMPLE_SYNC, NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
 import { Address, type Browser } from './address.ts';
 import { Deletion } from './deletion.ts';
 import { bytesOf, sortPhotos } from './list.ts';
@@ -82,6 +87,8 @@ export interface OpenPhoto {
    * `no-storage`, trying again is no use.
    */
   unsaved: 'steps' | 'photo' | 'no-storage' | null;
+  /** Has edited it at the same time as this device. Until someone knows it. */
+  apart: Author | null;
 }
 
 /**
@@ -139,6 +146,16 @@ interface Copy {
   discard(): Promise<void>;
 }
 
+/** Steps of the cloud that are on the screen, but not on the disk yet. */
+interface Arrived {
+  /** What this device knew before, see `versionOf`. */
+  before: string;
+  /** With what this device had added. */
+  history: History;
+  editedAt: number;
+  sync: SyncState;
+}
+
 /** The photo that is open, as this tab may store it. */
 interface Current {
   /** What was chosen. Needed again when it could not be stored. */
@@ -151,6 +168,7 @@ interface Current {
   saved: History | null;
   /** The steps on the screen. */
   latest: History;
+  arrived: Arrived | null;
   saving: Promise<void> | null;
   /** Ends when a new photo is stored, or is not going to be. */
   kept: Promise<void>;
@@ -168,12 +186,13 @@ interface Waiting {
 
 const EXAMPLE: DevicePhoto = {
   ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
-  owner: '',
+  ...{ owner: '', current: 0, sync: EXAMPLE_SYNC },
 };
 
 const problem = (code: ErrorCode, message: string) =>
   new AppError({ code, stage: 'edits', message });
 
+const NO_PROBLEMS = { problem: null, unsaved: null, apart: null } as const;
 /** Of a photo in a browser that stores nothing. */
 const NOT_KEPT = ['temporary', 'no-storage'] as const;
 
@@ -181,6 +200,28 @@ const NOT_KEPT = ['temporary', 'no-storage'] as const;
 const OVERTAKEN = '另一個分頁先存了這張，這裡剛才的調整沒有留下來';
 
 const NO_ROOM = '原檔沒有留在這台裝置，下次要再下載';
+
+/** The record of a photo together with its last steps. */
+function withSteps(
+  photo: DevicePhoto,
+  latest: History,
+  arrived: Arrived | null,
+  now: number,
+): DevicePhoto {
+  const { current } = latest;
+  // Later than the last one, whatever the clock says. The picture depends on it.
+  let editedAt = Math.max(now, photo.editedAt + 1);
+  // Something was sent in the meantime. The answer of the cloud clears it up.
+  if (!arrived || versionOf(photo.sync) !== arrived.before) return { ...photo, current, editedAt };
+  const { sync } = arrived;
+  if (latest === arrived.history && sync.editedAt === arrived.editedAt) {
+    // Exactly what the cloud has.
+    editedAt = Math.max(arrived.editedAt, photo.editedAt + 1);
+    return { ...photo, current, editedAt, sync: { ...sync, editedAt } };
+  }
+  editedAt = Math.max(editedAt, arrived.editedAt + 1);
+  return { ...photo, current, editedAt, sync };
+}
 
 /** After the last step, someone may be done with the photo. */
 const PICTURE_MS = 1500;
@@ -278,11 +319,17 @@ export class DevicePhotos {
   /**
    * An original of the library that is not on this device yet. `id` is its hash.
    * Resolves to why it was not opened. `isWanted` is asked before it is shown.
+   * `cloud` are the steps of other devices, for a photo without any here.
    */
-  openOriginal = async (id: string, file: File, isWanted: () => boolean): Promise<Result<null>> => {
+  openOriginal = async (
+    id: string,
+    file: File,
+    isWanted: () => boolean,
+    cloud: CloudEdits | null = null,
+  ): Promise<Result<null>> => {
     let opened: Result<null> = failed(problem('INTERNAL', 'it did not open'));
     await this.#run(async () => {
-      opened = await this.#tryOpenOriginalOf(id, file, isWanted);
+      opened = await this.#tryOpenOriginalOf(id, file, isWanted, cloud);
     });
     return opened;
   };
@@ -595,7 +642,7 @@ export class DevicePhotos {
 
   #present(id: string, change: Partial<OpenPhoto> = {}): void {
     const { name = '' } = this.state.photos?.find((photo) => photo.id === id) ?? {};
-    const open = { id, name, keeping: 'stored', problem: null, unsaved: null, ...change } as const;
+    const open = { id, name, keeping: 'stored', ...NO_PROBLEMS, ...change } as const;
     this.store.set({ open });
     this.#nameAddress(id);
   }
@@ -622,7 +669,7 @@ export class DevicePhotos {
     const { name } = file;
     if (!this.state.open) {
       // Shows how it goes, and what is wrong with the file.
-      const open = { id: null, name, keeping: 'copying', problem: null, unsaved: null } as const;
+      const open = { id: null, name, keeping: 'copying', ...NO_PROBLEMS } as const;
       this.store.set({ open });
       this.#place.show(null);
     }
@@ -646,7 +693,7 @@ export class DevicePhotos {
       this.#current = this.#start(beginning.history, file);
       const keeping = copy ? 'copying' : 'temporary';
       const unsaved = copy ? null : 'no-storage';
-      this.store.set({ open: { id: null, name, keeping, problem: null, unsaved } });
+      this.store.set({ open: { id: null, name, keeping, ...NO_PROBLEMS, unsaved } });
       this.#nameAddress(null);
       this.#holdPage();
       return beginning;
@@ -667,7 +714,7 @@ export class DevicePhotos {
   #start(history: History, chosen: File | null = null): Current {
     return {
       ...{ chosen, inLibrary: null, photo: null, hold: null },
-      ...{ saved: null, latest: history, saving: null },
+      ...{ saved: null, latest: history, arrived: null, saving: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
   }
@@ -686,7 +733,12 @@ export class DevicePhotos {
     return this.#trySave({ id: copy?.file ?? '', file, isKept: false });
   }
 
-  async #tryOpenOriginalOf(id: string, file: File, isWanted: () => boolean): Promise<Result<null>> {
+  async #tryOpenOriginalOf(
+    id: string,
+    file: File,
+    isWanted: () => boolean,
+    cloud: CloudEdits | null,
+  ): Promise<Result<null>> {
     if (!(await this.#mayLeave())) return ok(null);
     await this.#leaveList();
     await this.#putAway();
@@ -713,12 +765,14 @@ export class DevicePhotos {
         if (beginning !== 'gone') return beginning;
       }
       isNew = true;
-      const beginning = asNew(file);
-      this.#current = { ...this.#start(beginning.history, file), inLibrary: id };
+      const [history, arrived] = this.#beginWith(cloud) ?? [asNew(file).history, null];
+      this.#current = { ...this.#start(history, file), inLibrary: id, arrived };
       const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
-      this.store.set({ open: { id, name: file.name, keeping, problem: null, unsaved } });
+      this.store.set({
+        open: { id, name: file.name, keeping, ...NO_PROBLEMS, unsaved },
+      });
       this.#holdPage();
-      return beginning;
+      return { name: file.name, history };
     });
     if (isNew && copy && this.#current) this.#keep(this.#current, copy);
     if (!isAsked) {
@@ -728,6 +782,15 @@ export class DevicePhotos {
       this.#editor.dismissError();
     }
     return refusal ? failed(refusal) : ok(null);
+  }
+
+  /** Null when the cloud has no steps of the photo. */
+  #beginWith(cloud: CloudEdits | null): [History, Arrived] | null {
+    if (!cloud?.history) return null;
+    const history = asNew(new Blob()).history;
+    const next = reconcile({ history, editedAt: 0, sync: null }, cloud, this.#editor.author);
+    if (!next.history) return null;
+    return [next.history, { ...next, history: next.history, before: versionOf(null) }];
   }
 
   async #open(id: string, isTakenOver = false): Promise<void> {
@@ -784,19 +847,19 @@ export class DevicePhotos {
     if (!hold || !entered) return refuse('EDITED_ELSEWHERE');
     if (!entered.ok) return refuse(entered.error.code);
     let { photo } = entered.value ?? {};
-    const { history } = entered.value ?? {};
+    const { history, apart = null } = entered.value ?? {};
     if (!photo || !history) return refuse('EDITS_TOO_NEW');
     if (copy && !(await this.#tryOpenOriginal(photo)).ok) {
       // The new copy takes the place of the one that is gone.
-      const next = { ...photo, file: copy.file };
       const replaced =
         (await copy.hash).ok &&
-        (await this.#around.records.tryChange(id, 'photo', () => ({
-          result: next,
-          change: { photo: next },
-        })));
-      if (replaced && replaced.ok) {
-        photo = next;
+        (await this.#around.records.tryChange(id, 'photo', ({ photo }) => {
+          // It may have been synced in the meantime.
+          const next = photo && { ...photo, file: copy.file };
+          return next ? { result: next, change: { photo: next } } : { result: null };
+        }));
+      if (replaced && replaced.ok && replaced.value) {
+        photo = replaced.value;
         copy.finish();
       } else {
         void copy.discard();
@@ -805,23 +868,28 @@ export class DevicePhotos {
     } else void copy?.discard();
     const inLibrary = isLibrary ? id : null;
     this.#current = { ...this.#start(history), inLibrary, photo, hold, saved: history };
-    this.#present(id);
+    this.#present(id, { apart });
     return { name: photo.name, history };
   }
 
   /** From now on, only this tab may write. Null when there is no such photo. */
   async #tryClaim(
     id: string,
-  ): Promise<Result<{ photo: DevicePhoto; history: History | null } | null>> {
+  ): Promise<Result<{ photo: DevicePhoto; history: History | null; apart: Author | null } | null>> {
     const owner = crypto.randomUUID();
     const tryRead = (isWritten: boolean) =>
       this.#around.records.tryChange(id, 'all', ({ photo, history }) => {
         if (!photo) return { result: null };
-        const known = hasOnly(EXAMPLE, photo) ? readHistory(history) : null;
+        const made = { by: this.#editor.author, at: photo.editedAt };
+        const known = hasOnly(EXAMPLE, photo) ? readHistory(history, made) : null;
+        const apart = photo.sync?.apart ?? null;
         // What this version does not understand stays as it is.
-        if (!known || !isWritten) return { result: { photo, history: known } };
-        const claimed = { ...photo, owner };
-        return { result: { photo: claimed, history: known }, change: { photo: claimed } };
+        if (!known || !isWritten) return { result: { photo, history: known, apart } };
+        const sync = photo.sync && { ...photo.sync, apart: null };
+        const claimed = { ...photo, owner, ...(sync && { sync }) };
+        // The ids have to be the same the next time.
+        const change = { photo: claimed, ...(hasNoIds(history) && { history: known }) };
+        return { result: { photo: claimed, history: known, apart }, change };
       });
     const claimed = await tryRead(true);
     // Without any space left, it can at least be looked at and exported.
@@ -895,10 +963,16 @@ export class DevicePhotos {
     const hold = await tryHold(id, () => this.#lose(id));
     const [now, history] = [clock.now(), current.latest];
     const { name, size } = current.chosen ?? { name: '', size: 0 };
-    const photo: DevicePhoto = {
+    const { arrived } = current;
+    const blank: DevicePhoto = {
       ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
-      ...{ addedAt: now, editedAt: now, picturedAt: 0, ratio: null },
+      ...{ addedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
     };
+    const photo = withSteps(blank, history, arrived, now);
+    // There is nothing to send.
+    if (!arrived && history.steps.length === 1) {
+      photo.sync = { ...NOTHING_KNOWN, editedAt: photo.editedAt };
+    }
     const added =
       hold &&
       (await records.tryChange(id, 'photo', ({ photo: same }) =>
@@ -906,7 +980,7 @@ export class DevicePhotos {
       ));
     if (added?.ok && added.value) {
       copy?.finish();
-      Object.assign(current, { photo, hold, saved: history });
+      Object.assign(current, { photo, hold, saved: history, arrived: null });
       this.#listOne(photo);
       if (this.#current !== current) return hold?.release();
       this.#show({ id, keeping: 'stored', unsaved: null });
@@ -1050,17 +1124,15 @@ export class DevicePhotos {
   async #saveAll(current: Current): Promise<void> {
     const { records, clock } = this.#around;
     while (current.photo && current.saved !== current.latest) {
-      const { latest } = current;
+      const { latest, arrived } = current;
       const { id, owner } = current.photo;
-      // Later than the last one, whatever the clock says. The picture depends on it.
-      const editedAt = Math.max(clock.now(), current.photo.editedAt + 1);
       const saved = await records.tryChange<DevicePhoto | 'gone' | 'lost'>(
         id,
         'photo',
         ({ photo }) => {
           if (!photo) return { result: 'gone' };
           if (photo.owner !== owner) return { result: 'lost' };
-          const change = { photo: { ...photo, editedAt }, history: latest };
+          const change = { photo: withSteps(photo, latest, arrived, clock.now()), history: latest };
           return { result: change.photo, change };
         },
       );
@@ -1075,6 +1147,7 @@ export class DevicePhotos {
         return;
       }
       current.saved = latest;
+      if (current.arrived === arrived) current.arrived = null;
       current.photo = stored;
       this.#listOne(stored);
       // Another tab may wait for this one, but the last step still counts.
@@ -1082,6 +1155,92 @@ export class DevicePhotos {
       this.#show({ unsaved: null });
       this.#planPicture();
     }
+  }
+
+  // ---- Steps of other devices
+
+  /** The photo that only this tab may change now. */
+  openId = (): string | null => this.#current?.photo?.id ?? null;
+
+  /** Someone knows that another device has edited it too. */
+  dismissApart = (): void => {
+    if (this.state.open?.apart) this.#show({ apart: null });
+  };
+
+  /**
+   * Brings the steps of the cloud to the screen and to the disk, but not in the
+   * middle of a drag. `before`: what this device knew when it asked for them.
+   */
+  async receive(id: string, cloud: CloudEdits, before: string): Promise<Received> {
+    for (;;) {
+      await this.#whenResting(id);
+      if (this.openId() !== id) return 'late';
+      let received: Received | null = null;
+      // Nobody has to wait for it, so the page does not become busy.
+      this.#queue = this.#queue
+        .then(async () => {
+          received = await this.#receive(id, cloud, before);
+        })
+        .catch((thrown) => {
+          received = 'done';
+          this.#around.page.recordBug(thrown);
+        });
+      await this.#queue;
+      if (received) return received;
+    }
+  }
+
+  get #isResting(): boolean {
+    const { busy, photo } = this.#editor.state;
+    return photo !== null && !busy && !this.#editor.isChanging;
+  }
+  /** Until nobody changes the photo, or it is closed. */
+  #whenResting(id: string): Promise<void> {
+    return new Promise((resolve) => {
+      const stops: (() => void)[] = [];
+      const look = () => {
+        if (this.openId() === id && !this.#isResting) return false;
+        for (const stop of stops) stop();
+        resolve();
+        return true;
+      };
+      if (look()) return;
+      stops.push(this.#editor.store.subscribe(look), this.store.subscribe(look));
+    });
+  }
+
+  /** Null when someone has started to change something. */
+  async #receive(id: string, cloud: CloudEdits, before: string): Promise<Received | null> {
+    const current = this.#current;
+    if (current?.photo?.id !== id) return 'late';
+    await current.saving;
+    const { records } = this.#around;
+    const read = await records.tryChange(id, 'photo', ({ photo }) => ({ result: photo }));
+    // From here on, everything happens at once.
+    if (this.#current !== current) return 'late';
+    if (!this.#isResting) return null;
+    const { saved, latest } = current;
+    // Without a place to store anything, more steps do not make it better.
+    if (!read.ok || !read.value || saved !== latest) return 'done';
+    const { editedAt, sync: known = null } = read.value;
+    if (versionOf(known) !== before) return 'late';
+    const next = reconcile({ history: latest, editedAt, sync: known }, cloud, this.#editor.author);
+    if (!next.history) {
+      const written = await records.tryChange(id, 'photo', ({ photo }) =>
+        photo && versionOf(photo.sync) === before
+          ? { result: true, change: { photo: { ...photo, sync: next.sync } } }
+          : { result: false },
+      );
+      return written.ok && !written.value ? 'late' : 'done';
+    }
+    const { history } = next;
+    const { apart } = next.sync;
+    current.arrived = { ...next, history, before, sync: { ...next.sync, apart: null } };
+    current.latest = history;
+    this.#editor.replaceHistory(history);
+    if (apart) this.#show({ apart });
+    await this.#save(current);
+    return 'done';
   }
 
   /** Someone has cleared the storage. From now on, it is like a new photo. */

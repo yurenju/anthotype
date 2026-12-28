@@ -3,6 +3,7 @@
 import { ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import type { History } from '../history.ts';
+import type { SyncState } from '../sync/state.ts';
 
 /** Without its steps, which only an open photo needs. */
 export interface DevicePhoto {
@@ -26,6 +27,10 @@ export interface DevicePhoto {
    * tab that has lost the photo cannot replace what came after it.
    */
   owner: string;
+  /** The position of the step that is shown. Older versions did not write it. */
+  current?: number;
+  /** Missing when it was never compared with the cloud. */
+  sync?: SyncState;
 }
 export interface ListedPhoto extends DevicePhoto {
   thumbnail: Blob | null;
@@ -51,6 +56,8 @@ export interface StoredPhoto {
 
 export interface Records {
   tryList(): Promise<Result<ListedPhoto[]>>;
+  /** The same without thumbnails, which are most of the bytes. */
+  tryListPhotos(): Promise<Result<DevicePhoto[]>>;
   /**
    * Reads and writes one photo without anyone else in between. Resolves when it
    * is really on the disk. Its steps are only read for `all`.
@@ -64,7 +71,7 @@ export interface Records {
   tryTake(ids: readonly string[]): Promise<Result<StoredPhoto[]>>;
   /** Puts them back, but replaces nothing. Returns the ids of those that it has put back. */
   tryPutBack(photos: readonly StoredPhoto[]): Promise<Result<string[]>>;
-  /** Another tab has changed something. */
+  /** Someone else has changed something, in another tab or in this one. */
   onChange(listener: () => void): void;
 }
 
@@ -136,6 +143,10 @@ export function openRecords(): Records {
           ),
         );
       }),
+    tryListPhotos: () =>
+      tryUse<DevicePhoto[]>(DATABASE, 'readonly', (transaction, done) =>
+        read<DevicePhoto[]>(transaction.objectStore(PHOTOS).getAll(), done),
+      ),
     async tryChange<T>(
       id: string,
       reads: 'photo' | 'all',

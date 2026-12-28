@@ -176,7 +176,7 @@ export class Library {
     this.store.set({ confirmed: false });
     if (this.#isKept && !this.#around.isKept()) {
       this.#forget();
-      cloud.set({ state: 'login', expired: false });
+      cloud.set({ state: 'login', expired: false, isAsked: false });
     } else if (cloud.get().expired) {
       // Another tab may have logged in. If not, the question stays.
       void tryCheckLogin().then(() => {});

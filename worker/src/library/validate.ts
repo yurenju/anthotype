@@ -14,16 +14,17 @@ import { nameOf } from '../../../shared/photos.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { invalid } from './failure.ts';
 
-type Unknown<T> = { [K in keyof T]?: unknown };
+export type Unknown<T> = { [K in keyof T]?: unknown };
 
-const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+export const isObject = (value: unknown): value is object =>
+  typeof value === 'object' && value !== null;
 /** Canonical, so that one id is always the same text. */
 export const isId = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 export const isHash = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-const isInteger = (value: unknown, min: number, max: number): value is number =>
+export const isInteger = (value: unknown, min: number, max: number): value is number =>
   Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
 const isOffset = (value: unknown): value is number => isInteger(value, -1440, 1440);
 const isSize = (value: unknown): value is number => isInteger(value, 0, MAX_FILE_SIZE);

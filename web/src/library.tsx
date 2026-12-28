@@ -55,6 +55,10 @@ const whenReady = new Promise<void>((resolve) => {
   });
 });
 void whenReady.then(() => withImporter((importer) => importer.start()));
+// The last visit may also have left steps that are only on this device.
+void whenReady
+  .then(() => import('./sync/sync.ts'))
+  .then(({ syncer }) => syncer.start(), console.warn);
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

@@ -184,6 +184,7 @@ test('names, times and camera data come back as they were', async () => {
     ratio: 1.5,
     thumbnail: null,
     preview: null,
+    edits: null,
     files: [
       {
         hash: file.hash,

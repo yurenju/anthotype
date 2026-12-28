@@ -10,9 +10,11 @@ import {
   describeFormat,
   mergeDetails,
 } from '../../library/details.ts';
+import { findRaw } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { previews } from '../../library/previews.ts';
+import { describeEdits, useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';
 
@@ -35,6 +37,16 @@ function Waiting({ opened }: { opened: Opened | undefined }) {
   );
 }
 
+/** How many steps it has, and whether all devices have them. */
+function useEdits(opened: Opened | undefined): string | null {
+  const edits = opened?.photo?.edits;
+  const raw = findRaw(opened?.files ?? [], edits?.file)?.hash ?? '';
+  const local = useSyncing(({ photos }) => photos?.get(raw));
+  const problem = useSyncing(({ problems, trouble }) => problems.get(raw) ?? trouble);
+  // Others cannot be edited yet.
+  return raw ? describeEdits(local, edits, problem) : null;
+}
+
 interface InfoProps {
   takenAt: number | null;
   opened: Opened | undefined;
@@ -52,6 +64,7 @@ export function InfoPanel({ takenAt, opened }: InfoProps) {
     ['相機', describeCamera(details)],
     ['鏡頭', details.lens],
     ['拍攝', describeExposure(details)],
+    ['修圖', useEdits(opened)],
   ];
   return (
     <section className={styles.panel} id="photo-panel" aria-label="資訊">

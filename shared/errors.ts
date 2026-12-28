@@ -52,6 +52,10 @@ export type ErrorCode =
   | 'UPLOAD_CORRUPT'
   /** The database is older than what the page knows. */
   | 'LIST_OUTDATED'
+  /** Another device has changed the steps of a photo since this one has asked for them. */
+  | 'EDITS_CONFLICT'
+  /** The cloud does not have all steps that were named. Send them again. */
+  | 'EDITS_INCOMPLETE'
   // In the page, around the API.
   | 'OFFLINE'
   /** Cloudflare answered instead of the Worker, for example at the daily limit. */

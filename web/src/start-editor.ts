@@ -7,6 +7,7 @@ import type { DeviceSurroundings } from './device/photos.ts';
 import { browser } from './device/surroundings.ts';
 import { createDiagnostics } from './diagnostics.ts';
 import { type Backend, curveOutputs, Screen } from './engine.ts';
+import { me } from './me.ts';
 import { completeParams } from './params.ts';
 
 /** For browser tests and `pnpm debug:browser`. */
@@ -44,6 +45,7 @@ export function connectEditor(): void {
     tryDecodeRaw: (file) => tryDecodeRaw(file),
     curveOutputs,
   });
+  editor.author = me;
   window.__anthotype = api;
   addEventListener('error', (event) => editor.recordBug(event.error ?? event.message));
   addEventListener('unhandledrejection', (event) => editor.recordBug(event.reason));

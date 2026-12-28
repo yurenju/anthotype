@@ -7,7 +7,7 @@ export async function tryLogOut(): Promise<Result<null>> {
   const result = await trySend<object>('/api/logout', json({}));
   // An expired login is just as well.
   if (!result.ok && result.error.code !== 'LOGIN_REQUIRED') return result;
-  cloud.set({ state: 'login', expired: false });
+  cloud.set({ state: 'login', expired: false, isAsked: false });
   return ok(null);
 }
 

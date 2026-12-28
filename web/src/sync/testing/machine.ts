@@ -1,0 +1,152 @@
+// A phone or a computer with the library open, and the cloud that they share.
+// Everything is in memory.
+import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../../shared/result.ts';
+import type { Author } from '../../author.ts';
+import { Device, type Tab } from '../../device/testing/device.ts';
+import { type FakeCloud, sha256 } from '../../import/testing/cloud.ts';
+import { EditPlace } from '../../library/edit-session.ts';
+import { Store } from '../../store.ts';
+import { settle } from '../../testing/edit-page.ts';
+import type { SyncStatus } from '../status.ts';
+import { type SyncMessage, Syncer } from '../syncer.ts';
+
+/** The original of a photo, by its name. */
+const contentOf = (name: string) => new TextEncoder().encode(name);
+export const hashOf = (name: string): string => sha256(contentOf(name));
+
+export function addToLibrary(cloud: FakeCloud, name: string): void {
+  const [hash, { length: size }] = [hashOf(name), contentOf(name)];
+  cloud.announce({
+    ...{ hash, name, size, kind: 'raw', photoId: hash, displayable: false },
+    ...{ capturedAt: null, utcOffset: null, modifiedAt: 0, modifiedOffset: 0 },
+    ...{ ratio: null, details: {} },
+  });
+}
+
+/** A page of the library. */
+export class SyncedTab {
+  readonly tab: Tab;
+  readonly syncer: Syncer;
+  readonly status = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
+  /** The network or someone is back. */
+  comeBack: () => void = () => {};
+
+  constructor(machine: Machine, tab: Tab) {
+    this.tab = tab;
+    const { cloud, clock, author } = machine;
+    const send = async <T>(path: string, init?: RequestInit): Promise<Result<T>> => {
+      let response: Response;
+      try {
+        response = await cloud.fetch(path, init);
+      } catch (thrown) {
+        const error = { code: 'OFFLINE', stage: 'api', message: String(thrown) } as const;
+        return failed(new AppError(error));
+      }
+      // Nothing of a closed page goes on.
+      if (tab.isClosed) return new Promise(() => {});
+      const body = await response.json();
+      return response.ok ? ok(body as T) : failed(new AppError(body.error));
+    };
+    this.syncer = new Syncer({
+      ...{ send, ask: send },
+      ...{ status: this.status, clock, me: author, records: machine.records(tab) },
+      tryHold: machine.holdFor(tab),
+      isLoggedOut: () => machine.isLoggedOut,
+      lead: (work) => machine.lead(this, work),
+      channel: {
+        post: (message) => machine.post(this, message),
+        listen: (work) => machine.listeners.set(this, work),
+      },
+      onReturn: (work) => (this.comeBack = work),
+    });
+    this.syncer.connect(tab.photos);
+    this.syncer.start();
+  }
+
+  get steps(): string[] {
+    return this.tab.steps;
+  }
+  isSynced = (name: string): boolean | undefined =>
+    this.status.get().photos?.get(hashOf(name))?.isSynced;
+  problem = (name: string): ErrorCode | null =>
+    this.status.get().problems.get(hashOf(name)) ?? null;
+
+  /** Like library/edit-session.ts. */
+  async open(name: string, isEdited = false): Promise<Result<unknown>> {
+    const { photos } = this.tab;
+    const id = hashOf(name);
+    const isHere = photos.has(id);
+    let result: Result<unknown> | null = null;
+    void (async () => {
+      const prepared = await this.syncer.tryPrepare(id, { isHere, isEdited });
+      if (!prepared.ok) return (result = prepared);
+      if (isHere) await photos.open(id);
+      else {
+        const file = new File([contentOf(name)], name);
+        await photos.openOriginal(id, file, () => true, prepared.value.cloud);
+      }
+      return (result = ok(null));
+    })();
+    for (let i = 0; i < 5; i++) await settle();
+    return result ?? failed(new AppError({ code: 'INTERNAL', stage: 'test', message: 'waits' }));
+  }
+  /** Back to the library. */
+  async leave(): Promise<void> {
+    void this.tab.photos.close();
+    await settle();
+    await settle();
+  }
+  async edit(exposure: number): Promise<void> {
+    await this.tab.edit(exposure);
+    await settle();
+    await settle();
+  }
+  async return(): Promise<void> {
+    this.comeBack();
+    for (let i = 0; i < 4; i++) await settle();
+  }
+}
+
+export class Machine extends Device {
+  readonly cloud: FakeCloud;
+  readonly author: Author;
+  isLoggedOut = false;
+  readonly listeners = new Map<SyncedTab, (message: SyncMessage) => void>();
+  readonly #leaders: { page: SyncedTab; work: () => void }[] = [];
+
+  constructor(cloud: FakeCloud, device: string, kind: Author['kind']) {
+    super();
+    this.cloud = cloud;
+    this.author = { device, kind };
+  }
+
+  async visit(): Promise<SyncedTab> {
+    const place = new EditPlace();
+    place.onBack = () => queueMicrotask(() => place.leave());
+    const tab = await this.open('', true, place);
+    tab.editor.author = this.author;
+    const page = new SyncedTab(this, tab);
+    await settle();
+    await settle();
+    return page;
+  }
+
+  post(from: SyncedTab, message: SyncMessage): void {
+    for (const [page, listener] of this.listeners) {
+      if (page !== from && !page.tab.isClosed) listener(structuredClone(message));
+    }
+  }
+
+  lead(page: SyncedTab, work: () => void): void {
+    this.#leaders.push({ page, work });
+    if (this.#leaders.length === 1) work();
+  }
+  override forget(tab: Tab): void {
+    super.forget(tab);
+    const [first] = this.#leaders;
+    const rest = this.#leaders.filter(({ page }) => page.tab !== tab);
+    this.#leaders.splice(0, Infinity, ...rest);
+    if (this.#leaders[0] !== first) this.#leaders[0]?.work();
+  }
+}

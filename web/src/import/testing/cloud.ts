@@ -1,6 +1,7 @@
 // The Worker in memory, for unit tests of the page. It follows
 // shared/library.ts. What the real one does is tested in worker/tests.
 import { createHash } from 'node:crypto';
+import type { EditsBatch, SendEdits, SendSteps } from '../../../../shared/edits.ts';
 import type { ErrorCode } from '../../../../shared/errors.ts';
 import {
   type AddedFile,
@@ -40,11 +41,21 @@ const bytesOf = async (body: BodyInit | null | undefined) =>
 const isSameSecond = (one: number | null, other: number | null) =>
   one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
 
+/** The steps of one file. */
+interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more'> {
+  ids: string[];
+  /** Also those that arrived early. */
+  contents: Map<string, { id: string }>;
+}
+/** In one answer. */
+const BATCH = 3;
+
 type Answer = (init: RequestInit) => Response | Promise<Response>;
 
 export class FakeCloud {
   readonly files = new Map<string, CloudFile>();
   readonly photos = new Map<string, CloudPhoto>();
+  readonly edits = new Map<string, CloudEdits>();
   readonly #uploads = new Map<string, { hash: string; parts: Map<number, Uint8Array> }>();
   /** `PUT /api/files/…`, in the order in which they arrived. */
   readonly requests: string[] = [];
@@ -114,6 +125,12 @@ export class FakeCloud {
     const json = <T>() => JSON.parse(Buffer.from(body).toString()) as T;
     if (kind === 'files' && id === 'check') return this.#check(json<CheckFiles>());
     if (kind === 'files' && !id) return this.#add(json<AddFiles>());
+    if (kind === 'files' && action === 'edits') {
+      if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
+      if (number) return this.#stageSteps(id, json<SendSteps>());
+      if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
+      return this.#readEdits(id, Number(searchParams.get('from')));
+    }
     if (kind === 'files') return this.#store(id, body);
     if (kind === 'photos') return this.#setImage(id, action ?? '', searchParams, init, body);
     if (kind === 'uploads' && !action) return this.#start(id, json<{ hash: string }>().hash);
@@ -146,6 +163,35 @@ export class FakeCloud {
       file ? (file.stored ? 'stored' : 'waiting') : 'new',
     );
     return Response.json({ files: states, photos });
+  }
+
+  #editsOf(hash: string): CloudEdits {
+    const none = { revision: 0, write: null, current: 0, editedAt: 0, ids: [] };
+    const edits = this.edits.get(hash) ?? { ...none, contents: new Map() };
+    this.edits.set(hash, edits);
+    return edits;
+  }
+  #readEdits(hash: string, from: number): Response {
+    const { ids, contents, ...edits } = this.#editsOf(hash);
+    const steps = ids.slice(from, from + BATCH).map((id) => contents.get(id));
+    const batch: EditsBatch = { ...edits, steps, more: from + BATCH < ids.length };
+    return Response.json(batch);
+  }
+  #stageSteps(hash: string, { steps }: SendSteps): Response {
+    const { contents } = this.#editsOf(hash);
+    for (const step of steps) if (!contents.has(step.id)) contents.set(step.id, step);
+    return Response.json({});
+  }
+  #storeEdits(hash: string, { write, after, keep, ids, steps, ...to }: SendEdits): Response {
+    const edits = this.#editsOf(hash);
+    const { revision, contents } = edits;
+    if (edits.write === write) return Response.json({ revision });
+    if (edits.write !== after) return refusal('EDITS_CONFLICT', 409);
+    const all = new Map([...steps.map((step) => [step.id, step] as const), ...contents]);
+    const next = [...edits.ids.slice(0, keep), ...ids];
+    if (next.some((id) => !all.has(id))) return refusal('EDITS_INCOMPLETE', 409);
+    this.edits.set(hash, { ...to, write, revision: revision + 1, ids: next, contents: all });
+    return Response.json({ revision: revision + 1 });
   }
 
   #add({ importId, files }: AddFiles): Response {

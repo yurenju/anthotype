@@ -22,9 +22,11 @@ export const NOTHING: EditStatus = { photo: null, step: 'idle', done: 0, all: 0,
 export const editing = new Store<EditStatus>(NOTHING);
 export const useEditing = <S>(select: (status: EditStatus) => S): S => useStore(editing, select);
 
-/** With a JPG and a RAW, it is the RAW. */
-export const findRaw = (files: readonly ShownFile[]): ShownFile | null =>
-  files.find(({ kind }) => kind === 'raw') ?? null;
+/** With a JPG and a RAW, it is the RAW. With more of them, the one that was edited before. */
+export function findRaw(files: readonly ShownFile[], edited?: string): ShownFile | null {
+  const raws = files.filter(({ kind }) => kind === 'raw');
+  return raws.find(({ hash }) => hash === edited) ?? raws[0] ?? null;
+}
 
 type Known = Pick<Opened, 'state' | 'photo' | 'files'>;
 

@@ -1,0 +1,463 @@
+// Sends the steps of this device to the cloud, and brings those of others.
+//
+// - Every step is in the record of its photo first, see device/photos.ts. This
+//   only looks at the records, so it does not matter which tab has made a step,
+//   or whether the photo is still open.
+// - One tab sends, one photo after the other. The others show what it says.
+// - What is sent is written down before. If the answer gets lost, also with the
+//   page, the next answer of the cloud shows that it was this device.
+// - When another device was faster, its steps are put together with the ones
+//   here, and the result is sent. Only the tab that has the photo open can do
+//   that for an open one, so it is asked to.
+// - Nobody is asked for the passkey because of this. The page says that the
+//   steps wait for the login, and someone can go on editing.
+import { countShared, type SendEdits } from '../../../shared/edits.ts';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import {
+  type CheckedFiles,
+  type CheckFiles,
+  MAX_FILES_PER_CHECK,
+} from '../../../shared/library.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
+import type { Author } from '../author.ts';
+import { json, type trySend } from '../cloud/api.ts';
+import type { DeviceSurroundings } from '../device/photos.ts';
+import type { DevicePhoto, Records } from '../device/records.ts';
+import { hasNoIds, readHistory, type Step } from '../history.ts';
+import type { Clock } from '../page.ts';
+import type { Store } from '../store.ts';
+import { tryFetchEdits, trySendEdits } from './cloud-edits.ts';
+import { type Received, tryReceive, versionOf } from './receive.ts';
+import type { CloudEdits } from './reconcile.ts';
+import { isSynced, NOTHING_KNOWN, type SyncState } from './state.ts';
+import type { SyncedPhoto, SyncStatus } from './status.ts';
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+/** The free plan of Cloudflare may be used up until the next day. */
+const LONGEST_WAIT = 30 * MINUTE;
+/** Someone wants to edit now, and the steps on this device are fine too. */
+const PATIENCE_MS = 4 * SECOND;
+/** Another device may write again and again, but not forever. */
+const MAX_CONFLICTS = 5;
+
+/** These say that nothing gets through, whichever photo it is. */
+const TROUBLE = new Set<ErrorCode>(['OFFLINE', 'CLOUD_UNAVAILABLE', 'LOGIN_REQUIRED', 'NOT_FOUND']);
+
+/** Between the tabs of this browser. */
+export type SyncMessage =
+  /** Someone has the photo open and has to put the steps together. */
+  | { is: 'pull'; id: string }
+  /** From the tab that sends. */
+  | { is: 'status'; trouble: ErrorCode | null; problems: [string, ErrorCode][] }
+  /** To the tab that sends: something is better now, or a new tab wants to know. */
+  | { is: 'wake' };
+
+export interface SyncSurroundings {
+  status: Store<SyncStatus>;
+  records: Records;
+  tryHold: DeviceSurroundings['tryHold'];
+  /** Without asking for the login, and never without an end. */
+  send: typeof trySend;
+  /** For someone who waits for the answer, so it asks for the login. */
+  ask: typeof trySend;
+  /** Then nothing is sent, not even to find that out. */
+  isLoggedOut: () => boolean;
+  me: Author;
+  /** Does it as soon as no other tab does. */
+  lead: (work: () => void) => void;
+  channel: { post(message: SyncMessage): void; listen(work: (message: SyncMessage) => void): void };
+  /** The network, the login or someone is back. */
+  onReturn: (work: () => void) => void;
+  clock: Clock;
+}
+
+/** The page with the photo that someone edits, see `DevicePhotos`. */
+export interface OpenEdits {
+  openId(): string | null;
+  /** Waits until nobody is in the middle of something. */
+  receive(id: string, cloud: CloudEdits, before: string): Promise<Received>;
+}
+
+interface Wait {
+  tries: number;
+  until: number;
+}
+
+export class Syncer {
+  readonly #around: SyncSurroundings;
+  #edits: OpenEdits | null = null;
+  #isStarted = false;
+  #isLeader = false;
+  #isRunning = false;
+  /** Something has changed while it was running. */
+  #isStale = false;
+  readonly #waits = new Map<string, Wait>();
+  readonly #problems = new Map<string, ErrorCode>();
+  #trouble: ErrorCode | null = null;
+  #allWait: Wait = { tries: 0, until: 0 };
+  /** Whether photos are in the library, as the cloud has said it last. */
+  readonly #inLibrary = new Map<string, boolean>();
+  #checkWait: Wait = { tries: 0, until: 0 };
+  #cancelTimer: () => void = () => {};
+  #lastLook = 0;
+
+  constructor(around: SyncSurroundings) {
+    this.#around = around;
+  }
+
+  /** Call it as often as you like. */
+  start(): void {
+    if (this.#isStarted) return;
+    this.#isStarted = true;
+    const { records, channel, onReturn, lead } = this.#around;
+    records.onChange(() => void this.#look());
+    channel.listen((message) => this.#hear(message));
+    onReturn(() => {
+      this.wake();
+      const id = this.#edits?.openId();
+      // Another device may have gone on with it.
+      if (id) void this.pull(id);
+    });
+    void this.#look();
+    channel.post({ is: 'wake' });
+    lead(() => {
+      this.#isLeader = true;
+      this.wake();
+    });
+  }
+
+  connect(edits: OpenEdits): void {
+    this.#edits = edits;
+  }
+
+  /** What did not work is worth another try. */
+  wake = (): void => {
+    if (!this.#isLeader) return this.#around.channel.post({ is: 'wake' });
+    this.#waits.clear();
+    this.#allWait = { tries: 0, until: 0 };
+    this.#checkWait = { tries: 0, until: 0 };
+    void this.#run();
+  };
+
+  #hear(message: SyncMessage): void {
+    if (message.is === 'wake') {
+      if (!this.#isLeader) return;
+      this.#publish();
+      this.wake();
+    } else if (message.is === 'pull') {
+      if (this.#edits?.openId() === message.id) void this.pull(message.id);
+    } else if (!this.#isLeader) {
+      const { trouble, problems } = message;
+      this.#around.status.set({ trouble, problems: new Map(problems) });
+    }
+  }
+
+  #publish(): void {
+    if (!this.#isLeader) return;
+    const problems = [...this.#problems];
+    this.#around.status.set({ trouble: this.#trouble, problems: new Map(problems) });
+    this.#around.channel.post({ is: 'status', trouble: this.#trouble, problems });
+  }
+
+  /** After every change of a record that someone else has made. */
+  async #look(): Promise<void> {
+    if (await this.#refresh()) await this.#run();
+  }
+
+  /** Shows how it is. Returns whether something waits. */
+  async #refresh(): Promise<boolean> {
+    const look = ++this.#lastLook;
+    const listed = await this.#around.records.tryListPhotos();
+    if (!listed.ok) {
+      console.warn(listed.error);
+      return false;
+    }
+    // A later one may have been faster.
+    if (look === this.#lastLook) {
+      const photos = listed.value.map((photo): [string, SyncedPhoto] => [
+        photo.id,
+        {
+          current: photo.current ?? null,
+          revision: photo.sync?.revision ?? 0,
+          isSynced: isSynced(photo),
+        },
+      ]);
+      this.#around.status.set({ photos: new Map(photos) });
+    }
+    return listed.value.some((photo) => !isSynced(photo));
+  }
+
+  // ---- Sending
+
+  async #run(): Promise<void> {
+    if (!this.#isLeader) return;
+    if (this.#isRunning) {
+      this.#isStale = true;
+      return;
+    }
+    this.#isRunning = true;
+    this.#cancelTimer();
+    try {
+      do {
+        this.#isStale = false;
+        await this.#sendAll();
+      } while (this.#isStale);
+    } finally {
+      this.#isRunning = false;
+      await this.#refresh();
+      this.#publish();
+      this.#planNext();
+    }
+  }
+
+  async #sendAll(): Promise<void> {
+    const { records, clock, isLoggedOut } = this.#around;
+    if (isLoggedOut()) {
+      this.#trouble = 'LOGIN_REQUIRED';
+      return;
+    }
+    const listed = await records.tryListPhotos();
+    if (!listed.ok) return console.warn(listed.error);
+    // The last one first, because someone may want to go on with it elsewhere.
+    const waiting = listed.value
+      .filter((photo) => !isSynced(photo))
+      .toSorted((a, b) => b.editedAt - a.editedAt);
+    const ids = new Set(waiting.map(({ id }) => id));
+    for (const id of this.#problems.keys()) if (!ids.has(id)) this.#problems.delete(id);
+    await this.#check(waiting);
+    for (const { id, sync } of waiting) {
+      const now = clock.now();
+      if (this.#allWait.until > now || isLoggedOut()) return;
+      if (!sync?.write && !this.#inLibrary.get(id)) continue;
+      if ((this.#waits.get(id)?.until ?? 0) > now) continue;
+      const sent = await this.#trySend(id);
+      if (sent.ok) {
+        this.#waits.delete(id);
+        this.#problems.delete(id);
+        this.#succeeded();
+        await this.#refresh();
+      } else this.#failed(id, sent.error);
+      this.#publish();
+    }
+  }
+
+  /**
+   * Some photos on this device were never in the library, because the edit page
+   * also takes files from elsewhere. One question for all of them.
+   */
+  async #check(photos: readonly DevicePhoto[]): Promise<void> {
+    const now = this.#around.clock.now();
+    const mayAskAgain = this.#checkWait.until <= now;
+    const files = photos
+      .filter(({ sync }) => !sync?.write)
+      // One that is not there must not hold up the others.
+      .filter(({ id }) => (mayAskAgain ? !this.#inLibrary.get(id) : !this.#inLibrary.has(id)))
+      .slice(0, MAX_FILES_PER_CHECK)
+      .map(({ id }) => ({ hash: id }));
+    if (files.length === 0 || this.#allWait.until > now) return;
+    const request: CheckFiles = { files };
+    const checked = await this.#around.send<CheckedFiles>('/api/files/check', json(request));
+    if (!checked.ok) return this.#failed(null, checked.error);
+    this.#succeeded();
+    for (const [i, { hash }] of files.entries()) {
+      const isThere = checked.value.files[i] !== 'new';
+      this.#inLibrary.set(hash, isThere);
+      if (isThere) this.#problems.delete(hash);
+      else this.#problems.set(hash, 'FILE_UNKNOWN');
+    }
+    // An import may be about to add them.
+    if (mayAskAgain) this.#checkWait = this.#after(this.#checkWait, 5 * SECOND);
+  }
+
+  #after({ tries }: Wait, first: number, longest = LONGEST_WAIT): Wait {
+    const until = this.#around.clock.now() + Math.min(longest, first * 2 ** tries);
+    return { tries: tries + 1, until };
+  }
+
+  #succeeded(): void {
+    this.#trouble = null;
+    this.#allWait = { tries: 0, until: 0 };
+  }
+
+  /** Without `id`, it is about all of them. */
+  #failed(id: string | null, error: AppError): void {
+    console.warn(error);
+    const { code } = error;
+    if (!id || TROUBLE.has(code)) {
+      this.#trouble = code;
+      this.#allWait = this.#after(
+        this.#allWait,
+        2 * SECOND,
+        code === 'OFFLINE' ? MINUTE : LONGEST_WAIT,
+      );
+    } else {
+      this.#problems.set(id, code);
+      this.#waits.set(id, this.#after(this.#waits.get(id) ?? { tries: 0, until: 0 }, 2 * SECOND));
+      // It was in the library, but may be deleted.
+      if (code === 'FILE_UNKNOWN') this.#inLibrary.delete(id);
+    }
+  }
+
+  #planNext(): void {
+    this.#cancelTimer();
+    const { clock, status } = this.#around;
+    if (![...(status.get().photos?.values() ?? [])].some(({ isSynced }) => !isSynced)) return;
+    const now = clock.now();
+    const times = [this.#allWait, this.#checkWait, ...this.#waits.values()].map(
+      ({ until }) => until,
+    );
+    const next = Math.min(...times.filter((time) => time > now));
+    if (next === Number.POSITIVE_INFINITY) return;
+    this.#cancelTimer = clock.after(next - now, () => void this.#run());
+  }
+
+  /** Until the cloud has everything that this device has now. */
+  async #trySend(id: string): Promise<Result<null>> {
+    for (let i = 0; i < MAX_CONFLICTS; i++) {
+      const prepared = await this.#tryPrepare(id);
+      if (!prepared.ok) return prepared;
+      if (!prepared.value) return ok(null);
+      const { write } = prepared.value;
+      const sent = await trySendEdits(this.#around.send, id, prepared.value);
+      if (sent.ok) return this.#tryFinish(id, write, sent.value.revision);
+      const { code } = sent.error;
+      if (code !== 'EDITS_CONFLICT' && code !== 'EDITS_INCOMPLETE') return sent;
+      const pulled = await this.#tryPull(id);
+      if (!pulled.ok) return pulled;
+      // The other tab writes into the record, and that starts it again.
+      if (pulled.value === 'open') return sent;
+    }
+    return failed(new AppError({ code: 'EDITS_CONFLICT', stage: 'sync', message: 'again' }));
+  }
+
+  /** Writes down what is going to be sent. Null when there is nothing. */
+  #tryPrepare(id: string): Promise<Result<(Omit<SendEdits, 'steps'> & { steps: Step[] }) | null>> {
+    type Prepared = { edits: (Omit<SendEdits, 'steps'> & { steps: Step[] }) | null } | null;
+    return this.#around.records
+      .tryChange<Prepared>(id, 'all', (stored) => {
+        const { photo } = stored;
+        if (!photo || isSynced(photo)) return { result: { edits: null } };
+        const { editedAt } = photo;
+        const history = readHistory(stored.history, { by: this.#around.me, at: editedAt });
+        if (!history) return { result: null };
+        const { steps, current } = history;
+        const known = photo.sync ?? NOTHING_KNOWN;
+        const ids = steps.map((step) => step.id);
+        const keep = countShared(known.ids, ids);
+        const isKnown =
+          keep === ids.length && keep === known.ids.length && current === known.current;
+        const isUntouched = !known.write && ids.length === 1;
+        const kept = hasNoIds(stored.history) && { history };
+        const change = (sync: SyncState) => ({ photo: { ...photo, current, sync }, ...kept });
+        if (isKnown || isUntouched) {
+          return { result: { edits: null }, change: change({ ...known, editedAt, sending: null }) };
+        }
+        const write = crypto.randomUUID();
+        const isThere = new Set(known.ids);
+        const edits = {
+          ...{ write, after: known.write, keep, ids: ids.slice(keep), current, editedAt },
+          steps: steps.filter((step) => !isThere.has(step.id)),
+        };
+        const sending = { write, ids, current, editedAt };
+        return { result: { edits }, change: change({ ...known, sending }) };
+      })
+      .then((prepared) => {
+        if (!prepared.ok) return prepared;
+        if (prepared.value) return ok(prepared.value.edits);
+        const message = 'this device has steps of a newer version';
+        return failed(new AppError({ code: 'EDITS_TOO_NEW', stage: 'sync', message }));
+      });
+  }
+
+  /** The cloud has it. In the meantime, there may be more steps. */
+  #tryFinish(id: string, write: string, revision: number): Promise<Result<null>> {
+    return this.#around.records.tryChange(id, 'photo', ({ photo }) => {
+      const { sync } = photo ?? {};
+      if (!photo || !sync?.sending || sync.sending.write !== write) return { result: null };
+      const { sending, apart } = sync;
+      const next: SyncState = { ...sending, revision, apart, sending: null };
+      return { result: null, change: { photo: { ...photo, sync: next } } };
+    });
+  }
+
+  // ---- Bringing
+
+  /**
+   * Before a photo is opened: resolves to the steps that it has to begin with
+   * when this device has none (`isHere`). Otherwise the ones here become as new
+   * as they can without a long wait. If they `mayBeOld`, call `pull` afterwards.
+   * `isEdited`: the library has said that there are steps in the cloud. Then
+   * nobody may begin without them.
+   */
+  async tryPrepare(
+    id: string,
+    { isHere, isEdited }: { isHere: boolean; isEdited: boolean },
+  ): Promise<Result<{ cloud: CloudEdits | null; mayBeOld: boolean }>> {
+    if (!isHere) {
+      const cloud = await tryFetchEdits(this.#around.ask, id, this.#around.me);
+      if (cloud.ok) return ok({ cloud: cloud.value, mayBeOld: false });
+      if (isEdited || cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      console.warn(cloud.error);
+      return ok({ cloud: null, mayBeOld: false });
+    }
+    const old = ok({ cloud: null, mayBeOld: true });
+    const before = await this.#versionOf(id);
+    const { promise: patience, resolve } = Promise.withResolvers<null>();
+    const stop = this.#around.clock.after(PATIENCE_MS, () => resolve(null));
+    const cloud = await Promise.race([this.#tryFetch(id), patience]);
+    stop();
+    if (!cloud) return old;
+    if (!cloud.ok) {
+      if (cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      console.warn(cloud.error);
+      return old;
+    }
+    const received = await this.#tryReceive(id, cloud.value, before);
+    void this.#look();
+    // When its steps cannot be read, opening it says so.
+    if (!received.ok) console.warn(received.error);
+    return received.ok && received.value === 'done' ? ok({ cloud: null, mayBeOld: false }) : old;
+  }
+
+  #tryFetch = (id: string): Promise<Result<CloudEdits>> =>
+    tryFetchEdits(this.#around.send, id, this.#around.me);
+
+  /** For a photo that nobody has open in this tab. */
+  #tryReceive = (id: string, cloud: CloudEdits, before: string): Promise<Result<Received>> =>
+    tryReceive(this.#around, id, cloud, before, this.#around.me);
+
+  /** What this device knows now, before it asks the cloud. */
+  async #versionOf(id: string): Promise<string> {
+    const read = await this.#around.records.tryChange(id, 'photo', ({ photo }) => ({
+      result: versionOf(photo?.sync),
+    }));
+    return read.ok ? read.value : versionOf(null);
+  }
+
+  /** The steps of other devices, for a photo that was edited here. */
+  async pull(id: string): Promise<void> {
+    const pulled = await this.#tryPull(id);
+    if (!pulled.ok) console.warn(pulled.error);
+    // What was put together has to be sent.
+    void this.#look();
+  }
+
+  async #tryPull(id: string): Promise<Result<Received>> {
+    let received: Result<Received> = ok('late');
+    for (let i = 0; i < MAX_CONFLICTS && received.ok && received.value === 'late'; i++) {
+      const before = await this.#versionOf(id);
+      const cloud = await this.#tryFetch(id);
+      if (!cloud.ok) return cloud;
+      received = await this.#tryReceive(id, cloud.value, before);
+      if (!received.ok || received.value !== 'open') continue;
+      if (this.#edits?.openId() === id) {
+        received = ok(await this.#edits.receive(id, cloud.value, before));
+      } else {
+        this.#around.channel.post({ is: 'pull', id });
+        return received;
+      }
+    }
+    return received;
+  }
+}
