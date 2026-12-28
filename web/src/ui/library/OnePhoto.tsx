@@ -167,7 +167,8 @@ export function OnePhoto({ id }: { id: string }) {
         title={obstacle ?? undefined}
         onClick={() => {
           if (obstacle) announce(obstacle);
-          else if (!isEditing) void startEditing(id);
+          else if (isEditing) closeNext();
+          else void startEditing(id);
         }}
       >
         <SlidersVertical {...ICON} />
@@ -208,7 +209,13 @@ export function OnePhoto({ id }: { id: string }) {
             id,
             isDesktop,
             picture: photo && (
-              <Slide photo={photo} position={0} image={opened?.image ?? null} onBroken={onBroken} />
+              <Slide
+                key={photo.id}
+                photo={photo}
+                position={0}
+                image={opened?.image ?? null}
+                onBroken={onBroken}
+              />
             ),
             state: editState,
             actions: actionButtons,

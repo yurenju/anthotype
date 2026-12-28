@@ -25,7 +25,11 @@ export async function startEditing(photo: string): Promise<void> {
     if (isWaiting(photo)) return;
     editing.set({ photo, step: 'preparing', error: null });
     await EditPart.load();
-    if (!isWaiting(photo)) return;
+    if (!isWaiting(photo)) {
+      // Someone has gone on, and may have asked for another photo.
+      if (editing.get().photo === photo) editing.set({ step: 'idle' });
+      return;
+    }
     if (!session) {
       editing.set({ step: 'idle', error: 'PROGRAM_NOT_LOADED' });
       if (address.get().panel === 'edit') closeNext();

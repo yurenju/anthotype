@@ -5,12 +5,14 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import { device, editor } from '../app.ts';
 import { tryApi, tryReceive } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
+import { queue } from '../import/queue.ts';
 import { connectEditor, startEngine, startPhotos } from '../start-editor.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditSession } from './edit-session.ts';
 import { editing } from './edit-status.ts';
 import { tryFetchOriginal } from './original.ts';
 import { previews } from './previews.ts';
+import { newIdOf } from './queued.ts';
 
 let starting: Promise<void> | null = null;
 async function tryStartEngine(): Promise<Result<null>> {
@@ -40,7 +42,7 @@ connectEditor();
 /** There is one for the page. */
 export const session = new EditSession({
   ...{ status: editing, device, address, openPanel, openPhoto, switchPhoto, closeNext, previews },
-  ...{ tryStartEngine, readCopy },
+  ...{ tryStartEngine, readCopy, newIdOf: (photo) => newIdOf(queue, photo) },
   tryFetch: (...asked) => tryFetchOriginal({ tryApi, tryReceive }, ...asked),
 });
 void startPhotos({ address: session.place, isLibrary: true });

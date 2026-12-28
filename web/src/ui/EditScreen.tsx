@@ -9,7 +9,7 @@ import { type Done, TopBar } from './TopBar.tsx';
 import styles from './EditScreen.module.css';
 
 /** Undo and redo, on the whole page. */
-export function useUndoKeys(): void {
+function useUndoKeys(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;

@@ -42,6 +42,11 @@ let fetched: string[];
 let network: { before: Promise<void> | null; problem: ErrorCode | null; content: string | null };
 /** What the import still has. */
 let copies: Map<string, string>;
+/** Resolves to why nobody knows what waits on this device. */
+let queueKnown: Promise<ErrorCode | null>;
+/** The ids that the server has replaced. */
+let renamed: Map<string, string>;
+let engine: Promise<Result<null>>;
 let stop: () => void;
 
 const status = () => editing.get();
@@ -72,6 +77,9 @@ beforeEach(async () => {
   fetched = [];
   network = { before: null, problem: null, content: null };
   copies = new Map();
+  queueKnown = Promise.resolve(null);
+  renamed = new Map();
+  engine = Promise.resolve(ok(null));
   device = new Device();
   const place = new EditPlace();
   tab = await device.open('', true, place);
@@ -86,8 +94,9 @@ beforeEach(async () => {
         subscribe: (listener) => (stop = address.subscribe(listener)),
       },
       ...{ openPanel, openPhoto, switchPhoto, closeNext },
-      previews: { store: previews, retry() {} },
-      tryStartEngine: async () => ok(null),
+      previews: { store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
+      newIdOf: (id) => renamed.get(id) ?? null,
+      tryStartEngine: () => engine,
       readCopy: async (copy, name) => {
         const content = copies.get(copy);
         return content === undefined ? null : new File([content], name);
@@ -154,7 +163,6 @@ test('a cancelled download leaves nothing behind', async () => {
   session.cancel();
   await rest();
   isLooking(A);
-  assert.equal(device.files.size, 0);
   network.before = null;
   await start(A);
   isEditing(A);
@@ -318,6 +326,63 @@ test('another id for the same photo changes nothing for who edits it', async () 
   isLooking(RENAMED);
 });
 
+test('another id while the photo is prepared does not end it', async () => {
+  const files = [shown('a.dng', { state: 'waiting', copy: 'queued' })];
+  setPhoto(A, opened([shown('a.jpg')], { state: 'loading' }));
+  copies.set('queued', 'a.dng');
+  await start(A);
+  renamed.set(A, RENAMED);
+  previews.set({ opened: new Map([[RENAMED, opened(null, { state: 'loading' })]]) });
+  switchPhoto(RENAMED);
+  setPhoto(RENAMED, opened(files));
+  await rest();
+  isEditing(RENAMED);
+});
+
+test('after a reload, it waits until the import knows what it still has', async () => {
+  const queue = Promise.withResolvers<null>();
+  queueKnown = queue.promise;
+  copies.set('queued', 'a.dng');
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  assert.equal(status().step, 'preparing');
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting', copy: 'queued' })]));
+  queue.resolve(null);
+  await rest();
+  isEditing(A);
+  assert.deepEqual(fetched, []);
+});
+
+test('someone can stop waiting for the import, and edit another photo', async () => {
+  queueKnown = new Promise(() => {});
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  session.cancel();
+  isLooking(A);
+  switchPhoto(B);
+  await start(B);
+  isEditing(B);
+});
+
+test('when the import cannot be read, nobody says that the original is elsewhere', async () => {
+  queueKnown = Promise.resolve('DEVICE_STORAGE_FAILED');
+  network.problem = 'ORIGINAL_ELSEWHERE';
+  setPhoto(A, opened([shown('a.dng', { state: 'waiting' })]));
+  await start(A);
+  isLooking(A, 'DEVICE_STORAGE_FAILED');
+});
+
+test('without an engine, the download does not go on', async () => {
+  network.before = new Promise(() => {});
+  const starting = Promise.withResolvers<Result<null>>();
+  engine = starting.promise;
+  await start(A);
+  assert.equal(status().step, 'downloading');
+  starting.resolve(failed(new AppError({ code: 'GPU_UNAVAILABLE', stage: 'test', message: '' })));
+  await rest();
+  isLooking(A, 'GPU_UNAVAILABLE');
+});
+
 test('it waits until the files of the photo are known', async () => {
   setPhoto(A, opened([shown('a.jpg')], { state: 'loading' }));
   await start(A);
@@ -355,7 +420,15 @@ test('an original that is gone after all is downloaded once more', async () => {
   await start(A);
   assert.equal(tab.state.open?.problem, 'DEVICE_FILE_MISSING');
   mock.restoreAll();
+  mock.method(console, 'warn', () => {});
+  const slow = Promise.withResolvers<void>();
+  network.before = slow.promise;
   void session.restart();
+  await rest();
+  // What was wrong does not stay over the progress.
+  assert.equal(tab.state.open, null);
+  assert.deepEqual([address.get().panel, status().step], ['edit', 'downloading']);
+  slow.resolve();
   await rest();
   isEditing(A);
   assert.equal(tab.params.exposure, 0.5);

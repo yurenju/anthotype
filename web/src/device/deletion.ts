@@ -80,7 +80,9 @@ export class Deletion {
     const pending = this.#pending;
     this.#pending = null;
     const { originals } = this.#around;
-    await Promise.all(unneeded.map(({ photo }) => originals.remove(photo.file)));
+    // Without a name, only the steps were stored.
+    const files = unneeded.map(({ photo }) => photo.file).filter(Boolean);
+    await Promise.all(files.map((file) => originals.remove(file)));
     pending?.stopGuarding();
   }
 

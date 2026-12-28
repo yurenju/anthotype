@@ -172,6 +172,8 @@ test('without the preview it says so, and tries again when someone asks', async 
   }
   all.broken.clear();
   all.loader.retry();
+  // Whoever waits for it now must not take the last reason for the new one.
+  assert.deepEqual([all.show(A).state, all.show(A).error], ['loading', null]);
   await all.device.settle();
   for (const id of [A, B, C]) {
     assert.deepEqual([all.show(id).state, all.show(id).error], ['done', null]);

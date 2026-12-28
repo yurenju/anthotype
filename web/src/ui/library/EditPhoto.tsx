@@ -28,12 +28,14 @@ interface Props {
 export function EditPhoto(props: Props) {
   const { id, isDesktop, picture, state, actions, hasPrevious, hasNext, onSwitch } = props;
   const isOpen = useEditing(({ photo, step }) => photo === id && step === 'open');
-  const isDownloading = useEditing(({ photo, step }) => photo === id && step === 'downloading');
   const isDrawn = useEditor((state) => state.size !== null);
   const hasProblem = useDevice((state) => (state.open?.problem ?? null) !== null);
   const hasError = useEditor((state) => state.error !== null && !state.busy);
   const cropping = useEditor(isCropping);
   const running = useStore(soak.store, (state) => state.running);
+  // The test drives the editor, whichever photo it has.
+  const canSwitch = (isThere: boolean) => isThere && !running;
+  const switchBy = (direction: -1 | 1) => !running && onSwitch(direction);
   const isCovered = !isOpen || !(isDrawn || hasProblem || hasError);
   return (
     <EditScreen
@@ -43,12 +45,12 @@ export function EditPhoto(props: Props) {
       actions={actions}
     >
       {isCovered && <div className={styles.cover}>{picture}</div>}
-      {isDownloading && state}
+      {state}
       {/* Swiping would get in the way of the controls, so a phone has none. */}
       {isDesktop && !cropping && (
         <>
-          <SwitchButton direction={-1} isLast={!hasPrevious} onSwitch={onSwitch} />
-          <SwitchButton direction={1} isLast={!hasNext} onSwitch={onSwitch} />
+          <SwitchButton direction={-1} isLast={!canSwitch(hasPrevious)} onSwitch={switchBy} />
+          <SwitchButton direction={1} isLast={!canSwitch(hasNext)} onSwitch={switchBy} />
         </>
       )}
     </EditScreen>

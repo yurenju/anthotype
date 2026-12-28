@@ -6,6 +6,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { sha256 } from '../import/testing/cloud.ts';
 import { defaultParams } from '../params.ts';
 import { file, gpus, settle } from '../testing/edit-page.ts';
+import { bytesOf } from './list.ts';
 import { Device, NOON, type Tab } from './testing/device.ts';
 
 let device: Device;
@@ -637,10 +638,20 @@ test('without room for an original of the library, its steps are stored all the 
   assert.match(tab.said.join(), /原檔沒有留在這台裝置/);
   void tab.photos.close();
   await settle();
+  // Deleting it would not free anything.
+  assert.equal(bytesOf(tab.state.photos ?? []), 0);
   // It has to be downloaded again.
   assert.equal(await tab.photos.isHere(idOf('a')), false);
   assert.equal(await openOriginal(tab, 'a'), null);
   assert.equal(tab.params.exposure, 0.5);
+  // Someone clears the storage. It is stored once more, as before.
+  device.stored.clear();
+  await tab.edit(1);
+  assert.equal(unsaved(tab), 'photo');
+  void tab.photos.retry();
+  await settle();
+  assert.equal(unsaved(tab), null);
+  assert.equal(device.stored.size, 1);
 });
 
 test('room that a crash has taken is used for an original of the library', async () => {

@@ -708,6 +708,8 @@ export class DevicePhotos {
       this.#place.show(id);
       if (this.has(id)) {
         const beginning = await this.#enter(id, false, copy);
+        // Needed when someone clears the storage while it is open.
+        if (this.#current) this.#current.chosen = file;
         if (beginning !== 'gone') return beginning;
       }
       isNew = true;
@@ -751,6 +753,7 @@ export class DevicePhotos {
   }
 
   async #tryOpenOriginal(photo: DevicePhoto): Promise<Result<File>> {
+    if (!photo.file) return failed(problem('DEVICE_FILE_MISSING', 'only its steps are here'));
     const original = await this.#around.originals.tryOpen(photo.file);
     if (!original.ok || original.value.size === photo.size) return original;
     return failed(problem('DEVICE_FILE_MISSING', 'the original has another size'));
@@ -893,8 +896,7 @@ export class DevicePhotos {
     const [now, history] = [clock.now(), current.latest];
     const { name, size } = current.chosen ?? { name: '', size: 0 };
     const photo: DevicePhoto = {
-      // Without a copy, this is the name of a file that does not exist.
-      ...{ id, name, size, file: copy?.file ?? crypto.randomUUID(), owner: crypto.randomUUID() },
+      ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
       ...{ addedAt: now, editedAt: now, picturedAt: 0, ratio: null },
     };
     const added =

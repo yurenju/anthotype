@@ -87,7 +87,7 @@ export class Previews {
    * What waits on this device is read after the first thumbnails. Resolves to why
    * nobody can know it, or to null.
    */
-  #whenQueueIsKnown(): Promise<ErrorCode | null> {
+  whenQueueIsKnown = (): Promise<ErrorCode | null> => {
     const { imports } = this.#around;
     return new Promise((resolve) => {
       let stop = () => {};
@@ -100,7 +100,7 @@ export class Previews {
       };
       if (!look()) stop = imports.subscribe(look);
     });
-  }
+  };
 
   /** The open photo first, then the ones next to it. All others are let go. */
   want(ids: string[]): void {
@@ -156,6 +156,7 @@ export class Previews {
     const { signal } = entry.controller;
     entry.isLoading = true;
     entry.state = 'loading';
+    entry.error = null;
     this.#publish();
     do {
       entry.isStale = false;
@@ -218,7 +219,7 @@ export class Previews {
   /** The cloud does not know it. After a reload, this device may only find it now. */
   async #searchDevice(entry: Entry, signal: AbortSignal): Promise<Opened['state']> {
     const wasKnown = entry.queued.length > 0;
-    const problem = await this.#whenQueueIsKnown();
+    const problem = await this.whenQueueIsKnown();
     if (signal.aborted) return 'done';
     if (this.#rename(entry)) return 'done';
     if (
