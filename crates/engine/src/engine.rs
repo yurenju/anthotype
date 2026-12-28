@@ -427,7 +427,8 @@ impl Engine {
     /// Computes a part of the finished picture from all pixels of the photo, and
     /// nothing around it. `samples` are those that the photo was loaded from.
     /// Highlights, haze and everything else that looks at the whole photo use
-    /// what `load_raw` measured, so parts fit together and look like the preview.
+    /// what `load_raw` measured, so parts fit together and look like the preview,
+    /// as long as the parameters stay the same.
     ///
     /// Keeps its textures for the next part, until `free_full_size`.
     pub async fn read_full_size(
@@ -449,6 +450,7 @@ impl Engine {
             Some(kept) => kept,
             None => FullSizeTextures::new(&self.gpu, info, &plan)?,
         };
+        self.gpu.check()?;
         let on_sensor = Rect {
             x: info.crop.x + plan.source.x,
             y: info.crop.y + plan.source.y,
@@ -493,6 +495,32 @@ impl Engine {
         Ok(Rgba8Image {
             width: area.width,
             height: area.height,
+            pixels,
+        })
+    }
+
+    /// Computes the finished picture tile by tile. Only the result is there as a
+    /// whole, and not on the GPU.
+    pub async fn read_whole_full_size(
+        &mut self,
+        samples: &[u16],
+        options: FullSize,
+    ) -> Result<Rgba8Image> {
+        let (width, height) = self.full_size(options)?;
+        let row = width as usize * 4;
+        let mut pixels = vec![0; row * height as usize];
+        for area in self.full_size_tiles(options)? {
+            let tile = self.read_full_size(samples, options, area).await?;
+            let tile_row = area.width as usize * 4;
+            for (y, line) in (area.y as usize..).zip(tile.pixels.chunks_exact(tile_row)) {
+                let start = y * row + area.x as usize * 4;
+                pixels[start..start + tile_row].copy_from_slice(line);
+            }
+        }
+        self.free_full_size();
+        Ok(Rgba8Image {
+            width,
+            height,
             pixels,
         })
     }

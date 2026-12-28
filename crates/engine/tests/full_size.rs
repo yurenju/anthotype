@@ -190,10 +190,33 @@ fn a_large_photo_has_no_seams() {
             long_edge: None,
             margin: 64,
         };
-        let tiles = engine.full_size_tiles(options).unwrap();
-        assert!(tiles.len() > 1);
-        let image = from_parts(&mut engine, &samples, options, tiles);
+        assert!(engine.full_size_tiles(options).unwrap().len() > 1);
+        let image = block_on(engine.read_whole_full_size(&samples, options)).unwrap();
         assert!(largest_difference(&whole, &image) <= ROUNDING);
+    }
+}
+
+/// Every pixel differs from its neighbors, so one that is missing around a part
+/// shows.
+#[test]
+fn turned_parts_read_enough_around_them() {
+    let noise = |x: f64, y: f64| [(x * 12.9898 + y * 78.233).sin().abs() * 0.6 + 0.1; 3];
+    let (info, samples) = scene((180, 120), 1, noise);
+    let mut engine = load(&info, &samples, None);
+    for angle in [-31.0, 3.0, 44.0] {
+        let crop = cropped(false, 0, angle, [0.5, 0.5, 0.5, 0.5]);
+        engine
+            .set_params(Params {
+                crop,
+                ..Default::default()
+            })
+            .unwrap();
+        let whole = block_on(engine.read_pixels()).unwrap();
+        let options = FullSize::default();
+        let parts = grid(engine.full_size(options).unwrap(), (13, 11));
+        let image = from_parts(&mut engine, &samples, options, parts);
+        let difference = largest_difference(&whole, &image);
+        assert!(difference <= ROUNDING, "{angle}: {difference}");
     }
 }
 
@@ -236,8 +259,7 @@ fn it_looks_like_the_preview() {
             long_edge: Some(preview.width.max(preview.height)),
             margin: 0,
         };
-        let tiles = engine.full_size_tiles(options).unwrap();
-        let image = from_parts(&mut engine, &samples, options, tiles);
+        let image = block_on(engine.read_whole_full_size(&samples, options)).unwrap();
         assert_eq!((image.width, image.height), (preview.width, preview.height));
         // One more than rounding, because the order of edits and averages differs.
         let difference = largest_difference(&preview, &image);

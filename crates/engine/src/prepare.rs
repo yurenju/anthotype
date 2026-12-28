@@ -10,7 +10,7 @@ use anthotype_frame::{Error, ErrorCode, RawInfo, Rect, Result};
 use half::f16;
 use wgpu::{Texture, TextureFormat, TextureUsages};
 
-/// Largest side of a tile of the full-size photo.
+/// Largest side of a tile of the full-size photo, for the preview.
 const TILE: u32 = 1024;
 /// Extra pixels that demosaicing and highlight recovery read around a tile.
 const DEMOSAIC_BORDER: i32 = 2;
@@ -58,7 +58,7 @@ pub(crate) struct Prepare {
 }
 
 /// The tile textures, reused for every tile.
-pub(crate) struct Tiles {
+pub(crate) struct TileTextures {
     samples: Texture,
     mosaic: Texture,
     /// Balanced camera color. Alpha tells how much of a pixel is blown out.
@@ -66,7 +66,7 @@ pub(crate) struct Tiles {
     gains: Texture,
 }
 
-impl Tiles {
+impl TileTextures {
     /// For tiles of at most this size.
     pub fn new(gpu: &Gpu, info: &RawInfo, (width, height): (u32, u32)) -> Result<Self> {
         let with_border = |border: i32| (width + 2 * border as u32, height + 2 * border as u32);
@@ -101,7 +101,7 @@ impl Tiles {
 
 /// Browsers would keep the memory until the next garbage collection, which does
 /// not know how large the textures are.
-impl Drop for Tiles {
+impl Drop for TileTextures {
     fn drop(&mut self) {
         for texture in [&self.samples, &self.mosaic, &self.rgb, &self.gains] {
             texture.destroy();
@@ -123,6 +123,32 @@ pub(crate) fn scaled_size((width, height): (u32, u32), long_edge: Option<u32>) -
         (scaled.round() as u32).max(1)
     };
     (side(width), side(height))
+}
+
+/// Pixels of the full size per pixel of the smaller one.
+pub(crate) fn scale(full: (u32, u32), smaller: (u32, u32)) -> [f64; 2] {
+    [
+        f64::from(full.0) / f64::from(smaller.0),
+        f64::from(full.1) / f64::from(smaller.1),
+    ]
+}
+
+/// The pixels of the full size that an area of the smaller one needs, also
+/// those that it only needs a part of.
+pub(crate) fn covered(area: Rect, scale: [f64; 2], full: (u32, u32)) -> Rect {
+    let range = |start: u32, length: u32, scale: f64, max: u32| {
+        let from = (f64::from(start) * scale).floor() as u32;
+        let to = (f64::from(start + length) * scale).ceil() as u32;
+        (from, to.min(max) - from)
+    };
+    let (x, width) = range(area.x, area.width, scale[0], full.0);
+    let (y, height) = range(area.y, area.height, scale[1], full.1);
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 impl Prepare {
@@ -155,28 +181,28 @@ impl Prepare {
                 | TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::COPY_SRC,
         )?;
-        let tiles = Tiles::new(gpu, info, (TILE, TILE))?;
+        let tiles = TileTextures::new(gpu, info, (TILE, TILE))?;
         gpu.check()?;
 
-        let scale = [
-            f64::from(crop.width) / f64::from(size.0),
-            f64::from(crop.height) / f64::from(size.1),
-        ];
+        let whole = (crop.width, crop.height);
+        let scale = scale(whole, size);
         // Preview pixels per tile. A tile may start and end inside a pixel.
         let step = scale.map(|s| (f64::from(TILE - 2) / s).floor().max(1.0) as u32);
         for y in (0..size.1).step_by(step[1] as usize) {
             for x in (0..size.0).step_by(step[0] as usize) {
                 let width = step[0].min(size.0 - x);
                 let height = step[1].min(size.1 - y);
-                let start = |i: usize, v: u32| (f64::from(v) * scale[i]).floor() as u32;
-                let end =
-                    |i: usize, v: u32, max: u32| ((f64::from(v) * scale[i]).ceil() as u32).min(max);
-                let (left, top) = (start(0, x), start(1, y));
+                let tile = Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                let covered = covered(tile, scale, whole);
                 let area = Rect {
-                    x: crop.x + left,
-                    y: crop.y + top,
-                    width: end(0, x + width, crop.width) - left,
-                    height: end(1, y + height, crop.height) - top,
+                    x: crop.x + covered.x,
+                    y: crop.y + covered.y,
+                    ..covered
                 };
                 self.draw_tile(gpu, info, samples, &tiles, area, sink.as_deref_mut())
                     .await?;
@@ -246,7 +272,7 @@ impl Prepare {
         gpu: &Gpu,
         info: &RawInfo,
         samples: &[u16],
-        tiles: &Tiles,
+        tiles: &TileTextures,
         area: Rect,
         sink: Option<&mut StageSink>,
     ) -> Result<()> {

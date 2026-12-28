@@ -4,7 +4,7 @@
 
 use crate::crop::Picture;
 use crate::gpu::Gpu;
-use crate::prepare::{Tiles, scaled_size};
+use crate::prepare::{TileTextures, covered, scale, scaled_size};
 use anthotype_frame::{RawInfo, Rect, Result};
 use wgpu::{Texture, TextureFormat, TextureUsages};
 
@@ -21,7 +21,8 @@ pub struct FullSize {
     /// then made smaller. All pixels when left out, never more.
     pub long_edge: Option<u32>,
     /// Photo pixels around each part that steps before the crop can read, on
-    /// top of what demosaicing and the crop need themselves.
+    /// top of what demosaicing and the crop need themselves. Up to 290 fits on
+    /// every device.
     pub margin: u32,
 }
 
@@ -31,7 +32,7 @@ impl FullSize {
         scaled_size(full, self.long_edge)
     }
 
-    /// Parts that cover the picture without overlap, row by row. All of a row
+    /// Tiles that cover the picture without overlap, row by row. All of a row
     /// have the same height.
     pub(crate) fn tiles(self, full: (u32, u32)) -> Vec<Rect> {
         let size = self.size(full);
@@ -53,19 +54,12 @@ impl FullSize {
     }
 }
 
-/// Pixels of the full picture per pixel of the smaller one.
-fn scale(full: (u32, u32), size: (u32, u32)) -> [f64; 2] {
-    [
-        f64::from(full.0) / f64::from(size.0),
-        f64::from(full.1) / f64::from(size.1),
-    ]
-}
-
 /// What to compute for one part of the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Plan {
-    /// Of the smaller picture per pixel, from the corner of `developed`.
+    /// Where the first pixel of the smaller part starts in `developed`.
     pub reduce_origin: [f64; 2],
+    /// Pixels of `developed` per pixel of the smaller part.
     pub reduce_scale: [f64; 2],
     /// Size of the part before it is made smaller.
     pub developed: (u32, u32),
@@ -103,21 +97,12 @@ impl Plan {
     pub fn new(picture: &Picture, photo: (u32, u32), options: FullSize, area: Rect) -> Self {
         let full = picture.size;
         let scale = scale(full, options.size(full));
-        let covered = |i: usize, start: u32, length: u32, max: u32| {
-            let from = (f64::from(start) * scale[i]).floor() as u32;
-            let to = (f64::from(start + length) * scale[i]).ceil() as u32;
-            (from, to.min(max) - from)
-        };
-        let (x, width) = covered(0, area.x, area.width, full.0);
-        let (y, height) = covered(1, area.y, area.height, full.1);
-        let part = picture.part(Rect {
-            x,
-            y,
-            width,
-            height,
-        });
+        let covered = covered(area, scale, full);
+        let part = picture.part(covered);
 
-        let border = options.margin + if picture.is_between { BETWEEN } else { 0 };
+        // More than the photo has is never needed.
+        let margin = options.margin.min(photo.0.max(photo.1));
+        let border = margin + if picture.is_between { BETWEEN } else { 0 };
         let ends = part.reach();
         let range = |i: usize, length: u32| {
             let last = f64::from(length - 1);
@@ -141,22 +126,23 @@ impl Plan {
             whole + u32::from(scale[i].fract() != 0.0)
         };
         let developed = (most(0, area.width), most(1, area.height));
-        let source_side = |i: usize| {
+        let source_side = |i: usize, photo: u32| {
             let reach = part.step_x[i].abs() * f64::from(developed.0)
                 + part.step_y[i].abs() * f64::from(developed.1);
-            reach.ceil() as u32 + u32::from(picture.is_between) + 2 * border
+            let side = reach.ceil() as u32 + u32::from(picture.is_between) + 2 * border;
+            side.min(photo)
         };
         Self {
             reduce_origin: [
-                f64::from(area.x) * scale[0] - f64::from(x),
-                f64::from(area.y) * scale[1] - f64::from(y),
+                f64::from(area.x) * scale[0] - f64::from(covered.x),
+                f64::from(area.y) * scale[1] - f64::from(covered.y),
             ],
             reduce_scale: scale,
-            developed: (width, height),
+            developed: part.size,
             source,
             picture: part.moved([-f64::from(source.x), -f64::from(source.y)]),
             room: Room {
-                source: (source_side(0), source_side(1)),
+                source: (source_side(0, photo.0), source_side(1, photo.1)),
                 developed,
                 output: (area.width, area.height),
             },
@@ -170,7 +156,7 @@ impl Plan {
 
 /// Textures for one part, used again for the next ones. Belong to one photo.
 pub(crate) struct FullSizeTextures {
-    pub tiles: Tiles,
+    pub tiles: TileTextures,
     /// The part with all pixels, when it is made smaller afterwards.
     pub developed: Option<Texture>,
     pub output: Texture,
@@ -187,7 +173,7 @@ impl FullSizeTextures {
             gpu.texture("developed", room.developed, format, usage)
         });
         Ok(Self {
-            tiles: Tiles::new(gpu, info, room.source)?,
+            tiles: TileTextures::new(gpu, info, room.source)?,
             developed: developed.transpose()?,
             output: gpu.texture(
                 "output",
@@ -204,7 +190,7 @@ impl FullSizeTextures {
     }
 }
 
-/// See `Tiles`.
+/// See `TileTextures`.
 impl Drop for FullSizeTextures {
     fn drop(&mut self) {
         self.output.destroy();
@@ -287,9 +273,10 @@ mod tests {
                     rooms.push(first.room);
                 }
                 for room in rooms {
-                    // Every device has textures of this size.
-                    let largest = room.source.0.max(room.source.1);
-                    assert!(largest <= 2048 - 6, "{angle} {long_edge:?}: {room:?}");
+                    // Every device has textures of 2048, and 6 are for demosaicing.
+                    let sides = [room.source, room.developed, room.output];
+                    let largest = sides.iter().map(|s| s.0.max(s.1)).max();
+                    assert!(largest <= Some(2048 - 6), "{angle} {long_edge:?}: {room:?}");
                 }
             }
         }

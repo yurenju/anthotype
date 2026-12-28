@@ -132,3 +132,19 @@ fn survey_reports_a_file_without_a_stored_picture() {
     assert_eq!(report["whiteBalance"]["source"], "neutral");
     assert!(report["colorCast"].is_null());
 }
+
+#[test]
+fn full_size_pictures_are_the_same_as_at_once() {
+    let params = r#"{"version":1,"exposure":0.5,"whiteBalance":{"mode":"asShot"},"clarity":50,
+        "crop":{"turns":1,"angle":4,"frame":{"x":0.5,"y":0.5,"width":0.7,"height":0.7}}}"#;
+    let (parts, whole, stages) = (temp("parts.png"), temp("whole.png"), temp("whole-stages"));
+    let file = sample("look.dng");
+    let render = ["render", file.as_str(), "--params", params, "--out"];
+    let output = anthotype(&[&render[..], &[&parts]].concat());
+    assert!(output.status.success(), "{output:?}");
+    // This keeps the whole photo on the GPU.
+    anthotype(&[&render[..], &[&whole, "--dump-stages", &stages]].concat());
+    // Rounding to one step of the display.
+    let compare = anthotype(&["compare", &parts, &whole, "--max", "1.5"]);
+    assert!(compare.status.success(), "{compare:?}");
+}

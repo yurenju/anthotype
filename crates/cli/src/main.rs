@@ -3,9 +3,7 @@
 mod npy;
 
 use anthotype_engine::chart::Chart;
-use anthotype_engine::{
-    Engine, FullSize, Params, Rgba8Image, Stage, StageImage, color_cast, compare_rgba8,
-};
+use anthotype_engine::{Engine, FullSize, Params, Stage, StageImage, color_cast, compare_rgba8};
 use anthotype_frame::{Error, RawFrame};
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -36,7 +34,8 @@ enum Command {
         #[arg(long, conflicts_with = "file")]
         chart: bool,
         /// Longest side of the picture. The page uses 2560. All pixels when
-        /// left out, computed part by part like an export.
+        /// left out, computed part by part. Only with --dump-stages all at
+        /// once, so the colors can differ a little.
         #[arg(long)]
         long_edge: Option<u32>,
         /// Also write the result of every processing step to this folder: an
@@ -98,7 +97,7 @@ impl From<String> for Failure {
 }
 
 /// Longest side of the picture that the page edits, and that a picture with all
-/// pixels takes its measurements from. Same as in web/src/program.ts.
+/// pixels takes its measurements from. Same as in web/src/editor.ts.
 const PREVIEW_LONG_EDGE: u32 = 2560;
 
 type CliResult<T> = Result<T, Failure>;
@@ -201,7 +200,9 @@ async fn render(
             engine
                 .load_raw(info, &samples, Some(PREVIEW_LONG_EDGE))
                 .await?;
-            read_full_size(&mut engine, &samples).await?
+            engine
+                .read_whole_full_size(&samples, FullSize::default())
+                .await?
         }
     } else {
         engine.load_chart()?;
@@ -218,27 +219,6 @@ async fn render(
     });
     println!("{report}");
     Ok(())
-}
-
-/// Puts the parts of the picture together.
-async fn read_full_size(engine: &mut Engine, samples: &[u16]) -> CliResult<Rgba8Image> {
-    let options = FullSize::default();
-    let (width, height) = engine.full_size(options)?;
-    let row = width as usize * 4;
-    let mut pixels = vec![0; row * height as usize];
-    for area in engine.full_size_tiles(options)? {
-        let part = engine.read_full_size(samples, options, area).await?;
-        let part_row = area.width as usize * 4;
-        for (y, line) in (area.y as usize..).zip(part.pixels.chunks_exact(part_row)) {
-            let start = y * row + area.x as usize * 4;
-            pixels[start..start + part_row].copy_from_slice(line);
-        }
-    }
-    Ok(Rgba8Image {
-        width,
-        height,
-        pixels,
-    })
 }
 
 async fn survey(path: &Path) -> CliResult<()> {
