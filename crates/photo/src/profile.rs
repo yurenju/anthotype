@@ -1,6 +1,6 @@
 //! Color profiles inside of files.
 
-use anthotype_frame::color::{self, Mat3};
+use anthotype_frame::color::{self, D65, Mat3, Primaries};
 use anthotype_frame::{ImageColor, Transfer};
 use moxcms::{ColorProfile, DataColorSpace, ProfileText, ToneReprCurve};
 
@@ -132,6 +132,48 @@ fn transfer(curve: &ToneReprCurve) -> Option<Transfer> {
             })
         }
     }
+}
+
+/// `None` when the primaries do not span a space.
+pub fn named_color(
+    name: &str,
+    curve: Transfer,
+    primaries: &Primaries,
+    white: [f64; 2],
+) -> Option<ImageColor> {
+    Some(ImageColor {
+        profile: name.to_owned(),
+        curves: [curve.clone(), curve.clone(), curve],
+        to_rec2020: color::to_rec2020(primaries, white)?,
+    })
+}
+
+/// The numbers of ITU-T H.273, without those for HDR, which would need another
+/// way to show them.
+pub fn coded_color(primaries: u8, transfer: u8) -> Option<ImageColor> {
+    let (name, primaries) = match primaries {
+        1 => ("sRGB", color::SRGB_PRIMARIES),
+        9 => ("Rec.2020", color::REC2020_PRIMARIES),
+        12 => ("Display P3", color::DISPLAY_P3_PRIMARIES),
+        _ => return None,
+    };
+    let curve = match transfer {
+        1 | 6 | 14 | 15 => Transfer::Formula {
+            gamma: 1.0 / 0.45,
+            a: 1.0 / 1.099,
+            b: 0.099 / 1.099,
+            c: 1.0 / 4.5,
+            d: 0.081,
+            e: 0.0,
+            f: 0.0,
+        },
+        4 => Transfer::power(2.2),
+        5 => Transfer::power(2.8),
+        8 => Transfer::power(1.0),
+        13 => Transfer::SRGB,
+        _ => return None,
+    };
+    named_color(name, curve, &primaries, D65)
 }
 
 #[cfg(test)]

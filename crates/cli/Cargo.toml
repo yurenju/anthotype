@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anthotype-engine.workspace = true
 anthotype-frame.workspace = true
+anthotype-heic.workspace = true
 anthotype-photo.workspace = true
 anthotype-raw.workspace = true
 anthotype-samples.workspace = true

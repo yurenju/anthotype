@@ -12,9 +12,11 @@ publish = false
 anthotype-engine = { path = "crates/engine" }
 anthotype-export = { path = "crates/export" }
 anthotype-frame = { path = "crates/frame" }
+anthotype-heic = { path = "crates/heic" }
 anthotype-photo = { path = "crates/photo" }
 anthotype-raw = { path = "crates/raw" }
 anthotype-samples = { path = "crates/samples" }
+anthotype-web-photo = { path = "crates/web-photo" }
 base64 = "0.22"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 clap = { version = "4", features = ["derive"] }

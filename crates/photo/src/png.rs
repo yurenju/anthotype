@@ -1,6 +1,6 @@
 use crate::pixels::{Alpha, Picture, Sample, check_size, corrupt, read_exif, too_large, zeros};
-use crate::profile::image_color;
-use anthotype_frame::color::{self, D65, Primaries};
+use crate::profile::{coded_color, image_color, named_color};
+use anthotype_frame::color::{self, D65};
 use anthotype_frame::{Error, ImageColor, PhotoFrame, Result, SampleData, Transfer};
 use png::{BitDepth, Decoder, DecodingError, Info, InterlaceInfo, Reader, Transformations};
 use std::io::Cursor;
@@ -150,47 +150,6 @@ fn color_of(info: &Info, is_gray: bool, file: &[u8], warnings: &mut Vec<String>)
         warnings.push("color description not used: it is damaged".to_owned());
         ImageColor::srgb()
     })
-}
-
-fn named_color(
-    name: &str,
-    curve: Transfer,
-    primaries: &Primaries,
-    white: [f64; 2],
-) -> Option<ImageColor> {
-    Some(ImageColor {
-        profile: name.to_owned(),
-        curves: [curve.clone(), curve.clone(), curve],
-        to_rec2020: color::to_rec2020(primaries, white)?,
-    })
-}
-
-/// The numbers of ITU-T H.273, without those for HDR, which would need another
-/// way to show them.
-fn coded_color(primaries: u8, transfer: u8) -> Option<ImageColor> {
-    let (name, primaries) = match primaries {
-        1 => ("sRGB", color::SRGB_PRIMARIES),
-        9 => ("Rec.2020", color::REC2020_PRIMARIES),
-        12 => ("Display P3", color::DISPLAY_P3_PRIMARIES),
-        _ => return None,
-    };
-    let curve = match transfer {
-        1 | 6 | 14 | 15 => Transfer::Formula {
-            gamma: 1.0 / 0.45,
-            a: 1.0 / 1.099,
-            b: 0.099 / 1.099,
-            c: 1.0 / 4.5,
-            d: 0.081,
-            e: 0.0,
-            f: 0.0,
-        },
-        4 => Transfer::power(2.2),
-        5 => Transfer::power(2.8),
-        8 => Transfer::power(1.0),
-        13 => Transfer::SRGB,
-        _ => return None,
-    };
-    named_color(name, curve, &primaries, D65)
 }
 
 /// The decoder does not tell a broken profile from none.

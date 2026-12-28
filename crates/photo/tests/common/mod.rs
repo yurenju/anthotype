@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use anthotype_engine::{Engine, Params, Rgba8Image};
-use anthotype_frame::{PhotoFrame, color};
+use anthotype_frame::{ImageInfo, PhotoFrame, PhotoInfo, color};
 use anthotype_samples::{PATCH, PATCHES};
 use pollster::block_on;
 
@@ -16,6 +16,17 @@ pub fn engine(photo: &PhotoFrame, params: Params) -> Engine {
     block_on(engine.load(photo.info.clone(), &photo.samples, None)).unwrap();
     engine.set_params(params).unwrap();
     engine
+}
+
+pub fn render(photo: &PhotoFrame) -> anthotype_engine::Rgba8Image {
+    block_on(engine(photo, Params::default()).read_pixels()).unwrap()
+}
+
+pub fn info(photo: &PhotoFrame) -> &ImageInfo {
+    let PhotoInfo::Image(info) = &photo.info else {
+        panic!("it is an image");
+    };
+    info
 }
 
 pub fn pixel(image: &Rgba8Image, x: u32, y: u32) -> [u8; 3] {

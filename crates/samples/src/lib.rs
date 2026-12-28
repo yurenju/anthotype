@@ -4,6 +4,7 @@
 
 mod avif;
 mod dng;
+pub mod heic;
 mod picture;
 mod random;
 mod special;
@@ -596,6 +597,7 @@ pub fn files() -> Vec<(&'static str, Vec<u8>)> {
         ("damaged.dng", damaged),
         ("photo.jpg", photo.to_jpeg()),
         ("photo.avif", photo.to_avif()),
+        ("photo.heic", heic::TILES.to_vec()),
         ("x-trans.dng", x_trans_dng()),
     ]
 }
