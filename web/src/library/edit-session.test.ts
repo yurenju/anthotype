@@ -3,14 +3,17 @@
 import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { Device, type Tab } from '../device/testing/device.ts';
+import { createBegin } from '../diagnostics/operation.ts';
 import { addStep, newHistory } from '../history.ts';
 import { sha256 } from '../import/testing/cloud.ts';
 import { defaultParams } from '../params.ts';
 import { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
+import { FakeClock } from '../testing/clock.ts';
 import { file as decoder, settle } from '../testing/edit-page.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditPlace, EditSession } from './edit-session.ts';
@@ -55,6 +58,9 @@ let prepared: { id: string; isHere: boolean; isEdited: boolean }[];
 let cloud: Awaited<ReturnType<Syncer['tryPrepare']>>;
 let pulled: string[];
 let stop: () => void;
+/** The diagnostic records. */
+let records: DiagnosticEvent[];
+let clock: FakeClock;
 
 const status = () => editing.get();
 const setPhoto = (id: string, photo: Opened) =>
@@ -88,6 +94,8 @@ beforeEach(async () => {
   renamed = new Map();
   prepared = [];
   pulled = [];
+  records = [];
+  clock = new FakeClock(0);
   cloud = ok({ cloud: null, mayBeOld: false });
   engine = Promise.resolve(ok(null));
   device = new Device();
@@ -131,6 +139,12 @@ beforeEach(async () => {
         onBytes(size);
         return ok(new File([network.content ?? name], name));
       },
+      getOutcome: () => ({
+        error: tab.state.open?.problem ?? tab.editor.state.error?.code ?? null,
+        timings: tab.editor.state.timings,
+      }),
+      begin: createBegin((event) => records.push(event), clock),
+      clock,
     },
     place,
   );
@@ -504,4 +518,49 @@ test('steps that may be old are asked for again once the photo is open', async (
   await start(A);
   assert.equal(prepared[1]?.isHere, true);
   assert.deepEqual(pulled, [hashOf('a.dng')]);
+});
+
+// -- Diagnostic records --
+
+/** How the last photo was opened. */
+const lastEnd = () => {
+  const end = records.at(-1);
+  assert.ok(end?.is === 'end');
+  assert.equal(end.work, 'open');
+  return end;
+};
+
+test('opening a photo records how long each part took', async () => {
+  const slow = Promise.withResolvers<void>();
+  network.before = slow.promise;
+  await start(A);
+  clock.goTo(4000);
+  slow.resolve();
+  await rest();
+  isEditing(A);
+  const end = lastEnd();
+  assert.deepEqual([end.result, end.photo], ['done', hashOf('a.dng').slice(0, 8)]);
+  assert.deepEqual([end.downloadMs, end.slowest, end.slowestMs], [4000, 'download', 4000]);
+  assert.equal(typeof end.decodeMs, 'number');
+  assert.equal(typeof end.drawMs, 'number');
+  assert.doesNotMatch(JSON.stringify(records), /a\.dng/);
+});
+
+test('a photo that is not opened has the reason in its record', async () => {
+  network.problem = 'OFFLINE';
+  await start(A);
+  assert.deepEqual(
+    [lastEnd().result, lastEnd().code, lastEnd().step],
+    ['failed', 'OFFLINE', 'download'],
+  );
+  network.problem = null;
+  decoder.problem = 'RAW_CORRUPT';
+  await start(A);
+  assert.deepEqual([lastEnd().code, lastEnd().step], ['RAW_CORRUPT', 'load']);
+  decoder.problem = null;
+  network.before = new Promise(() => {});
+  await start(A);
+  session.cancel();
+  await rest();
+  assert.equal(lastEnd().result, 'cancelled');
 });

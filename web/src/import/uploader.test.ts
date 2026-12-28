@@ -484,3 +484,70 @@ test('what the cloud has lost or cannot do for a moment is sent again', async ()
   assert.deepEqual(seen, ['DATABASE_BUSY', 'FILE_UNKNOWN', 'UPLOAD_GONE', 'UPLOAD_INCOMPLETE']);
   assert.equal(cloud.files.get(sha256(content))?.stored, true);
 });
+
+// -- Diagnostic records --
+
+const recordsOf = (...kinds: string[]) =>
+  device.records.filter((record) => 'work' in record && kinds.includes(record.work ?? ''));
+
+test('an upload that is interrupted and tried again can be followed later', async () => {
+  const { hash } = device.add('IMG_1.dng', large(), { needsImages: false });
+  const { cloud } = device;
+  cloud.override(/parts\/2$/, () => refusal('STORAGE_FAILED', 503), 1);
+  await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  const common = { work: 'upload', photo: hash.slice(0, 8) };
+  const [start, failure, again, end] = recordsOf('upload');
+  const size = 20 * MB;
+  assert.ok(start?.is === 'start' && failure?.is === 'end' && again?.is === 'start');
+  assert.ok(end?.is === 'end');
+  assert.deepEqual(start, {
+    is: 'start',
+    ...common,
+    operation: start.operation,
+    ...{ attempt: 1, bytes: size },
+  });
+  assert.deepEqual([failure.operation, failure.result], [start.operation, 'failed']);
+  assert.deepEqual([failure.code, failure.step], ['STORAGE_FAILED', 'original']);
+  assert.equal(again.attempt, 2);
+  assert.deepEqual([end.operation, end.result], [again.operation, 'done']);
+  assert.doesNotMatch(JSON.stringify(device.records), /IMG_1|dng/);
+});
+
+test('an upload that gets no answer is stuck, and a pause ends it', async () => {
+  device.add('P1.dng', 'raw', { needsImages: false });
+  let operation: string | null = null;
+  device.cloud.override(/PUT \/api\/files/, ({ headers }) => {
+    operation = new Headers(headers).get('x-operation');
+    return new Promise(() => {});
+  });
+  await device.open();
+  await device.pass(MINUTE);
+  const [start, stuck] = recordsOf('upload');
+  assert.ok(start?.is === 'start' && stuck?.is === 'stuck');
+  assert.deepEqual([stuck.step, stuck.ms], ['original', 30_000]);
+  assert.equal(operation, start.operation);
+  device.pause(true);
+  await device.settle();
+  const end = recordsOf('upload').at(-1);
+  assert.ok(end?.is === 'end');
+  assert.equal(end.result, 'cancelled');
+});
+
+test('the other steps of a backup are recorded too, with their problems', async () => {
+  device.add('P1.JPG', 'photo');
+  device.draw = cannot('IMAGE_UNREADABLE');
+  device.cloud.override(/files\/check/, () => refusal('DATABASE_BUSY', 503), 1);
+  await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  const ends = (work: string) =>
+    recordsOf(work).flatMap((record) =>
+      record.is === 'end' ? [record.code ?? record.result] : [],
+    );
+  assert.deepEqual(ends('images'), ['IMAGE_UNREADABLE']);
+  assert.equal(ends('upload-check')[0], 'DATABASE_BUSY');
+  assert.deepEqual(ends('upload-add'), ['done']);
+  assert.deepEqual(ends('upload'), ['done']);
+});

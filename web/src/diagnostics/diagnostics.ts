@@ -2,21 +2,37 @@
 // replace all of it.
 import {
   type Commit,
+  type DiagnosticBatch,
   DIAGNOSTICS_PATH,
   describeSender,
   shorten,
   type ShortId,
 } from '../../../shared/diagnostics.ts';
+import { AppError } from '../../../shared/errors.ts';
+import { failed } from '../../../shared/result.ts';
 import { cloud, json, nameSender, trySend } from '../cloud/api.ts';
+import { type Recent, describeSyncState } from '../diagnostics.ts';
 import { isListKept } from '../library/list-kept.ts';
 import { me } from '../me.ts';
 import { clock, onHide } from '../page.ts';
+import { syncing } from '../sync/status.ts';
+import { createBugRecorder } from './bugs.ts';
 import { createBegin } from './operation.ts';
 import { Recorder, whoseRecords } from './recorder.ts';
 import { recordStore } from './store.ts';
 
 const PATIENCE_MS = 15_000;
 const commit = __COMMIT__ as Commit;
+
+const NO_SERVER = { code: 'CLOUD_UNAVAILABLE', stage: 'diagnostics', message: '' } as const;
+
+/** The browser finishes it when the page closes. */
+const trySendRecords = (batch: DiagnosticBatch) =>
+  trySend(DIAGNOSTICS_PATH, {
+    ...json(batch),
+    keepalive: true,
+    signal: AbortSignal.timeout(PATIENCE_MS),
+  });
 
 /** There is one for the page. */
 export const recorder = new Recorder({
@@ -32,13 +48,8 @@ export const recorder = new Recorder({
       if (isNew) work();
     });
   },
-  // The browser finishes it when the page closes.
-  send: (batch) =>
-    trySend(DIAGNOSTICS_PATH, {
-      ...json(batch),
-      keepalive: true,
-      signal: AbortSignal.timeout(PATIENCE_MS),
-    }),
+  // GitHub Pages has no server, and its program does not even know the path.
+  send: __HAS_LIBRARY__ ? trySendRecords : async () => failed(new AppError(NO_SERVER)),
   whenAlone: (work) =>
     navigator.locks.request('anthotype-diagnostics', { ifAvailable: true }, async (lock) => {
       if (lock) await work();
@@ -46,5 +57,19 @@ export const recorder = new Recorder({
     }),
 });
 export const begin = createBegin(recorder.record, clock);
+export const recordBug = createBugRecorder(recorder.record, location.origin);
+
+/** Once for the page. */
+export function startDiagnostics(): void {
+  recorder.start();
+  addEventListener('error', ({ error }) => recordBug(error));
+  addEventListener('unhandledrejection', ({ reason }) => recordBug(reason));
+}
+
+/** What goes into copied diagnostics. */
+export const collectRecent = async (): Promise<Recent> => ({
+  records: await recorder.collect(),
+  sync: describeSyncState(syncing.get()),
+});
 const device = shorten<ShortId>(me.device);
 if (device) nameSender(describeSender({ device, on: me.kind, commit }));

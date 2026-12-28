@@ -200,7 +200,9 @@ test('diagnostics have no private data', async () => {
   Object.assign(globalThis, { __COMMIT__: 'test', screen: {}, devicePixelRatio: 1 });
   // Every field that describes the photo. Adding one means checking that it
   // tells nothing about the picture, the place or the file.
-  const { photo, ...others } = createDiagnostics(editor.state, soak.store.get().result);
+  const { photo, ...others } = createDiagnostics(editor.state, soak.store.get().result, {
+    ...{ records: [], sync: null },
+  });
   assert.deepEqual(Object.keys(photo ?? {}).toSorted(), [
     'baselineExposure',
     'height',
@@ -218,8 +220,10 @@ test('diagnostics have no private data', async () => {
     'gpu',
     'params',
     'recentErrors',
+    'records',
     'screen',
     'soak',
+    'sync',
     'timings',
     'updateRate',
   ]);

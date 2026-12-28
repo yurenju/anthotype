@@ -7,10 +7,13 @@
 // - `DevicePhotos` decides when a photo can be left. It believes to be in a page
 //   of its own, whose address is `EditPlace`. When it wants to stay with a photo
 //   that has unsaved steps, the address of the library goes back to it.
+import type { Amounts, ShortId } from '../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Browser } from '../device/address.ts';
 import type { DevicePhotos } from '../device/photos.ts';
+import type { Begin, Operation } from '../diagnostics/operation.ts';
+import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
@@ -46,7 +49,24 @@ export interface EditSurroundings {
     file: ShownFile,
     onBytes: (bytes: number) => void,
     signal: AbortSignal,
+    /** The one that it is a part of. */
+    operation: ShortId,
   ) => Promise<Result<File>>;
+  /** How it went, once a photo should be on the screen. */
+  getOutcome: () => {
+    error: ErrorCode | null;
+    timings: { decodeMs: number; prepareMs: number } | null;
+  };
+  /** For the diagnostic records. */
+  begin: Begin;
+  clock: Pick<Clock, 'now'>;
+}
+
+/** Of one time that someone wants to edit. */
+interface Recorded {
+  operation: Operation;
+  /** What is known so far. */
+  amounts: Amounts;
 }
 
 /** What someone waits for. */
@@ -179,11 +199,22 @@ export class EditSession {
   async #work(wanted: Wanted): Promise<void> {
     const { signal } = wanted.controller;
     if (signal.aborted) return;
+    const recorded: Recorded = { operation: this.#around.begin('open'), amounts: {} };
     let result: Result<'open' | 'not-raw'>;
     try {
-      result = await this.#tryOpen(wanted);
+      result = await this.#tryOpen(wanted, recorded);
     } catch (thrown) {
       result = failed(toAppError(thrown, 'library-edit'));
+    }
+    const { operation, amounts } = recorded;
+    // Without a RAW, there is nothing to open.
+    if (signal.aborted || (result.ok && result.value === 'not-raw')) operation.end('cancelled');
+    else if (!result.ok) operation.fail(result.error, amounts);
+    else {
+      // The page of the photo is there, but may only say what is wrong.
+      const code = this.#around.getOutcome().error;
+      if (code) operation.fail(new AppError({ code, stage: 'library-edit', message: '' }), amounts);
+      else operation.end('done', amounts);
     }
     if (signal.aborted) {
       // It was too late to stop it.
@@ -202,7 +233,10 @@ export class EditSession {
     if (this.#isEditing) this.#around.closeNext();
   }
 
-  async #tryOpen(wanted: Wanted): Promise<Result<'open' | 'not-raw'>> {
+  async #tryOpen(
+    wanted: Wanted,
+    { operation, amounts }: Recorded,
+  ): Promise<Result<'open' | 'not-raw'>> {
     const { device, sync, status, previews, tryStartEngine, readCopy } = this.#around;
     const { signal } = wanted.controller;
     const before = this.#opened;
@@ -220,12 +254,14 @@ export class EditSession {
     }
     // Both take a while, and need nothing from each other.
     const starting = tryStartEngine();
+    operation.step('files');
     let files = await this.#tryFindFiles(wanted);
     if (!files.ok) return files;
     const edits = previews.store.get().opened.get(wanted.photo)?.photo?.edits;
     let raw = findRaw(files.value, edits?.file);
     if (!raw) return ok('not-raw');
     const { hash } = raw;
+    operation.name(hash);
     const isHere = await device.isHere(hash);
     const wasEdited = device.has(hash);
     const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
@@ -239,7 +275,10 @@ export class EditSession {
     }
     let file = !isHere && raw.copy ? await readCopy(raw.copy, raw.name) : null;
     if (!isHere && !file && !signal.aborted) {
-      const fetched = await this.#tryDownload(wanted, raw, starting);
+      operation.step('download');
+      const startedAt = this.#around.clock.now();
+      const fetched = await this.#tryDownload(wanted, raw, starting, operation);
+      amounts.downloadMs = this.#around.clock.now() - startedAt;
       if (!fetched.ok) {
         const isElsewhere = fetched.error.code === 'ORIGINAL_ELSEWHERE';
         if (!isElsewhere || !queueProblem) return fetched;
@@ -249,9 +288,11 @@ export class EditSession {
       }
       file = fetched.value;
     }
+    operation.step('engine');
     const started = await starting;
     if (!started.ok) return started;
     if (signal.aborted) return ok('open');
+    operation.step('pull');
     // Not before the download, or the steps would be as old as that is long.
     const prepared = await (preparing ?? prepare());
     if (!prepared.ok) return prepared;
@@ -260,10 +301,13 @@ export class EditSession {
     this.#opened = { photo: wanted.photo, hash };
     this.#photos.set(hash, wanted.photo);
     this.#opening = signal;
+    operation.step('load');
     if (file) {
       const opened = await device.openOriginal(hash, file, () => !signal.aborted, cloud);
       if (!opened.ok) return opened;
     } else await device.open(hash);
+    const { timings } = this.#around.getOutcome();
+    if (timings) Object.assign(amounts, { decodeMs: timings.decodeMs, drawMs: timings.prepareMs });
     if (mayBeOld) void sync.pull(hash);
     return ok('open');
   }
@@ -273,6 +317,7 @@ export class EditSession {
     { photo, controller: { signal } }: Wanted,
     raw: ShownFile,
     starting: Promise<Result<null>>,
+    operation: Operation,
   ): Promise<Result<File>> {
     const { status, tryFetch } = this.#around;
     status.set({ step: 'downloading', done: 0, all: raw.size });
@@ -281,9 +326,10 @@ export class EditSession {
     signal.addEventListener('abort', stop);
     void starting.then((started) => started.ok || stop());
     const onBytes = (done: number) => {
+      operation.touch();
       if (!download.signal.aborted) status.set({ done });
     };
-    const fetched = await tryFetch(photo, raw, onBytes, download.signal);
+    const fetched = await tryFetch(photo, raw, onBytes, download.signal, operation.id);
     signal.removeEventListener('abort', stop);
     if (signal.aborted) return fetched;
     status.set({ step: 'preparing' });

@@ -70,3 +70,28 @@ test('nothing comes after the end', () => {
   goTo(60_000);
   assert.deepEqual(kinds(), ['start', 'end']);
 });
+
+test('a long step is not stuck as long as something arrives', () => {
+  const operation = begin('upload', { bytes: 5000 });
+  operation.step('original');
+  for (const time of [20_000, 40_000, 60_000]) {
+    goTo(time);
+    operation.touch();
+  }
+  goTo(89_000);
+  assert.deepEqual(kinds(), ['start']);
+  goTo(95_000);
+  const stuck = events.at(-1);
+  assert.ok(stuck?.is === 'stuck');
+  assert.deepEqual([stuck.step, stuck.ms], ['original', 30_000]);
+  operation.touch();
+  operation.touch();
+  operation.end('done', { missed: 1 });
+  assert.deepEqual(kinds(), ['start', 'stuck', 'moved', 'end']);
+  const [start] = events;
+  assert.ok(start?.is === 'start');
+  assert.equal(start.bytes, 5000);
+  const end = events.at(-1);
+  assert.ok(end?.is === 'end');
+  assert.deepEqual([end.missed, end.slowest, end.slowestMs], [1, 'original', 95_000]);
+});

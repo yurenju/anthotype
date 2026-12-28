@@ -1,13 +1,13 @@
 import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
-import { AppError } from '../../../shared/errors.ts';
-import { failed, ok, type Result } from '../../../shared/result.ts';
 import { device, editor, isReady, offline, soak, useEditor, useOffline } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
+import { collectRecent } from '../diagnostics/diagnostics.ts';
 import type { Backend } from '../engine.ts';
 import type { OfflineState } from '../offline/offline.ts';
 import type { SoakResult } from '../soak.ts';
 import { useStore } from '../store.ts';
+import { CopyDiagnostics } from './CopyDiagnostics.tsx';
 import { ICON } from './icon.ts';
 import type { FileSource } from './PhotoView.tsx';
 import { Popup } from './Popup.tsx';
@@ -67,7 +67,11 @@ export function Menu({ className, choose }: Props) {
       <BackendRow />
       <div className={styles.section}>
         <SoakRow />
-        <DiagnosticsRow />
+        <CopyDiagnostics
+          create={async () =>
+            createDiagnostics(editor.state, soak.store.get().result, await collectRecent())
+          }
+        />
         <Facts />
       </div>
       <nav className={`${styles.section} ${styles.links}`}>
@@ -186,43 +190,6 @@ function describeSoak(result: SoakResult, running: boolean): string {
     `顯示卡中斷 ${result.deviceLosses} 次`,
     `錯誤 ${result.errors.length} 個`,
   ].join('，');
-}
-
-async function tryCopy(text: string): Promise<Result<null>> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return ok(null);
-  } catch (thrown) {
-    return failed(new AppError({ code: 'INTERNAL', stage: 'clipboard', message: String(thrown) }));
-  }
-}
-
-function DiagnosticsRow() {
-  const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
-  const copy = async () => {
-    const text = JSON.stringify(createDiagnostics(editor.state, soak.store.get().result), null, 2);
-    const result = await tryCopy(text);
-    setCopied({ text, ok: result.ok });
-  };
-  return (
-    <>
-      <button type="button" className={styles.row} onClick={copy}>
-        複製診斷資訊
-        <span className={styles.note} role="status">
-          {copied && (copied.ok ? '已複製' : '請手動複製')}
-        </span>
-      </button>
-      {copied && (
-        <textarea
-          className={styles.diagnostics}
-          readOnly
-          aria-label="診斷資訊"
-          value={copied.text}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-      )}
-    </>
-  );
 }
 
 function Facts() {

@@ -31,6 +31,7 @@ export type Commit = Checked<'commit'>;
 
 const SHORT_ID = /^[0-9a-f]{8}$/;
 const RECORD_ID = /^[0-9a-f]{8}-\d{1,8}$/;
+const PLACE = /^[\w-]{1,60}\.(js|ts|tsx):\d{1,7}:\d{1,7}$/;
 const COMMIT = /^([0-9a-f]{7,40}|unknown)$/;
 
 const isMatch =
@@ -44,6 +45,8 @@ const isOneOf =
 
 export const isShortId = isMatch<ShortId>(SHORT_ID);
 export const isCommit = isMatch<Commit>(COMMIT);
+export const isPlace = isMatch<Place>(PLACE);
+export const toErrorName = (name: unknown): ErrorName => (isErrorName(name) ? name : 'other');
 const isNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 const isFlag = (value: unknown): value is boolean => typeof value === 'boolean';
@@ -59,6 +62,18 @@ const isWork = isOneOf([
   'sync-pull',
   /** How an edited photo looks. */
   'sync-picture',
+  /** What someone has chosen, from the card to this device. */
+  'import',
+  /** The images of one file for the library. */
+  'images',
+  /** Whether the library has these files already. */
+  'upload-check',
+  /** Tells the library about files, before they are sent. */
+  'upload-add',
+  /** One file, with its images. */
+  'upload',
+  /** A photo of the library, until someone can edit it. */
+  'open',
 ]);
 const isStep = isOneOf([
   'begin',
@@ -67,22 +82,57 @@ const isStep = isOneOf([
   /** Reads and writes on the device. */
   'device',
   'request',
+  // Of `upload`.
+  'thumbnail',
+  'original',
+  'preview',
+  // Of `open`.
+  /** Waits until it is known which files the photo has. */
+  'files',
+  'download',
+  'engine',
+  /** Decodes it and draws it for the first time. */
+  'load',
+]);
+/** What an error is called. Everything else could come from anywhere. */
+const isErrorName = isOneOf([
+  ...['AbortError', 'AggregateError', 'AppError', 'DataCloneError', 'Error', 'EvalError'],
+  ...['InvalidStateError', 'NetworkError', 'NotAllowedError', 'NotFoundError'],
+  ...['NotReadableError', 'NotSupportedError', 'OperationError', 'QuotaExceededError'],
+  ...['RangeError', 'ReferenceError', 'SecurityError', 'SyntaxError', 'TimeoutError'],
+  ...['TransactionInactiveError', 'TypeError', 'URIError', 'UnknownError'],
+  'other',
 ]);
 export type Work = Checks<typeof isWork>;
 export type WorkStep = Checks<typeof isStep>;
+export type ErrorName = Checks<typeof isErrorName>;
 
 type Checks<Check> = Check extends ((value: unknown) => value is infer T) ? T : never;
 
 const OPERATION = { work: isWork, operation: isShortId, photo: isPhoto };
+/** How much it was. */
+const AMOUNTS = { files: isNumber, photos: isNumber, bytes: isNumber };
+const RESULTS = {
+  /** Of `import`: files that are not on this device. */
+  missed: isNumber,
+  // Of `open`.
+  downloadMs: isNumber,
+  decodeMs: isNumber,
+  /** From the decoded photo to the first picture on the screen. */
+  drawMs: isNumber,
+};
+export type Amounts = { [name in keyof typeof AMOUNTS | keyof typeof RESULTS]?: number };
 const FIELDS = {
   /** Without an `end`, it still runs, or the page was closed. */
-  start: { ...OPERATION, attempt: isNumber },
+  start: { ...OPERATION, ...AMOUNTS, attempt: isNumber },
   /** Nothing has happened for `ms`. */
   stuck: { ...OPERATION, step: isStep, ms: isNumber },
   /** It goes on after it was stuck for `ms`. */
   moved: { ...OPERATION, step: isStep, ms: isNumber },
   end: {
     ...OPERATION,
+    ...AMOUNTS,
+    ...RESULTS,
     attempt: isNumber,
     result: isOneOf(['done', 'failed', 'cancelled']),
     code: isCode,
@@ -102,6 +152,8 @@ const FIELDS = {
     runs: isFlag,
     code: isCode,
   },
+  /** Something that no part of the page has expected. */
+  bug: { name: isErrorName, code: isCode, place: isPlace },
 } as const satisfies Record<string, Record<string, (value: unknown) => boolean>>;
 
 type Fields = typeof FIELDS;

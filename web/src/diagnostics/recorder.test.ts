@@ -66,7 +66,7 @@ test('someone who is not logged in leaves nothing behind, but can copy it', asyn
   device.hide();
   await device.wait(MINUTE);
   assert.deepEqual([device.stored, device.tries], [null, 0]);
-  assert.equal(recorder.recent.length, 2);
+  assert.equal((await recorder.collect()).length, 2);
 });
 
 test('what came before the answer about the login is sent after it', async () => {
@@ -91,7 +91,7 @@ test('a logout removes what was not sent, and ends it', async () => {
   // One more is on its way to the device.
   recorder.record(event);
   await recorder.look();
-  assert.deepEqual([device.stored, recorder.recent.length], [null, 0]);
+  assert.deepEqual([device.stored, (await recorder.collect()).length], [null, 0]);
   recorder.record(event);
   await device.wait(DAY);
   assert.deepEqual([device.stored, device.logged], [null, 0]);
@@ -188,7 +188,7 @@ test('without storage, nothing breaks, and someone can still copy them', async (
   recorder.record(event);
   await device.wait(MINUTE);
   await recorder.look();
-  assert.equal(recorder.recent.length, 1);
+  assert.equal((await recorder.collect()).length, 1);
 });
 
 test('records of the last week stay, but not too many', () => {
@@ -208,4 +208,18 @@ test('old records are removed when the page is opened again', async () => {
   recorder.record(event);
   await settle();
   assert.equal(device.stored?.length, 1);
+});
+
+test('a copy also has what an earlier page could not send, each record once', async () => {
+  device.problem = 'OFFLINE';
+  device.open().record({ is: 'waits', photos: 1 });
+  await device.wait(MINUTE);
+  const recorder = device.open();
+  recorder.record({ is: 'waits', photos: 2 });
+  await device.wait(MINUTE);
+  const photos = (await recorder.collect()).map((record) => 'photos' in record && record.photos);
+  assert.deepEqual(photos, [1, 2]);
+  // The list of someone else is not theirs.
+  device.whose = 'unknown';
+  assert.equal((await recorder.collect()).length, 1);
 });

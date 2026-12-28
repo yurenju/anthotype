@@ -115,9 +115,16 @@ export class Recorder {
     void this.look();
   }
 
-  /** What this page has done, for someone to copy. The last one comes last. */
-  get recent(): readonly DiagnosticRecord[] {
-    return this.#recent;
+  /**
+   * For someone who copies them: what this page has done, and what of this
+   * device has not been sent yet. The last one comes last.
+   */
+  async collect(): Promise<DiagnosticRecord[]> {
+    const { store, whose } = this.#around;
+    const stored = whose() === 'owner' ? await store.tryRead(MAX_KEPT) : null;
+    const all = [...(stored?.ok ? stored.value : []), ...this.#recent];
+    const byId = new Map(all.map((record) => [record.id, record]));
+    return [...byId.values()].toSorted((a, b) => a.at - b.at).slice(-MAX_RECENT);
   }
 
   record = (event: DiagnosticEvent): void => {

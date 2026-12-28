@@ -3,9 +3,11 @@
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { device, editor } from '../app.ts';
-import { tryApi, tryReceive } from '../cloud/api.ts';
+import { tryApi, tryReceive, withOperation } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
+import { begin } from '../diagnostics/diagnostics.ts';
 import { queue } from '../import/queue.ts';
+import { clock } from '../page.ts';
 import { connectEditor, startEngine, startPhotos } from '../start-editor.ts';
 import { syncer } from '../sync/sync.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
@@ -45,7 +47,20 @@ connectEditor();
 export const session = new EditSession({
   ...{ status: editing, device, address, openPanel, openPhoto, switchPhoto, closeNext, previews },
   ...{ sync: syncer, tryStartEngine, readCopy, newIdOf: (photo) => newIdOf(queue, photo) },
-  tryFetch: (...asked) => tryFetchOriginal({ tryApi, tryReceive }, ...asked),
+  tryFetch: (photo, file, onBytes, signal, operation) =>
+    tryFetchOriginal(
+      {
+        tryApi: (path, init) => tryApi(path, withOperation(operation, init)),
+        tryReceive: (path, init, onBytes) =>
+          tryReceive(path, withOperation(operation, init), onBytes),
+      },
+      ...([photo, file, onBytes, signal] as const),
+    ),
+  getOutcome: () => ({
+    error: device.state.open?.problem ?? editor.state.error?.code ?? null,
+    timings: editor.state.timings,
+  }),
+  ...{ begin, clock },
 });
 syncer.connect(device);
 syncer.start();

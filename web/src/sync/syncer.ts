@@ -27,7 +27,7 @@ import type { Author } from '../author.ts';
 import { json, type trySend, withOperation } from '../cloud/api.ts';
 import type { DeviceSurroundings } from '../device/photos.ts';
 import type { DevicePhoto, Records } from '../device/records.ts';
-import { type Begin, type Operation, STUCK_MS } from '../diagnostics/operation.ts';
+import { type Begin, finish, type Operation, STUCK_MS } from '../diagnostics/operation.ts';
 import { hasNoIds, readHistory } from '../history.ts';
 import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
@@ -119,9 +119,6 @@ const describe = (photo: DevicePhoto): SyncedPhoto => ({
   revision: photo.sync?.revision ?? 0,
   isSynced: isSynced(photo),
 });
-
-const finish = (operation: Operation, result: Result<unknown>): void =>
-  result.ok ? operation.end('done') : operation.fail(result.error);
 
 interface Wait {
   tries: number;

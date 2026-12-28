@@ -1,9 +1,11 @@
 // A device with its files, its clock and its tabs, all in memory. Time only
 // passes when a test says so. It does not imitate IndexedDB or OPFS: how these
 // behave is tested in a browser.
+import type { DiagnosticEvent } from '../../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../../shared/result.ts';
 import { cloud as login, tryApi, trySend } from '../../cloud/api.ts';
+import { createBegin } from '../../diagnostics/operation.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import type { Images, ImagesRequest } from '../images.worker.ts';
 import { isPaused, setPaused } from '../pause.ts';
@@ -60,6 +62,9 @@ export class Device {
   /** What becomes of a file that has to be drawn. */
   draw: (request: ImagesRequest) => Promise<Result<Images>> = async () => drawn();
   draws = 0;
+  /** The diagnostic records. */
+  readonly records: DiagnosticEvent[] = [];
+  readonly begin = createBegin((event) => this.records.push(event), this.clock);
   digest = async (bytes: ArrayBuffer): Promise<string> => sha256(new Uint8Array(bytes));
   #activity = 0;
 
@@ -159,6 +164,7 @@ export class Device {
         now: this.clock.now,
         after: (ms, work) => this.clock.after(ms, () => isOpen && work()),
       },
+      begin: this.begin,
     };
     const uploader = new Uploader(around, () => {});
     this.#uploaders.add(uploader);

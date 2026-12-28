@@ -2,6 +2,7 @@
 // tests replace all of it.
 import { tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
+import { begin } from '../diagnostics/diagnostics.ts';
 import { clock, createHold } from '../page.ts';
 import { digest } from '../shrink.ts';
 import type { ChooserSurroundings } from './chooser.ts';
@@ -70,4 +71,5 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
     back: () => history.back(),
   },
   clock,
+  begin,
 };

@@ -72,7 +72,7 @@ export class Page {
 
   constructor(device: Device) {
     this.device = device;
-    const { copies, files, storage, tabs } = device;
+    const { copies, files, storage, tabs, begin } = device;
     const around: CopierSurroundings & ChooserSurroundings = {
       queue: {
         files,
@@ -95,6 +95,7 @@ export class Page {
             })),
           ),
         ) as unknown as Worker,
+      begin,
       prepareImages: () => {},
       measureSpace: async (wanted) => Math.min(wanted, this.freeBytes),
       tryApi,

@@ -6,6 +6,7 @@ import { tryDecodeRaw } from './decoder.ts';
 import type { DeviceSurroundings } from './device/photos.ts';
 import { browser } from './device/surroundings.ts';
 import { createDiagnostics } from './diagnostics.ts';
+import { collectRecent, recordBug } from './diagnostics/diagnostics.ts';
 import { type Backend, curveOutputs, Screen } from './engine.ts';
 import { me } from './me.ts';
 import { completeParams } from './params.ts';
@@ -30,7 +31,8 @@ const api = {
   simulateDeviceLoss: () => editor.simulateDeviceLoss(),
   runSoak: (durationMs?: number) => soak.start(durationMs),
   isOfflineReady: () => offline.state.files === 'ready',
-  getDiagnostics: () => createDiagnostics(editor.state, soak.store.get().result),
+  getDiagnostics: async () =>
+    createDiagnostics(editor.state, soak.store.get().result, await collectRecent()),
 };
 declare global {
   interface Window {
@@ -70,6 +72,9 @@ export const startPhotos = (
       finishEdits: finishWheel,
       closeOverlay,
       say: (text) => showToast(text, 2600),
-      recordBug: (thrown) => editor.recordBug(thrown),
+      recordBug: (thrown) => {
+        editor.recordBug(thrown);
+        recordBug(thrown);
+      },
     },
   });
