@@ -6,11 +6,14 @@ import { redo, reset, undo } from './actions.ts';
 import { editor, toastText } from './app.ts';
 import { cropOf } from './crop-editing.ts';
 import {
+  addPart,
   addShape,
-  deleteMask,
-  invertMask,
+  deleteShape,
+  duplicateMask,
+  invertShape,
   maskEditing,
   maskPlacing,
+  partOf,
   selectMask,
   toggleMask,
   toggleShowing,
@@ -237,7 +240,7 @@ test('masks are turned off, deleted and reset, and all of it can be undone', asy
   toggleMask(mask().id);
   assert.deepEqual([mask().enabled, mask().amounts.exposure], [false, -1]);
   toggleMask(mask().id);
-  deleteMask(mask().id);
+  deleteShape(mask().id, 0);
   assert.equal(params().masks.length, 0);
   assert.deepEqual(steps().slice(2), [
     '線性 1 曝光 -1.00',
@@ -261,7 +264,129 @@ test('the 17th mask is refused with a reason', () => {
   assert.match(toastText() ?? '', /最多 16 個/);
   assert.equal(params(), before);
   assert.equal(steps().length, 17);
+  duplicateMask(mask().id);
+  assert.match(toastText() ?? '', /最多 16 個/);
+  assert.equal(params(), before);
+  // Parts have a limit of their own.
+  for (let i = 0; i < 16; i++) addPart(mask(i).id, 'add', 'linear');
+  const full = params();
+  assert.equal(steps().length, 33);
+  addPart(mask().id, 'subtract', 'radial');
+  assert.match(toastText() ?? '', /合計最多 32 塊/);
+  assert.equal(params(), full);
+  assert.equal(steps().length, 33);
   selectMask(null);
+});
+
+test('a mask is not copied when there is no room for all of its parts', () => {
+  addShape('linear');
+  for (let i = 0; i < 16; i++) addPart(mask().id, 'add', 'linear');
+  const before = params();
+  duplicateMask(mask().id);
+  assert.match(toastText() ?? '', /合計最多 32 塊/);
+  assert.equal(params(), before);
+  addShape('linear');
+  duplicateMask(mask(1).id);
+  assert.equal(params().masks.length, 3);
+});
+
+test('when redo moves the parts, not another one is picked', () => {
+  addShape('linear');
+  const { id } = mask();
+  addPart(id, 'subtract', 'radial');
+  addPart(id, 'add', 'linear');
+  deleteShape(id, 1);
+  undo();
+  selectMask(id, 1);
+  redo();
+  assert.equal(mask().shapes[1]?.kind, 'linear');
+  assert.equal(partOf(mask(), maskEditing()), 0);
+});
+
+test('parts are picked, moved, inverted and deleted on their own', async () => {
+  // Its middle is at 0, -77.
+  addShape('linear');
+  const { id } = mask();
+  const main = gradient();
+  // Beside it, 0.28 * 640 pixels to the right.
+  addPart(id, 'subtract', 'radial');
+  assert.equal(maskEditing().part, 1);
+  const circle = () => {
+    const shape = mask().shapes[1];
+    assert.ok(shape?.kind === 'radial');
+    return shape;
+  };
+  const near = (actual: number, expected: number) =>
+    assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} instead of ${expected}`);
+  near(circle().center[0], 0.5 + 179.2 / 960);
+  near(circle().center[1], 0.35);
+  stage.drag([179.2, -96], [240, 64]);
+  near(circle().center[0], 0.75);
+  near(circle().center[1], 0.6);
+  assert.equal(gradient(), main);
+  // The point of the first one, and back to the other one.
+  stage.down([0, -77]);
+  stage.up([0, -77]);
+  assert.equal(maskEditing().part, 0);
+  stage.down([240, 64]);
+  stage.up([240, 64]);
+  assert.equal(maskEditing().part, 1);
+  invertShape(id, 1);
+  assert.deepEqual([gradient().invert, circle().invert], [false, true]);
+  const softness = softnessAdjustment(id, '線性 1 減去的圓形', 1);
+  editor.setParams(softness.set(params(), 20, { temperature: 5000, tint: 0 }));
+  editor.commit(`${softness.name} 20`);
+  assert.equal(circle().softness, 20);
+  deleteShape(id, 1);
+  assert.deepEqual(mask().shapes, [main]);
+  assert.equal(maskEditing().part, 0);
+  assert.deepEqual(steps().slice(1), [
+    '新增線性 1',
+    '線性 1 減去圓形',
+    '線性 1 減去的圓形 移動',
+    '線性 1 減去的圓形 反轉',
+    '線性 1 減去的圓形 柔邊 20',
+    '刪除線性 1 減去的圓形',
+  ]);
+  undo();
+  assert.equal(circle().softness, 20);
+  // The first one stands for the whole mask.
+  deleteShape(id, 0);
+  assert.equal(params().masks.length, 0);
+  undo();
+  // The parts of another mask cannot be taken: their points are not shown.
+  addShape('linear');
+  stage.down([240, 64]);
+  stage.up([240, 64]);
+  assert.equal(maskEditing().selected, mask(1).id);
+  // When undo takes the picked part away, the first one is used.
+  selectMask(id, 1);
+  for (let i = 0; i < 5; i++) undo();
+  assert.equal(mask().shapes.length, 1);
+  assert.equal(partOf(mask(), maskEditing()), 0);
+});
+
+test('a copy lies beside its mask and is selected', () => {
+  addShape('linear');
+  addPart(mask().id, 'add', 'radial');
+  expose(-1);
+  duplicateMask(mask().id);
+  assert.equal(steps().at(-1), '複製線性 1');
+  assert.equal(maskEditing().selected, mask(1).id);
+  assert.equal(maskEditing().part, 0);
+  assert.equal(maskName(mask(1)), '線性 2');
+  assert.deepEqual(mask(1).amounts, mask().amounts);
+  // By 5% of the 640 pixels.
+  assert.deepEqual(ends(1), [
+    [32, -160],
+    [32, 70],
+  ]);
+  const [, first] = mask().shapes;
+  const [, second] = mask(1).shapes;
+  assert.ok(first?.kind === 'radial' && second?.kind === 'radial');
+  assert.ok(Math.abs(second.center[1] - first.center[1] - 0.05) < 1e-9);
+  undo();
+  assert.equal(params().masks.length, 1);
 });
 
 // The last one, because the choice stays.
@@ -315,11 +440,11 @@ test('a circle is moved, resized, turned and inverted, and its fading changed', 
   // From above the middle to the right of it.
   stage.drag([48, -200], [248, 0]);
   near(shape().angle, 90);
-  invertMask(mask().id);
+  invertShape(mask().id, 0);
   assert.equal(shape().invert, true);
 
   await settle();
-  const softness = softnessAdjustment(mask().id, maskName(mask()));
+  const softness = softnessAdjustment(mask().id, maskName(mask()), 0);
   editor.setParams(softness.set(params(), 20, { temperature: 5000, tint: 0 }));
   editor.commit(`${softness.name} ${softness.format(20)}`);
   // It has to be seen while its edge changes.

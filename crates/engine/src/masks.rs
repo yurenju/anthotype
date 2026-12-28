@@ -12,6 +12,8 @@ use std::ops::RangeInclusive;
 /// Limits of the shader, which has room for as many. Never lower them: photos
 /// that were stored with more would not open anymore.
 pub const MASKS: usize = 16;
+/// In all masks together.
+pub const SHAPES: usize = 32;
 
 /// A photo is 1 wide and high. Masks may reach out of it, but not without end.
 const PLACE_RANGE: RangeInclusive<f64> = -10.0..=10.0;
@@ -24,12 +26,13 @@ const SHARPEST: f64 = 0.002;
 /// What a temperature of 100 does: the photo becomes as much warmer as when the
 /// light is said to be bluer by this many mired. Compared with Lightroom.
 const TEMPERATURE_MIRED: f64 = 120.0;
-/// The same for the tint, in its unit for the whole photo.
+/// The same for the tint, in its unit for the whole photo. Estimated: there was no
+/// photo to compare.
 const TINT: f64 = 60.0;
 /// The light that both start from.
 const LIGHT: f64 = 5500.0;
 
-/// One set of edits, and where it applies.
+/// One set of edits, and the shapes that say where it applies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mask {
@@ -38,7 +41,8 @@ pub struct Mask {
     pub number: u32,
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// Exactly one, for now.
+    /// The first one is always added. The others change what is there already, in
+    /// their order.
     pub shapes: Vec<MaskShape>,
     #[serde(default)]
     pub amounts: MaskAmounts,
@@ -90,6 +94,7 @@ pub enum MaskShape {
 pub enum MaskOp {
     #[default]
     Add,
+    Subtract,
 }
 
 /// On top of the edits of the whole photo. Overlapping masks add up.
@@ -125,14 +130,24 @@ pub(crate) fn check(masks: &[Mask]) -> Result<()> {
             "masks has {count}, expected up to {MASKS}"
         )));
     }
+    let shapes: usize = masks.iter().map(|mask| mask.shapes.len()).sum();
+    if shapes > SHAPES {
+        return Err(invalid(format!(
+            "masks has {shapes} shapes, expected up to {SHAPES}"
+        )));
+    }
     for (i, mask) in masks.iter().enumerate() {
         let name = format!("masks[{i}]");
         mask.amounts.check(&format!("{name}.amounts"))?;
-        let [shape] = mask.shapes.as_slice() else {
-            let count = mask.shapes.len();
-            return Err(invalid(format!("{name}.shapes has {count}, expected 1")));
+        let Some(first) = mask.shapes.first() else {
+            return Err(invalid(format!("{name}.shapes is empty")));
         };
-        shape.check(&format!("{name}.shapes[0]"))?;
+        if first.op() != MaskOp::Add {
+            return Err(invalid(format!("{name}.shapes[0].op has to be add")));
+        }
+        for (j, shape) in mask.shapes.iter().enumerate() {
+            shape.check(&format!("{name}.shapes[{j}]"))?;
+        }
     }
     Ok(())
 }
@@ -170,6 +185,12 @@ impl MaskAmounts {
 }
 
 impl MaskShape {
+    fn op(&self) -> MaskOp {
+        match self {
+            Self::Linear { op, .. } | Self::Radial { op, .. } => *op,
+        }
+    }
+
     fn check(&self, name: &str) -> Result<()> {
         let check_place = |field: &str, place: &[f64; 2]| {
             for (i, value) in place.iter().enumerate() {
@@ -208,18 +229,24 @@ impl MaskShape {
 /// Same as in develop.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuShape {
+pub(crate) struct GpuShape {
     across: [f32; 3],
     start: f32,
     down: [f32; 3],
-    inverted: u32,
+    flags: u32,
 }
+
+const INVERTED: u32 = 1;
+const SUBTRACTED: u32 = 2;
 
 /// Same as in develop.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuMask {
-    shape: GpuShape,
+    /// Which of the shapes are its own: from the first one to before the end.
+    first: u32,
+    end: u32,
+    unused: [u32; 2],
     light: [f32; 4],
     color: [f32; 4],
     effects: [f32; 4],
@@ -233,6 +260,7 @@ pub(crate) struct GpuMasks {
     /// The one that is painted over the picture, or -1.
     pub shown: i32,
     pub masks: [GpuMask; MASKS],
+    pub shapes: [GpuShape; SHAPES],
 }
 
 impl GpuMasks {
@@ -242,21 +270,25 @@ impl GpuMasks {
             count: 0,
             shown: -1,
             masks: bytemuck::Zeroable::zeroed(),
+            shapes: bytemuck::Zeroable::zeroed(),
         };
         let upright = Upright::new(photo, orientation);
         let (on, off): (Vec<_>, Vec<_>) = masks.iter().partition(|mask| mask.enabled);
         out.count = on.len() as u32;
+        let mut first = 0;
         for (place, mask) in out.masks.iter_mut().zip(on.into_iter().chain(off)) {
             let amounts = if mask.enabled {
                 mask.amounts
             } else {
                 MaskAmounts::default()
             };
-            // `check` made sure that there is one.
-            let [shape] = mask.shapes.as_slice() else {
-                continue;
-            };
-            *place = amounts.for_gpu(shape.for_gpu(&upright));
+            // `check` made sure that there is room for all of them.
+            let end = first + mask.shapes.len();
+            for (place, shape) in out.shapes[first..end].iter_mut().zip(&mask.shapes) {
+                *place = shape.for_gpu(&upright);
+            }
+            *place = amounts.for_gpu(first as u32, end as u32);
+            first = end;
         }
         out
     }
@@ -280,12 +312,14 @@ impl GpuMasks {
 }
 
 impl MaskAmounts {
-    fn for_gpu(&self, shape: GpuShape) -> GpuMask {
+    fn for_gpu(&self, first: u32, end: u32) -> GpuMask {
         let amounts = |v: [f64; 4]| v.map(|v| (v / 100.0) as f32);
         let light = [self.contrast, self.highlights, self.shadows];
         let [contrast, highlights, shadows] = light.map(|v| (v / 100.0) as f32);
         GpuMask {
-            shape,
+            first,
+            end,
+            unused: [0; 2],
             light: [self.exposure as f32, contrast, highlights, shadows],
             color: amounts([self.whites, self.blacks, self.temperature, self.tint]),
             effects: amounts([self.saturation, self.texture, self.clarity, self.dehaze]),
@@ -335,10 +369,13 @@ impl Upright {
 
 impl MaskShape {
     fn for_gpu(&self, photo: &Upright) -> GpuShape {
+        let (Self::Linear { invert, .. } | Self::Radial { invert, .. }) = self;
+        let mut flags = if *invert { INVERTED } else { 0 };
+        if self.op() == MaskOp::Subtract {
+            flags |= SUBTRACTED;
+        }
         match self {
-            Self::Linear {
-                invert, from, to, ..
-            } => {
+            Self::Linear { from, to, .. } => {
                 let (from, to) = (photo.at(*from), photo.at(*to));
                 let (x, y) = (to[0] - from[0], to[1] - from[1]);
                 let length = x * x + y * y;
@@ -346,11 +383,10 @@ impl MaskShape {
                     across: photo.row(from, [x / length, y / length]),
                     start: -1.0,
                     down: [0.0; 3],
-                    inverted: (*invert).into(),
+                    flags,
                 }
             }
             Self::Radial {
-                invert,
                 center,
                 radius,
                 angle,
@@ -363,7 +399,7 @@ impl MaskShape {
                     across: photo.row(center, [cos / radius[0], sin / radius[0]]),
                     start: (1.0 - (softness / 100.0).max(SHARPEST)) as f32,
                     down: photo.row(center, [-sin / radius[1], cos / radius[1]]),
-                    inverted: (*invert).into(),
+                    flags,
                 }
             }
         }

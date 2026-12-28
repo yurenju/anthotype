@@ -1,7 +1,15 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
+import { newLinear, newRadial } from './masks.ts';
 import { UpdateMeter } from './meter.ts';
-import { completeAmounts, completeMix, type CurvePoint, type Mask, MOST_MASKS } from './params.ts';
+import {
+  completeAmounts,
+  completeMix,
+  type CurvePoint,
+  type Mask,
+  MOST_MASKS,
+  MOST_SHAPES,
+} from './params.ts';
 import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
@@ -43,7 +51,7 @@ const bent = (by: number): CurvePoint[] => [
   [1, 1],
 ];
 
-/** As many masks as there can be, side by side, with something in every slider. */
+/** As many masks and shapes as there can be, side by side, with something in every slider. */
 const manyMasks = (wave: (speed: number) => number): Mask[] =>
   Array.from({ length: MOST_MASKS }, (_, i) => {
     const amount = Math.round(40 * wave(0.4 + i / 20));
@@ -52,7 +60,11 @@ const manyMasks = (wave: (speed: number) => number): Mask[] =>
       id: `${i}`,
       number: i + 1,
       enabled: true,
-      shapes: [{ op: 'add', invert: false, kind: 'linear', from: [x, 0.2], to: [x + 0.1, 0.8] }],
+      shapes: Array.from({ length: MOST_SHAPES / MOST_MASKS }, (_, part) =>
+        part % 2 === 0
+          ? newLinear([x, 0.2], [x + 0.1, 0.8])
+          : { ...newRadial({ center: [x, 0.5], radius: [0.2, 0.1], angle: 30 }), op: 'subtract' },
+      ),
       amounts: completeAmounts({
         ...{ exposure: amount / 100, contrast: amount, highlights: amount, shadows: -amount },
         ...{ whites: amount, blacks: -amount, temperature: amount, tint: -amount },

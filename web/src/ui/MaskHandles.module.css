@@ -33,3 +33,31 @@
   stroke: var(--color-thumb);
   stroke-width: 2;
 }
+
+/* Shapes of the same mask that are not selected. */
+.faint {
+  opacity: 0.45;
+}
+
+.dots,
+.dotsShadow {
+  stroke: var(--color-thumb);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0 8;
+}
+
+.dotsShadow {
+  stroke: var(--color-handle-shadow);
+  stroke-width: 5;
+}
+
+.sign,
+.darkSign {
+  stroke: var(--color-thumb);
+  stroke-width: 2;
+}
+
+.darkSign {
+  stroke: var(--color-on-primary);
+}

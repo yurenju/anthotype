@@ -4,7 +4,7 @@ use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::details::Details;
 use crate::gpu::Gpu;
 use crate::haze::Haze;
-use crate::masks::{self, GpuMask, GpuMasks, MASKS};
+use crate::masks::{self, GpuMask, GpuMasks, GpuShape, MASKS, SHAPES};
 use crate::params::Params;
 use crate::pass::Pass;
 use crate::stages::Stage;
@@ -267,6 +267,7 @@ struct Uniforms {
     warmer: [f32; 4],
     more_magenta: [f32; 4],
     masks: [GpuMask; MASKS],
+    shapes: [GpuShape; SHAPES],
 }
 
 pub(crate) struct Develop {
@@ -406,6 +407,7 @@ impl Develop {
             warmer,
             more_magenta,
             masks: settings.masks.masks,
+            shapes: settings.masks.shapes,
         };
         let inputs = [
             preview,

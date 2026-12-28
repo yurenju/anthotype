@@ -101,9 +101,10 @@ struct Uniforms {
     warmer: vec4f,
     more_magenta: vec4f,
     masks: array<Mask, 16>,
+    shapes: array<Shape, 32>,
 }
 
-// Where a mask applies.
+// A part of where a mask applies.
 struct Shape {
     // Turns a place in the photo, from 0 to 1, into how far it is along the
     // gradient: 0 where it starts to fade, and 1 where nothing is left. For an
@@ -112,12 +113,17 @@ struct Shape {
     // Where an ellipse starts to fade, from the center. -1 for a gradient.
     start: f32,
     down: vec3f,
-    inverted: u32,
+    // Of INVERTED and SUBTRACTED.
+    flags: u32,
 }
+const INVERTED: u32 = 1u;
+const SUBTRACTED: u32 = 2u;
 
 // Edits of a part of the photo, on the same scales as those of the whole.
 struct Mask {
-    shape: Shape,
+    // Which of the shapes are its own: from the first one to before the end.
+    first: u32,
+    end: u32,
     // Exposure in stops, contrast, highlights, shadows.
     light: vec4f,
     // Whites, blacks, temperature, tint.
@@ -591,7 +597,23 @@ fn share_of(shape: Shape, place: vec3f) -> f32 {
     } else {
         gone = smoothstep(shape.start, 1.0, length(vec2f(across, dot(shape.down, place))));
     }
-    return select(1.0 - gone, gone, shape.inverted == 1u);
+    return select(1.0 - gone, gone, (shape.flags & INVERTED) != 0u);
+}
+
+// How much of all shapes of a mask there is. Where two overlap, it is not twice
+// as much.
+fn share_of_all(mask: Mask, place: vec3f) -> f32 {
+    var share = 0.0;
+    for (var i = mask.first; i < mask.end; i++) {
+        let shape = u.shapes[i];
+        let other = 1.0 - share_of(shape, place);
+        if (shape.flags & SUBTRACTED) != 0u {
+            share *= other;
+        } else {
+            share = 1.0 - (1.0 - share) * other;
+        }
+    }
+    return share;
 }
 
 fn collect_edits(at: vec2f) {
@@ -607,7 +629,7 @@ fn collect_edits(at: vec2f) {
     var effects = vec4f(u.saturation, u.texture, u.clarity, u.dehaze);
     let place = vec3f(at, 1.0);
     for (var i = 0u; i < u.mask_count; i++) {
-        let share = share_of(u.masks[i].shape, place);
+        let share = share_of_all(u.masks[i], place);
         if i32(i) == u.shown_mask {
             painted = share;
         }

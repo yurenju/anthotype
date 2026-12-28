@@ -8,6 +8,7 @@ import {
   type MaskAmount,
   type MaskShape,
   MOST_MASKS,
+  MOST_SHAPES,
   type Params,
   type Place,
   type RadialShape,
@@ -25,7 +26,27 @@ export const maskName = (mask: Pick<Mask, 'number' | 'shapes'>): string =>
 export const findMask = ({ masks }: Params, id: string | null): Mask | undefined =>
   masks.find((mask) => mask.id === id);
 
-export const isFull = ({ masks }: Params): boolean => masks.length >= MOST_MASKS;
+export const OPS = { add: '增加', subtract: '減去' } satisfies Record<MaskShape['op'], string>;
+
+/** What the list calls a shape after the first one. */
+export const partName = ({ op, kind }: Pick<MaskShape, 'op' | 'kind'>): string =>
+  `${OPS[op]}${KINDS[kind]}`;
+
+/** What steps call a shape: the name of its mask, and for a later one also its own. */
+export function shapeName(mask: Mask, part: number): string {
+  const shape = part > 0 ? mask.shapes[part] : undefined;
+  return shape ? `${maskName(mask)} ${OPS[shape.op]}的${KINDS[shape.kind]}` : maskName(mask);
+}
+
+/** Whether there can be as many more, or what there are too many of. */
+export function roomFor(
+  { masks }: Params,
+  more: { masks: number; shapes: number },
+): 'yes' | 'masks' | 'shapes' {
+  if (masks.length + more.masks > MOST_MASKS) return 'masks';
+  const shapes = masks.reduce((sum, mask) => sum + mask.shapes.length, more.shapes);
+  return shapes > MOST_SHAPES ? 'shapes' : 'yes';
+}
 
 export const newLinear = (from: Place, to: Place): LinearShape => ({
   op: 'add',
@@ -45,13 +66,25 @@ export const newRadial = (
   softness: 50,
 });
 
-/** A mask that changes nothing yet. Names of masks that are gone can come back only at the end. */
-export function addMask(params: Params, id: string, shape: MaskShape): Params {
-  const same = params.masks.filter((mask) => kindOf(mask) === shape.kind);
-  const number = Math.max(0, ...same.map((mask) => mask.number)) + 1;
-  const mask: Mask = { id, number, enabled: true, shapes: [shape], amounts: completeAmounts() };
-  return { ...params, masks: [...params.masks, mask] };
+/** Names of masks that are gone can come back only at the end. */
+function withMask(params: Params, mask: Omit<Mask, 'number'>): Params {
+  const same = params.masks.filter((other) => kindOf(other) === kindOf(mask));
+  const number = Math.max(0, ...same.map((other) => other.number)) + 1;
+  const { id, ...rest } = mask;
+  return { ...params, masks: [...params.masks, { id, number, ...rest }] };
 }
+
+/** A mask that changes nothing yet. */
+export const addMask = (params: Params, id: string, shape: MaskShape): Params =>
+  withMask(params, { id, enabled: true, shapes: [shape], amounts: completeAmounts() });
+
+/** The same again with other shapes, such as the same ones at another place. */
+export const copyMask = (
+  params: Params,
+  id: string,
+  { enabled, amounts }: Mask,
+  shapes: readonly MaskShape[],
+): Params => withMask(params, { id, enabled, shapes, amounts });
 
 export const removeMask = (params: Params, id: string): Params => ({
   ...params,
@@ -62,6 +95,12 @@ export const changeMask = (params: Params, id: string, change: Partial<Mask>): P
   ...params,
   masks: params.masks.map((mask) => (mask.id === id ? { ...mask, ...change } : mask)),
 });
+
+/** `next` is what the shape becomes. Without one, it is gone. */
+export const changeShape = (params: Params, id: string, part: number, next?: MaskShape): Params => {
+  const shapes = findMask(params, id)?.shapes ?? [];
+  return changeMask(params, id, { shapes: shapes.toSpliced(part, 1, ...(next ? [next] : [])) });
+};
 
 /** Labels like those of the whole photo. */
 const GROUPS = {
@@ -109,9 +148,9 @@ export function maskAdjustments(
 }
 
 /** The slider for how far an ellipse fades. On a phone, nothing else names it. */
-export function softnessAdjustment(id: string, name: string): Adjustment {
+export function softnessAdjustment(id: string, name: string, part: number): Adjustment {
   const find = (params: Params) => {
-    const shape = findMask(params, id)?.shapes[0];
+    const shape = findMask(params, id)?.shapes[part];
     return shape?.kind === 'radial' ? shape : null;
   };
   return {
@@ -125,7 +164,7 @@ export function softnessAdjustment(id: string, name: string): Adjustment {
     get: (params) => find(params)?.softness ?? 50,
     set: (params, softness) => {
       const shape = find(params);
-      return shape ? changeMask(params, id, { shapes: [{ ...shape, softness }] }) : params;
+      return shape ? changeShape(params, id, part, { ...shape, softness }) : params;
     },
     format: (value) => value.toFixed(0),
   };
@@ -135,8 +174,13 @@ export function softnessAdjustment(id: string, name: string): Adjustment {
  * How much a mask applies at a place, from 0 to 1. For its small picture: the
  * engine has its own, in crates/engine/src/develop.wgsl.
  */
-export function coverage({ shapes: [shape] }: Mask, photo: Size, place: Place): number {
-  if (!shape) return 0;
+export const coverage = ({ shapes }: Mask, photo: Size, place: Place): number =>
+  shapes.reduce((before, shape) => {
+    const other = 1 - shareOf(shape, photo, place);
+    return shape.op === 'add' ? 1 - (1 - before) * other : before * other;
+  }, 0);
+
+function shareOf(shape: MaskShape, photo: Size, place: Place): number {
   const gone = shape.kind === 'linear' ? along(shape, photo, place) : outside(shape, photo, place);
   const t = clamp(gone, 0, 1);
   const share = 1 - t * t * (3 - 2 * t);

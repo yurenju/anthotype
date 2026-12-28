@@ -227,7 +227,11 @@ test('photos look the same as on the command line', async ({ page, backend }, te
         {
           id: 'a',
           number: 1,
-          shapes: [{ kind: 'linear', from: [0.2, 0.3], to: [0.9, 0.7] }],
+          shapes: [
+            { kind: 'linear', from: [0.2, 0.3], to: [0.9, 0.7] },
+            { op: 'subtract', kind: 'radial', center: [0.4, 0.4], radius: [0.3, 0.15], angle: 20 },
+            { op: 'add', invert: true, kind: 'radial', center: [0.5, 0.5], radius: [0.5, 0.4] },
+          ],
           amounts: { exposure: 0.8, temperature: -50, tint: 30, clarity: -40 },
         },
       ],

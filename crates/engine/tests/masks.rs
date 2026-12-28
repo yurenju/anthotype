@@ -285,6 +285,91 @@ fn an_inverted_gradient_is_the_same_as_one_the_other_way() {
     assert!(largest_difference(&turned, &other) <= 1);
 }
 
+fn subtracted(mut shape: MaskShape) -> MaskShape {
+    let (MaskShape::Linear { op, .. } | MaskShape::Radial { op, .. }) = &mut shape;
+    *op = MaskOp::Subtract;
+    shape
+}
+
+#[test]
+fn shapes_are_added_and_taken_away_in_their_order() {
+    let mut engine = load((240, 160), 1, gray);
+    // Along x. All of them fade at the same places.
+    let line =
+        |from: f64, to: f64| linear([from, 0.5], [to, 0.5], exposure(-2.0)).shapes[0].clone();
+    let left_side = line(0.3, 0.7);
+    let right_side = line(0.9, 0.4);
+    let circle = radial([0.5, 0.5], [0.3, 0.3], 0.0, 100.0).shapes[0].clone();
+    let inverted_circle = inverted(radial([0.5, 0.5], [0.3, 0.3], 0.0, 100.0)).shapes[0].clone();
+    let share_left = |x: f64| left((x - 0.3) / 0.4);
+    let share_right = |x: f64| left((x - 0.9) / -0.5);
+    let share_circle = |x: f64| left((x - 0.5).abs() / 0.3);
+    type Share<'a> = &'a dyn Fn(f64) -> f64;
+    let cases: [(&str, Vec<MaskShape>, Share); 6] = [
+        ("added", vec![left_side.clone(), right_side.clone()], &|x| {
+            1.0 - (1.0 - share_left(x)) * (1.0 - share_right(x))
+        }),
+        (
+            "taken away",
+            vec![left_side.clone(), subtracted(circle.clone())],
+            &|x| share_left(x) * (1.0 - share_circle(x)),
+        ),
+        (
+            "inverted",
+            vec![left_side.clone(), subtracted(inverted_circle)],
+            &|x| share_left(x) * share_circle(x),
+        ),
+        (
+            "added after",
+            vec![
+                left_side.clone(),
+                subtracted(circle.clone()),
+                right_side.clone(),
+            ],
+            &|x| {
+                let before = share_left(x) * (1.0 - share_circle(x));
+                1.0 - (1.0 - before) * (1.0 - share_right(x))
+            },
+        ),
+        (
+            "added before",
+            vec![left_side.clone(), right_side, subtracted(circle)],
+            &|x| {
+                let before = 1.0 - (1.0 - share_left(x)) * (1.0 - share_right(x));
+                before * (1.0 - share_circle(x))
+            },
+        ),
+        // 32 are as many as there may be.
+        ("the same again", vec![line(-2.0, -1.0); 31], &|x| {
+            share_left(x)
+        }),
+    ];
+    for (name, mut shapes, share) in cases {
+        if name == "the same again" {
+            shapes.push(left_side.clone());
+        }
+        let mut mask = linear([0.0; 2], [1.0; 2], exposure(-2.0));
+        mask.shapes = shapes;
+        // Another one before it and one behind, which have shapes of their own.
+        let mut masks = vec![mask];
+        if name != "the same again" {
+            masks.insert(0, nowhere(exposure(1.0)));
+            masks.push(nowhere(exposure(1.0)));
+        }
+        let image = render(&mut engine, masked(masks));
+        for x in (0..240).step_by(5) {
+            let share = share((f64::from(x) + 0.5) / 240.0);
+            let expected = encode(GRAY * (-2.0 * share).exp2());
+            // In the middle of the height, half a pixel away from the center.
+            assert_near(
+                pixel(&image, x, 80),
+                [expected; 3],
+                &format!("{name} at {x}"),
+            );
+        }
+    }
+}
+
 /// Where TIFF 6.0 puts a stored place, in a photo of this size, for each value
 /// of the tag.
 fn orient(orientation: u8, (x, y): (f64, f64), (w, h): (f64, f64)) -> (f64, f64) {
@@ -493,6 +578,9 @@ fn only_the_screen_shows_where_a_mask_is() {
     let mut off = linear([0.5, 0.4], [0.5, 0.6], exposure(-2.0));
     off.enabled = false;
     let mut other = everywhere(exposure(-2.0));
+    other
+        .shapes
+        .push(everywhere(exposure(0.0)).shapes[0].clone());
     other.enabled = false;
     let top = linear([0.5, 0.4], [0.5, 0.6], nothing);
     let bottom = linear([0.5, 0.6], [0.5, 0.4], nothing);

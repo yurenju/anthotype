@@ -34,6 +34,6 @@ pub use engine::{Engine, Rgba8Image};
 pub use full_size::{FullSize, TILE_ROWS};
 pub use gpu::{Backend, DeviceHandle, GpuInfo};
 pub use histogram::{HISTOGRAM_BINS, Histogram, Tones};
-pub use masks::{MASKS, Mask, MaskAmounts, MaskOp, MaskShape};
+pub use masks::{MASKS, Mask, MaskAmounts, MaskOp, MaskShape, SHAPES};
 pub use params::{Params, WhiteBalance};
 pub use stages::{Stage, StageImage};

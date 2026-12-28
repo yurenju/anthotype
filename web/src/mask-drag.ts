@@ -1,6 +1,6 @@
 import { clamp } from './clamp.ts';
 import { boxOf, rotate } from './crop.ts';
-import { inEllipse } from './masks.ts';
+import { inEllipse, newLinear, newRadial } from './masks.ts';
 import type { Crop, LinearShape, MaskShape, Place, RadialShape } from './params.ts';
 import type { Point, Size, View } from './view.ts';
 
@@ -78,6 +78,60 @@ export function firstRadial(
   const radius = (0.26 * Math.min(width, height)) / longSide;
   const angle = angleTo(center, toPhoto({ x: 0, y: -1 }), photo);
   return { center, radius: [radius, radius], angle };
+}
+
+/** How far a new part is moved sideways, for its point not to cover the one of its mask. */
+const ASIDE = 0.28;
+
+/** How a shape lies that is added to a mask or taken away from it. */
+export function firstPart(
+  kind: MaskShape['kind'],
+  op: MaskShape['op'],
+  main: MaskShape,
+  crop: Crop,
+  photo: Size,
+): MaskShape {
+  const { width, height, longSide, toPhoto, toStage } = pictureOf(crop, photo);
+  const small = Math.min(width, height);
+  if (kind === 'linear') {
+    const x = ASIDE * small;
+    const [from, to] = [toPhoto({ x, y: -0.36 * height }), toPhoto({ x, y: 0.12 * height })];
+    return { ...newLinear(from, to), op };
+  }
+  const at = { x: 0, y: -0.15 * height };
+  if (main.kind === 'radial') {
+    // Still inside of the crop, when the mask is not.
+    const middle = toStage(main.center);
+    at.x = clamp(middle.x, -width / 2, width / 2);
+    at.y = clamp(middle.y, -height / 2, height / 2);
+  }
+  // An ellipse that is added on top of another one changes nothing. One that is
+  // taken away makes a ring.
+  if (op === 'add' || main.kind === 'linear') at.x += (at.x > 0.1 * width ? -1 : 1) * ASIDE * small;
+  const radius = (0.16 * small) / longSide;
+  const { angle } = firstRadial(crop, photo);
+  return { ...newRadial({ center: toPhoto(at), radius: [radius, radius], angle }), op };
+}
+
+/** The shapes of a mask a bit aside, so that a copy can be seen. */
+export function movedAside(shapes: readonly MaskShape[], crop: Crop, photo: Size): MaskShape[] {
+  const [main] = shapes;
+  if (!main) return [];
+  const { width, height, toPhoto, toStage } = pictureOf(crop, photo);
+  const step = 0.05 * Math.min(width, height);
+  const middle = toStage(middleOf(main));
+  // Not out of the picture.
+  const right = middle.x > 0.4 * width ? -step : step;
+  const down = middle.y > 0.4 * height ? -step : step;
+  const move = (place: Place): Place => {
+    const { x, y } = toStage(place);
+    return toPhoto({ x: x + right, y: y + down });
+  };
+  return shapes.map((shape) =>
+    shape.kind === 'linear'
+      ? { ...shape, from: move(shape.from), to: move(shape.to) }
+      : { ...shape, center: move(shape.center) },
+  );
 }
 
 export function middleOf(shape: MaskShape): Place {
