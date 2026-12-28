@@ -10,6 +10,9 @@ export const SMALL_EDGE = 2048;
 /** The choice about the place, on this device. Without it, there is none in a file. */
 const PLACE_KEY = 'anthotype.export-place';
 
+/** Chrome on Android refuses to share more, and only says so afterwards. */
+const MAX_SHARED_BYTES = 50 * 1024 * 1024;
+
 export type ExportSize = 'full' | 'small';
 
 export interface ExportState {
@@ -153,7 +156,8 @@ export class Exporter {
     }
     const name = exportName(this.#editor.fileName);
     const file = new File([result.value], name, { type: result.value.type });
-    this.store.set({ step: 'done', file, canShare: this.#around.canShare(file) });
+    const canShare = file.size <= MAX_SHARED_BYTES && this.#around.canShare(file);
+    this.store.set({ step: 'done', file, canShare });
     if (saveAtOnce) this.save();
   }
 
@@ -171,7 +175,7 @@ export class Exporter {
     const { file } = this.state;
     if (!file) return;
     this.#around.save(file);
-    this.store.set({ saved: true });
+    this.store.set({ saved: true, shareFailed: false });
   }
 
   /** Opens the menu of the system with other apps. */

@@ -240,8 +240,9 @@ impl WebEngine {
     }
 
     /// Starts a JPEG of the current picture. `samples` are those that the photo
-    /// was loaded from. All of `shot_json`, a `Shot`, gets into the file. Then call `exportNext` until it returns nothing, and
-    /// `endExport`, also after an error. Nothing else may be drawn in between.
+    /// was loaded from. All of `shot_json`, a `Shot`, gets into the file. Then
+    /// call `exportNext` until it returns nothing, and `endExport`, also after
+    /// an error. Nothing else may be drawn in between.
     #[wasm_bindgen(js_name = startExport)]
     pub fn start_export(
         &mut self,

@@ -211,9 +211,20 @@ test('closing the menu for sharing is no error, but a failure is', async () => {
   await page.share();
   assert.equal(page.state.shareFailed, true);
   assert.match(editor.state.recentErrors[0]?.message ?? '', /NotAllowedError/);
+  page.save();
+  assert.equal(page.state.shareFailed, false);
+  await page.share();
   inMenu = () => {};
   await page.share();
   assert.equal(page.state.shareFailed, false);
+});
+
+test('a file that is too large for other apps can only be saved', async () => {
+  gpus.pieceBytes = 50 * 1024 * 1024;
+  page.open();
+  await page.start(false);
+  assert.equal(page.state.canShare, false);
+  assert.equal(page.state.step, 'done');
 });
 
 test('without such a menu, the file can only be saved', async () => {

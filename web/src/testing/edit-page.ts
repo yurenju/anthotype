@@ -110,6 +110,7 @@ export class FakeScreen {
       await this.#gpus.whileExporting?.(this.#export.done);
       this.#check();
       if (this.#export.done > PIECES) return;
+      if (this.#export.done === 2) return new Uint8Array(this.#gpus.pieceBytes);
       // Which picture it is, instead of a JPEG.
       const { longEdge, shot, done } = this.#export;
       const text = done === 1 ? JSON.stringify({ longEdge, shot, params: this.#params }) : '';
@@ -137,6 +138,8 @@ class Gpus {
   /** All that were opened. */
   readonly screens: FakeScreen[] = [];
   whileLoading: (() => void | Promise<void>) | null = null;
+  /** Size of the second piece of an export. */
+  pieceBytes = 0;
   /** Gets the number of the piece, from 1. */
   whileExporting: ((piece: number) => void | Promise<void>) | null = null;
   /** Where someone pressed, as a share of the photo. */

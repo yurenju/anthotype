@@ -50,3 +50,29 @@ impl fmt::Debug for Place {
         f.write_str("Place(hidden)")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `web/src/editor.ts` takes the place out by this name.
+    #[test]
+    fn the_page_finds_the_place() {
+        let json = serde_json::to_value(Shot::default()).unwrap();
+        assert_eq!(json.get("place"), Some(&serde_json::Value::Null));
+        let shot = Shot {
+            place: Some(Place {
+                latitude: [[1, 1]; 3],
+                is_south: false,
+                longitude: [[2, 1]; 3],
+                is_west: false,
+                altitude: None,
+                is_below_sea: false,
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&shot).unwrap();
+        assert!(json["place"].is_object());
+        assert_eq!(serde_json::from_value::<Shot>(json).unwrap(), shot);
+    }
+}

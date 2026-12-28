@@ -78,7 +78,7 @@ fn details(shot: &Shot) -> Directory {
     add(EXPOSURE_TIME, shot.exposure_time.map(fraction));
     add(APERTURE, shot.aperture.map(fraction));
     // Higher ones do not fit, and are in another field as well.
-    let high = shot.iso.filter(|iso| *iso >= u32::from(u16::MAX));
+    let high = shot.iso.filter(|iso| *iso > u32::from(u16::MAX));
     add(
         ISO,
         shot.iso
