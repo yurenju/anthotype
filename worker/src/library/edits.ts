@@ -28,19 +28,32 @@ interface EditsRow {
   current: number;
   edited_at: number;
   pictured: string | null;
+  /** The steps are for a RAW and this is none, or the other way round. */
+  is_apart: 0 | 1;
 }
+
+/**
+ * The numbers in the steps of a RAW mean something else for an image, so they
+ * never mix. Files of the same kind share them. Not before the first write,
+ * because until then nothing counts.
+ */
+const IS_APART = `ifnull(revision > 0
+  AND (files.kind = 'raw') <> (SELECT edited.kind = 'raw' FROM files AS edited
+                               WHERE edited.hash = edits.file), 0)`;
 
 /** Null when the library does not know the file. */
 async function find(DB: D1Database, hash: string): Promise<EditsRow | null> {
   if (!isHash(hash)) return null;
   return DB.prepare(
     `SELECT files.photo_id AS photo, (SELECT library_id FROM library) AS library, revision, write, steps, current, edited_at,
-            pictured
+            pictured, ${IS_APART} AS is_apart
      FROM files LEFT JOIN edits ON edits.photo_id = files.photo_id WHERE hash = ?`,
   )
     .bind(hash)
     .first<EditsRow>();
 }
+const otherFile = () =>
+  failure('EDITS_OF_OTHER_FILE', 'The steps of this photo are for its other file.');
 const conflict = () => failure('EDITS_CONFLICT', 'Another device has written in the meantime.');
 
 /** JSON, because the Worker does not have the time to read all steps. */
@@ -53,6 +66,7 @@ export async function tryReadEdits(
   if (!/^\d{1,6}$/.test(from)) return invalid('This is not a position.');
   const row = await find(DB, hash);
   if (!row) return unknownFile();
+  if (row.is_apart) return otherFile();
   const { library } = row;
   const answer = (batch: Omit<EditsBatch, 'steps' | 'library'>, steps: string) =>
     ok(`{"steps":${steps},${JSON.stringify({ library, ...batch }).slice(1)}`);
@@ -130,6 +144,7 @@ export async function tryStageSteps(
   if (!isSteps(steps)) return invalid('A step needs an id.');
   const row = await find(DB, hash);
   if (!row) return unknownFile();
+  if (row.is_apart) return otherFile();
   await DB.batch([prepareRow(DB, row.photo, hash), addSteps(DB, row.photo, steps)]);
   return ok({});
 }
@@ -154,6 +169,7 @@ export async function tryStoreEdits(
   const { library } = row;
   const answer = ({ revision, pictured }: Pick<EditsRow, 'revision' | 'pictured'>) =>
     ok({ revision: revision ?? 0, library, pictured });
+  if (row.is_apart) return otherFile();
   if (row.write === write) return answer(row);
   if (row.write !== after) return conflict();
   const { photo } = row;

@@ -63,6 +63,8 @@ export type ErrorCode =
   | 'EDITS_CONFLICT'
   /** The cloud does not have all steps that were named. Send them again. */
   | 'EDITS_INCOMPLETE'
+  /** The steps of the photo are for its RAW and this is an image, or the other way round. */
+  | 'EDITS_OF_OTHER_FILE'
   // In the page, around the API.
   | 'OFFLINE'
   /** Cloudflare answered instead of the Worker, for example at the daily limit. */

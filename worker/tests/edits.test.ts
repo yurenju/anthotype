@@ -7,6 +7,7 @@ import {
   type SendEdits,
   type StoredEdits,
 } from '../../shared/edits.ts';
+import type { FileKind } from '../../shared/library.ts';
 import { createLoggedIn } from './client.ts';
 import { codeOf, createDevice, createFile, type Device, read } from './photos.ts';
 
@@ -190,14 +191,49 @@ test('many large steps come in several answers', async () => {
   expect(answers).toBe(2);
 });
 
-test('the other file of the photo has the same steps', async () => {
-  const { file } = await createFile({ name: 'a.jpg', kind: 'jpeg' });
+/** Another file of the same photo. */
+async function addFile(name: string, kind: FileKind): Promise<string> {
+  const { file } = await createFile({ name, kind });
   const [added] = await device.add([file]);
   expect(added?.photoId).toBe(photo);
+  return file.hash;
+}
+
+test('another RAW of the photo has the same steps', async () => {
+  const other = await addFile('a.orf', 'raw');
   await store(edits('oa'));
-  const batch = await read<EditsBatch>(await device.request(editsPath(file.hash)));
+  const batch = await read<EditsBatch>(await device.request(editsPath(other)));
   expect(idsOf(batch)).toBe('oa');
   expect((await device.photo(photo)).edits?.file).toBe(hash);
+});
+
+test('the steps of a RAW and of an image never mix, whichever was first', async () => {
+  const image = await addFile('a.jpg', 'jpeg');
+  const refusesAll = async (file: string, after: string | null) => {
+    for (const response of [
+      await device.request(editsPath(file)),
+      await device.post(`${editsPath(file)}/steps`, { steps: [step('x')] }),
+      await put(edits('ox'), file),
+      // Not even when it knows the last write.
+      await put(edits('ox', { after }), file),
+    ]) {
+      expect([response.status, await codeOf(response)]).toEqual([409, 'EDITS_OF_OTHER_FILE']);
+    }
+  };
+  const first = edits('oa');
+  await read<StoredEdits>(await put(first, image));
+  await refusesAll(hash, first.write);
+  const heic = await addFile('a.heic', 'other');
+  const batch = await read<EditsBatch>(await device.request(editsPath(heic)));
+  expect(idsOf(batch)).toBe('oa');
+  expect((await device.photo(photo)).edits).toMatchObject({ file: image, revision: 1 });
+});
+
+test('steps that only came early do not keep the other file away', async () => {
+  const image = await addFile('a.jpg', 'jpeg');
+  await stage([step('x')]);
+  await read<StoredEdits>(await put(edits('oa'), image));
+  expect((await device.photo(photo)).edits?.file).toBe(image);
 });
 
 test('a file that is not in the library has no steps', async () => {

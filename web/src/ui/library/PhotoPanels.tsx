@@ -10,7 +10,7 @@ import {
   describeFormat,
   mergeDetails,
 } from '../../library/details.ts';
-import { findRaw } from '../../library/edit-status.ts';
+import { findEditable } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { previews } from '../../library/previews.ts';
@@ -40,11 +40,11 @@ function Waiting({ opened }: { opened: Opened | undefined }) {
 /** How many steps it has, and whether all devices have them. */
 function useEdits(opened: Opened | undefined): string | null {
   const edits = opened?.photo?.edits;
-  const raw = findRaw(opened?.files ?? [], edits?.file)?.hash ?? '';
-  const local = useSyncing(({ photos }) => photos?.get(raw));
-  const problem = useSyncing(({ problems, trouble }) => problems.get(raw) ?? trouble);
-  // Others cannot be edited yet.
-  return raw ? describeEdits(local, edits, problem) : null;
+  const file = findEditable(opened?.files ?? [], edits?.file)?.hash ?? '';
+  const local = useSyncing(({ photos }) => photos?.get(file));
+  const problem = useSyncing(({ problems, trouble }) => problems.get(file) ?? trouble);
+  // Nothing opens the others.
+  return file ? describeEdits(local, edits, problem) : null;
 }
 
 interface InfoProps {

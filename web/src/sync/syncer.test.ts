@@ -58,31 +58,48 @@ test('every step gets to the cloud, and to the next device', async () => {
   assert.equal(other.isSynced('a.dng'), true);
 });
 
-test('steps of a RAW from the edit page are sent, but those of an image stay here', async () => {
-  // Both files belong to the same photo in the library, which is edited as RAW.
-  addToLibrary(cloud, 'a.jpg');
+test('the steps of an image get to the next device too', async () => {
+  file.kind = 'image';
+  addToLibrary(cloud, 'b.jpg');
+  const page = await phone.visit();
+  await page.open('b.jpg');
+  await page.edit(0.5);
+  assert.equal(page.isSynced('b.jpg'), true);
+  const other = await computer.visit();
+  await other.open('b.jpg', true);
+  assert.deepEqual(other.steps, ['打開照片', '曝光 0.5']);
+  // They begin like those of an image and not of a RAW.
+  assert.equal(other.tab.editor.state.history.steps[0]?.params.sharpen, 0);
+  assert.equal(computer.photo('b.jpg').photo.kind, 'image');
+  await other.edit(1);
+  await page.return();
+  assert.deepEqual(page.steps, ['打開照片', '曝光 0.5', '曝光 1']);
+});
+
+test('steps from the edit page are sent, but those of a RAW and an image never mix', async () => {
+  // Both files belong to the same photo in the library.
+  addToLibrary(cloud, 'a.jpg', 'a.dng');
   const page = await phone.visit();
   const edits = await phone.open();
-  for (const [name, kind] of [
-    ['a.jpg', 'image'],
-    ['a.dng', 'raw'],
-  ] as const) {
-    file.kind = kind;
-    await edits.choose(name);
-    await edits.edit(0.5);
-  }
-  // Also when it is opened again.
   file.kind = 'image';
-  void edits.photos.open(hashOf('a.jpg'));
-  await settled();
+  await edits.choose('a.jpg');
+  await edits.edit(0.5);
+  await phone.wait(60_000);
+  assert.equal(page.isSynced('a.jpg'), true);
+  file.kind = 'raw';
+  await edits.choose('a.dng');
   await edits.edit(1);
-  assert.equal(edits.params.exposure, 1);
   await phone.wait(60_000);
   assert.deepEqual(inCloud(), ['打開照片', '曝光 0.5']);
-  assert.deepEqual([...cloud.edits.keys()], [hashOf('a.dng')]);
-  // The library does not say anything about them.
-  assert.equal(page.isSynced('a.jpg'), undefined);
-  assert.equal(countUnsynced(page.status.get()), 0);
+  assert.equal(page.problem('a.dng'), 'EDITS_OF_OTHER_FILE');
+  // Nothing is lost, and nobody goes on with them in the library.
+  assert.deepEqual(edits.steps, ['打開照片', '曝光 1']);
+  void edits.photos.close();
+  await settled();
+  for (const tab of [page, await computer.visit()]) {
+    const opened = await tab.open('a.dng');
+    assert.equal(!opened.ok && opened.error.code, 'EDITS_OF_OTHER_FILE');
+  }
 });
 
 test('a photo that was only opened sends nothing', async () => {

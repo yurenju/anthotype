@@ -4,6 +4,7 @@ import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import type { FileKind, Photo } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { Device, type Tab } from '../device/testing/device.ts';
 import { addStep, newHistory } from '../history.ts';
@@ -20,13 +21,14 @@ import type { Opened } from './preview-loader.ts';
 import { type FakeHistory, visit } from './testing/history.ts';
 
 const ids = [1, 2, 3, 4].map((digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`);
-/** A and B have a RAW, C only has a JPG. The content of an original is its name. */
+/** A and B have a RAW, C only has a GIF. The content of an original is its name. */
 const [A, B, C, RENAMED] = ids as [string, string, string, string];
 const hashOf = (content: string) => sha256(new TextEncoder().encode(content));
 
+const KINDS: Record<string, FileKind> = { jpg: 'jpeg', dng: 'raw', orf: 'raw' };
 const shown = (name: string, change: Partial<ShownFile> = {}): ShownFile => ({
   ...{ name, hash: hashOf(name), size: name.length, details: {}, state: 'stored', copy: null },
-  kind: name.endsWith('.jpg') ? 'jpeg' : 'raw',
+  kind: KINDS[name.split('.')[1] ?? ''] ?? 'other',
   ...change,
 });
 const opened = (files: ShownFile[] | null, change: Partial<Opened> = {}): Opened => ({
@@ -54,6 +56,9 @@ let engine: Promise<Result<null>>;
 let prepared: { id: string; isHere: boolean; isEdited: boolean }[];
 let cloud: Awaited<ReturnType<Syncer['tryPrepare']>>;
 let pulled: string[];
+/** The cloud has steps for another file than this one. */
+let otherFile: string | null;
+const OTHER_FILE = { code: 'EDITS_OF_OTHER_FILE', stage: 'test', message: '' } as const;
 let stop: () => void;
 
 const status = () => editing.get();
@@ -70,7 +75,7 @@ const rest = async () => {
 
 beforeEach(async () => {
   mock.method(console, 'warn', () => {});
-  Object.assign(decoder, { problem: null, before: null });
+  Object.assign(decoder, { problem: null, before: null, kind: 'raw' });
   history = visit();
   openPhoto(A);
   editing.set(NOTHING);
@@ -78,7 +83,7 @@ beforeEach(async () => {
     opened: new Map([
       [A, opened([shown('a.jpg'), shown('a.dng')])],
       [B, opened([shown('b.dng')])],
-      [C, opened([shown('c.jpg')])],
+      [C, opened([shown('c.gif')])],
     ]),
   });
   fetched = [];
@@ -88,6 +93,7 @@ beforeEach(async () => {
   renamed = new Map();
   prepared = [];
   pulled = [];
+  otherFile = null;
   cloud = ok({ cloud: null, mayBeOld: false });
   engine = Promise.resolve(ok(null));
   device = new Device();
@@ -107,6 +113,7 @@ beforeEach(async () => {
       sync: {
         tryPrepare: async (id, asked) => {
           prepared.push({ id, ...asked });
+          if (id === otherFile) return failed(new AppError(OTHER_FILE));
           return cloud;
         },
         pull: async (id) => void pulled.push(id),
@@ -408,6 +415,50 @@ test('it waits until the files of the photo are known', async () => {
   setPhoto(A, opened([shown('a.jpg'), shown('a.dng')]));
   await rest();
   isEditing(A);
+});
+
+test('without a RAW, the image is edited', async () => {
+  decoder.kind = 'image';
+  setPhoto(C, opened([shown('c.jpg')]));
+  switchPhoto(C);
+  await start(C);
+  isEditing(C);
+  assert.deepEqual(fetched, ['c.jpg']);
+});
+
+/** What the cloud says about a photo whose JPG was edited. */
+const editedJpg = () => {
+  const edits = { file: hashOf('a.jpg'), revision: 1, current: 1, isShown: true };
+  return opened([shown('a.jpg'), shown('a.dng')], { photo: { edits } as Photo });
+};
+
+test('a JPG that was edited stays the one, also when there is a RAW', async () => {
+  decoder.kind = 'image';
+  setPhoto(A, editedJpg());
+  await start(A);
+  isEditing(A);
+  assert.deepEqual(fetched, ['a.jpg']);
+});
+
+test('when the RAW was here first, it waits until it knows which file was edited', async () => {
+  decoder.kind = 'image';
+  otherFile = hashOf('a.dng');
+  copies.set('queued', 'a.dng');
+  const raw = shown('a.dng', { state: 'waiting', copy: 'queued' });
+  setPhoto(A, opened([raw], { state: 'loading' }));
+  await start(A);
+  assert.equal(status().step, 'preparing');
+  setPhoto(A, editedJpg());
+  await rest();
+  isEditing(A);
+  assert.deepEqual(fetched, ['a.jpg']);
+});
+
+test('when the library does not know that yet, it says why the photo does not open', async () => {
+  otherFile = hashOf('a.dng');
+  await start(A);
+  isLooking(A, 'EDITS_OF_OTHER_FILE');
+  assert.deepEqual(fetched, ['a.dng']);
 });
 
 test('a photo that another tab edits says so, and can be taken over', async () => {
