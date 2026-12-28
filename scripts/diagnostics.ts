@@ -57,7 +57,8 @@ try {
 
 const API = 'https://api.cloudflare.com/client/v4';
 // A cloud session replaces it on the way, so the real one is not there.
-const token = process.env.CLOUDFLARE_LOGS_TOKEN?.trim() || 'added-by-the-network';
+const PLACEHOLDER = 'added-by-the-network';
+const token = process.env.CLOUDFLARE_LOGS_TOKEN?.trim() || PLACEHOLDER;
 const worker = process.env.ANTHOTYPE_NAME?.trim() || 'anthotype';
 
 async function ask<T>(path: string, body?: object): Promise<T> {
@@ -75,7 +76,10 @@ async function ask<T>(path: string, body?: object): Promise<T> {
   } | null;
   if (!response.ok || !answer?.success || answer.result === undefined) {
     const reasons = answer?.errors?.map(({ message }) => message).join(', ');
-    fail(`Cloudflare answered ${response.status}: ${reasons || 'no reason'}\n${see}`);
+    // The first thing to go wrong, and Cloudflare only says that a header is invalid.
+    const isMissing = token === PLACEHOLDER && [400, 401, 403].includes(response.status);
+    const hint = isMissing ? 'Perhaps there is no token for it yet. ' : '';
+    fail(`Cloudflare answered ${response.status}: ${reasons || 'no reason'}\n${hint}${see}`);
   }
   return answer.result;
 }
