@@ -3,7 +3,8 @@
 import { ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import type { History } from '../history.ts';
-import type { SyncState } from '../sync/state.ts';
+import { hasOnly } from '../params.ts';
+import { EXAMPLE_SYNC, type SyncState } from '../sync/state.ts';
 
 /** Without its steps, which only an open photo needs. */
 export interface DevicePhoto {
@@ -27,11 +28,22 @@ export interface DevicePhoto {
    * tab that has lost the photo cannot replace what came after it.
    */
   owner: string;
+  /** When someone last opened it. Older versions did not write it. */
+  openedAt?: number;
   /** The position of the step that is shown. Older versions did not write it. */
   current?: number;
   /** Missing when it was never compared with the cloud. */
   sync?: SyncState;
 }
+
+/** With every field, for `hasOnly`. */
+const EXAMPLE: DevicePhoto = {
+  ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
+  ...{ owner: '', openedAt: 0, current: 0, sync: EXAMPLE_SYNC },
+};
+/** False when a newer version has written it. That one may keep more than this one can find. */
+export const isUnderstood = (photo: DevicePhoto): boolean => hasOnly(EXAMPLE, photo);
+
 export interface ListedPhoto extends DevicePhoto {
   thumbnail: Blob | null;
 }
@@ -40,6 +52,8 @@ export interface Change {
   photo?: DevicePhoto;
   history?: History;
   thumbnail?: Blob;
+  /** Everything about it, whatever else this says. */
+  remove?: true;
 }
 /** What is stored. Another version may have written it. */
 export interface Stored {
@@ -163,6 +177,7 @@ export function openRecords(): Records {
             if (change?.photo) photos.put(change.photo, id);
             if (change?.history) steps.put(change.history, id);
             if (change?.thumbnail) thumbnails.put(change.thumbnail, id);
+            if (change?.remove) for (const store of storesOf(transaction)) store.delete(id);
             isChanged = change !== undefined;
             done({ result });
           };

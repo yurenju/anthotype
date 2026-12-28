@@ -58,7 +58,22 @@ void whenReady.then(() => withImporter((importer) => importer.start()));
 // The last visit may also have left steps that are only on this device.
 void whenReady
   .then(() => import('./sync/sync.ts'))
-  .then(({ syncer }) => syncer.start(), console.warn);
+  .then(({ syncer }) => {
+    syncer.start();
+    let wasBusy = false;
+    imports.subscribe(() => {
+      const isBusy = imports.get().uploading?.busy ?? false;
+      // Steps may have waited for exactly these photos.
+      if (wasBusy && !isBusy) syncer.lookAgain();
+      wasBusy = isBusy;
+    });
+  }, console.warn);
+// The edit page may be installed. It keeps its version until someone looks for
+// a new one, and only the new one leads to the library.
+void whenReady
+  .then(() => navigator.serviceWorker?.getRegistration('./edit'))
+  .then((registration) => registration?.update())
+  .catch(console.warn);
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

@@ -1,0 +1,182 @@
+// The originals that stay on this device after someone has edited a photo of
+// the library, so that the next time does not have to download them again.
+//
+// Only what is certainly in the cloud is removed here:
+//
+// - The cloud is asked for the originals first. Without an answer, all stay.
+// - Photos that are open in any tab stay, because this needs their lock.
+// - Whether the steps are synced is looked at once more at the moment of the
+//   change, because another tab may have added one.
+//
+// To make room, only the original goes, and its record with the steps stays.
+// After a logout, nothing of these photos may stay.
+import {
+  type CheckedFiles,
+  type CheckFiles,
+  type FileState,
+  MAX_FILES_PER_CHECK,
+} from '../../../shared/library.ts';
+import { ok, type Result } from '../../../shared/result.ts';
+import { json, type trySend } from '../cloud/api.ts';
+import type { Pictures } from '../sync/pictures.ts';
+import { isSynced } from '../sync/state.ts';
+import type { DeviceSurroundings } from './photos.ts';
+import { type DevicePhoto, isUnderstood, type Records } from './records.ts';
+
+export interface KeptSurroundings extends Pick<DeviceSurroundings, 'tryHold' | 'takeOver'> {
+  records: Pick<Records, 'tryChange' | 'tryListPhotos'>;
+  originals: Pick<DeviceSurroundings['originals'], 'remove'>;
+  pictures: Pick<Pictures, 'tryRead' | 'tryRemove'>;
+  /** Without asking for the login, and never without an end. */
+  send: typeof trySend;
+}
+
+export interface Cleared {
+  photos: number;
+  bytes: number;
+  /** Originals that are still here. */
+  left: number;
+}
+
+/** What a logout can remove, and what has to stay. */
+export interface Leaving {
+  /** Everything about them is in the cloud. */
+  ids: string[];
+  /** Photos whose last steps are only here. */
+  unsynced: number;
+  /** Edited photos whose original is only here, or on its way. */
+  notStored: number;
+}
+
+/** Whether the cloud has said that it has all steps of the photo. */
+const hasSyncedSteps = (photo: DevicePhoto): boolean =>
+  isSynced(photo) && !photo.sync?.sending && isUnderstood(photo);
+
+/** The one that nobody has opened for the longest time first. */
+const byLastVisit = (a: DevicePhoto, b: DevicePhoto): number =>
+  (a.openedAt ?? a.editedAt) - (b.openedAt ?? b.editedAt);
+
+export class KeptOriginals {
+  readonly #around: KeptSurroundings;
+
+  constructor(around: KeptSurroundings) {
+    this.#around = around;
+  }
+
+  /** Until this many bytes are free, or as many as possible. */
+  async tryClear(wanted = Infinity): Promise<Result<Cleared>> {
+    const listed = await this.#around.records.tryListPhotos();
+    if (!listed.ok) return listed;
+    const kept = listed.value.filter(({ file }) => file);
+    const candidates = kept.filter(hasSyncedSteps).toSorted(byLastVisit);
+    const states = await this.#tryAsk(candidates);
+    if (!states.ok) return states;
+    const cleared: Cleared = { photos: 0, bytes: 0, left: kept.length };
+    for (const { id, size } of candidates) {
+      if (cleared.bytes >= wanted) break;
+      if (states.value.get(id) !== 'stored' || !(await this.#clear(id))) continue;
+      cleared.photos++;
+      cleared.bytes += size;
+      cleared.left--;
+    }
+    return ok(cleared);
+  }
+
+  /** For someone who needs the space now. Resolves to how many bytes became free. */
+  makeRoom = async (bytes: number): Promise<number> => {
+    const cleared = await this.tryClear(bytes);
+    if (cleared.ok) return cleared.value.bytes;
+    console.warn(cleared.error);
+    return 0;
+  };
+
+  /** What a logout would do. */
+  async tryPlanLeaving(): Promise<Result<Leaving>> {
+    const listed = await this.#around.records.tryListPhotos();
+    if (!listed.ok) return listed;
+    const states = await this.#tryAsk(listed.value);
+    if (!states.ok) return states;
+    const leaving: Leaving = { ids: [], unsynced: 0, notStored: 0 };
+    for (const photo of listed.value) {
+      if (states.value.get(photo.id) !== 'stored') leaving.notStored++;
+      else if (!hasSyncedSteps(photo) || (await this.#hasNewPicture(photo))) leaving.unsynced++;
+      else leaving.ids.push(photo.id);
+    }
+    return ok(leaving);
+  }
+
+  /** Removes everything about these photos, also when another tab has one open. */
+  async forget(ids: readonly string[]): Promise<void> {
+    const { records, originals, pictures, takeOver } = this.#around;
+    for (const id of ids) {
+      const hold = await takeOver(id, () => {});
+      // Its last step may have come in just now.
+      const forgotten = await records.tryChange<string | null>(id, 'photo', ({ photo }) =>
+        photo && hasSyncedSteps(photo)
+          ? { result: photo.file, change: { remove: true } }
+          : { result: null },
+      );
+      if (!forgotten.ok) console.warn(forgotten.error);
+      else if (forgotten.value !== null) {
+        if (forgotten.value) await originals.remove(forgotten.value);
+        const removed = await pictures.tryRemove(id);
+        if (!removed.ok) console.warn(removed.error);
+      }
+      await hold?.release();
+    }
+  }
+
+  /** What the cloud has of these originals. */
+  async #tryAsk(photos: readonly DevicePhoto[]): Promise<Result<Map<string, FileState>>> {
+    const states = new Map<string, FileState>();
+    for (let start = 0; start < photos.length; start += MAX_FILES_PER_CHECK) {
+      const files = photos
+        .slice(start, start + MAX_FILES_PER_CHECK)
+        .map(({ id }) => ({ hash: id }));
+      const request: CheckFiles = { files };
+      const checked = await this.#around.send<CheckedFiles>('/api/files/check', json(request));
+      if (!checked.ok) return checked;
+      for (const [i, { hash }] of files.entries())
+        states.set(hash, checked.value.files[i] ?? 'new');
+    }
+    return ok(states);
+  }
+
+  /** Removes the original of a photo. False when it has to stay. */
+  async #clear(id: string): Promise<boolean> {
+    const { records, originals, tryHold } = this.#around;
+    const hold = await tryHold(id, () => {});
+    if (!hold) return false;
+    // The record first: a file without one is found the next time.
+    const tryForget = (isWritten: boolean) =>
+      records.tryChange<string | null>(id, 'photo', ({ photo }) => {
+        if (!photo?.file || !hasSyncedSteps(photo)) return { result: null };
+        const change = { photo: { ...photo, file: '' } };
+        return { result: photo.file, ...(isWritten && { change }) };
+      });
+    try {
+      let file = await tryForget(true);
+      const isFull = !file.ok && file.error.code === 'DEVICE_FULL';
+      // Without any room, not even the record can change before the file is gone.
+      if (isFull) file = await tryForget(false);
+      if (!file.ok) console.warn(file.error);
+      if (!file.ok || !file.value) return false;
+      await originals.remove(file.value);
+      // If this fails too, the photo is downloaded again as if the browser had removed the file.
+      const forgotten = isFull ? await tryForget(true) : file;
+      if (!forgotten.ok) console.warn(forgotten.error);
+      return true;
+    } finally {
+      await hold.release();
+    }
+  }
+
+  /** Whether the library in the cloud still waits for how the photo looks now. */
+  async #hasNewPicture({ id, sync }: DevicePhoto): Promise<boolean> {
+    if (!sync?.write) return false;
+    const step = sync.ids[sync.current];
+    if (sync.pictured === step) return false;
+    const picture = await this.#around.pictures.tryRead(id);
+    return picture.ok && picture.value?.step === step;
+  }
+}

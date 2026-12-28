@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { beforeEach, mock, test } from 'node:test';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
+import type { Leaving } from '../device/kept.ts';
+import { type LogOutSurroundings, tryLeave } from './log-out.ts';
+
+const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
+
+let done: string[];
+let plan: Result<Leaving>;
+let answer: Result<null>;
+const around: LogOutSurroundings = {
+  kept: {
+    tryPlanLeaving: async () => plan,
+    forget: async (ids) => void done.push(`forget ${ids.join()}`),
+  },
+  tryLogOut: async () => {
+    done.push('log out');
+    return answer;
+  },
+  clear: async () => void done.push('clear'),
+};
+beforeEach(() => {
+  mock.method(console, 'warn', () => {});
+  done = [];
+  plan = ok({ ids: ['a', 'b'], unsynced: 0, notStored: 0 });
+  answer = ok(null);
+});
+
+test('when everything is in the cloud, a logout asks nothing', async () => {
+  assert.deepEqual(await tryLeave(around, 0, false), ok(null));
+  assert.deepEqual(done, ['forget a,b', 'log out', 'clear']);
+});
+
+test('someone is told what stays before anything happens', async () => {
+  plan = ok({ ids: ['a'], unsynced: 2, notStored: 1 });
+  const staying = { unsynced: 2, notStored: 1, unsent: 0, isUnsure: false };
+  assert.deepEqual(await tryLeave(around, 0, false), ok(staying));
+  assert.deepEqual(done, []);
+  assert.deepEqual(await tryLeave(around, 0, true), ok(null));
+  assert.deepEqual(done, ['forget a', 'log out', 'clear']);
+});
+
+test('photos of an import that are still on their way count too', async () => {
+  const left = await tryLeave(around, 3, false);
+  assert.equal(left.ok && left.value?.unsent, 3);
+  assert.deepEqual(done, []);
+});
+
+test('when nobody can say what is in the cloud, nothing is removed', async () => {
+  plan = problem('LOGIN_REQUIRED');
+  const left = await tryLeave(around, 0, false);
+  assert.equal(left.ok && left.value?.isUnsure, true);
+  assert.deepEqual(await tryLeave(around, 0, true), ok(null));
+  assert.deepEqual(done, ['forget ', 'log out', 'clear']);
+});
+
+test('without a network, there is no logout', async () => {
+  plan = problem('OFFLINE');
+  assert.deepEqual(await tryLeave(around, 0, true), plan);
+  assert.deepEqual(done, []);
+});
+
+test('when the logout fails, the library stays', async () => {
+  answer = problem('CLOUD_UNAVAILABLE');
+  assert.deepEqual(await tryLeave(around, 0, false), answer);
+  assert.deepEqual(done, ['forget a,b', 'log out']);
+});

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
 import { fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
-import { expect, openMenu, samplePath } from '../../fixtures.ts';
+import { expect, getState, openMenu, samplePath } from '../../fixtures.ts';
 import { drawJpeg, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
 
 const EVENING = '2026:12:24 18:30:05';
@@ -67,6 +67,11 @@ const stored = () =>
       )
       .all(),
   ) as unknown as Row[];
+
+/** Of all photos together. */
+const stepsInCloud = () =>
+  withDatabase((database) => database.prepare('SELECT COUNT(*) AS steps FROM edit_steps').get())
+    ?.steps;
 
 /** What the browser gets when it downloads the original. */
 const download = (page: Page, hash: string) =>
@@ -221,14 +226,16 @@ function withoutWebGpu() {
   };
 }
 
-test('a RAW looks like on the edit page before any edit, also without WebGPU', async ({
+test('a RAW looks like on the edit page before any edit, and comes from there with its steps', async ({
   page,
   context,
 }, info) => {
   await logIn(page);
-  const looks = async (page: Page, name: string, capturedAt: string) => {
+  const looks = async (page: Page, name: string, capturedAt: string, isEarlier = false) => {
     const raw = makeDng({ capturedAt, orientation: 6 });
     const file = path.join(writeFiles(info, { [name]: raw }), name);
+    // Otherwise it leads to the library.
+    await page.route('**/api/login', (route) => route.abort());
     await page.goto('./edit?backend=webgpu');
     await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
     await page.locator('#file').setInputFiles(file);
@@ -246,9 +253,20 @@ test('a RAW looks like on the edit page before any edit, also without WebGPU', a
       return { width, height, colors };
     }, places);
 
+    await page.evaluate(() => window.__anthotype.setParams({ exposure: 1 }));
+    await page.waitForFunction(() => window.__anthotype.isStored());
+    await page.unroute('**/api/login');
     await open(page);
-    await choose(page, info, { [name]: raw });
-    await importNow(page).click();
+    const offer = page.getByText(/^有 1 張以前在這台裝置修過的照片/);
+    await expect(offer).toBeVisible();
+    if (isEarlier) await page.getByRole('button', { name: '匯入', exact: true }).last().click();
+    else {
+      // The same file from a card is the same photo.
+      await choose(page, info, { [name]: raw });
+      await importNow(page).click();
+    }
+    await expect(offer).toBeHidden();
+    await expect(photos(page)).toHaveCount(isEarlier ? 1 : 2);
     await waitUntilSafe(page);
     const preview = await look(page, name, 'preview', places);
     expect(preview).toMatchObject({ width: edit.width, height: edit.height });
@@ -258,7 +276,13 @@ test('a RAW looks like on the edit page before any edit, also without WebGPU', a
       expectColor(preview.colors[index], color, 20);
     }
   };
-  await looks(page, 'a.dng', EVENING);
+  await looks(page, 'a.dng', EVENING, true);
+  await photos(page).click();
+  await page.getByRole('button', { name: '修圖', exact: true }).click();
+  await page.waitForFunction(() => window.__anthotype?.getState().photo);
+  const { history } = await getState(page);
+  expect(history.steps.map(({ name }) => name)).toEqual(['打開照片', '設定參數']);
+  await expect.poll(stepsInCloud).toBe(2);
   await page.close();
   const other = await context.newPage();
   await other.addInitScript(withoutWebGpu);

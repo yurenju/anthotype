@@ -3,7 +3,7 @@
 // about the network, the storage and the screen of a real browser.
 import type { Page } from '@playwright/test';
 import { logIn, test } from '../../cloud.ts';
-import { expect, getState, slider } from '../../fixtures.ts';
+import { expect, getState, openMenu, slider } from '../../fixtures.ts';
 import { drawJpeg, importFiles, makeDng, openEmpty, waitUntilSafe } from '../../photos.ts';
 
 const one = (page: Page) => page.getByRole('region', { name: '照片', exact: true });
@@ -32,6 +32,21 @@ async function syncLine(page: Page) {
   if ((await steps.isVisible()) && !(await line.isVisible())) await steps.click();
   return line;
 }
+
+/** What this browser has stored about edited photos. */
+const keptOn = (page: Page) =>
+  page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle('edited-originals');
+    let files = 0;
+    for await (const _ of folder.keys()) files++;
+    const opening = indexedDB.open('anthotype-edits');
+    await new Promise((resolve) => (opening.onsuccess = resolve));
+    const counting = opening.result.transaction('photos').objectStore('photos').count();
+    await new Promise((resolve) => (counting.onsuccess = resolve));
+    opening.result.close();
+    return { files, records: counting.result };
+  });
 
 const thumbnail = (page: Page) => page.locator('main [data-photo] img').first();
 async function backToLibrary(page: Page) {
@@ -182,5 +197,35 @@ test(
     await backToLibrary(page);
     await expect(thumbnail(page)).toHaveAttribute('src', original);
     await context.close();
+
+    // The originals can go, and come back with all steps.
+    const menu = page.getByRole('dialog', { name: '選單' });
+    const kept = menu.getByRole('button', { name: /^留在這台裝置的原檔/ });
+    await openMenu(page);
+    await expect(kept).toHaveText(/2 張，\d+ KB$/);
+    await kept.click();
+    await page.getByRole('button', { name: '清掉', exact: true }).click();
+    await expect(page.getByText(/^清掉 2 張，空出 \d+ KB$/)).toBeVisible();
+    expect(await keptOn(page)).toMatchObject({ files: 0, records: 2 });
+    const downloads = originals.length;
+    await thumbnail(page).click();
+    await edit.click();
+    await waitUntilEditing(page);
+    expect(originals).toHaveLength(downloads + 1);
+    const { steps } = (await getState(page)).history;
+    expect(steps.length).toBeGreaterThan(3);
+    expect(await keptOn(page)).toMatchObject({ files: 1 });
+
+    // After a logout, nothing of them is here, and the next login brings them back.
+    await backToLibrary(page);
+    await openMenu(page);
+    await menu.getByRole('button', { name: '登出' }).click();
+    await page.getByRole('button', { name: '用 passkey 登入' }).click();
+    await expect(thumbnail(page)).toBeVisible();
+    expect(await keptOn(page)).toEqual({ files: 0, records: 0 });
+    await thumbnail(page).click();
+    await edit.click();
+    await waitUntilEditing(page);
+    expect((await getState(page)).history.steps).toHaveLength(steps.length);
   },
 );

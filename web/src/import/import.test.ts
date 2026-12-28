@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { bytesNeeded, choice } from './chooser.ts';
 import { filesToImport } from './chosen.ts';
+import { measureWithRoom } from './space.ts';
 import { imports } from './status.ts';
 import { Device, EVENING, MINUTE } from './testing/device.ts';
 import { Page } from './testing/page.ts';
@@ -398,4 +399,20 @@ test('without capture times, files of different folders stay apart', async () =>
     ['P1.JPG', 'P1.ORF'],
     ['P1.JPG', 'P1.ORF'],
   ]);
+});
+
+test('photos that can be downloaded again make room for an import', async () => {
+  let room = 30;
+  const measure = async (wanted: number) => Math.min(wanted, room);
+  const makeRoom = async (bytes: number) => {
+    room += bytes;
+    return bytes;
+  };
+  assert.equal(await measureWithRoom(measure, makeRoom, 100), 100);
+  // Nothing is removed when there is room, or when nobody knows.
+  const never = () => assert.fail('it has made room');
+  assert.equal(await measureWithRoom(measure, never, 100), 100);
+  assert.equal(await measureWithRoom(async () => null, never, 100), null);
+  // Nothing was left to remove.
+  assert.equal(await measureWithRoom(measure, async () => 0, 500), 100);
 });

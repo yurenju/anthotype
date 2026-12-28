@@ -18,6 +18,17 @@ export async function measureSpace(
   }
 }
 
+/** The same, after `makeRoom` has removed what can be downloaded again. */
+export async function measureWithRoom(
+  measure: (wanted: number) => Promise<number | null>,
+  makeRoom: (bytes: number) => Promise<number>,
+  wanted: number,
+): Promise<number | null> {
+  const room = await measure(wanted);
+  if (room === null || room >= wanted) return room;
+  return (await makeRoom(wanted - room)) > 0 ? measure(wanted) : room;
+}
+
 async function ask(folder: CopyFolder, request: SpaceRequest): Promise<SpaceReply> {
   const worker = new Worker(new URL('./space.worker.ts', import.meta.url), {
     type: 'module',

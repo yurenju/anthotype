@@ -19,8 +19,8 @@ export interface Pictures {
   tryRead(id: string): Promise<Result<EditedPicture | null>>;
   /** Replaces the last one. */
   tryWrite(id: string, picture: EditedPicture): Promise<Result<null>>;
-  /** Not when it shows another step by now. */
-  tryRemove(id: string, step: string): Promise<Result<null>>;
+  /** With a step, not when it shows another one by now. */
+  tryRemove(id: string, step?: string): Promise<Result<null>>;
   /** Someone else has written one, in another tab or in this one. */
   onWrite(listener: () => void): void;
 }
@@ -54,7 +54,8 @@ export function openPictures(): Pictures {
         const store = transaction.objectStore(STORE);
         const request = store.get(id);
         request.onsuccess = () => {
-          if ((request.result as EditedPicture | undefined)?.step === step) store.delete(id);
+          const shown = (request.result as EditedPicture | undefined)?.step;
+          if (!step || shown === step) store.delete(id);
         };
         done(null);
       }),

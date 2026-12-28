@@ -135,7 +135,9 @@ interface ProblemProps {
 }
 
 /** The usual text is about photos that wait for their upload. */
-const CHOOSE_AGAIN = '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
+const CHOOSE_AGAIN = __HAS_LIBRARY__
+  ? '調整和步驟都還在。連上網路後從圖庫打開，或重新選同一個檔案，就能接著修。'
+  : '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
 const DOWNLOAD_AGAIN = '調整和步驟都還在。再下載一次原檔，就能接著修。';
 
 function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {

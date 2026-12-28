@@ -111,6 +111,7 @@ const describe = (photo: DevicePhoto): SyncedPhoto => ({
   current: photo.current ?? null,
   revision: photo.sync?.revision ?? 0,
   isSynced: isSynced(photo),
+  bytes: photo.file ? photo.size : 0,
 });
 
 interface Wait {
@@ -176,6 +177,12 @@ export class Syncer {
     });
     void this.#look();
     lead();
+  }
+
+  /** Photos may have come to the library that were not there before. */
+  lookAgain(): void {
+    this.#checkWait = { tries: 0, until: 0 };
+    void this.#run();
   }
 
   connect(edits: OpenEdits): void {
@@ -274,9 +281,11 @@ export class Syncer {
     const waiting = listed.value
       .filter((photo) => !isSynced(photo))
       .toSorted((a, b) => b.editedAt - a.editedAt);
-    const ids = new Set(waiting.map(({ id }) => id));
+    // Those that nobody has edited can be missing in the library as well.
+    const unsent = listed.value.filter(({ sync }) => !sync?.write);
+    const ids = new Set([...waiting, ...unsent].map(({ id }) => id));
     for (const id of this.#problems.keys()) if (!ids.has(id)) this.#problems.delete(id);
-    await this.#check(waiting);
+    await this.#check(unsent);
     let failures = 0;
     for (const { id, sync } of waiting) {
       const now = clock.now();
@@ -307,7 +316,6 @@ export class Syncer {
     const now = this.#around.clock.now();
     const mayAskAgain = this.#checkWait.until <= now;
     const files = photos
-      .filter(({ sync }) => !sync?.write)
       // One that is not there must not hold up the others.
       .filter(({ id }) => (mayAskAgain ? !this.#inLibrary.get(id) : !this.#inLibrary.has(id)))
       .slice(0, MAX_FILES_PER_CHECK)

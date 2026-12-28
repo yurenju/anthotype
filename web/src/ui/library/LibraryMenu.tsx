@@ -2,13 +2,15 @@ import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { tryLogOut } from '../../cloud/session.ts';
+import { kept } from '../../library/kept.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
-import { countUnsynced, useSyncing } from '../../sync/status.ts';
+import { type Staying, tryLeave } from '../../library/log-out.ts';
 import { ICON } from '../icon.ts';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
 import { Popup } from '../Popup.tsx';
+import { ClearKept, KeptRow } from './KeptOriginals.tsx';
 import menuStyles from '../Menu.module.css';
 import barStyles from '../TopBar.module.css';
 
@@ -27,6 +29,7 @@ interface Props {
 export function LibraryMenu({ size, onSize }: Props) {
   const [open, setOpen] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [clearing, setClearing] = useState(false);
   return (
     <>
       <Popup
@@ -60,9 +63,12 @@ export function LibraryMenu({ size, onSize }: Props) {
             ))}
           </span>
         </div>
-        <a className={`${menuStyles.row} ${menuStyles.link}`} href="./edit">
-          修單張照片
-        </a>
+        <KeptRow
+          onOpen={() => {
+            setOpen(false);
+            setClearing(true);
+          }}
+        />
         <button
           type="button"
           className={menuStyles.row}
@@ -75,6 +81,7 @@ export function LibraryMenu({ size, onSize }: Props) {
         </button>
         <LogOut />
       </Popup>
+      <ClearKept open={clearing} onClose={() => setClearing(false)} />
       <AddDevice open={adding} onClose={() => setAdding(false)} />
     </>
   );
@@ -82,36 +89,52 @@ export function LibraryMenu({ size, onSize }: Props) {
 
 function LogOut() {
   const [error, setError] = useState<AppError | null>(null);
-  const [asked, setAsked] = useState(false);
+  const [staying, setStaying] = useState<Staying | null>(null);
+  const [isRunning, setRunning] = useState(false);
   const unsent = useLibrary((state) => state.local.size);
-  const unsynced = useSyncing(countUnsynced);
-  const isWaiting = unsent + unsynced > 0;
   const logOut = async () => {
-    if (isWaiting && !asked) return setAsked(true);
-    const result = await tryLogOut();
-    if (result.ok) await library.clear();
-    else setError(result.error);
+    setRunning(true);
+    setError(null);
+    const around = { kept, tryLogOut, clear: () => library.clear() };
+    const left = await tryLeave(around, unsent, staying !== null);
+    setRunning(false);
+    if (left.ok) setStaying(left.value);
+    else setError(left.error);
   };
   return (
     <>
-      <button type="button" className={menuStyles.row} onClick={logOut}>
-        {asked && isWaiting ? '還是要登出' : '登出'}
+      <button type="button" className={menuStyles.row} disabled={isRunning} onClick={logOut}>
+        {isRunning ? '登出中…' : staying ? '還是要登出' : '登出'}
       </button>
-      {asked && isWaiting && (
+      {staying && (
         <div role="alert">
-          {unsent > 0 && (
-            <p className={menuStyles.status}>
-              還有 {unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。
+          {describeStaying(staying).map((text) => (
+            <p key={text} className={menuStyles.status}>
+              {text}
             </p>
-          )}
-          {unsynced > 0 && (
-            <p className={menuStyles.status}>
-              還有 {unsynced} 張照片的修改沒有同步。登出後它們會留在這台裝置，再登入才會接著送。
-            </p>
-          )}
+          ))}
         </div>
       )}
       {error && <ErrorNote error={error} />}
     </>
   );
+}
+
+function describeStaying({ unsent, unsynced, notStored, isUnsure }: Staying): string[] {
+  const texts = [];
+  if (unsent > 0) {
+    texts.push(`還有 ${unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。`);
+  }
+  if (unsynced > 0) {
+    texts.push(
+      `還有 ${unsynced} 張照片的修改沒有同步。登出後它們會留在這台裝置，再登入才會接著送。`,
+    );
+  }
+  if (notStored > 0) {
+    texts.push(`有 ${notStored} 張修過的照片，原檔還沒有備份到雲端。登出後它們會留在這台裝置。`);
+  }
+  if (isUnsure) {
+    texts.push('現在沒辦法確認雲端有哪些照片。登出後，修過的照片都會留在這台裝置。');
+  }
+  return texts;
 }

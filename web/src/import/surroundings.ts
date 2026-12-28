@@ -2,6 +2,7 @@
 // tests replace all of it.
 import { tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
+import { kept } from '../library/kept.ts';
 import { clock, createHold } from '../page.ts';
 import { digest } from '../shrink.ts';
 import type { ChooserSurroundings } from './chooser.ts';
@@ -9,7 +10,7 @@ import type { CopierSurroundings } from './copier.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
 import type { Tabs } from './not-imported.ts';
 import { queue } from './queue.ts';
-import { measureSpace } from './space.ts';
+import { measureSpace, measureWithRoom } from './space.ts';
 import type { UploaderSurroundings } from './uploader.ts';
 
 function watchLeaving(onChange: (isLeaving: boolean) => void): () => void {
@@ -61,7 +62,8 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
   startScanWorker: () =>
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),
   prepareImages,
-  measureSpace: (wanted, signal) => measureSpace(uploads, wanted, signal),
+  measureSpace: (wanted, signal) =>
+    measureWithRoom((bytes) => measureSpace(uploads, bytes, signal), kept.makeRoom, wanted),
   history: {
     push: (onBack) => {
       history.pushState({ ...history.state, importing: true }, '');

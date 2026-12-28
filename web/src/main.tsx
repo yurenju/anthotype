@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { editor, offline } from './app.ts';
 import { browser as offlineBrowser } from './offline/surroundings.ts';
+import { browser as libraryBrowser } from './offline/to-library-surroundings.ts';
+import { ToLibrary } from './offline/to-library.ts';
 import { connectEditor, startEngine, startPhotos } from './start-editor.ts';
 import { App } from './ui/App.tsx';
 import { CrashGuard } from './ui/CrashGuard.tsx';
@@ -11,6 +13,12 @@ offline.connect(offlineBrowser);
 // Not later, because then there may be something to lose. Nothing else starts
 // in a page that is about to be loaded again.
 if (await offline.switchToNewVersion()) await new Promise(() => {});
+
+if (__HAS_LIBRARY__) {
+  const toLibrary = new ToLibrary(libraryBrowser);
+  if (await toLibrary.tryGo()) await new Promise(() => {});
+  toLibrary.watch();
+}
 
 connectEditor();
 

@@ -56,7 +56,7 @@ test('the Worker gets the library as its start page', async () => {
   assert.match(start, /\/api\/photos/);
   assert.match(code, /回到圖庫/);
   checkOffline(offline);
-  assert.deepEqual([manifest.start_url, manifest.scope], ['./edit', './edit']);
+  assert.deepEqual([manifest.start_url, manifest.scope], ['./edit', './']);
   // The library is not the page that gets installed or stored.
   assert.doesNotMatch(start, /manifest/);
 });

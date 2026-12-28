@@ -55,7 +55,7 @@ const MOMENT_MS = 400;
 const tryHold = (id: string, onLost: () => void): Promise<Hold | null> =>
   tryLock(id, { signal: AbortSignal.timeout(MOMENT_MS) }, onLost).catch(() => null);
 
-async function takeOver(id: string, onLost: () => void): Promise<Hold | null> {
+export async function takeOver(id: string, onLost: () => void): Promise<Hold | null> {
   asks.postMessage(id);
   try {
     return await tryLock(id, { signal: AbortSignal.timeout(PATIENCE_MS) }, onLost);
@@ -95,6 +95,8 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
       name: edited.name,
     }),
   measureSpace: (wanted) => measureSpace(edited, wanted, AbortSignal.timeout(MEASURE_MS)),
+  // Without a library, nothing can be downloaded again.
+  makeRoom: async () => 0,
   tryHold,
   takeOver,
   copyPicture,

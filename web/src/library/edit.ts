@@ -11,6 +11,7 @@ import { syncer } from '../sync/sync.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditSession } from './edit-session.ts';
 import { editing } from './edit-status.ts';
+import { kept } from './kept.ts';
 import { library } from './library.ts';
 import { tryFetchOriginal } from './original.ts';
 import { previews } from './previews.ts';
@@ -52,6 +53,7 @@ syncer.start();
 void startPhotos({
   address: session.place,
   isLibrary: true,
+  makeRoom: kept.makeRoom,
   showLook: (hash, look) => {
     const photo = session.photoOf(hash);
     if (photo) library.showLook(photo, look);

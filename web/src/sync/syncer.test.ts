@@ -272,6 +272,21 @@ test('a photo that the library does not have holds up no other', async () => {
   assert.equal(page.problem('unknown.dng'), null);
 });
 
+test('a photo that nobody has edited can be missing in the library too', async () => {
+  let page = await phone.visit();
+  await page.open('unknown.dng');
+  await page.leave();
+  page.tab.close();
+  page = await phone.visit();
+  assert.equal(page.problem('unknown.dng'), 'FILE_UNKNOWN');
+  assert.equal(countUnsynced(page.status.get()), 0);
+  // Someone has imported it. Nobody waits for the next try.
+  addToLibrary(cloud, 'unknown.dng');
+  page.syncer.lookAgain();
+  await settled();
+  assert.equal(page.problem('unknown.dng'), null);
+});
+
 test('steps of a newer version are neither shown nor replaced', async () => {
   const page = await edited(phone, 0.5);
   await edited(computer, 1);

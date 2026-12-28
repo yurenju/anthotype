@@ -93,7 +93,8 @@ export const offlineEditPage = (isStartPage: boolean): Plugin => {
       });
       const manifest = {
         // No `id`, which would leave out the folder of GitHub Pages.
-        ...{ start_url: start, scope: start, name: 'anthotype', short_name: 'anthotype' },
+        // The edit page leads to the library, which has to stay in the same window.
+        ...{ start_url: start, scope: './', name: 'anthotype', short_name: 'anthotype' },
         ...{ lang: 'zh-Hant', display: 'standalone' },
         ...{ background_color: '#1b1b1b', theme_color: '#262626' },
         icons: [
