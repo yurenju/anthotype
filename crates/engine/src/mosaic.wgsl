@@ -30,10 +30,12 @@ fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 }
 
 // Mirrors positions outside the active area back into it. Mirroring around
-// the edge pixel keeps the color pattern intact.
+// the edge pixel keeps the color pattern intact. A tiny photo needs more than
+// one turn.
 fn mirror(p: vec2i) -> vec2i {
     let last = u.active_size - 1;
-    let q = abs(p - u.active_origin);
+    let period = max(2 * last, vec2i(1));
+    let q = abs(p - u.active_origin) % period;
     return u.active_origin + last - abs(last - q);
 }
 

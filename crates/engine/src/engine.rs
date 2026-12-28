@@ -448,7 +448,7 @@ impl Engine {
 
         let textures = match kept.filter(|kept| kept.fit(&plan)) {
             Some(kept) => kept,
-            None => FullSizeTextures::new(&self.gpu, info, &plan)?,
+            None => FullSizeTextures::new(&self.gpu, info, samples, &plan)?,
         };
         self.gpu.check()?;
         let on_sensor = Rect {
@@ -456,7 +456,8 @@ impl Engine {
             y: info.crop.y + plan.source.y,
             ..plan.source
         };
-        self.prepare
+        let start = self
+            .prepare
             .draw_tile(&self.gpu, info, samples, &textures.tiles, on_sensor, None)
             .await?;
 
@@ -464,12 +465,13 @@ impl Engine {
         let part = Part {
             area: plan.source,
             photo: size,
+            start,
         };
         let developed = textures.developed.as_ref().unwrap_or(&textures.output);
         let (width, height) = (developed.width() as f32, developed.height() as f32);
         self.develop.draw(
             &self.gpu,
-            photo.sources(&textures.tiles.rgb, part, &self.curves),
+            photo.sources(&textures.tiles.clean, part, &self.curves),
             &settings,
             Stage::Curve,
             // One pixel of the target for each one of the picture.

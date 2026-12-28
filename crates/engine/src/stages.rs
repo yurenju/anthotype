@@ -13,6 +13,8 @@ pub enum Stage {
     WhiteBalance,
     Highlights,
     Demosaic,
+    /// Without the color noise.
+    ColorNoise,
     Resize,
     Rec2020,
     LocalGain,
@@ -41,19 +43,20 @@ impl Stage {
             Self::WhiteBalance => "03-white-balance",
             Self::Highlights => "04-highlights",
             Self::Demosaic => "05-demosaic",
-            Self::Resize => "06-resize",
-            Self::Rec2020 => "07-rec2020",
-            Self::LocalGain => "08-local-gain",
-            Self::Dehaze => "09-dehaze",
-            Self::Exposure => "10-exposure",
-            Self::HighlightsShadows => "11-highlights-shadows",
-            Self::Details => "12-details",
-            Self::LookTable => "13-look-table",
-            Self::ToneCurve => "14-tone-curve",
-            Self::Contrast => "15-contrast",
-            Self::Saturation => "16-saturation",
-            Self::Display => "17-display",
-            Self::Curve => "18-curve",
+            Self::ColorNoise => "06-color-noise",
+            Self::Resize => "07-resize",
+            Self::Rec2020 => "08-rec2020",
+            Self::LocalGain => "09-local-gain",
+            Self::Dehaze => "10-dehaze",
+            Self::Exposure => "11-exposure",
+            Self::HighlightsShadows => "12-highlights-shadows",
+            Self::Details => "13-details",
+            Self::LookTable => "14-look-table",
+            Self::ToneCurve => "15-tone-curve",
+            Self::Contrast => "16-contrast",
+            Self::Saturation => "17-saturation",
+            Self::Display => "18-display",
+            Self::Curve => "19-curve",
         }
     }
 }
@@ -80,17 +83,20 @@ impl StageSink {
         Self { crop, images }
     }
 
-    /// Adds a tile, skipping `border` texels at the left and top. `area` is
-    /// its place on the sensor.
+    /// Adds a tile, skipping `border` texels at the left and at the top. `area`
+    /// is its place on the sensor.
     pub async fn add_tile(
         &mut self,
         gpu: &Gpu,
         stage: Stage,
         texture: &wgpu::Texture,
-        border: u32,
+        border: [u32; 2],
         area: Rect,
     ) -> Result<()> {
-        let channels = if stage == Stage::Demosaic { 3 } else { 1 };
+        let channels = match stage {
+            Stage::Demosaic | Stage::ColorNoise => 3,
+            _ => 1,
+        };
         let (width, height) = (self.crop.width, self.crop.height);
         let index = self.images.iter().position(|i| i.stage == stage);
         let index = index.unwrap_or_else(|| {
@@ -103,17 +109,16 @@ impl StageSink {
             });
             self.images.len() - 1
         });
-        let read_width = area.width + border;
-        let texels: Vec<f16> = gpu
-            .read(texture, (read_width, area.height + border))
-            .await?;
-        let texel_channels = texels.len() / (read_width * (area.height + border)) as usize;
+        let [left, top] = border;
+        let read_width = area.width + left;
+        let texels: Vec<f16> = gpu.read(texture, (read_width, area.height + top)).await?;
+        let texel_channels = texels.len() / (read_width * (area.height + top)) as usize;
         let values = to_floats(&texels, texel_channels, channels as usize);
 
         let channels = channels as usize;
         let row = read_width as usize * channels;
         for y in 0..area.height {
-            let from = (y + border) as usize * row + border as usize * channels;
+            let from = (y + top) as usize * row + left as usize * channels;
             let to_row = (area.y - self.crop.y + y) as usize * width as usize;
             let to = (to_row + (area.x - self.crop.x) as usize) * channels;
             let len = area.width as usize * channels;

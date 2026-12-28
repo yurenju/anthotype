@@ -24,7 +24,8 @@ pub struct FullSize {
     /// then made smaller. All pixels when left out, never more.
     pub long_edge: Option<u32>,
     /// Photo pixels around each part that steps before the crop can read, on
-    /// top of what demosaicing and the crop need themselves. Up to 290 fits on
+    /// top of what demosaicing, removing the noise and the crop need themselves.
+    /// Up to 190 fits on
     /// every device.
     pub margin: u32,
 }
@@ -175,7 +176,7 @@ pub(crate) struct FullSizeTextures {
 }
 
 impl FullSizeTextures {
-    pub fn new(gpu: &Gpu, info: &RawInfo, plan: &Plan) -> Result<Self> {
+    pub fn new(gpu: &Gpu, info: &RawInfo, samples: &[u16], plan: &Plan) -> Result<Self> {
         let room = plan.room;
         let target = TextureUsages::RENDER_ATTACHMENT;
         let developed = plan.is_smaller().then(|| {
@@ -184,7 +185,7 @@ impl FullSizeTextures {
             gpu.texture("developed", room.developed, format, usage)
         });
         Ok(Self {
-            tiles: TileTextures::new(gpu, info, room.source)?,
+            tiles: TileTextures::new(gpu, info, samples, room.source)?,
             developed: developed.transpose()?,
             output: gpu.texture(
                 "output",
@@ -215,6 +216,7 @@ impl Drop for FullSizeTextures {
 mod tests {
     use super::*;
     use crate::crop::{Crop, Frame, Framing};
+    use crate::prepare::side_with_border;
 
     fn picture(photo: (u32, u32), angle: f64) -> Picture {
         let side = if angle == 0.0 { 1.0 } else { 0.5 };
@@ -285,7 +287,11 @@ mod tests {
                 }
                 for room in rooms {
                     // Every device has textures of 2048, and 6 are for demosaicing.
-                    let sides = [room.source, room.developed, room.output];
+                    let source = (
+                        side_with_border(room.source.0),
+                        side_with_border(room.source.1),
+                    );
+                    let sides = [source, room.developed, room.output];
                     let largest = sides.iter().map(|s| s.0.max(s.1)).max();
                     assert!(largest <= Some(2048 - 6), "{angle} {long_edge:?}: {room:?}");
                 }

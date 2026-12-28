@@ -2,6 +2,7 @@
 //! frame and parameters and draws with wgpu.
 
 pub mod chart;
+mod color_noise;
 mod compare;
 mod crop;
 mod curve;
@@ -12,6 +13,7 @@ mod full_size;
 mod gpu;
 mod haze;
 mod histogram;
+mod noise;
 mod params;
 mod pass;
 mod platform;
