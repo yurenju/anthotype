@@ -7,7 +7,7 @@ import { sha256 } from '../import/testing/cloud.ts';
 import { defaultParams } from '../params.ts';
 import { file, gpus, settle } from '../testing/edit-page.ts';
 import { bytesOf } from './list.ts';
-import { Device, NOON, type Tab } from './testing/device.ts';
+import { Device, lookOf, NOON, type Tab } from './testing/device.ts';
 
 let device: Device;
 beforeEach(() => {
@@ -596,6 +596,103 @@ test('an original of the library is stored under its hash, and goes on where it 
   assert.equal(tab.params.exposure, 0.5);
   assert.equal(device.files.size, 1);
   assert.equal((await tab.reload()).params.exposure, 0.5);
+});
+
+/** What the library was told to show, and what is stored for the cloud. */
+const shown = (tab: Tab) => tab.looks.map(([, look]) => look.thumbnail.hash);
+const waiting = () => device.pictures.get(idOf('a'));
+const lookHash = (exposure: number) => lookOf(exposure).thumbnail.hash;
+
+test('the library gets a picture of the last step after a pause, and when someone leaves', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await device.wait(5000);
+  assert.equal(device.drawings, 0, 'nobody has edited it');
+  await tab.edit(0.5);
+  await tab.edit(1);
+  await device.wait(5000);
+  assert.deepEqual(shown(tab), [lookHash(1)]);
+  const { steps } = tab.editor.state.history;
+  assert.equal(waiting()?.step, steps[2]?.id);
+  await device.wait(60_000);
+  assert.equal(device.drawings, 1);
+
+  tab.editor.goToStep(1);
+  void tab.photos.close();
+  await settle();
+  await settle();
+  assert.deepEqual(shown(tab), [lookHash(1), lookHash(0.5)]);
+  assert.equal(waiting()?.step, steps[1]?.id);
+  assert.equal(waiting()?.isOriginal, false);
+});
+
+test('a photo whose edits are gone says that it is as before', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  await device.wait(5000);
+  tab.editor.goToStep(0);
+  await settle();
+  await device.wait(5000);
+  assert.equal(waiting()?.isOriginal, true);
+  assert.equal(tab.looks.at(-1)?.[1].isOriginal, true);
+});
+
+test('a picture that is still drawn when the next one comes does not replace it', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  const slow = Promise.withResolvers<void>();
+  device.beforeLook = slow.promise;
+  await device.wait(5000);
+  device.beforeLook = null;
+  await tab.edit(1);
+  await device.wait(5000);
+  slow.resolve();
+  await settle();
+  assert.equal(shown(tab).at(-1), lookHash(1));
+  assert.equal(waiting()?.thumbnail.hash, lookHash(1));
+});
+
+test('an edited photo without a picture gets one when it is opened, but only once', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  // For example because the page was closed too early, or was older.
+  device.pictures.clear();
+  tab.close();
+  const next = await device.open('', true);
+  await openOriginal(next, 'a');
+  await device.wait(5000);
+  assert.equal(waiting()?.thumbnail.hash, lookHash(0.5));
+  const drawn = device.drawings;
+  next.close();
+  const last = await device.open('', true);
+  await openOriginal(last, 'a');
+  await device.wait(5000);
+  assert.equal(device.drawings, drawn);
+  assert.deepEqual(shown(last), [lookHash(0.5)]);
+});
+
+test('without room for the picture, the photo is edited all the same', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  device.writeProblem = 'DEVICE_FULL';
+  await device.wait(5000);
+  assert.deepEqual(shown(tab), [lookHash(0.5)]);
+  assert.equal(waiting(), undefined);
+  device.writeProblem = null;
+  await tab.edit(1);
+  await device.wait(5000);
+  assert.equal(waiting()?.thumbnail.hash, lookHash(1));
+});
+
+test('a file from elsewhere has no place in the library', async () => {
+  const tab = await edited(0.5);
+  await device.wait(5000);
+  assert.equal(device.drawings, 0);
+  assert.equal(tab.looks.length, 0);
 });
 
 test('an original with other content is not opened, and leaves nothing here', async () => {

@@ -19,7 +19,7 @@ const idsOf = (list: PhotoList) => Array.from({ length: list.length }, (_, i) =>
 
 test('keeps everything the server has sent about a photo', () => {
   const list = PhotoList.empty.with([
-    row('1', NOON),
+    row('1', NOON, 4),
     [id('2'), NOON - 1, null, null, null, 3, 'IMG_0001.HEIC'],
   ]);
   assert.deepEqual(list.at(0), {
@@ -30,6 +30,7 @@ test('keeps everything the server has sent about a photo', () => {
     thumbnail: '0a1b2c3d',
     backedUp: true,
     displayable: true,
+    edited: true,
     name: null,
   });
   assert.deepEqual(list.at(1), {
@@ -40,6 +41,7 @@ test('keeps everything the server has sent about a photo', () => {
     thumbnail: null,
     backedUp: false,
     displayable: false,
+    edited: false,
     name: 'IMG_0001.HEIC',
   });
 });

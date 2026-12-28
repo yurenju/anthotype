@@ -39,12 +39,13 @@ export const newHistory = (params: Params): History => ({
   current: 0,
 });
 
-/** Parameters of the step that is shown. */
-export function currentParams({ steps, current }: History): Params {
+/** The step that is shown. */
+export function currentStep({ steps, current }: History): Step {
   const step = steps[current];
   if (!step) throw new Error(`there is no step ${current}`);
-  return step.params;
+  return step;
 }
+export const currentParams = (history: History): Params => currentStep(history).params;
 
 /** Adds a step and drops the undone ones. Without a change, nothing is added. */
 export function addStep(history: History, name: string, params: Params, made: Made): History {

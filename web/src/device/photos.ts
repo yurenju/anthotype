@@ -12,6 +12,8 @@
 //   explained in deletion.ts.
 // - An original of the library can be downloaded again. So without room for it,
 //   only its steps are stored, and nobody has to decide anything.
+// - The library shows how a photo looks now. When someone rests or leaves, this
+//   makes the pictures for it, and sync/syncer.ts sends them.
 // - The steps of other devices come in through `receive`, see sync/syncer.ts.
 //
 // Everything of the browser comes in through `DeviceSurroundings`.
@@ -19,12 +21,14 @@ import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts'
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Author } from '../author.ts';
 import { asNew, type Beginning, type Editor } from '../editor.ts';
-import { hasNoIds, type History, readHistory } from '../history.ts';
+import { currentStep, hasNoIds, type History, readHistory } from '../history.ts';
 import type { SaveRequest } from '../import/save.worker.ts';
 import { Saver, type SaveWorker } from '../import/saver.ts';
 import type { Clock } from '../page.ts';
 import { hasOnly, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
+import type { Look, ShownLook } from '../sync/look.ts';
+import type { Pictures } from '../sync/pictures.ts';
 import { type Received, versionOf } from '../sync/receive.ts';
 import { type CloudEdits, reconcile } from '../sync/reconcile.ts';
 import { EXAMPLE_SYNC, NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
@@ -58,6 +62,12 @@ export interface DeviceSurroundings {
   takeOver: (id: string, onLost: () => void) => Promise<Hold | null>;
   /** Has to read the canvas before it returns. */
   copyPicture(canvas: HTMLCanvasElement): Promise<Blob>;
+  /** For the library. */
+  pictures: Pictures;
+  /** Has to read the canvas before it returns. */
+  drawLook(canvas: HTMLCanvasElement): Promise<Look>;
+  /** The library shows it from now on, without waiting for the cloud. */
+  showLook(id: string, look: ShownLook): void;
   /** Asks the browser not to clean up what is stored here. */
   persist: () => Promise<void>;
   /** Whether the browser has to ask before it closes the page. */
@@ -170,6 +180,8 @@ interface Current {
   latest: History;
   arrived: Arrived | null;
   saving: Promise<void> | null;
+  /** The id of the step that the library shows or is going to. Null until that is known. */
+  pictured: string | null;
   /** Ends when a new photo is stored, or is not going to be. */
   kept: Promise<void>;
   /** It did not fit, although there was room. Once is enough. */
@@ -246,6 +258,9 @@ export class DevicePhotos {
   #running = 0;
   #reply: ((answer: Answer) => void) | null = null;
   #stopTimer: () => void = () => {};
+  /** Pictures for the library that are on their way to the disk. */
+  #looks: Promise<unknown> = Promise.resolve();
+  #onLeave: (id: string) => void = () => {};
   /** Goes up with every change of the list by this tab. */
   #changes = 0;
 
@@ -278,7 +293,7 @@ export class DevicePhotos {
     this.#deletion = new Deletion(around);
     around.records.onChange(() => void this.#list());
     around.onHide(() => {
-      if (this.#current) void this.#draw(this.#current);
+      if (this.#current) void this.#picture(this.#current);
     });
     return this.#run(async () => {
       await this.#list();
@@ -610,8 +625,9 @@ export class DevicePhotos {
     const current = this.#current;
     if (!current) return;
     await current.saving;
-    await this.#draw(current);
+    await this.#picture(current);
     this.#forget(current);
+    if (current.photo) this.#onLeave(current.photo.id);
     await current.hold?.release();
   }
 
@@ -716,7 +732,7 @@ export class DevicePhotos {
   #start(history: History, chosen: File | null = null): Current {
     return {
       ...{ chosen, inLibrary: null, photo: null, hold: null },
-      ...{ saved: null, latest: history, arrived: null, saving: null },
+      ...{ saved: null, latest: history, arrived: null, saving: null, pictured: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
   }
@@ -777,6 +793,7 @@ export class DevicePhotos {
       return { name: file.name, history };
     });
     if (isNew && copy && this.#current) this.#keep(this.#current, copy);
+    else if (!isNew) this.#planPicture();
     if (!isAsked) {
       void copy?.discard();
       const { error } = this.#editor.state;
@@ -987,7 +1004,7 @@ export class DevicePhotos {
       if (this.#current !== current) return hold?.release();
       this.#show({ id, keeping: 'stored', unsaved: null });
       this.#nameAddress(id);
-      void this.#draw(current);
+      void this.#picture(current);
       if (current.latest !== history) void this.#save(current);
       return;
     }
@@ -1163,6 +1180,7 @@ export class DevicePhotos {
 
   /** The photo that only this tab may change now. */
   openId = (): string | null => this.#current?.photo?.id ?? null;
+  onLeave = (listener: (id: string) => void): void => void (this.#onLeave = listener);
 
   /** Someone knows that another device has edited it too. */
   dismissApart = (): void => {
@@ -1263,14 +1281,69 @@ export class DevicePhotos {
   #planPicture(): void {
     this.#stopTimer();
     const current = this.#current;
-    if (!current?.photo || current.photo.picturedAt === current.photo.editedAt) return;
+    if (!current?.photo) return;
+    const { picturedAt, editedAt } = current.photo;
+    if (picturedAt === editedAt && current.pictured === currentStep(current.latest).id) return;
     this.#stopTimer = this.#around.clock.after(PICTURE_MS, () => {
       const { params, history, busy } = this.#editor.state;
       const step = history.steps[history.current];
       // Not in the middle of a drag, which it would hold up for a moment.
       if (busy || !step || !sameParams(params, step.params)) this.#planPicture();
-      else void this.#draw(current);
+      else void this.#picture(current);
     });
+  }
+
+  /** Resolves when nothing more is needed from the engine. */
+  async #picture(current: Current): Promise<void> {
+    await this.#draw(current);
+    await this.#drawForLibrary(current);
+  }
+
+  /** Makes what the library shows, if it is not there yet. */
+  async #drawForLibrary(current: Current): Promise<void> {
+    const { photo, saved, latest } = current;
+    if (!photo || saved !== latest) return;
+    const { id } = photo;
+    const { pictures, records, isLibrary, drawLook, showLook, clock } = this.#around;
+    const step = currentStep(latest);
+    const [opened] = latest.steps;
+    if (!opened || latest.steps.length === 1 || current.pictured === step.id) return;
+    if (!current.pictured) {
+      // Perhaps an earlier visit or another device has done it.
+      const [read, waiting] = await Promise.all([
+        records.tryChange(id, 'photo', ({ photo }) => ({ result: photo?.sync ?? null })),
+        pictures.tryRead(id),
+      ]);
+      const sync = read.ok ? read.value : null;
+      // Files from elsewhere have no place in the library.
+      if (!isLibrary && !sync?.write) return;
+      const made = waiting.ok ? waiting.value : null;
+      if (made?.step === step.id || sync?.pictured === step.id) {
+        if (current.latest === latest) current.pictured = step.id;
+        if (made?.step === step.id) showLook(id, made);
+        return;
+      }
+    }
+    // Something came in between, which plans the next picture.
+    if (this.#current !== current || this.#editor.state.history !== latest) return;
+    if (current.latest !== latest) return;
+    const drawing = this.#editor.withPicture(drawLook);
+    if (!drawing) return;
+    current.pictured = step.id;
+    const isOriginal = sameParams(step.params, opened.params);
+    // One after the other, so that the last one stays. Nobody waits for it.
+    this.#looks = Promise.all([drawing, this.#looks])
+      .then(async ([look]) => {
+        const picture = { ...look, step: step.id, isOriginal, madeAt: clock.now() };
+        showLook(id, picture);
+        const written = await pictures.tryWrite(id, picture);
+        if (!written.ok) console.warn(written.error);
+      })
+      .catch((thrown) => {
+        // The next step or visit tries again.
+        console.warn(thrown);
+        if (current.pictured === step.id) current.pictured = null;
+      });
   }
 
   /** Makes the thumbnail, if there is a newer step than the one it shows. */

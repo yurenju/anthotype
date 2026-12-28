@@ -112,6 +112,8 @@ export class EditSession {
   #wanted: Wanted | null = null;
   /** The photo and the original that the edit page has. */
   #opened: { photo: string; hash: string } | null = null;
+  /** Which photos the originals of this visit belong to. */
+  readonly #photos = new Map<string, string>();
   /** One photo after the other. */
   #queue: Promise<void> = Promise.resolve();
   #wasEditing = false;
@@ -133,6 +135,12 @@ export class EditSession {
 
   get #isEditing(): boolean {
     return this.#around.address.get().panel === 'edit';
+  }
+
+  /** The photo of an original, also after it was closed. */
+  photoOf(hash: string): string | null {
+    const photo = this.#photos.get(hash);
+    return photo ? (this.#around.newIdOf(photo) ?? photo) : null;
   }
 
   /** Someone wants to edit it. Once more does nothing. */
@@ -250,6 +258,7 @@ export class EditSession {
     if (signal.aborted) return ok('open');
     const { cloud, mayBeOld } = prepared.value;
     this.#opened = { photo: wanted.photo, hash };
+    this.#photos.set(hash, wanted.photo);
     this.#opening = signal;
     if (file) {
       const opened = await device.openOriginal(hash, file, () => !signal.aborted, cloud);

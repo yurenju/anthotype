@@ -1,12 +1,15 @@
 // How the page gets to know the photos, also with gaps. The Worker is made up
 // here; what the real one answers is tested in worker/tests.
+import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import type { Changes, FirstBatch, PhotoRow } from '../../../shared/library.ts';
 import { ok } from '../../../shared/result.ts';
 import { cloud as login } from '../cloud/api.ts';
+import { lookOf } from '../device/testing/device.ts';
 import { FakeCloud, refusal } from '../import/testing/cloud.ts';
 import { EVENING, MINUTE } from '../import/testing/device.ts';
+import { nameOf } from '../sync/look.ts';
 import type { SavedLibrary } from './cache.ts';
 import { Library, type LocalPhoto } from './library.ts';
 
@@ -182,9 +185,77 @@ test('photos of this device are between the others', async () => {
     [2, 3, 4].map((index) => list?.at(index).backedUp),
     [false, false, true],
   );
-  assert.match(library.thumbnailOf({ id: idOf(9), thumbnail: null }) ?? '', /^blob:/);
+  assert.match(
+    library.thumbnailOf({ id: idOf(9), thumbnail: null, edited: false }) ?? '',
+    /^blob:/,
+  );
   library.setLocal([]);
   assert.deepEqual(idsOf(library), [5, 4, 3, 2, 1]);
+});
+
+/** The server has the photo with these edits. */
+const editedRow = (number: number, exposure: number): PhotoRow => [
+  ...([idOf(number), EVENING + number * MINUTE, 1500, 0] as const),
+  ...([nameOf(lookOf(exposure).thumbnail), 4] as const),
+];
+async function change(...rows: PhotoRow[]): Promise<void> {
+  changes = { photos: rows, change: changes.change + 1, more: false } as unknown as Changes;
+  back();
+  await settle();
+}
+const thumbnailOf = (library: Library, number: number) => {
+  const { list } = library.state;
+  const photo = list?.at(list.indexOf(idOf(number)));
+  return photo ? library.thumbnailOf(photo) : null;
+};
+const pathOf = (number: number, name: string) => `/api/photos/${idOf(number)}/thumbnail/${name}`;
+
+test('an edited photo looks like that at once, and then the way the server says', async () => {
+  const library = visit();
+  await library.start();
+  await settle();
+  const look = { ...lookOf(1), ratio: 0.8, color: 0x112233, isOriginal: false };
+  library.showLook(idOf(2), look);
+  assert.match(thumbnailOf(library, 2) ?? '', /^blob:/);
+  const { list } = library.state;
+  const photo = list?.at(list.indexOf(idOf(2)));
+  assert.deepEqual([photo?.ratio, photo?.color, photo?.backedUp], [0.8, 0x112233, true]);
+  assert.deepEqual(idsOf(library), [5, 4, 3, 2, 1]);
+
+  // Changes of other photos do not bring the old one back, nor does its own row.
+  await change(row(1), row(2));
+  assert.match(thumbnailOf(library, 2) ?? '', /^blob:/);
+  await change(editedRow(2, 1));
+  assert.equal(thumbnailOf(library, 2), pathOf(2, nameOf(look.thumbnail)));
+  assert.equal(library.state.looks.size, 0);
+});
+
+test('a picture that arrives late does not replace a newer one of this tab', async () => {
+  const library = visit();
+  await library.start();
+  await settle();
+  library.showLook(idOf(2), { ...lookOf(1), isOriginal: false });
+  library.showLook(idOf(2), { ...lookOf(2), isOriginal: false });
+  await change(editedRow(2, 1));
+  assert.equal(library.state.looks.get(idOf(2))?.thumbnail.hash, lookOf(2).thumbnail.hash);
+  // Another device has edited it since.
+  await change(editedRow(2, 3));
+  assert.equal(thumbnailOf(library, 2), pathOf(2, nameOf(lookOf(3).thumbnail)));
+});
+
+test('without its edits, a photo has its first thumbnail again', async () => {
+  const library = visit();
+  await library.start();
+  await settle();
+  library.showLook(idOf(2), { ...lookOf(1), isOriginal: false });
+  library.showLook(idOf(2), { ...lookOf(0), isOriginal: true });
+  assert.equal(thumbnailOf(library, 2), pathOf(2, 'aabbccdd'));
+  // The server has to say it when it shows the edits.
+  await change(editedRow(2, 1));
+  library.showLook(idOf(2), { ...lookOf(0), isOriginal: true });
+  assert.match(thumbnailOf(library, 2) ?? '', /^blob:/);
+  await change(row(2));
+  assert.equal(thumbnailOf(library, 2), pathOf(2, 'aabbccdd'));
 });
 
 test('photos that wait on another device count, whatever waits here', async () => {

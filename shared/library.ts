@@ -188,7 +188,7 @@ export type PhotoRow = [
   ratio: number | null,
   color: number | null,
   thumbnail: string | null,
-  /** 1: some originals are not backed up yet. 2: this app cannot draw it. 3: both. */
+  /** The sum of 1: some originals are not backed up yet, 2: this app cannot draw it, 4: edited. */
   flags: number,
   /** Only without a thumbnail. */
   name?: string,
@@ -209,6 +209,8 @@ export interface ListedPhoto {
   /** True only when all its originals are safe. */
   backedUp: boolean;
   displayable: boolean;
+  /** Whether the thumbnail shows the edits. */
+  edited: boolean;
   name: string | null;
 }
 
@@ -266,7 +268,7 @@ export interface PhotoFile {
   stored: boolean;
 }
 
-/** `GET /api/photos/:id` */
+/** `GET /api/photos/:id`. With edits, the ratio and the images are the edited ones. */
 export interface Photo {
   id: string;
   /** Local time. */
@@ -298,7 +300,8 @@ export const originalPath = (hash: string): string => `/api/files/${hash}`;
  * `PUT /api/photos/:id/thumbnail?hash=…&ratio=…&color=…`: WebP, long edge 400.
  * `ratio` is width / height, `color` a number, 0xRRGGBB.
  * `PUT /api/photos/:id/preview?hash=…`: WebP or JPEG, long edge 2560.
- * `hash` is the SHA-256 of the image itself, in hex.
+ * `hash` is the SHA-256 of the image itself, in hex. How the photo looks after
+ * its edits is sent in another way, see edits.ts.
  */
 export interface StoredImage {
   /** The name for `thumbnailPath` or `previewPath`. */

@@ -40,11 +40,19 @@ export const nextChange = (condition: string) =>
   `UPDATE library SET last_change = last_change + 1 WHERE ${condition}`;
 export const LAST_CHANGE = '(SELECT last_change FROM library)';
 
+/** Everything that is needed to know how photos look now. */
+export const PHOTOS_WITH_EDITS = 'photos LEFT JOIN edits ON edits.photo_id = photos.id';
+/** At the opened photo, it is the original again, whatever the last picture was. */
+export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NULL)';
+
 // SQLite writes the JSON. In the Worker, thousands of rows would take too much
 // of the 10 ms.
-const ROW = `CASE WHEN thumbnail IS NULL
-  THEN json_array(id, taken_at, ratio, color, NULL, (waiting > 0) + 2 * NOT displayable, name)
-  ELSE json_array(id, taken_at, ratio, color, thumbnail, (waiting > 0) + 2 * NOT displayable) END`;
+const FLAGS = `(waiting > 0) + 2 * (NOT (displayable OR ${IS_EDITED})) + 4 * ${IS_EDITED}`;
+const ROW = `CASE
+  WHEN ${IS_EDITED}
+    THEN json_array(id, taken_at, edited_ratio, edited_color, edited_thumbnail, ${FLAGS})
+  WHEN thumbnail IS NULL THEN json_array(id, taken_at, ratio, color, NULL, ${FLAGS}, name)
+  ELSE json_array(id, taken_at, ratio, color, thumbnail, ${FLAGS}) END`;
 
 interface Batch {
   /** JSON, passed on without parsing it. */
@@ -64,7 +72,7 @@ const selectBatch = (DB: D1Database, limit: number, before?: Position) =>
             photos ->> '$[#-1][1]' AS takenAt, photos ->> '$[#-1][0]' AS id
      FROM (SELECT json_group_array(json(entry) ORDER BY taken_at DESC, id DESC) AS photos,
                   count(*) AS amount
-           FROM (SELECT ${ROW} AS entry, taken_at, id FROM photos
+           FROM (SELECT ${ROW} AS entry, taken_at, id FROM ${PHOTOS_WITH_EDITS}
                  WHERE deleted = 0 ${before ? 'AND (taken_at, id) < (?2, ?3)' : ''}
                  ORDER BY taken_at DESC, id DESC LIMIT ?1))`,
   ).bind(limit, ...(before ? [before.takenAt, before.id] : []));
@@ -121,7 +129,7 @@ export async function tryListChanges(
       `SELECT json_group_array(json(entry) ORDER BY change) AS photos, count(*) AS amount,
               max(change) AS last
        FROM (SELECT CASE WHEN deleted THEN json_array(id) ELSE ${ROW} END AS entry, change
-             FROM photos WHERE change > ? ORDER BY change LIMIT ?)`,
+             FROM ${PHOTOS_WITH_EDITS} WHERE change > ? ORDER BY change LIMIT ?)`,
     ).bind(Number(after), limit),
   ]);
   const { last_change, library_id } = (

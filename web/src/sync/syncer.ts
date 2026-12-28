@@ -9,6 +9,9 @@
 // - When another device was faster, its steps are put together with the ones
 //   here, and the result is sent. Only the tab that has the photo open can do
 //   that for an open one, so it is asked to.
+// - After the steps come the pictures that the library shows, see pictures.ts.
+//   They are large, so they wait until someone rests or leaves the photo, and
+//   no step waits for them.
 // - Nobody is asked for the passkey because of this. The page says that the
 //   steps wait for the login, and someone can go on editing.
 import { countShared, type StoredEdits } from '../../../shared/edits.ts';
@@ -26,7 +29,15 @@ import type { DevicePhoto, Records } from '../device/records.ts';
 import { hasNoIds, readHistory } from '../history.ts';
 import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
-import { type NewEdits, problem, tooNew, tryFetchEdits, trySendEdits } from './cloud-edits.ts';
+import {
+  type NewEdits,
+  problem,
+  tooNew,
+  tryFetchEdits,
+  trySendEdits,
+  trySendPicture,
+} from './cloud-edits.ts';
+import type { Pictures } from './pictures.ts';
 import { type Received, tryReceive, versionOf } from './receive.ts';
 import type { CloudEdits } from './reconcile.ts';
 import { isSynced, NOTHING_KNOWN, type SyncState } from './state.ts';
@@ -42,9 +53,13 @@ const PATIENCE_MS = 4 * SECOND;
 const MAX_FAILURES = 3;
 /** For someone who drags. The other photos do not have to wait for the end of it. */
 const DRAG_MS = 1 * SECOND;
+/** Then the picture of an open photo is worth sending. */
+const REST_MS = 5 * SECOND;
 /** Another device may write again and again, but not forever. */
 const MAX_CONFLICTS = 5;
 
+/** These say that a picture is not worth another try. */
+const REFUSED = new Set<ErrorCode>(['REQUEST_INVALID', 'REQUEST_TOO_LARGE']);
 /** These say that nothing gets through, whichever photo it is. */
 const TROUBLE = new Set<ErrorCode>(['OFFLINE', 'CLOUD_UNAVAILABLE', 'LOGIN_REQUIRED', 'NOT_FOUND']);
 
@@ -58,6 +73,12 @@ export type SyncMessage =
 export interface SyncSurroundings {
   status: Store<SyncStatus>;
   records: Records;
+  pictures: Pictures;
+  /** The library in the cloud shows something new. */
+  onPicture: () => void;
+  /** Nobody looks at the page. It may be over at any moment. */
+  isHidden: () => boolean;
+  onHide: (work: () => void) => void;
   tryHold: DeviceSurroundings['tryHold'];
   /** Without asking for the login, and never without an end. */
   send: typeof trySend;
@@ -78,6 +99,8 @@ export interface SyncSurroundings {
 /** The page with the photo that someone edits, see `DevicePhotos`. */
 export interface OpenEdits {
   openId(): string | null;
+  /** Someone is done with a photo for now. */
+  onLeave(listener: (id: string) => void): void;
   /** Waits until nobody is in the middle of something. */
   receive(id: string, cloud: CloudEdits, before: string): Promise<Received>;
 }
@@ -109,6 +132,10 @@ export class Syncer {
   readonly #inLibrary = new Map<string, boolean>();
   #checkWait: Wait = { tries: 0, until: 0 };
   #cancelTimer: () => void = () => {};
+  #isSending = false;
+  #hasNewPicture = false;
+  readonly #pictureWaits = new Map<string, Wait>();
+  #cancelPictureTimer: () => void = () => {};
   #lastLook = 0;
 
   constructor(around: SyncSurroundings) {
@@ -119,7 +146,7 @@ export class Syncer {
   start(): void {
     if (this.#isStarted) return;
     this.#isStarted = true;
-    const { records, channel, onReturn } = this.#around;
+    const { records, pictures, channel, onReturn, onHide } = this.#around;
     const lead = this.#around.lead(
       () => {
         this.#isLeader = true;
@@ -128,6 +155,11 @@ export class Syncer {
       () => (this.#isLeader = false),
     );
     records.onChange(() => void this.#look());
+    pictures.onWrite(() => void this.#sendPictures());
+    onHide(() => {
+      this.#pictureWaits.clear();
+      void this.#sendPictures();
+    });
     channel.listen((message) => this.#hear(message));
     onReturn(() => {
       if (this.#isLeader) this.#wake();
@@ -142,11 +174,17 @@ export class Syncer {
 
   connect(edits: OpenEdits): void {
     this.#edits = edits;
+    edits.onLeave((id) => {
+      // Unless it waits because of a failure.
+      if (this.#pictureWaits.get(id)?.tries === 0) this.#pictureWaits.delete(id);
+      void this.#sendPictures();
+    });
   }
 
   /** What did not work is worth another try. */
   #wake(): void {
     this.#waits.clear();
+    this.#pictureWaits.clear();
     this.#allWait = { tries: 0, until: 0 };
     this.#checkWait = { tries: 0, until: 0 };
     void this.#run();
@@ -218,6 +256,7 @@ export class Syncer {
       this.#publish();
       this.#planNext();
     }
+    void this.#sendPictures();
   }
 
   async #sendAll(): Promise<void> {
@@ -323,6 +362,121 @@ export class Syncer {
     this.#cancelTimer = clock.after(next - now, () => void this.#run());
   }
 
+  // ---- Pictures for the library
+
+  /** Next to the steps, which come first and never wait for it. */
+  async #sendPictures(): Promise<void> {
+    if (!this.#isLeader) return;
+    if (this.#isSending) {
+      this.#hasNewPicture = true;
+      return;
+    }
+    this.#isSending = true;
+    this.#cancelPictureTimer();
+    let isWaiting = false;
+    try {
+      do {
+        this.#hasNewPicture = false;
+        isWaiting = await this.#sendAllPictures();
+      } while (this.#hasNewPicture);
+    } finally {
+      this.#isSending = false;
+    }
+    if (!isWaiting) return;
+    const { clock } = this.#around;
+    const now = clock.now();
+    const times = [...this.#pictureWaits.values()].map(({ until }) => until);
+    const next = Math.max(this.#allWait.until, Math.min(...times));
+    if (next === Number.POSITIVE_INFINITY) return;
+    this.#cancelPictureTimer = clock.after(
+      Math.max(0, next - now),
+      () => void this.#sendPictures(),
+    );
+  }
+
+  /** Whether some have to be sent later. Those of photos with new steps come after the steps. */
+  async #sendAllPictures(): Promise<boolean> {
+    const { pictures, records, clock, isHidden, onPicture } = this.#around;
+    const listed = await pictures.tryListIds();
+    if (!listed.ok) {
+      console.warn(listed.error);
+      return false;
+    }
+    let isWaiting = false;
+    for (const id of listed.value) {
+      const now = clock.now();
+      if (!this.#isLeader) return false;
+      if (this.#allWait.until > now) return true;
+      const wait = this.#pictureWaits.get(id);
+      if (wait && wait.until > now) {
+        isWaiting = true;
+        continue;
+      }
+      // The picture first, or it could be newer than the steps.
+      const picture = await pictures.tryRead(id);
+      const photo = await records.tryChange(id, 'photo', ({ photo }) => ({ result: photo }));
+      if (!picture.ok || !picture.value || !photo.ok) continue;
+      const { step, isOriginal, madeAt } = picture.value;
+      const { sync } = photo.value ?? {};
+      if (!photo.value || sync?.pictured === step) {
+        await this.#removePicture(id, step);
+        continue;
+      }
+      // For another step, there may never be one. It can still become the current one again.
+      if (!isSynced(photo.value) || !sync?.write || sync.ids[sync.current] !== step) {
+        this.#pictureWaits.delete(id);
+        continue;
+      }
+      const rested = madeAt + REST_MS;
+      const isOpen = this.#edits?.openId() === id;
+      if (!wait && !isOriginal && isOpen && !isHidden() && rested > now) {
+        this.#pictureWaits.set(id, { tries: 0, until: rested });
+        isWaiting = true;
+        continue;
+      }
+      const sent = await trySendPicture(this.#around.send, id, picture.value);
+      if (sent.ok) {
+        this.#succeeded();
+        const known = await records.tryChange(id, 'photo', ({ photo }) =>
+          photo?.sync
+            ? {
+                result: null,
+                change: { photo: { ...photo, sync: { ...photo.sync, pictured: step } } },
+              }
+            : { result: null },
+        );
+        if (!known.ok) console.warn(known.error);
+        await this.#removePicture(id, step);
+        onPicture();
+        continue;
+      }
+      const { code } = sent.error;
+      if (REFUSED.has(code)) {
+        console.warn(sent.error);
+        await this.#removePicture(id, step);
+        continue;
+      }
+      isWaiting = true;
+      if (TROUBLE.has(code)) {
+        this.#failed(null, sent.error);
+        return true;
+      }
+      console.warn(sent.error);
+      this.#pictureWaits.set(id, this.#after(wait ?? { tries: 0, until: 0 }, 2 * SECOND));
+      // Another device has gone on. Its steps come with the next look.
+      if (code === 'EDITS_CONFLICT') await this.pull(id);
+    }
+    return isWaiting;
+  }
+
+  async #removePicture(id: string, step: string): Promise<void> {
+    this.#pictureWaits.delete(id);
+    const removed = await this.#around.pictures.tryRemove(id, step);
+    if (!removed.ok) console.warn(removed.error);
+  }
+
+  // ---- Sending one photo
+
   /** Until the cloud has everything that this device has now. */
   async #trySend(id: string): Promise<Result<null>> {
     for (let i = 0; i < MAX_CONFLICTS; i++) {
@@ -397,8 +551,8 @@ export class Syncer {
     return this.#around.records.tryChange(id, 'photo', ({ photo }) => {
       const { sync } = photo ?? {};
       if (!photo || !sync?.sending || sync.sending.write !== write) return { result: null };
-      const { sending, apart } = sync;
-      const next: SyncState = { ...sending, revision, library, apart, sending: null };
+      const { sending } = sync;
+      const next: SyncState = { ...sync, ...sending, revision, library, sending: null };
       return { result: null, change: { photo: { ...photo, sync: next } } };
     });
   }

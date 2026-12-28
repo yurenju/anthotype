@@ -3,8 +3,10 @@
 import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { openRecords } from '../device/records.ts';
 import { tryHoldNow } from '../device/surroundings.ts';
+import { library } from '../library/library.ts';
 import { me } from '../me.ts';
 import { clock } from '../page.ts';
+import { openPictures } from './pictures.ts';
 import { syncing } from './status.ts';
 import type { SyncMessage, SyncSurroundings } from './syncer.ts';
 
@@ -17,6 +19,13 @@ export const surroundings: SyncSurroundings = {
   ...{ status: syncing, me, clock, tryHold: tryHoldNow, ask: tryApi },
   // Its own, so that it also hears of the changes in this tab.
   records: openRecords(),
+  pictures: openPictures(),
+  onPicture: () => void library.refresh(),
+  isHidden: () => document.visibilityState === 'hidden',
+  onHide: (work) =>
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') work();
+    }),
   send: (path, init) => trySend(path, { ...init, signal: AbortSignal.timeout(PATIENCE_MS) }),
   lead: (work, onLost) => {
     let isWaiting = false;

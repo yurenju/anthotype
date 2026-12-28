@@ -22,7 +22,14 @@ const synced = ({ steps, current }: History, revision: number, write: string): S
 test('an older copy of the database takes no steps away', () => {
   const local = { history: two, editedAt: 10, sync: synced(two, 5, 'w5') };
   // The numbers say nothing, because others have gone on.
-  const cloud = { library: 'two', revision: 6, write: 'w4', history: one, editedAt: 9 };
+  const cloud = {
+    library: 'two',
+    revision: 6,
+    write: 'w4',
+    history: one,
+    editedAt: 9,
+    pictured: null,
+  };
   const next = reconcile(local, cloud, me);
   assert.deepEqual(names(next.history ?? two), ['1', '2']);
   // Everything has to be sent once more.
@@ -35,7 +42,7 @@ test('steps that another device has replaced after an undo are gone here too', (
   const theirs = add(goTo(two, 1), 3, other);
   const next = reconcile(
     local,
-    { library: 'one', revision: 6, write: 'w6', history: theirs, editedAt: 20 },
+    { library: 'one', revision: 6, write: 'w6', history: theirs, editedAt: 20, pictured: null },
     me,
   );
   assert.deepEqual(names(next.history), ['1', '3']);
