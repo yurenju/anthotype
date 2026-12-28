@@ -26,7 +26,7 @@ struct Uniforms {
 const CELL_NOISE: vec3f = vec3f(0.25, 0.125, 0.25);
 // Two cells of the same color differ by 2 on average. From here on, they count
 // as different colors.
-const DIFFERENT: f32 = 14.0;
+const DIFFERENT: f32 = 8.0;
 // Multiples of the noise in the brightness that a color ignores. Without this,
 // the brightness of dark cells would be mostly noise and spoil their color.
 const STEADY: f32 = 3.0;

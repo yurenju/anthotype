@@ -5,6 +5,8 @@
 //! grows with the brightness, and reading the sensor adds a fixed one. Both are
 //! measured in the photo, in the many small squares that show something even.
 
+use std::array;
+
 use anthotype_frame::RawInfo;
 
 /// Variance of a sample as `shot * sample + read`. Samples go from 0 at black
@@ -25,6 +27,10 @@ const GROUPS_PER_STOP: f64 = 2.0;
 const DARKEST: f64 = 1.0 / 4096.0;
 /// Brighter ones may be blown out, which hides the noise.
 const BRIGHTEST: f64 = 0.8;
+/// Samples of a square that may be the darkest or brightest of the photo. More
+/// of them mean the sensor or camera cut the values off there, and what is cut
+/// off has no noise.
+const CUT_OFF: usize = 3;
 /// Groups with fewer squares say nothing.
 const FEWEST: usize = 24;
 /// Of a group, the square at this share of the ranking counts: more even than
@@ -135,42 +141,52 @@ fn squares(info: &RawInfo, samples: &[u16]) -> Vec<Square> {
     // Every n-th one, which is no multiple of the row in most photos.
     let step = (columns * rows / SQUARES).max(1);
     let row = info.width as usize;
-    let mut out = Vec::new();
-    for index in (0..columns * rows).step_by(step) {
+    let places = (0..columns * rows).step_by(step).map(|index| {
         // All four positions of the pattern take turns.
         let position = (index / step) % 4;
         let x = active.x as usize + index % columns * side + position % 2;
         let y = active.y as usize + index / columns * side + position / 2;
-        let color = (y % 2 * 2) + x % 2;
-        let (black, white) = (f64::from(info.black[color]), f64::from(info.white[color]));
-        let at = |column: usize, line: usize| {
-            let sample = samples[(y + 2 * line) * row + x + 2 * column];
-            (f64::from(sample) - black) / (white - black)
-        };
-        let mut sum = 0.0;
-        let mut brightest = 0.0_f64;
-        for line in 0..SQUARE {
-            for column in 0..SQUARE {
-                sum += at(column, line);
-                brightest = brightest.max(at(column, line));
-            }
+        (x, y, (y % 2 * 2) + x % 2)
+    });
+    let read = |x: usize, y: usize| -> [[u16; SQUARE]; SQUARE] {
+        array::from_fn(|line| {
+            array::from_fn(|column| samples[(y + 2 * line) * row + x + 2 * column])
+        })
+    };
+    let mut darkest = [u16::MAX; 4];
+    let mut brightest = [0; 4];
+    for (x, y, color) in places.clone() {
+        for sample in read(x, y).into_iter().flatten() {
+            darkest[color] = darkest[color].min(sample);
+            brightest[color] = brightest[color].max(sample);
         }
-        if brightest > BRIGHTEST {
+    }
+    let mut out = Vec::new();
+    for (x, y, color) in places {
+        let square = read(x, y);
+        let all = || square.iter().flatten();
+        let is_at_end = |sample: &&u16| **sample == darkest[color] || **sample == brightest[color];
+        if all().filter(is_at_end).count() > CUT_OFF {
+            continue;
+        }
+        let (black, white) = (f64::from(info.black[color]), f64::from(info.white[color]));
+        let scaled = |sample: u16| (f64::from(sample) - black) / (white - black);
+        if all().any(|sample| scaled(*sample) > BRIGHTEST) {
             continue;
         }
         // Slopes cancel out in this difference of four neighbors, whose
         // variance is that of four samples.
         let mut squares = 0.0;
-        for line in 0..SQUARE - 1 {
+        for lines in square.windows(2) {
             for column in 0..SQUARE - 1 {
-                let difference = at(column, line) + at(column + 1, line + 1)
-                    - at(column + 1, line)
-                    - at(column, line + 1);
+                let difference = scaled(lines[0][column]) + scaled(lines[1][column + 1])
+                    - scaled(lines[0][column + 1])
+                    - scaled(lines[1][column]);
                 squares += difference * difference;
             }
         }
         out.push(Square {
-            mean: sum / (SQUARE * SQUARE) as f64,
+            mean: all().map(|sample| scaled(*sample)).sum::<f64>() / (SQUARE * SQUARE) as f64,
             variance: squares / (4 * (SQUARE - 1) * (SQUARE - 1)) as f64,
         });
     }
@@ -187,6 +203,80 @@ mod tests {
             variance,
             count: 100.0,
         }
+    }
+
+    const SIDE: u32 = 640;
+    const RANGE: f64 = 4000.0;
+
+    /// Measures a photo with a known noise. `scene` gives the light at a place
+    /// from 0 to 1, and `cut` holds the lowest and highest one the camera keeps.
+    fn measure(real: Noise, scene: impl Fn(u32, u32) -> f64, cut: [f64; 2]) -> Noise {
+        let sample = anthotype_samples::Sample::default().to_dng();
+        let mut info = anthotype_raw::decode(sample).unwrap().info;
+        (info.width, info.height) = (SIDE, SIDE);
+        info.active_area = anthotype_frame::Rect {
+            x: 0,
+            y: 0,
+            width: SIDE,
+            height: SIDE,
+        };
+        (info.black, info.white) = ([100.0; 4], [100.0 + RANGE as f32; 4]);
+        let mut state = 1_u64;
+        let mut uniform = || {
+            // The generator of Knuth's MMIX. The high bits are the random ones.
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 32) as f64 / f64::from(u32::MAX)
+        };
+        let mut samples = Vec::new();
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let light = scene(x, y);
+                // Twelve of them are close to normal, with a variance of 1.
+                let normal = (0..12).map(|_| uniform()).sum::<f64>() - 6.0;
+                let value = light + normal * (real.shot * light + real.read).sqrt();
+                samples.push((100.0 + value.clamp(cut[0], cut[1]) * RANGE).round() as u16);
+            }
+        }
+        Noise::measure(&info, &samples)
+    }
+
+    /// Steps of brightness from 0.002 to 0.5.
+    fn steps(x: u32, _: u32) -> f64 {
+        0.002 * 2.0_f64.powi((x / 64) as i32 % 9)
+    }
+
+    const REAL: Noise = Noise {
+        shot: 0.002,
+        read: 0.00001,
+    };
+
+    /// The amount of noise that is removed follows its square root, so a
+    /// quarter off changes that by an eighth.
+    fn assert_close(found: Noise) {
+        for light in [0.002, 0.02, 0.2] {
+            let of = |noise: Noise| noise.shot * light + noise.read;
+            let ratio = of(found) / of(REAL);
+            assert!(
+                (0.75..1.25).contains(&ratio),
+                "{ratio} at {light}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn finds_the_noise_of_a_photo() {
+        assert_close(measure(REAL, steps, [-1.0, 1.0]));
+    }
+
+    /// Sensors may be full below the white level, and some cameras cut off
+    /// everything below black. Neither place shows any noise.
+    #[test]
+    fn cut_off_places_do_not_hide_the_noise() {
+        let half_is = |other: f64| move |x, y| if y < SIDE / 2 { other } else { steps(x, y) };
+        assert_close(measure(REAL, half_is(1.0), [-1.0, 0.7]));
+        assert_close(measure(REAL, half_is(0.0), [0.0, 1.0]));
     }
 
     #[test]
