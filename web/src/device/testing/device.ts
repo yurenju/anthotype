@@ -10,7 +10,7 @@ import type { Params } from '../../params.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import { connect, gpus, settle } from '../../testing/edit-page.ts';
 import type { Browser } from '../address.ts';
-import { DevicePhotos, type Hold } from '../photos.ts';
+import { DevicePhotos, type DeviceSurroundings, type Hold } from '../photos.ts';
 import type { Records, StoredPhoto } from '../records.ts';
 
 export const NOON = new Date(2026, 11, 24, 12).getTime();
@@ -144,7 +144,7 @@ export class Device {
   readonly #holds = new Map<string, { tab: Tab; onLost: () => void }>();
   /** Whose copies are not over, or have no record yet. One entry for each. */
   readonly #copying: Tab[] = [];
-  readonly #listeners = new Map<Tab, () => void>();
+  readonly #listeners = new Map<Records, { tab: Tab; listener: () => void }>();
   /** Why records cannot be read or written. */
   readProblem: ErrorCode | null = null;
   writeProblem: ErrorCode | null = null;
@@ -184,7 +184,8 @@ export class Device {
 
   forget(tab: Tab): void {
     this.tabs.delete(tab);
-    this.#listeners.delete(tab);
+    for (const [records, { tab: other }] of this.#listeners)
+      if (other === tab) this.#listeners.delete(records);
     for (const [id, hold] of this.#holds) if (hold.tab === tab) this.#holds.delete(id);
   }
 
@@ -195,7 +196,7 @@ export class Device {
     void tab.editor.start('webgpu');
     void tab.photos.start({
       isLibrary,
-      records: this.#records(tab),
+      records: this.records(tab),
       originals: {
         tryOpen: async (file) => {
           const original = this.files.get(file);
@@ -221,7 +222,7 @@ export class Device {
       startSaveWorker: () => this.#startSaveWorker(tab),
       measureSpace: async (wanted) =>
         this.capacity === Infinity || this.isCopying ? null : Math.min(wanted, this.#room),
-      tryHold: async (id, onLost) => (this.#holds.has(id) ? null : this.#hold(id, tab, onLost)),
+      tryHold: this.holdFor(tab),
       takeOver: async (id, onLost) => {
         const holder = this.#holds.get(id);
         if (holder && !holder.tab.isFrozen) {
@@ -254,6 +255,10 @@ export class Device {
     return tab;
   }
 
+  holdFor =
+    (tab: Tab): DeviceSurroundings['tryHold'] =>
+    async (id, onLost) =>
+      this.#holds.has(id) ? null : this.#hold(id, tab, onLost);
   #hold(id: string, tab: Tab, onLost: () => void): Hold {
     const hold = { tab, onLost };
     this.#holds.set(id, hold);
@@ -264,8 +269,9 @@ export class Device {
     };
   }
 
-  #records(tab: Tab): Records {
-    return {
+  /** Another one for the same tab hears of the changes too, like in a browser. */
+  records(tab: Tab): Records {
+    const records: Records = {
       tryList: async () => {
         if (this.readProblem) return problem(this.readProblem);
         return ok(
@@ -274,6 +280,11 @@ export class Device {
             thumbnail,
           })),
         );
+      },
+      tryListPhotos: async () => {
+        if (tab.isClosed) return new Promise(() => {});
+        if (this.readProblem) return problem(this.readProblem);
+        return ok([...this.stored.values()].map(({ photo }) => structuredClone(photo)));
       },
       tryChange: async <T>(
         id: string,
@@ -301,7 +312,7 @@ export class Device {
           if (!photo) throw new Error('steps without a photo');
           const thumbnail = change.thumbnail ?? stored?.thumbnail ?? null;
           this.stored.set(id, { photo, history, thumbnail });
-          this.#tellOthers(tab);
+          this.#tellOthers(records);
         }
         return ok(result as T);
       },
@@ -311,7 +322,7 @@ export class Device {
         if (this.writeProblem) return problem(this.writeProblem);
         const taken = ids.flatMap((id) => copyOf(this.stored.get(id)) ?? []);
         for (const id of ids) this.stored.delete(id);
-        this.#tellOthers(tab);
+        this.#tellOthers(records);
         return ok(taken);
       },
       tryPutBack: async (photos) => {
@@ -320,15 +331,16 @@ export class Device {
         if (this.writeProblem) return problem(this.writeProblem);
         const back = photos.filter(({ photo }) => !this.stored.has(photo.id));
         for (const stored of back) this.stored.set(stored.photo.id, copyOf(stored));
-        this.#tellOthers(tab);
+        this.#tellOthers(records);
         return ok(back.map(({ photo }) => photo.id));
       },
-      onChange: (listener) => void this.#listeners.set(tab, listener),
+      onChange: (listener) => void this.#listeners.set(records, { tab, listener }),
     };
+    return records;
   }
 
-  #tellOthers(tab: Tab): void {
-    for (const [other, listener] of this.#listeners) if (other !== tab) listener();
+  #tellOthers(records: Records): void {
+    for (const [other, { listener }] of this.#listeners) if (other !== records) listener();
   }
 
   #startSaveWorker(tab: Tab): SaveWorker {

@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect } from 'react';
 import { AppError } from '../../../../shared/errors.ts';
-import { maySeePhotos, useCloud } from '../../cloud/api.ts';
+import { maySeePhotos, showsLogin, useCloud } from '../../cloud/api.ts';
 import { putLinkTokenBack, takeLinkToken } from '../../cloud/session.ts';
+import { useEditing } from '../../library/edit-status.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { Store, useStore } from '../../store.ts';
 import { laterPart } from '../later-part.ts';
@@ -32,7 +33,8 @@ addEventListener('hashchange', () => {
  */
 export function LoginGate({ children }: { children: ReactNode }) {
   const state = useCloud((cloud) => cloud.state);
-  const expired = useCloud((cloud) => cloud.expired);
+  const isEditing = useEditing(({ step }) => step === 'open');
+  const asks = useCloud((cloud) => showsLogin(cloud, isEditing));
   const token = useStore(link, (value) => value.token);
   const hasList = useLibrary((value) => value.list !== null);
   const error = useLibrary((value) => value.error);
@@ -57,7 +59,7 @@ export function LoginGate({ children }: { children: ReactNode }) {
     return (
       <>
         {children}
-        {expired && <Later part={LoginAgain} props={{}} />}
+        {asks && <Later part={LoginAgain} props={{}} />}
       </>
     );
   }

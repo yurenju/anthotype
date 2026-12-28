@@ -12,6 +12,7 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Browser } from '../device/address.ts';
 import type { DevicePhotos } from '../device/photos.ts';
 import type { Store } from '../store.ts';
+import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
 import { areAllKnown, type EditStatus, findRaw } from './edit-status.ts';
 import type { ShownFile } from './files.ts';
@@ -20,7 +21,9 @@ import type { Opened } from './preview-loader.ts';
 /** Everything around it that a test replaces. The real one is in edit.ts. */
 export interface EditSurroundings {
   status: Store<EditStatus>;
-  device: Pick<DevicePhotos, 'close' | 'isHere' | 'open' | 'openOriginal' | 'store'>;
+  device: Pick<DevicePhotos, 'close' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'>;
+  /** The steps of other devices. */
+  sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
   address: Pick<typeof address, 'get' | 'subscribe'>;
   openPanel: (panel: Panel) => void;
   openPhoto: (id: string) => void;
@@ -192,7 +195,7 @@ export class EditSession {
   }
 
   async #tryOpen(wanted: Wanted): Promise<Result<'open' | 'not-raw'>> {
-    const { device, status, tryStartEngine, readCopy } = this.#around;
+    const { device, sync, status, previews, tryStartEngine, readCopy } = this.#around;
     const { signal } = wanted.controller;
     const before = this.#opened;
     if (this.place.isOpen) {
@@ -211,10 +214,14 @@ export class EditSession {
     const starting = tryStartEngine();
     let files = await this.#tryFindFiles(wanted);
     if (!files.ok) return files;
-    let raw = findRaw(files.value);
+    const edits = previews.store.get().opened.get(wanted.photo)?.photo?.edits;
+    let raw = findRaw(files.value, edits?.file);
     if (!raw) return ok('not-raw');
     const { hash } = raw;
     const isHere = await device.isHere(hash);
+    const wasEdited = device.has(hash);
+    const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
+    const preparing = wasEdited ? prepare() : null;
     let queueProblem: ErrorCode | null = null;
     if (!isHere && raw.state !== 'stored' && !raw.copy) {
       // After a reload, the import may not have said yet that it is here.
@@ -237,13 +244,18 @@ export class EditSession {
     const started = await starting;
     if (!started.ok) return started;
     if (signal.aborted) return ok('open');
+    // Not before the download, or the steps would be as old as that is long.
+    const prepared = await (preparing ?? prepare());
+    if (!prepared.ok) return prepared;
+    if (signal.aborted) return ok('open');
+    const { cloud, mayBeOld } = prepared.value;
     this.#opened = { photo: wanted.photo, hash };
     this.#opening = signal;
     if (file) {
-      const opened = await device.openOriginal(hash, file, () => !signal.aborted);
-      return opened.ok ? ok('open') : opened;
-    }
-    await device.open(hash);
+      const opened = await device.openOriginal(hash, file, () => !signal.aborted, cloud);
+      if (!opened.ok) return opened;
+    } else await device.open(hash);
+    if (mayBeOld) void sync.pull(hash);
     return ok('open');
   }
 

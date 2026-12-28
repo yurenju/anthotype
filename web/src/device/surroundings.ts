@@ -43,6 +43,15 @@ function tryLock(id: string, options: LockOptions, onLost: () => void): Promise<
   });
 }
 
+/** Null when another tab has it. */
+export const tryHoldNow = (id: string, onLost: () => void): Promise<Hold | null> =>
+  tryLock(id, { ifAvailable: true }, onLost);
+
+/** The sync has it for a moment while it stores steps of other devices. */
+const MOMENT_MS = 400;
+const tryHold = (id: string, onLost: () => void): Promise<Hold | null> =>
+  tryLock(id, { signal: AbortSignal.timeout(MOMENT_MS) }, onLost).catch(() => null);
+
 async function takeOver(id: string, onLost: () => void): Promise<Hold | null> {
   asks.postMessage(id);
   try {
@@ -86,7 +95,7 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
       name: edited.name,
     }),
   measureSpace: (wanted) => measureSpace(edited, wanted, AbortSignal.timeout(MEASURE_MS)),
-  tryHold: (id, onLost) => tryLock(id, { ifAvailable: true }, onLost),
+  tryHold,
   takeOver,
   copyPicture,
   persist: async () => {

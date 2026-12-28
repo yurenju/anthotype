@@ -19,7 +19,7 @@ import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
 import { CropFrame } from './CropFrame.tsx';
-import { UnsavedNote } from './DeviceNotes.tsx';
+import { hasPhotoNote, PhotoNote } from './DeviceNotes.tsx';
 import { ICON } from './icon.ts';
 import { MaskHandles } from './MaskHandles.tsx';
 import { usePhotoGestures } from './use-photo-gestures.ts';
@@ -51,7 +51,7 @@ export function PhotoView({ padding, cropPadding, source, children }: Props) {
     if (photo.current) editor.attach(photo.current);
   }, []);
   const toast = useToast();
-  const hasNote = useDevice((state) => (state.open?.unsaved ?? null) !== null);
+  const hasNote = useDevice(hasPhotoNote);
   const pulling = usePulling((state) => pullTarget(state) !== null);
   return (
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
@@ -61,7 +61,7 @@ export function PhotoView({ padding, cropPadding, source, children }: Props) {
       {!cropping && <Zoom />}
       {children}
       <Message source={source} />
-      <UnsavedNote />
+      <PhotoNote />
       <div role="status">
         {toast && (
           <span className={`${styles.toast} ${hasNote ? styles.belowNote : ''}`}>{toast}</span>

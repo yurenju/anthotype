@@ -1,14 +1,16 @@
 import { History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { redo, reset, undo } from '../actions.ts';
 import { canEdit, device, editor, showToast, useCanEdit, useEditor } from '../app.ts';
 import { defaultParams, sameParams } from '../params.ts';
+import { useStore } from '../store.ts';
 import { ExportPanel } from './ExportPanel.tsx';
 import { ICON } from './icon.ts';
 import { Menu } from './Menu.tsx';
 import type { FileSource } from './PhotoView.tsx';
 import { Popup } from './Popup.tsx';
-import { StepList } from './Steps.tsx';
+import { stepsPopup } from './steps-popup.ts';
+import { StepList, SyncLine } from './Steps.tsx';
 import styles from './TopBar.module.css';
 
 /** The way back to where the photo was opened. */
@@ -65,7 +67,9 @@ export function TopBar({ isDesktop, done, source }: Props) {
 }
 
 function StepsButton() {
-  const [open, setOpen] = useState(false);
+  const open = useStore(stepsPopup, (state) => state.open);
+  // Not open the next time either.
+  useEffect(() => () => stepsPopup.set({ open: false }), []);
   return (
     <Popup
       trigger={
@@ -78,8 +82,9 @@ function StepsButton() {
       title="步驟"
       align="start"
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(open) => stepsPopup.set({ open })}
     >
+      <SyncLine />
       <StepList />
       {/* The bar of a phone has no room for it. */}
       <div className={styles.below}>

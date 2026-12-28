@@ -14,10 +14,29 @@ const waitUntilEditing = (page: Page) =>
     return photo && !busy && window.__anthotype.isStored();
   });
 
+/** On a phone, they lie over everything else. */
+async function closeSteps(page: Page) {
+  const dialog = page.getByRole('dialog', { name: '步驟' });
+  if (await dialog.isVisible()) await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+}
+async function addStep(page: Page) {
+  await closeSteps(page);
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('Shift+ArrowRight');
+}
+/** Above the steps, which a phone only shows when someone asks for them. */
+async function syncLine(page: Page) {
+  const line = page.locator('#sync');
+  const steps = page.getByRole('button', { name: '步驟', exact: true });
+  if ((await steps.isVisible()) && !(await line.isVisible())) await steps.click();
+  return line;
+}
+
 test(
   'a photo of the library is downloaded, edited and exported',
   { tag: '@both' },
-  async ({ page, hasTouch }) => {
+  async ({ page, browser, baseURL, viewport, hasTouch, isMobile }) => {
     await logIn(page);
     await openEmpty(page);
     const at = (minute: string) => ({ capturedAt: `2026:12:24 18:${minute}:00` });
@@ -31,7 +50,7 @@ test(
     await waitUntilSafe(page);
     const originals: string[] = [];
     let answer: 'wait' | 'fail' | 'send' = 'wait';
-    await page.route('**/api/files/*', async (route) => {
+    await page.route(/\/api\/files\/[0-9a-f]{64}$/, async (route) => {
       originals.push(route.request().url());
       if (answer === 'send') return route.continue();
       if (answer === 'fail') return route.abort();
@@ -105,5 +124,35 @@ test(
     await edit.click();
     await waitUntilEditing(page);
     expect((await getState(page)).history.steps).toHaveLength(1);
+
+    // Another browser with the same login goes on with the step of this one.
+    await addStep(page);
+    await expect(await syncLine(page)).toHaveText('已同步');
+    const context = await browser.newContext({
+      ...{ baseURL, viewport, hasTouch, isMobile, serviceWorkers: 'block' },
+      // Not what the page has stored, because this is another device.
+      storageState: { cookies: await page.context().cookies(), origins: [] },
+    });
+    const other = await context.newPage();
+    await other.goto('./');
+    await other.locator('main [data-photo]').first().click();
+    await button(other, '修圖').click();
+    await waitUntilEditing(other);
+    expect((await getState(other)).history.steps).toHaveLength(2);
+
+    // Without a network, it is only stored there. Then both have edited it.
+    await context.setOffline(true);
+    await addStep(other);
+    await expect(await syncLine(other)).toHaveText('等網路，先存在這裡');
+    await addStep(page);
+    await expect(await syncLine(page)).toHaveText('已同步');
+    await context.setOffline(false);
+    await expect(other.getByText(/^另一台(手機|電腦)也改過這張，兩邊的步驟都留著$/)).toBeVisible();
+    await closeSteps(other);
+    await other.getByRole('button', { name: '看步驟' }).click();
+    await expect(await syncLine(other)).toHaveText('已同步');
+    await expect(other.getByText('分開修之前')).toBeVisible();
+    expect((await getState(other)).history.steps).toHaveLength(4);
+    await context.close();
   },
 );

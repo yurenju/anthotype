@@ -6,8 +6,11 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { Device, type Tab } from '../device/testing/device.ts';
+import { addStep, newHistory } from '../history.ts';
 import { sha256 } from '../import/testing/cloud.ts';
+import { defaultParams } from '../params.ts';
 import { Store } from '../store.ts';
+import type { Syncer } from '../sync/syncer.ts';
 import { file as decoder, settle } from '../testing/edit-page.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditPlace, EditSession } from './edit-session.ts';
@@ -47,6 +50,10 @@ let queueKnown: Promise<ErrorCode | null>;
 /** The ids that the server has replaced. */
 let renamed: Map<string, string>;
 let engine: Promise<Result<null>>;
+/** What was asked about the steps in the cloud, and the answer. */
+let prepared: { id: string; isHere: boolean; isEdited: boolean }[];
+let cloud: Awaited<ReturnType<Syncer['tryPrepare']>>;
+let pulled: string[];
 let stop: () => void;
 
 const status = () => editing.get();
@@ -79,6 +86,9 @@ beforeEach(async () => {
   copies = new Map();
   queueKnown = Promise.resolve(null);
   renamed = new Map();
+  prepared = [];
+  pulled = [];
+  cloud = ok({ cloud: null, mayBeOld: false });
   engine = Promise.resolve(ok(null));
   device = new Device();
   const place = new EditPlace();
@@ -92,6 +102,14 @@ beforeEach(async () => {
         get: () => address.get(),
         // The next test has another session at the same address.
         subscribe: (listener) => (stop = address.subscribe(listener)),
+      },
+      // How it works is tested with the sync.
+      sync: {
+        tryPrepare: async (id, asked) => {
+          prepared.push({ id, ...asked });
+          return cloud;
+        },
+        pull: async (id) => void pulled.push(id),
       },
       ...{ openPanel, openPhoto, switchPhoto, closeNext },
       previews: { store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
@@ -432,4 +450,58 @@ test('an original that is gone after all is downloaded once more', async () => {
   await rest();
   isEditing(A);
   assert.equal(tab.params.exposure, 0.5);
+});
+
+/** What the library says about a photo that was edited on another device. */
+const editedElsewhere = (file: string) =>
+  ({ edits: { file, revision: 1, current: 1 } }) as Opened['photo'];
+
+test('a photo begins with the steps of the cloud', async () => {
+  const made = { by: { device: 'phone', kind: 'phone' }, at: 1 } as const;
+  const params = { ...defaultParams(), exposure: 0.5 };
+  const history = addStep(newHistory(defaultParams()), '曝光 0.5', params, made);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  network.before = promise;
+  cloud = ok({
+    cloud: { library: 'l', revision: 1, write: 'w', history, editedAt: 1 },
+    mayBeOld: false,
+  });
+  await start(A);
+  // During a long download, another device may go on.
+  assert.deepEqual(prepared, []);
+  resolve();
+  await rest();
+  assert.deepEqual(prepared, [{ id: hashOf('a.dng'), isHere: false, isEdited: false }]);
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.deepEqual(pulled, []);
+});
+
+test('when its steps do not arrive, the photo is not opened', async () => {
+  setPhoto(B, opened([shown('b.dng')], { photo: editedElsewhere(hashOf('b.dng')) }));
+  openPhoto(B);
+  cloud = failed(new AppError({ code: 'OFFLINE', stage: 'test', message: '' }));
+  await start(B);
+  assert.equal(prepared[0]?.isEdited, true);
+  isLooking(B, 'OFFLINE');
+  assert.equal(device.stored.size, 0);
+});
+
+test('of two RAWs, it is the one that was edited before', async () => {
+  const files = [shown('b.dng'), shown('b.orf')];
+  setPhoto(B, opened(files, { photo: editedElsewhere(hashOf('b.orf')) }));
+  openPhoto(B);
+  await start(B);
+  isEditing(B);
+  assert.deepEqual(fetched, ['b.orf']);
+});
+
+test('steps that may be old are asked for again once the photo is open', async () => {
+  await start(A);
+  closeNext();
+  await rest();
+  cloud = ok({ cloud: null, mayBeOld: true });
+  await start(A);
+  assert.equal(prepared[1]?.isHere, true);
+  assert.deepEqual(pulled, [hashOf('a.dng')]);
 });

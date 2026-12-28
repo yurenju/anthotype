@@ -1,8 +1,10 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { retrySaving } from '../actions.ts';
-import { device, useDevice } from '../app.ts';
-import type { Answer, DeletionNote, OpenPhoto, Question } from '../device/photos.ts';
+import { device, editor, useDevice } from '../app.ts';
+import { nameAuthor } from '../author.ts';
+import type { Answer, DeletionNote, DeviceState, OpenPhoto, Question } from '../device/photos.ts';
 import { describeBytes } from '../library/details.ts';
+import { showSteps } from './steps-popup.ts';
 import styles from './DeviceNotes.module.css';
 
 const UNSAVED: Record<
@@ -18,16 +20,35 @@ const UNSAVED: Record<
   },
 };
 
-/** Stays above the photo as long as something is not stored. */
-export function UnsavedNote() {
+/** Whether there is one above the photo. */
+export const hasPhotoNote = ({ open }: DeviceState): boolean =>
+  Boolean(open?.unsaved ?? open?.apart);
+
+/** Stays above the photo as long as something is not stored, or until it is read. */
+export function PhotoNote() {
   const unsaved = useDevice((state) => state.open?.unsaved ?? null);
+  const apart = useDevice((state) => state.open?.apart ?? null);
   const note = unsaved && UNSAVED[unsaved];
-  if (!note) return null;
+  if (note) {
+    return (
+      <div className={`${styles.note} ${styles.overPhoto}`} role="alert">
+        {note.text}
+        <button type="button" onClick={note.act}>
+          {note.label}
+        </button>
+      </div>
+    );
+  }
+  if (!apart) return null;
+  const look = () => {
+    device.dismissApart();
+    showSteps();
+  };
   return (
-    <div className={`${styles.note} ${styles.overPhoto}`} role="alert">
-      {note.text}
-      <button type="button" onClick={note.act}>
-        {note.label}
+    <div className={`${styles.note} ${styles.overPhoto}`} role="status">
+      <span>{nameAuthor(apart, editor.author)}也改過這張，兩邊的步驟都留著</span>
+      <button type="button" onClick={look}>
+        看步驟
       </button>
     </div>
   );

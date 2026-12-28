@@ -58,12 +58,7 @@ export function Menu({ className, choose }: Props) {
           選擇另一張 RAW
         </button>
       )}
-      {device.isLibrary ? (
-        <div className={styles.row}>
-          步驟
-          <span className={styles.note}>只存在這台裝置</span>
-        </div>
-      ) : (
+      {!device.isLibrary && (
         <>
           <OfflineRow />
           <InstallRow onDone={() => setOpen(false)} />

@@ -7,6 +7,7 @@ import { tryApi, tryReceive } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
 import { queue } from '../import/queue.ts';
 import { connectEditor, startEngine, startPhotos } from '../start-editor.ts';
+import { syncer } from '../sync/sync.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditSession } from './edit-session.ts';
 import { editing } from './edit-status.ts';
@@ -42,7 +43,9 @@ connectEditor();
 /** There is one for the page. */
 export const session = new EditSession({
   ...{ status: editing, device, address, openPanel, openPhoto, switchPhoto, closeNext, previews },
-  ...{ tryStartEngine, readCopy, newIdOf: (photo) => newIdOf(queue, photo) },
+  ...{ sync: syncer, tryStartEngine, readCopy, newIdOf: (photo) => newIdOf(queue, photo) },
   tryFetch: (...asked) => tryFetchOriginal({ tryApi, tryReceive }, ...asked),
 });
+syncer.connect(device);
+syncer.start();
 void startPhotos({ address: session.place, isLibrary: true });

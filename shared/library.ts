@@ -20,6 +20,8 @@
 // past six in the evening, wherever it was. Read it with `getUTC…`. Photos are
 // sorted and grouped by it, because cameras often do not say their time zone.
 
+import type { PhotoEdits } from './edits.ts';
+
 /** Larger originals are uploaded in parts of this size; the last one may be smaller. */
 export const PART_SIZE = 8 * 1024 * 1024;
 /** More than any TIFF or RAW file can have. */
@@ -278,6 +280,8 @@ export interface Photo {
   /** For `previewPath`. */
   preview: string | null;
   files: PhotoFile[];
+  /** Null when nobody has edited it. */
+  edits: PhotoEdits | null;
 }
 
 // -- Images --

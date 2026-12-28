@@ -9,8 +9,20 @@ interface Cloud {
   state: Login['state'] | null;
   /** Requests are waiting until someone has logged in, see `tryApi`. */
   expired: boolean;
+  /** Someone wants to log in now, also while they edit a photo. */
+  isAsked: boolean;
 }
-export const cloud = new Store<Cloud>({ state: null, expired: false });
+export const cloud = new Store<Cloud>({ state: null, expired: false, isAsked: false });
+
+/** For a button. The question comes over the page. */
+export const askForLogin = (): void => cloud.set({ expired: true, isAsked: true });
+/**
+ * Whether the question for the passkey covers the page. Requests that wait for
+ * it do not matter to someone who edits a photo, so it waits until they are done.
+ */
+export const showsLogin = ({ expired, isAsked }: Cloud, isEditing: boolean): boolean =>
+  expired && (isAsked || !isEditing);
+
 export const useCloud = <S>(select: (value: Cloud) => S): S => useStore(cloud, select);
 
 /**
@@ -101,7 +113,7 @@ export async function tryCheckLogin(): Promise<Result<null>> {
   if (!login.ok) return login;
   const { state } = login.value;
   // Perhaps another tab has logged in while requests were waiting here.
-  cloud.set(state === 'logged-in' ? { state, expired: false } : { state });
+  cloud.set(state === 'logged-in' ? { state, expired: false, isAsked: false } : { state });
   return ok(null);
 }
 

@@ -74,6 +74,11 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '上傳的內容不完整',
     text: '雲端收到的檔案和裝置上的不同，所以沒有保存。請再試一次，或從原本的地方再匯入一次。',
   },
+  EDITS_CONFLICT: {
+    title: '另一台裝置也改過這張照片',
+    text: '兩邊的步驟都會留著，等一下會自動同步。',
+  },
+  EDITS_INCOMPLETE: { title: '有些步驟沒有送到', text: '等一下會自動再送一次。' },
   LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
   CLOUD_UNAVAILABLE: {
     title: '雲端暫時不能用',

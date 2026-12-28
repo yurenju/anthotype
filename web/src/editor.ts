@@ -1,5 +1,6 @@
 import { AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import { failed, ok, type Result } from '../../shared/result.ts';
+import type { Author } from './author.ts';
 import { Closeup } from './closeup.ts';
 import type { Raw, RawInfo } from './decoder.ts';
 import type { Backend, GpuInfo, Screen } from './engine.ts';
@@ -166,6 +167,8 @@ export class Editor {
     error: null,
     recentErrors: [],
   });
+  /** Who makes the steps. */
+  author: Author = { device: '', kind: 'computer' };
   #around: EditorSurroundings | null = null;
   #screen: EngineScreen | null = null;
   /** Kept to load again on another device. */
@@ -341,14 +344,29 @@ export class Editor {
 
   /** Makes a step of what changed since the last one. Without a change, there is none. */
   commit(name: string): void {
-    const history = addStep(this.state.history, name, this.state.params);
+    const made = { by: this.author, at: Date.now() };
+    const history = addStep(this.state.history, name, this.state.params, made);
     if (history !== this.state.history) this.store.set({ history });
+  }
+
+  /** Whether a drag has not ended yet. */
+  get isChanging(): boolean {
+    const { params, history } = this.state;
+    return !sameParams(params, currentParams(history));
+  }
+
+  /** Other steps for the same photo. Not during a drag, which would jump. */
+  replaceHistory(history: History): void {
+    const params = currentParams(history);
+    const isSame = sameParams(params, this.state.params);
+    this.store.set({ history });
+    if (!isSame) this.setParams(params);
   }
 
   /** Returns false when there is no such step, or a drag has not ended yet. */
   goToStep(index: number): boolean {
-    const { params, history } = this.state;
-    if (!sameParams(params, currentParams(history))) return false;
+    const { history } = this.state;
+    if (this.isChanging) return false;
     const next = goTo(history, index);
     if (next === history) return false;
     this.store.set({ history: next });

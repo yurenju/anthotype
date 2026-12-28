@@ -53,7 +53,7 @@ async function tryUsePasskey<T>(send: Send, path: string): Promise<Result<T>> {
 
 const loggedIn = (result: Result<object>): Result<null> => {
   if (!result.ok) return result;
-  cloud.set({ state: 'logged-in', expired: false });
+  cloud.set({ state: 'logged-in', expired: false, isAsked: false });
   return ok(null);
 };
 
