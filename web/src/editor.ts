@@ -93,6 +93,8 @@ export interface EditorSurroundings {
 interface ExportOptions {
   /** Never makes the picture larger. Null is all pixels. */
   longEdge: number | null;
+  /** Whether the file says where the photo was taken, if the original does. */
+  withPlace: boolean;
   /** From 0 to 1. */
   onProgress: (done: number) => void;
   /** Asked after every piece. */
@@ -345,6 +347,12 @@ export class Editor {
     return this.#fileName;
   }
 
+  /** Whether the original says where it was taken. */
+  get hasPlace(): boolean {
+    const source = this.#source;
+    return source !== null && source !== 'chart' && source.shot.place !== null;
+  }
+
   /** Size of the finished picture. Only while there is a photo and nothing else is going on. */
   exportSize(longEdge: number | null): { width: number; height: number } {
     const { engine } = this.#requireScreen();
@@ -373,7 +381,8 @@ export class Editor {
     return result;
   }
 
-  async #export({ longEdge, onProgress, isCancelled }: ExportOptions): Promise<Blob | null> {
+  async #export(options: ExportOptions): Promise<Blob | null> {
+    const { longEdge, withPlace, onProgress, isCancelled } = options;
     const { engine } = this.#requireScreen();
     const source = this.#source;
     if (!source || source === 'chart') {
@@ -381,10 +390,12 @@ export class Editor {
     }
     // Not what is on the canvas, which can be the unedited photo.
     engine.setParams(JSON.stringify(this.state.params));
+    const { place, ...others } = source.shot;
+    const shot = JSON.stringify({ ...others, place: withPlace ? place : null });
     // The browser can move blobs out of the memory.
     const parts: Blob[] = [];
     try {
-      engine.startExport(source.samples, longEdge);
+      engine.startExport(source.samples, longEdge, shot);
       while (!isCancelled()) {
         const bytes = await engine.exportNext();
         if (!bytes) return new Blob(parts, { type: 'image/jpeg' });

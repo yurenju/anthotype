@@ -9,9 +9,15 @@ export function download(url: string, name: string): void {
 }
 
 /** Puts a file into the downloads of the browser. */
-export function saveFile(content: Blob, name: string): void {
-  const url = URL.createObjectURL(content);
-  download(url, name);
+export function saveFile(file: File): void {
+  const url = URL.createObjectURL(file);
+  download(url, file.name);
   // The browser reads it a little later.
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** Whether the system has a menu that takes this file. */
+export const canShare = (file: File): boolean => navigator.canShare?.({ files: [file] }) ?? false;
+
+/** Only works right after a press. */
+export const shareFile = (file: File): Promise<void> => navigator.share({ files: [file] });

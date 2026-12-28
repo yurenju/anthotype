@@ -26,6 +26,7 @@ pub(crate) struct JpegWriter {
     width: u16,
     height: u16,
     quality: u8,
+    exif: Vec<u8>,
     /// Rows that do not fill a strip yet.
     waiting: Vec<u8>,
     /// Rows that are in the file.
@@ -33,7 +34,7 @@ pub(crate) struct JpegWriter {
 }
 
 impl JpegWriter {
-    pub fn new((width, height): (u32, u32), quality: u8) -> Result<Self> {
+    pub fn new((width, height): (u32, u32), quality: u8, exif: Vec<u8>) -> Result<Self> {
         let side = |length: u32| {
             u16::try_from(length).map_err(|_| {
                 let message = format!("{width} x {height} is too large for a JPEG");
@@ -44,6 +45,7 @@ impl JpegWriter {
             width: side(width)?,
             height: side(height)?,
             quality,
+            exif,
             waiting: Vec::new(),
             written: 0,
         })
@@ -111,6 +113,7 @@ impl JpegWriter {
         encoder.set_sampling_factor(SamplingFactor::F_1_1);
         encoder.set_restart_interval(self.width.div_ceil(BLOCK as u16));
         if is_first {
+            encoder.add_exif_metadata(&self.exif)?;
             encoder.add_icc_profile(&srgb::icc_profile())?;
         }
         encoder.encode(rows, self.width, height, ColorType::Rgba)
@@ -173,7 +176,7 @@ mod tests {
                 .unwrap();
             // How many rows come at a time.
             for rows in [1, 40, 64, 100, 128, 1000] {
-                let mut writer = JpegWriter::new((width, height), 90).unwrap();
+                let mut writer = JpegWriter::new((width, height), 90, Vec::new()).unwrap();
                 let mut file = Vec::new();
                 for rows in pixels.chunks(rows * width as usize * 4) {
                     file.extend(writer.write(rows).unwrap());
@@ -188,7 +191,7 @@ mod tests {
     #[test]
     fn restart_markers_count_across_strips() {
         // Decoders may skip to the marker they expect, so a wrong one matters.
-        let mut writer = JpegWriter::new((20, 150), 90).unwrap();
+        let mut writer = JpegWriter::new((20, 150), 90, Vec::new()).unwrap();
         let file = writer.write(&picture(20, 150)).unwrap();
         // In compressed data, FF is followed by 0 unless it starts a marker.
         let markers: Vec<u8> = file[scan_start(&file)..]
@@ -204,7 +207,7 @@ mod tests {
 
     #[test]
     fn too_large_for_the_format() {
-        let error = JpegWriter::new((65_536, 10), 90).err().unwrap();
+        let error = JpegWriter::new((65_536, 10), 90, Vec::new()).err().unwrap();
         assert_eq!(error.code, ErrorCode::ImageTooLarge);
     }
 }

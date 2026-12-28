@@ -11,6 +11,7 @@ fn start() {
 #[wasm_bindgen]
 pub struct DecodedRaw {
     info: String,
+    shot: String,
     samples: Vec<u16>,
 }
 
@@ -20,6 +21,12 @@ impl DecodedRaw {
     #[wasm_bindgen(getter)]
     pub fn info(&self) -> String {
         self.info.clone()
+    }
+
+    /// `Shot` as JSON. It has the place, so it must not get into reports.
+    #[wasm_bindgen(getter)]
+    pub fn shot(&self) -> String {
+        self.shot.clone()
     }
 
     /// Moves the samples out, so the large copy inside WebAssembly is freed.
@@ -35,6 +42,7 @@ pub fn decode(file: Vec<u8>) -> Result<DecodedRaw, JsValue> {
     let frame = anthotype_raw::decode(file).map_err(|e| JsValue::from_str(&e.to_json()))?;
     Ok(DecodedRaw {
         info: serde_json::to_string(&frame.info).expect("info is plain data"),
+        shot: serde_json::to_string(&frame.shot).expect("shot is plain data"),
         samples: frame.samples,
     })
 }

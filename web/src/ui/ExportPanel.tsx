@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { CircleAlert, CircleCheck, Download, ImageDown, X } from 'lucide-react';
+import { CircleAlert, CircleCheck, Download, ImageDown, Share2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { openExport } from '../actions.ts';
 import { exporter, useCanExport } from '../app.ts';
@@ -101,6 +101,7 @@ function Choose({ isDesktop }: { isDesktop: boolean }) {
           disabled={!small}
         />
       </div>
+      <PlaceSwitch />
       <button
         type="button"
         data-main
@@ -134,6 +135,27 @@ function SizeRow({ size, name, note, disabled = false }: SizeRowProps) {
       {name}
       <span className={styles.note}>{note}</span>
     </label>
+  );
+}
+
+function PlaceSwitch() {
+  const hasPlace = useExport((state) => state.hasPlace);
+  const wantsPlace = useExport((state) => state.wantsPlace);
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={hasPlace && wantsPlace}
+      className={styles.switch}
+      disabled={!hasPlace}
+      onClick={() => exporter.setWantsPlace(!wantsPlace)}
+    >
+      <span>
+        放進拍攝地點
+        <small>{hasPlace ? '收到檔案的人看得到地點' : '這張照片沒有記錄地點'}</small>
+      </span>
+      <i />
+    </button>
   );
 }
 
@@ -212,20 +234,22 @@ function FailedButtons({ isDesktop }: { isDesktop: boolean }) {
 }
 
 function Done() {
-  const { file, saved, size, sizes } = useExport((state) => state);
+  const { file, saved, size, sizes, shareFailed } = useExport((state) => state);
   if (!file) return null;
   return (
     <Message icon={<CircleCheck {...ICON} />} title={saved ? '已存到「下載」' : '照片準備好了'}>
       <p>{file.name}</p>
       <p>
-        {describeSize(sizes[size] ?? sizes.full)}，約 {describeBytes(file.content.size)}
+        {describeSize(sizes[size] ?? sizes.full)}，約 {describeBytes(file.size)}
       </p>
+      {shareFailed && <p>沒有分享出去。可以再試一次，或先存到手機。</p>}
     </Message>
   );
 }
 
 function DoneButtons({ isDesktop }: { isDesktop: boolean }) {
   const saved = useExport((state) => state.saved);
+  const canShare = useExport((state) => state.canShare);
   if (isDesktop && saved) {
     return (
       <Popover.Close data-main className={`${styles.action} ${styles.main}`}>
@@ -234,14 +258,27 @@ function DoneButtons({ isDesktop }: { isDesktop: boolean }) {
     );
   }
   return (
-    <button
-      type="button"
-      data-main
-      className={`${styles.action} ${styles.main}`}
-      onClick={() => exporter.save()}
-    >
-      <Download {...ICON} />
-      {saved ? '再存一次' : '存到手機'}
-    </button>
+    <>
+      {canShare && (
+        <button
+          type="button"
+          data-main
+          className={`${styles.action} ${styles.main}`}
+          onClick={() => exporter.share()}
+        >
+          <Share2 {...ICON} />
+          分享
+        </button>
+      )}
+      <button
+        type="button"
+        data-main={canShare ? undefined : true}
+        className={`${styles.action} ${canShare ? '' : styles.main}`}
+        onClick={() => exporter.save()}
+      >
+        <Download {...ICON} />
+        {saved ? '再存一次' : '存到手機'}
+      </button>
+    </>
   );
 }

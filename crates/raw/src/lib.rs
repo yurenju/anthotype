@@ -3,6 +3,7 @@
 
 mod look;
 mod opcodes;
+mod shot;
 mod tiff;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
@@ -13,12 +14,14 @@ use anthotype_frame::{
 use image::{DynamicImage, ImageFormat, ImageReader};
 use rawler::bits::Endian;
 use rawler::decoders::{Decoder, FormatHint, RawDecodeParams, WellKnownIFD};
+use rawler::exif::Exif;
 use rawler::formats::tiff::{IFD, Value};
 use rawler::imgop::xyz::Illuminant;
 use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
 use rawler::rawsource::RawSource;
 use rawler::tags::{DngTag, TiffCommonTag, TiffTag};
 use rawler::{RawImage, RawlerError};
+use shot::read_shot;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -58,14 +61,22 @@ fn decode_file(file: Vec<u8>) -> Result<RawFrame> {
     let image = decoder
         .raw_image(&source, &params, false)
         .map_err(map_error)?;
-    let info = read_info(&*decoder, &source, &image)?;
+    // A photo without readable metadata is still usable.
+    let exif = decoder.raw_metadata(&source, &params);
+    let exif = exif.map_or_else(|_| Exif::default(), |metadata| metadata.exif);
+    let info = read_info(&*decoder, &image, &exif)?;
+    let shot = read_shot(&image, &exif);
     let RawImageData::Integer(samples) = image.data else {
         return Err(unsupported_sensor("floating point samples"));
     };
     if samples.len() != image.width * image.height {
         return Err(corrupt("the sample data has the wrong size"));
     }
-    Ok(RawFrame { info, samples })
+    Ok(RawFrame {
+        info,
+        samples,
+        shot,
+    })
 }
 
 /// rawler reserves memory for the size a DNG claims to have, and running out of
@@ -143,7 +154,7 @@ fn map_error(error: RawlerError) -> Error {
     Error::new(code, STAGE, error.to_string())
 }
 
-fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Result<RawInfo> {
+fn read_info(decoder: &dyn Decoder, image: &RawImage, exif: &Exif) -> Result<RawInfo> {
     let cfa = bayer_pattern(image)?;
     let mut warnings = Vec::new();
     let is_dng = decoder.format_hint() == FormatHint::DNG;
@@ -235,10 +246,7 @@ fn read_info(decoder: &dyn Decoder, source: &RawSource, image: &RawImage) -> Res
     let orientation = if is_dng {
         image.orientation.to_u16()
     } else {
-        // Orientation only affects the view, so a photo without readable
-        // metadata is still usable.
-        let metadata = decoder.raw_metadata(source, &RawDecodeParams::default());
-        metadata.ok().and_then(|m| m.exif.orientation).unwrap_or(1)
+        exif.orientation.unwrap_or(1)
     };
     Ok(RawInfo {
         make: image.clean_make.trim().to_string(),

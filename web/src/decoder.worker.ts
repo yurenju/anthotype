@@ -13,6 +13,7 @@ export interface SmallPicture {
 }
 export interface RawReply {
   info: string;
+  shot: string;
   samples: Uint16Array<ArrayBuffer>;
 }
 /** `ready` comes first, when the decoder is there and starts to read the file. */
@@ -33,7 +34,7 @@ self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
     }
     const raw = decode(bytes);
     const samples = raw.takeSamples() as Uint16Array<ArrayBuffer>;
-    reply({ info: raw.info, samples }, [samples.buffer]);
+    reply({ info: raw.info, shot: raw.shot, samples }, [samples.buffer]);
   } catch (thrown) {
     // A crash in the decoder surfaces as a WebAssembly trap, and only damaged
     // files are known to cause one.

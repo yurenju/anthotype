@@ -2,8 +2,8 @@
 
 use anthotype_engine::{Crop, Engine, Frame, Params, Rgba8Image};
 use anthotype_export::Export;
-use anthotype_frame::ErrorCode;
-use anthotype_samples::{HEIGHT, Sample, WIDTH};
+use anthotype_frame::{ErrorCode, Shot};
+use anthotype_samples::{HEIGHT, PRIVATE, Sample, WIDTH, orf};
 use image::ImageDecoder;
 use image::codecs::jpeg::JpegDecoder;
 use pollster::block_on;
@@ -18,7 +18,11 @@ fn load(sample: &Sample, params: Params) -> (Engine, Vec<u16>) {
 }
 
 fn export(engine: &mut Engine, samples: Vec<u16>, long_edge: Option<u32>) -> Vec<u8> {
-    let mut export = Export::new(engine, samples, long_edge).unwrap();
+    let export = Export::new(engine, samples, long_edge, &Shot::default());
+    finish(engine, export.unwrap())
+}
+
+fn finish(engine: &mut Engine, mut export: Export) -> Vec<u8> {
     assert_eq!(export.progress(), 0.0);
     let mut file = Vec::new();
     while let Some(bytes) = block_on(export.next(engine)).unwrap() {
@@ -108,15 +112,65 @@ fn it_says_that_the_colors_are_srgb() {
 }
 
 #[test]
+fn the_place_is_only_there_when_it_was_asked_for() {
+    let sample = Sample {
+        orientation: 6,
+        shot: true,
+        ..Default::default()
+    };
+    for original in [sample.to_dng(), orf()] {
+        let frame = anthotype_raw::decode(original).unwrap();
+        let mut engine = block_on(Engine::headless()).unwrap();
+        block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+        let mut write = |shot: &Shot| {
+            let export = Export::new(&engine, frame.samples.clone(), None, shot).unwrap();
+            finish(&mut engine, export)
+        };
+        let without = Shot {
+            place: None,
+            ..frame.shot.clone()
+        };
+        let files = [write(&without), write(&frame.shot)];
+        for (file, has_place) in files.iter().zip([false, true]) {
+            let exif = exif::Reader::new()
+                .read_from_container(&mut Cursor::new(file))
+                .unwrap();
+            let gps = exif
+                .fields()
+                .filter(|f| f.tag.context() == exif::Context::Gps);
+            assert_eq!(gps.count() > 0, has_place);
+            let field = |tag| exif.get_field(tag, exif::In::PRIMARY).unwrap();
+            let time = field(exif::Tag::DateTimeOriginal)
+                .display_value()
+                .to_string();
+            assert_eq!(time, "2026-06-18 08:47:35");
+            assert_eq!(field(exif::Tag::Orientation).value.get_uint(0), Some(1));
+            let private = file.windows(PRIVATE.len()).any(|w| w == PRIVATE.as_bytes());
+            assert!(!private);
+            decode(file);
+        }
+        // Seconds of the latitude, 12.34, in the byte order of the file.
+        let seconds = 12_340_000_u32.to_le_bytes();
+        let has_seconds = |file: &[u8]| file.windows(4).any(|w| w == seconds);
+        assert_eq!(
+            files.each_ref().map(|file| has_seconds(file)),
+            [false, true]
+        );
+    }
+}
+
+#[test]
 fn a_failure_leaves_the_photo_usable() {
     let (mut engine, samples) = load(&Sample::default(), Params::default());
-    let mut broken = Export::new(&engine, samples[1..].to_vec(), None).unwrap();
+    let mut broken = Export::new(&engine, samples[1..].to_vec(), None, &Shot::default()).unwrap();
     let error = block_on(broken.next(&mut engine)).unwrap_err();
     assert_eq!(error.code, ErrorCode::RawCorrupt);
     drop(broken);
     assert_eq!(decode(&export(&mut engine, samples, None)).width(), WIDTH);
 
     let engine = block_on(Engine::headless()).unwrap();
-    let error = Export::new(&engine, Vec::new(), None).err().unwrap();
+    let error = Export::new(&engine, Vec::new(), None, &Shot::default())
+        .err()
+        .unwrap();
     assert_eq!(error.code, ErrorCode::NoImage);
 }

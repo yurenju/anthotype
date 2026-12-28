@@ -91,6 +91,8 @@ pub struct Sample {
     /// Adds a third color matrix for this light, which is the right one, and
     /// spoils the first two.
     pub own_light: Option<[f64; 2]>,
+    /// Adds what a phone writes about the shot, see `shot_tags`.
+    pub shot: bool,
 }
 
 impl Default for Sample {
@@ -111,6 +113,7 @@ impl Default for Sample {
             look_table: false,
             local_gain: false,
             own_light: None,
+            shot: false,
         }
     }
 }
@@ -367,8 +370,89 @@ impl Sample {
         if self.local_gain {
             tags.push((52525, Value::Undefined(self.local_gain_map())));
         }
-        dng::write(tags, &self.samples())
+        if self.shot {
+            tags.extend(shot_tags(Vec::new()));
+        }
+        dng::write(dng::MAGIC, tags, &self.samples())
     }
+}
+
+/// Texts that name a person, a device or the place, and must not get into an
+/// exported file. All start with this.
+pub const PRIVATE: &str = "PRIVATE";
+
+/// The tags about the shot in the first directory of a file. `more` goes into
+/// the EXIF directory.
+fn shot_tags(more: Vec<(u16, Value)>) -> Vec<(u16, Value)> {
+    let mut exif = vec![
+        (33434, Value::Rational(vec![0.008])),
+        (33437, Value::Rational(vec![1.7])),
+        (34855, Value::Short(vec![125])),
+        (36867, Value::Ascii("2026:06:18 08:47:35")),
+        (36881, Value::Ascii("+08:00")),
+        (37380, Value::SRational(vec![-0.7])),
+        (37386, Value::Rational(vec![6.9])),
+        (
+            37510,
+            Value::Undefined(b"ASCII\0\0\0PRIVATE comment".to_vec()),
+        ),
+        (37521, Value::Ascii("240")),
+        (42032, Value::Ascii("PRIVATE owner")),
+        (42033, Value::Ascii("PRIVATE serial number")),
+        (42035, Value::Ascii("Google")),
+        (42036, Value::Ascii("Synthetic back camera 6.9mm f/1.7 ")),
+        (42037, Value::Ascii("PRIVATE lens serial number")),
+    ];
+    exif.extend(more);
+    exif.sort_by_key(|(tag, _)| *tag);
+    let gps = vec![
+        (0, Value::Byte(vec![2, 3, 0, 0])),
+        (1, Value::Ascii("N")),
+        (2, Value::Rational(vec![25.0, 2.0, 12.34])),
+        (3, Value::Ascii("W")),
+        (4, Value::Rational(vec![121.0, 33.0, 56.78])),
+        (5, Value::Byte(vec![1])),
+        (6, Value::Rational(vec![12.3])),
+        (7, Value::Rational(vec![0.0, 47.0, 35.0])),
+        (27, Value::Undefined(b"ASCII\0\0\0PRIVATE method".to_vec())),
+        (29, Value::Ascii("2026:06:18")),
+    ];
+    vec![
+        (315, Value::Ascii("PRIVATE artist")),
+        (
+            700,
+            Value::Byte(b"<x:xmpmeta>PRIVATE place</x:xmpmeta>".to_vec()),
+        ),
+        (33432, Value::Ascii("PRIVATE copyright")),
+        (34665, Value::Directory(exif)),
+        (34853, Value::Directory(gps)),
+    ]
+}
+
+/// A gray photo in the format of an Olympus E-M5 Mark II, with what the camera
+/// writes about the shot.
+pub fn orf() -> Vec<u8> {
+    // The multipliers of red and blue, 256 being 1.
+    let maker = vec![
+        (0x1017, Value::Short(vec![480, 64])),
+        (0x1018, Value::Short(vec![420, 64])),
+    ];
+    let maker_note = Value::Undefined(dng::directory(&maker, 0));
+    let mut tags = vec![
+        (256, Value::Long(vec![WIDTH])),
+        (257, Value::Long(vec![HEIGHT])),
+        (258, Value::Short(vec![16])),
+        (259, Value::Short(vec![1])),
+        (262, Value::Short(vec![1])),
+        (271, Value::Ascii("OLYMPUS IMAGING CORP.  ")),
+        (272, Value::Ascii("E-M5MarkII      ")),
+        (274, Value::Short(vec![8])),
+        (277, Value::Short(vec![1])),
+        (278, Value::Long(vec![HEIGHT])),
+    ];
+    tags.extend(shot_tags(vec![(37500, maker_note)]));
+    // 12 bits, with four empty ones below.
+    dng::write(*b"RO", tags, &[1000 << 4; (WIDTH * HEIGHT) as usize])
 }
 
 /// A DNG with a 6 x 6 X-Trans pattern, which this project does not support.
@@ -399,7 +483,7 @@ pub fn x_trans_dng() -> Vec<u8> {
         (50721, Value::SRational(XYZ_TO_CAMERA.concat())),
         (50778, Value::Short(vec![21])),
     ];
-    dng::write(tags, &[1000; 144])
+    dng::write(dng::MAGIC, tags, &[1000; 144])
 }
 
 /// The files in `samples/`, by name.

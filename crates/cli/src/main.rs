@@ -186,7 +186,7 @@ async fn render(
     let mut engine = Engine::headless().await?;
     let mut dumped = Vec::new();
     let image = if let Some(file) = file {
-        let RawFrame { info, samples } = decode(&file)?;
+        let RawFrame { info, samples, .. } = decode(&file)?;
         engine.set_params(params)?;
         if let Some(folder) = dump_stages {
             for image in engine.dump_stages(info, &samples, long_edge).await? {
@@ -222,7 +222,7 @@ async fn render(
 }
 
 async fn survey(path: &Path) -> CliResult<()> {
-    let RawFrame { info, samples } = decode(path)?;
+    let RawFrame { info, samples, .. } = decode(path)?;
     let mut report = json!({
         "make": info.make,
         "model": info.model,

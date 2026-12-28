@@ -18,11 +18,25 @@ import {
   refuse,
   settle,
   steps,
+  SHOT,
 } from './testing/edit-page.ts';
 
 const LARGE = { width: 8160, height: 6120 };
-let saved: { content: Blob; name: string }[] = [];
-let page = new Exporter(editor, () => {});
+let saved: File[] = [];
+let shared: File[] = [];
+/** What happens in the menu of the system. */
+let inMenu: () => void = () => {};
+let hasMenu = true;
+const newPage = () =>
+  new Exporter(editor, {
+    save: (file) => saved.push(file),
+    canShare: () => hasMenu,
+    share: async (file) => {
+      inMenu();
+      shared.push(file);
+    },
+  });
+let page = newPage();
 let now = 0;
 
 beforeEach(async () => {
@@ -31,7 +45,12 @@ beforeEach(async () => {
   now += 1_000_000;
   mock.method(performance, 'now', () => now);
   saved = [];
-  page = new Exporter(editor, (content, name) => saved.push({ content, name }));
+  shared = [];
+  inMenu = () => {};
+  hasMenu = true;
+  localStorage.setItem('anthotype.export-place', '');
+  SHOT.place = null;
+  page = newPage();
   PHOTO.crop = LARGE;
   await openPhoto('PXL_1234.RAW-02.dng');
 });
@@ -41,7 +60,7 @@ afterEach(() => {
 });
 
 /** What the made-up engine was asked for. */
-const asked = async () => JSON.parse((await saved.at(-1)?.content.text()) ?? '{}');
+const asked = async () => JSON.parse((await saved.at(-1)?.text()) ?? '{}');
 
 test('a file gets the name of the original', () => {
   assert.equal(exportName('P4050032.ORF'), 'P4050032.jpg');
@@ -96,9 +115,10 @@ test('the file has the edits and is saved at once', async () => {
   assert.equal(page.state.saved, true);
   assert.equal(saved.length, 1);
   assert.equal(saved[0]?.name, 'PXL_1234.RAW-02.jpg');
-  assert.equal(saved[0]?.content.type, 'image/jpeg');
+  assert.equal(saved[0]?.type, 'image/jpeg');
   assert.deepEqual(await asked(), {
     longEdge: null,
+    shot: { model: 'Synthetic', time: '2026:06:18 08:47:35', place: null },
     params: { ...defaultParams(), exposure: 1.5 },
   });
   assert.equal(canEdit(), true);
@@ -118,6 +138,89 @@ test('on a phone, the file is saved when asked, as often as asked', async () => 
   assert.equal((await asked()).longEdge, 2048);
   page.close();
   assert.equal(page.state.file, null);
+});
+
+test('the place is only in the file when someone wants it there', async () => {
+  const place = { latitude: [[25, 1]] };
+  SHOT.place = place;
+  await openPhoto();
+  page.open();
+  assert.equal(page.state.hasPlace, true);
+  assert.equal(page.state.wantsPlace, false);
+  await page.start(true);
+  assert.equal((await asked()).shot.place, null);
+
+  page.open();
+  page.setWantsPlace(true);
+  await page.start(true);
+  assert.deepEqual((await asked()).shot.place, place);
+  // It is nowhere where a bug report or the console could get it from.
+  assert.equal(JSON.stringify(editor.state).includes('latitude'), false);
+
+  // The next visit.
+  page = newPage();
+  page.open();
+  assert.equal(page.state.wantsPlace, true);
+  page.setWantsPlace(false);
+  page = newPage();
+  page.open();
+  assert.equal(page.state.wantsPlace, false);
+});
+
+test('a photo without a place does not change the choice', async () => {
+  page.open();
+  page.setWantsPlace(true);
+  page.close();
+  page.open();
+  assert.equal(page.state.hasPlace, false);
+  assert.equal(page.state.wantsPlace, true);
+  await page.start(true);
+  assert.equal((await asked()).shot.place, null);
+});
+
+test('a file can be shared and saved, in any order', async () => {
+  page.open();
+  await page.start(false);
+  assert.equal(page.state.canShare, true);
+  await page.share();
+  page.save();
+  await page.share();
+  assert.deepEqual(shared, [page.state.file, page.state.file]);
+  assert.equal(shared[0]?.name, 'PXL_1234.RAW-02.jpg');
+  assert.equal(shared[0]?.type, 'image/jpeg');
+  assert.equal(saved.length, 1);
+});
+
+test('closing the menu for sharing is no error, but a failure is', async () => {
+  page.open();
+  await page.start(false);
+  const stop = (name: string) => () => {
+    throw new DOMException('', name);
+  };
+  for (const name of ['AbortError', 'InvalidStateError']) {
+    inMenu = stop(name);
+    await page.share();
+    assert.equal(page.state.shareFailed, false);
+    assert.equal(page.state.step, 'done');
+  }
+  assert.equal(
+    editor.state.recentErrors.some(({ message }) => /sharing/.test(message)),
+    false,
+  );
+  inMenu = stop('NotAllowedError');
+  await page.share();
+  assert.equal(page.state.shareFailed, true);
+  assert.match(editor.state.recentErrors[0]?.message ?? '', /NotAllowedError/);
+  inMenu = () => {};
+  await page.share();
+  assert.equal(page.state.shareFailed, false);
+});
+
+test('without such a menu, the file can only be saved', async () => {
+  hasMenu = false;
+  page.open();
+  await page.start(false);
+  assert.equal(page.state.canShare, false);
 });
 
 test('cancelling goes back to the sizes and keeps the choice', async () => {

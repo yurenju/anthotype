@@ -2,11 +2,12 @@
 //! picture nor the file is ever in memory as a whole, so that this also works
 //! for large photos on a phone.
 
+mod exif;
 mod jpeg;
 mod srgb;
 
 use anthotype_engine::{Engine, FullSize};
-use anthotype_frame::{Error, ErrorCode, Rect, Result};
+use anthotype_frame::{Error, ErrorCode, Rect, Result, Shot};
 use jpeg::JpegWriter;
 
 /// Hard to tell from 95, which makes files about 60% larger.
@@ -30,8 +31,13 @@ pub struct Export {
 impl Export {
     /// `samples` are those that the photo in the engine was loaded from. The
     /// picture gets the parameters that the engine has. They must not change
-    /// until the end.
-    pub fn new(engine: &Engine, samples: Vec<u16>, long_edge: Option<u32>) -> Result<Self> {
+    /// until the end. Everything in `shot` gets into the file.
+    pub fn new(
+        engine: &Engine,
+        samples: Vec<u16>,
+        long_edge: Option<u32>,
+        shot: &Shot,
+    ) -> Result<Self> {
         let options = FullSize {
             long_edge,
             margin: 0,
@@ -51,7 +57,7 @@ impl Export {
             tiles,
             done: 0,
             rows,
-            jpeg: JpegWriter::new(size, QUALITY)?,
+            jpeg: JpegWriter::new(size, QUALITY, exif::exif(shot))?,
         })
     }
 

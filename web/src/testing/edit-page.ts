@@ -17,6 +17,8 @@ export const PHOTO: { crop: { width: number; height: number }; orientation: numb
 };
 /** Pieces of an export. The last one is only the end. */
 const PIECES = 4;
+/** What the photo says about the shot. */
+export const SHOT = { model: 'Synthetic', time: '2026:06:18 08:47:35', place: null as unknown };
 export const AS_SHOT = { temperature: 5503.7, tint: 9.2 };
 
 /** Like Rust, which throws JSON. */
@@ -35,7 +37,7 @@ export class FakeScreen {
   #params: Params | null = null;
   #hasPhoto = false;
   readonly #gpus: Gpus;
-  #export: { longEdge: number | null; done: number } | null = null;
+  #export: { longEdge: number | null; shot: unknown; done: number } | null = null;
 
   constructor(backend: Backend, gpus: Gpus) {
     this.gpu = { backend, name: 'fake', driver: '', maxTextureSize: 4096, maxBufferSize: 1e9 };
@@ -98,9 +100,9 @@ export class FakeScreen {
       const scale = Math.min(1, (longEdge ?? Infinity) / Math.max(width, height));
       return new Uint32Array([Math.round(width * scale), Math.round(height * scale)]);
     },
-    startExport: (_samples: Uint16Array, longEdge: number | null) => {
+    startExport: (_samples: Uint16Array, longEdge: number | null, shot: string) => {
       this.#check();
-      this.#export = { longEdge, done: 0 };
+      this.#export = { longEdge, shot: JSON.parse(shot), done: 0 };
     },
     exportNext: async () => {
       if (!this.#export) return;
@@ -109,8 +111,8 @@ export class FakeScreen {
       this.#check();
       if (this.#export.done > PIECES) return;
       // Which picture it is, instead of a JPEG.
-      const { longEdge, done } = this.#export;
-      const text = done === 1 ? JSON.stringify({ longEdge, params: this.#params }) : '';
+      const { longEdge, shot, done } = this.#export;
+      const text = done === 1 ? JSON.stringify({ longEdge, shot, params: this.#params }) : '';
       return new TextEncoder().encode(text);
     },
     exportProgress: () => (this.#export?.done ?? 0) / PIECES,
@@ -166,7 +168,7 @@ const tryDecodeRaw = async (): Promise<Result<Raw>> => {
     asShot: { source: 'whiteXy', neutral: [], whiteXy: [0.33, 0.34] },
     ...{ baselineExposure: 0, warnings: [] },
   };
-  return ok({ info, infoJson: '{}', samples: new Uint16Array() });
+  return ok({ info, infoJson: '{}', shot: { ...SHOT }, samples: new Uint16Array() });
 };
 
 /** Lets everything happen that is already under way, and draws. */

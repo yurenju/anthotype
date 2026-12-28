@@ -6,7 +6,7 @@ use anthotype_engine::{
     Backend, Curve, CurvePoint, DeviceHandle, Engine, Framing, FullSize, Params, Tones,
 };
 use anthotype_export::Export;
-use anthotype_frame::{Error, ErrorCode};
+use anthotype_frame::{Error, ErrorCode, Shot};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(start)]
@@ -240,21 +240,30 @@ impl WebEngine {
     }
 
     /// Starts a JPEG of the current picture. `samples` are those that the photo
-    /// was loaded from. Then call `exportNext` until it returns nothing, and
+    /// was loaded from. All of `shot_json`, a `Shot`, gets into the file. Then call `exportNext` until it returns nothing, and
     /// `endExport`, also after an error. Nothing else may be drawn in between.
     #[wasm_bindgen(js_name = startExport)]
     pub fn start_export(
         &mut self,
         samples: &js_sys::Uint16Array,
         long_edge: Option<u32>,
+        shot_json: &str,
     ) -> Result<(), JsValue> {
         self.end_export();
+        let shot: Shot = serde_json::from_str(shot_json).map_err(|_| {
+            // The reason could quote the place.
+            throw(Error::new(
+                ErrorCode::ExportFailed,
+                "export",
+                "the shot is not readable",
+            ))
+        })?;
         let length = samples.length() as usize;
         let mut copy = Vec::new();
         anthotype_export::reserve(&mut copy, length).map_err(throw)?;
         copy.resize(length, 0);
         samples.copy_to(&mut copy);
-        self.export = Some(Export::new(&self.engine, copy, long_edge).map_err(throw)?);
+        self.export = Some(Export::new(&self.engine, copy, long_edge, &shot).map_err(throw)?);
         Ok(())
     }
 
