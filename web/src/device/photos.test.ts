@@ -226,7 +226,7 @@ test('without room, someone can go on without storing the photo', async () => {
   device.copyProblem = 'DEVICE_FULL';
   await tab.choose('a.dng');
   assert.equal(tab.state.question, 'full');
-  tab.photos.answer(true);
+  tab.photos.answer('yes');
   await settle();
   assert.deepEqual([keeping(tab), unsaved(tab)], ['temporary', null]);
   assert.deepEqual(tab.said, ['這張不會存起來']);
@@ -236,12 +236,12 @@ test('without room, someone can go on without storing the photo', async () => {
   void tab.photos.close();
   await settle();
   assert.equal(tab.state.question, 'leave');
-  tab.photos.answer(false);
+  tab.photos.answer('no');
   await settle();
   assert.equal(tab.params.exposure, 0.5);
   void tab.photos.close();
   await settle();
-  tab.photos.answer(true);
+  tab.photos.answer('yes');
   await settle();
   assert.equal(tab.state.open, null);
   assert.deepEqual(tab.names, []);
@@ -250,7 +250,7 @@ test('without room, someone can go on without storing the photo', async () => {
 
 test('without room, someone can also go back to the list', async () => {
   const tab = await device.open();
-  for (const leave of [async () => tab.photos.answer(false), () => tab.back()]) {
+  for (const leave of [async () => tab.photos.answer('no'), () => tab.back()]) {
     device.copyProblem = 'DEVICE_FULL';
     await tab.choose('a.dng');
     await leave();
@@ -380,7 +380,7 @@ test('steps that are not stored are not left without a question', async () => {
   void tab.choose('b.dng');
   await settle();
   assert.equal(tab.state.question, 'leave');
-  tab.photos.answer(false);
+  tab.photos.answer('no');
   await settle();
   assert.equal(tab.state.open?.name, 'a.dng');
 });
@@ -450,10 +450,10 @@ test('without room, steps that are already made are not dropped without a questi
   copy.resolve();
   await settle();
   assert.equal(tab.state.question, 'full');
-  tab.photos.answer(false);
+  tab.photos.answer('no');
   await settle();
   assert.equal(tab.state.question, 'leave');
-  tab.photos.answer(false);
+  tab.photos.answer('no');
   await settle();
   assert.equal(tab.params.exposure, 0.5);
   assert.deepEqual([keeping(tab), unsaved(tab)], ['temporary', 'photo']);
@@ -555,4 +555,14 @@ test('files are not removed when a newer version may know more about them', asyn
   device.files.set('other', new File([], 'other'));
   await device.open();
   assert.equal(device.files.size, 2);
+});
+
+test('files without a record are removed when the other photos have thumbnails', async () => {
+  const tab = await edited(0.5);
+  await tab.photos.close();
+  await settle();
+  assert.notEqual(device.photo('a.dng').thumbnail, null);
+  device.files.set('other', new File([], 'other'));
+  await tab.reload();
+  assert.deepEqual([...device.files.keys()], [device.photo('a.dng').photo.file]);
 });

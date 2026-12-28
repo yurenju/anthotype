@@ -15,6 +15,17 @@ const historyOf = async (page: Page) => (await getState(page)).history;
 /** The original and every step are written a moment after they are shown. */
 const waitUntilStored = (page: Page) => page.waitForFunction(() => window.__anthotype.isStored());
 
+/** How many files are in the folder of the originals. */
+const originalsOf = (page: Page) =>
+  page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const names: string[] = [];
+    for await (const name of (await root.getDirectoryHandle('edited-originals')).keys()) {
+      names.push(name);
+    }
+    return names.length;
+  });
+
 // What happens when something goes wrong is in the unit tests. This is about
 // the storage, the locks and the history of a real browser.
 test('a photo and its steps are still there after a reload, in one tab at a time', async ({
@@ -63,9 +74,9 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await page.goBack();
   await expect(page.getByRole('heading', { name: '裝置上的照片' })).toContainText('1 張');
   const photo = page.getByRole('button', { name: 'white-xy.dng' });
-  await expect
-    .poll(() => photo.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
-    .toBe(96);
+  const widthOfThumbnail = () =>
+    photo.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
+  await expect.poll(widthOfThumbnail).toBe(96);
   await photo.click();
   await waitUntilIdle(page);
   expect((await historyOf(page)).current).toBe(2);
@@ -75,4 +86,29 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await choose(page, 'white-xy.dng');
   await expect(page.getByText('這張修過，接著上次的步驟')).toBeVisible();
   expect((await historyOf(page)).current).toBe(2);
+
+  // Deleted photos come back with everything, until the page is closed.
+  await page.getByRole('button', { name: '回到照片清單' }).click();
+  await page.getByRole('button', { name: '選取' }).click();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '裝置上的照片' })).toBeVisible();
+  const remove = async () => {
+    await page.getByRole('button', { name: '選取' }).click();
+    await photo.click();
+    await page.getByRole('button', { name: '刪除' }).click();
+    await expect(page.getByText('已刪除 1 張')).toBeVisible();
+    await expect(photo).toBeHidden();
+  };
+  await remove();
+  expect(await originalsOf(page)).toBe(1);
+  await page.getByRole('button', { name: '復原' }).click();
+  await expect.poll(widthOfThumbnail).toBe(96);
+  await photo.click();
+  await waitUntilIdle(page);
+  expect((await historyOf(page)).current).toBe(2);
+  await page.goBack();
+  await remove();
+  await page.reload();
+  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  await expect.poll(() => originalsOf(page)).toBe(0);
 });

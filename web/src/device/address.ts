@@ -12,6 +12,13 @@ export interface Browser {
   onMove(listener: () => void): void;
 }
 
+interface State {
+  /** The list is the entry before this one. */
+  overList?: boolean;
+  /** Someone selects photos of the list. */
+  picking?: boolean;
+}
+
 export class Address {
   readonly #browser: Browser;
   /** The browser goes back a moment after it was asked to. */
@@ -37,6 +44,21 @@ export class Address {
     return ID.test(id) ? id : null;
   }
 
+  /** Whether this entry of the history is the selection. It is over the list. */
+  get isPicking(): boolean {
+    const state = this.#browser.history.state as State | null;
+    return !this.isOpen && state?.picking === true;
+  }
+  /** So the back button ends the selection, and does not leave the page. */
+  startPicking(): void {
+    const { history, location } = this.#browser;
+    if (this.isPicking) return;
+    history.pushState({ picking: true } satisfies State, '', location.pathname + location.search);
+  }
+  stopPicking(): void {
+    if (this.isPicking) this.#goBack();
+  }
+
   /** Over the list, or instead of the photo that is open. */
   show(id: string | null): void {
     const { history } = this.#browser;
@@ -49,12 +71,15 @@ export class Address {
   leave(): void {
     const { history, location } = this.#browser;
     if (!this.isOpen) return;
-    if ((history.state as { overList?: boolean } | null)?.overList) {
-      this.settled = new Promise((resolve) => (this.#arrive = resolve));
-      history.back();
-    } else {
+    if ((history.state as State | null)?.overList) this.#goBack();
+    else {
       // The page was opened with this photo, so no list is behind it.
       history.replaceState(history.state, '', location.pathname + location.search);
     }
+  }
+
+  #goBack(): void {
+    this.settled = new Promise((resolve) => (this.#arrive = resolve));
+    this.#browser.history.back();
   }
 }

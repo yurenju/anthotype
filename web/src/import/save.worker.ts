@@ -1,7 +1,7 @@
 // Copies chosen files to this device and calculates their hashes on the way,
 // so a file is only read once. The name of this worker is the one of the folder.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
-import { edited, uploads } from '../copies.ts';
+import { folderNamed } from '../copies.ts';
 import { whenLoaded } from '../program.ts';
 import init, { Hasher } from '../wasm/web-hash.js';
 import wasmUrl from '../wasm/web-hash_bg.wasm?url';
@@ -17,7 +17,7 @@ export type SaveReply = { bytes: number } | { hash: string } | { error: ErrorInf
 /** Large enough to be fast, and small enough for a phone with a file of 100 MB. */
 const PIECE = 4 * 1024 * 1024;
 
-const folder = self.name === edited.name ? edited : uploads;
+const folder = folderNamed(self.name);
 
 const reply = (message: SaveReply) => self.postMessage(message);
 

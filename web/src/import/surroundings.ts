@@ -63,7 +63,7 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
   startScanWorker: () =>
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),
   prepareImages,
-  measureSpace,
+  measureSpace: (wanted, signal) => measureSpace(uploads, wanted, signal),
   history: {
     push: (onBack) => {
       history.pushState({ ...history.state, importing: true }, '');
