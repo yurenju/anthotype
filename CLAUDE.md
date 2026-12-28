@@ -37,11 +37,12 @@
 - `crates/frame`：解碼器和引擎共用的型別、色彩計算、錯誤代碼。
 - `crates/engine`：引擎和 WGSL 著色器。不依賴瀏覽器，也不讀檔案。
 - `crates/export`：用引擎把照片一塊一塊算完，寫成 JPEG，加上拍攝資料。
-- `crates/photo`：看內容判斷是哪種檔案再打開。JPG、TIFF、PNG 和 WebP 在這裡解碼並讀色彩描述檔，RAW 交給 `crates/raw`。AVIF 由瀏覽器解碼（`web/src/avif.ts`），這裡只讀尺寸和拍攝資料。做法見 `docs/tech-stack.md` 的「一般圖檔」。
+- `crates/photo`：看內容判斷是哪種檔案再打開。JPG、TIFF、PNG 和 WebP 在這裡解碼並讀色彩描述檔，RAW 交給 `crates/raw`。AVIF 由瀏覽器解碼（`web/src/avif.ts`），這裡只讀尺寸和拍攝資料。HEIC 由 `crates/heic` 解碼。做法見 `docs/tech-stack.md` 的「一般圖檔」。
+- `crates/heic`：用 heic-rs 打開 HEIC。和 `crates/photo` 分開，解碼器才不會放進大家都要下載的檔案。
 - `crates/raw`：把 RAW 檔變成引擎要的資料，用 rawler 解碼，再補上它沒讀的 DNG 欄位。
 - `crates/samples`：產生合成的 RAW 和一般圖檔。
 - `crates/cli`：命令列工具 `anthotype`。
-- `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器和雜湊。
+- `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器、HEIC 解碼器和雜湊。`web-photo` 是兩個解碼器共用的部分。HEIC 的那個用到才下載（`web/src/heic.ts`）。
 - `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版和縮圖，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
