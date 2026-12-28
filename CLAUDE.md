@@ -24,8 +24,8 @@
 | `pnpm check`                            | 型別、lint、格式、單元測試、Worker 測試、Rust 測試     |
 | `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑 |
 | `pnpm fix`                              | 自動修正格式                                           |
-| `pnpm dev`                              | 開發伺服器，沒有 Worker，修圖頁在 `/edit`              |
-| `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，設定碼會印出來 |
+| `pnpm dev`                              | 開發伺服器，沒有 Worker，修圖頁在 `/edit-page`         |
+| `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，設定碼會印出來。改了畫面不會存進離線的快取，要試離線、安裝和更新時加 `--offline` |
 | `pnpm dev:fill`                         | 把兩萬兩千張假照片、縮圖和預覽圖放進 `pnpm dev:cloud` 的圖庫，沒有原檔可以下載，只會改這台電腦上的檔案。`--photos <張數>` 改張數，已經有照片時要加 `--replace` |
 | `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
 | `pnpm measure:scrolling` | 印出兩萬兩千張照片時捲動有多順，不是測試，不會自動跑 |
@@ -50,8 +50,8 @@
 - `web/src/device`：存在裝置上的照片和步驟，圖庫和修圖頁共用，`kept.ts` 決定哪些原檔可以清掉，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
 - `web/src/sync`：把步驟送到雲端、接別台的步驟，做法見 `docs/tech-stack.md` 的「步驟的同步」。API 的格式和合併規則在 `shared/edits.ts`。
 - `web/src/diagnostics`：診斷紀錄，記下做過的事並送到 Worker 的 log，做法見 `docs/tech-stack.md` 的「診斷紀錄」。格式在 `shared/diagnostics.ts`，查詢在 `scripts/diagnostics.ts`。`web/src/diagnostics.ts` 是「複製診斷資訊」的內容。
-- `web/src/offline`：修圖頁的 service worker、換新版、安裝，以及連上網路時轉到圖庫，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
-- `web/edit.html`：修圖頁，有圖庫時只在離線時用，在 GitHub Pages 是首頁（`pnpm build:pages`）。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
+- `web/src/offline`：service worker、檢查和更新版本、強制重設、安裝，圖庫和 GitHub Pages 的修圖頁共用，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
+- `web/edit-page.html`：不經過圖庫的修圖頁，在 GitHub Pages 是首頁（`pnpm build:pages`），有圖庫時只給測試用。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
 
 ## 除錯
 

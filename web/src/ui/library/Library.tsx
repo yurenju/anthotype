@@ -108,7 +108,7 @@ export function Library() {
       {!isCovered && (
         <div className={styles.notes}>
           {hasUnknown && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
-          <UpdateHint />
+          <UpdateHint className={styles.update} />
         </div>
       )}
       {open !== null && <OnePhoto id={open} />}

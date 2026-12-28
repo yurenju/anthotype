@@ -51,6 +51,18 @@
   pointer-events: auto;
 }
 
+/* As wide as the screen, because the hint inside takes its largest width from it. */
+.notes > .update {
+  display: grid;
+  justify-items: center;
+  justify-self: stretch;
+  pointer-events: none;
+}
+
+.update > * {
+  pointer-events: auto;
+}
+
 @media (min-width: 900px) {
   .scroller {
     margin-right: 52px;

@@ -61,6 +61,14 @@ function deployAgain(commit: string): () => void {
   write([`${before[0]}\n// ${commit}`, JSON.stringify({ commit })]);
   return () => write(before);
 }
+/** The local server says for a moment that nothing has changed. */
+async function waitUntilDeployed(page: Page, commit: string) {
+  const read = (name: string) =>
+    page.evaluate(async (name) => (await fetch(name, { cache: 'no-cache' })).text(), name);
+  for (const name of ['./offline.js', './version.json']) {
+    await expect.poll(() => read(name)).toContain(commit);
+  }
+}
 
 const thumbnail = (page: Page) => page.locator('main [data-photo] img').first();
 async function backToLibrary(page: Page) {
@@ -236,6 +244,7 @@ test(
     await addStep(other);
     const undeploy = deployAgain('b84e07d');
     try {
+      await waitUntilDeployed(other, 'b84e07d');
       await button(other, '選單').click();
       await other.getByRole('button', { name: /^版本/ }).click();
       const update = other
