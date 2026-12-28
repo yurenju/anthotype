@@ -1,10 +1,11 @@
 import { Check, CircleCheck, Image as ImageIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { device, useDevice, useOffline } from '../app.ts';
+import { device, useDevice } from '../app.ts';
 import { bytesOf, groupPhotos } from '../device/list.ts';
 import type { ListedPhoto } from '../device/records.ts';
 import { describeBytes } from '../library/details.ts';
 import { fillRow, usableRatio } from '../library/layout.ts';
+import { useOffline } from '../offline/this-page.ts';
 import { ListNotes } from './DeviceNotes.tsx';
 import { SelectionBar, SelectionFoot } from './DeviceSelection.tsx';
 import { ICON } from './icon.ts';

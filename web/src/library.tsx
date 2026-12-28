@@ -7,11 +7,26 @@ import { recordBug, startDiagnostics } from './diagnostics/diagnostics.ts';
 import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
+import { describeImportHolding } from './library/holding.ts';
+import { showWaitingLooks } from './library/known-photos.ts';
+import { known } from './library/known.ts';
 import { library } from './library/library.ts';
 import { previews } from './library/previews.ts';
+import { holdings } from './offline/holding.ts';
+import { browser as offlineBrowser } from './offline/surroundings.ts';
+import { offline } from './offline/this-page.ts';
+import { updater } from './offline/updates.ts';
+import { openPictures } from './sync/pictures.ts';
+import { syncing } from './sync/status.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
 import { Library } from './ui/library/Library.tsx';
 import { LoginGate } from './ui/login/LoginGate.tsx';
+
+// At once, because browsers only say once that the page can be installed.
+offline.connect(offlineBrowser);
+// Not later, because then there may be something to lose. Nothing else starts
+// in a page that is about to be loaded again.
+if (await offline.switchToNewVersion()) await new Promise(() => {});
 
 /** For browser tests. */
 const api = {
@@ -33,6 +48,11 @@ const api = {
     };
   },
   refresh: library.refresh,
+  /** Whether the next visit needs no network, also to edit what is kept here. */
+  isOfflineReady: async () => {
+    await known.refresh();
+    return offline.state.files === 'ready';
+  },
 };
 declare global {
   interface Window {
@@ -61,20 +81,34 @@ void whenReady
   .then(() => import('./sync/sync.ts'))
   .then(({ syncer }) => {
     syncer.start();
+    void showWaitingLooks(openPictures(), known, {
+      showLook: (id, look) => library.showLook(id, look),
+      hasLook: (id) => library.state.looks.has(id),
+    });
+    // Without a network later, these photos can still be edited here.
+    let edited = syncing.get().photos;
+    void known.refresh();
+    syncing.subscribe(() => {
+      const { photos } = syncing.get();
+      if (photos !== edited) void known.refresh();
+      edited = photos;
+    });
+    addEventListener('online', () => void known.refresh());
     let wasBusy = false;
     imports.subscribe(() => {
       const isBusy = imports.get().uploading?.busy ?? false;
       // Steps may have waited for exactly these photos.
-      if (wasBusy && !isBusy) syncer.lookAgain();
+      if (wasBusy && !isBusy) {
+        syncer.lookAgain();
+        void known.lookAgain();
+      }
       wasBusy = isBusy;
     });
   }, console.warn);
-// The edit page may be installed. It keeps its version until someone looks for
-// a new one, and only the new one leads to the library.
-void whenReady
-  .then(() => navigator.serviceWorker?.getRegistration('./edit'))
-  .then((registration) => registration?.update())
-  .catch(console.warn);
+// Several MB for the next visit without a network, which nobody waits for.
+void whenReady.then(() => offline.prepare()).then(() => updater.start());
+holdings.add(() => describeImportHolding(imports.get()));
+updater.listen();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');

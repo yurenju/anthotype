@@ -1,6 +1,6 @@
 // What the edit page and the library both do before someone can edit a photo.
 import { closeOverlay } from './actions.ts';
-import { device, editor, offline, showToast, soak } from './app.ts';
+import { device, editor, showToast, soak } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { tryDecodePhoto } from './decoder.ts';
 import type { DeviceSurroundings } from './device/photos.ts';
@@ -9,6 +9,7 @@ import { createDiagnostics } from './diagnostics.ts';
 import { collectRecent, recordBug } from './diagnostics/diagnostics.ts';
 import { type Backend, curveOutputs, Screen } from './engine.ts';
 import { me } from './me.ts';
+import { offline } from './offline/this-page.ts';
 import { completeParams } from './params.ts';
 
 /** For browser tests and `pnpm debug:browser`. */

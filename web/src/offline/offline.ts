@@ -1,5 +1,5 @@
-// Whether the edit page opens without a network, and whether it can be
-// installed. The files are stored by the service worker, see files.ts.
+// Whether the page opens without a network, and whether it can be installed. The
+// files are stored by the service worker, see files.ts.
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import type { Message } from './files.ts';
@@ -27,6 +27,8 @@ export interface OfflineSurroundings {
     find(): Promise<OfflineWorkers>;
     /** Asks the server for a newer one. */
     update(): Promise<OfflineWorkers>;
+    /** The one that only took care of the edit page, before there was this one. */
+    dropOld(): Promise<void>;
     /** Resolves when this page gets another worker. */
     whenSwitched(): Promise<void>;
   } | null;
@@ -110,6 +112,13 @@ export class Offline {
   async #tryPrepare(): Promise<boolean> {
     const { workers } = this.#around;
     if (!workers) return false;
+    const isReady = await this.#tryStore(workers);
+    // Until then, the old one is all that opens without a network.
+    if (isReady) await workers.dropOld();
+    return isReady;
+  }
+
+  async #tryStore(workers: NonNullable<OfflineSurroundings['workers']>): Promise<boolean> {
     let { active, next } = await workers.register();
     if (await active?.ask('prepare')) return true;
     // The server may not have the files of the old version anymore.

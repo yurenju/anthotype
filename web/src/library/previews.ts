@@ -4,6 +4,7 @@ import { queue } from '../import/queue.ts';
 import { imports } from '../import/status.ts';
 import { useStore } from '../store.ts';
 import { address, switchPhoto } from './address.ts';
+import { known } from './known.ts';
 import { library } from './library.ts';
 import { type Opened, Previews } from './preview-loader.ts';
 
@@ -27,7 +28,7 @@ async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageEle
 
 /** There is one for the page. */
 export const previews = new Previews({
-  ...{ library, queue, imports, address, switchPhoto, tryApi, loadImage },
+  ...{ library, queue, imports, address, switchPhoto, tryApi, known, loadImage },
   onOnline: (work) => addEventListener('online', work),
 });
 export const useOpened = (): ReadonlyMap<string, Opened> =>

@@ -1,5 +1,6 @@
-// What runs in the service worker of the edit page, so that the page opens
-// without a network. The events are connected in worker.ts.
+// What runs in the service worker, so that the page opens without a network:
+// the library, or the edit page on hosts without one. The events are connected
+// in worker.ts.
 //
 // - Every version of the page has its own cache. A version is only used when
 //   all of its files are there.
@@ -7,11 +8,15 @@
 //   when no page uses the old one anymore, and then the old files go.
 // - The decoder for HEIC is not among them. Once someone has needed it, every
 //   version brings its own, see ../heic.ts.
-// - Everything else, such as the library and the API, is not touched.
+// - Everything else, such as the API and the photos, is not touched.
+// - Before the library could be installed, the edit page had a worker of its
+//   own for `./edit`. The browser gives that one this program as well, and it
+//   goes as soon as this one can do everything, see offline.ts.
 
 import { downloadHeicDecoder, heicCacheName } from '../heic.ts';
+import { OLD_PAGE } from './old-page.ts';
 
-/** One build of the edit page. Addresses are relative to the folder of the worker. */
+/** One build of the page. Addresses are relative to the folder of the worker. */
 export interface Version {
   id: string;
   /** Where the page can be opened. The first one is where it is loaded from. */
@@ -32,7 +37,12 @@ export type Message =
    * Start now instead of waiting, unless another page still needs the old
    * version, or the page that asks has stopped waiting for it.
    */
-  | { switchBefore: number };
+  | { switchBefore: number }
+  /**
+   * Start now, although pages still use the old version. So many of them have
+   * said that they lose nothing. With any other page, it does not start.
+   */
+  | { switchWith: number };
 
 export interface FilesSurroundings {
   /** Where the worker is. */
@@ -41,8 +51,8 @@ export interface FilesSurroundings {
   scope: string;
   caches: Pick<CacheStorage, 'open' | 'keys' | 'delete' | 'match'>;
   fetch: (address: string, options?: RequestInit) => Promise<Response>;
-  /** Addresses of all open pages, with those of other workers. */
-  listPages: () => Promise<string[]>;
+  /** All open pages. `isMine`: this worker takes care of it, and no other one. */
+  listPages: () => Promise<{ address: string; isMine: boolean }[]>;
   claimPages: () => Promise<void>;
   skipWaiting: () => Promise<void>;
   now(): number;
@@ -52,6 +62,11 @@ export interface FilesSurroundings {
 const PREFIX = 'anthotype-edit';
 /** Some servers say that a file depends on headers. The names are enough. */
 const ANY_HEADERS = { ignoreVary: true };
+
+/** Whether a cache has a part of the page in this folder, also of the edit page from before. */
+export const isProgramCache = (name: string, folder: string): boolean =>
+  ['', OLD_PAGE].some((page) => name.startsWith(`${PREFIX} ${folder}${page} `)) ||
+  name === heicCacheName(`${folder}assets/`);
 
 export class OfflineFiles {
   readonly #around: FilesSurroundings;
@@ -177,20 +192,41 @@ export class OfflineFiles {
   async reply(message: Message): Promise<boolean> {
     if (message === 'prepare') {
       await this.#around.claimPages();
-      if (await this.#isComplete()) return true;
       try {
-        await this.store();
+        if (!(await this.#isComplete())) await this.store();
+        await this.#clearOldPage();
         return true;
       } catch (thrown) {
         console.warn(thrown);
         return false;
       }
     }
-    const pages = await this.#around.listPages();
-    const mine = pages.filter((page) => page.startsWith(this.#around.scope));
-    // The one that asks has only just been opened.
-    if (mine.length > 1 || this.#around.now() > message.switchBefore) return false;
+    const pages = (await this.#listPages()).length;
+    if ('switchWith' in message) {
+      if (pages > message.switchWith) return false;
+    } else if (pages > 1 || this.#around.now() > message.switchBefore) {
+      // The one that asks has only just been opened.
+      return false;
+    }
     await this.#around.skipWaiting();
     return true;
+  }
+
+  async #listPages() {
+    const pages = await this.#around.listPages();
+    return pages.filter(({ address }) => address.startsWith(this.#around.scope));
+  }
+
+  /**
+   * The files of the old edit page, unless its own worker still takes care of
+   * an open page. An installed app may start at its address for ever.
+   */
+  async #clearOldPage(): Promise<void> {
+    const { caches, scope } = this.#around;
+    const old = scope + OLD_PAGE;
+    const pages = await this.#listPages();
+    if (pages.some(({ address, isMine }) => !isMine && address.startsWith(old))) return;
+    const names = (await caches.keys()).filter((name) => name.startsWith(`${PREFIX} ${old} `));
+    await Promise.all(names.map((name) => caches.delete(name)));
   }
 }

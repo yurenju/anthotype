@@ -247,9 +247,7 @@ test('a RAW looks like on the edit page before any edit, and comes from there wi
   const looks = async (page: Page, name: string, capturedAt: string, isEarlier = false) => {
     const raw = makeDng({ capturedAt, orientation: 6 });
     const file = path.join(writeFiles(info, { [name]: raw }), name);
-    // Otherwise it leads to the library.
-    await page.route('**/api/login', (route) => route.abort());
-    await page.goto('./edit?backend=webgpu');
+    await page.goto('./edit-page?backend=webgpu');
     await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
     await page.locator('#file').setInputFiles(file);
     await page.waitForFunction(() => window.__anthotype.getState().photo !== null);
@@ -268,7 +266,6 @@ test('a RAW looks like on the edit page before any edit, and comes from there wi
 
     await page.evaluate(() => window.__anthotype.setParams({ exposure: 1 }));
     await page.waitForFunction(() => window.__anthotype.isStored());
-    await page.unroute('**/api/login');
     await open(page);
     const offer = page.getByText(/^有 1 張以前在這台裝置修過的照片/);
     await expect(offer).toBeVisible();
@@ -462,8 +459,9 @@ test('without enough space, it says how much is missing before it starts', async
   await open(page);
   await limitSpace(page, 120 * MB);
   await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }, 40 * MB) });
-  // 42 MB for the file, 2 MB for its pictures and 100 MB that stay free.
-  await expect(confirm(page).getByRole('alert')).toHaveText(/空間不夠，還差 1[89] MB/);
+  // 42 MB for the file, 2 MB for its pictures and 100 MB that stay free. The
+  // databases of the page take almost 1 MB, and how much depends on the browser.
+  await expect(confirm(page).getByRole('alert')).toHaveText(/空間不夠，還差 (1[89]|20) MB/);
   await expect(importNow(page)).toBeDisabled();
   await confirm(page)
     .getByRole('button', { name: /P1\.dng/ })

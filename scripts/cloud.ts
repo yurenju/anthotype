@@ -1,5 +1,7 @@
 // `pnpm dev:cloud`: the page, the Worker, D1 and R2 on this machine, the way
 // Cloudflare runs them. Changes to the sources show up after a reload.
+// `--offline`: the page also stores itself for a visit without a network. Then
+// changes only show up when it is updated, like after a deployment.
 // `--test`: for Playwright. The data starts empty, and nothing is rebuilt.
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -10,12 +12,17 @@ import { DEV_STATE, TEST_STATE } from './local-cloud.ts';
 import { root, runOrExit, wrangler } from './tools.ts';
 
 const { values } = parseArgs({
-  options: { test: { type: 'boolean' }, port: { type: 'string', default: '8787' } },
+  options: {
+    offline: { type: 'boolean' },
+    test: { type: 'boolean' },
+    port: { type: 'string', default: '8787' },
+  },
 });
 // Nothing here needs the network.
 process.env.WRANGLER_SEND_METRICS = 'false';
 process.env.CLOUDFLARE_CF_FETCH_ENABLED = 'false';
 process.env.WRANGLER_HIDE_BANNER = 'true';
+if (!values.test && !values.offline) process.env.ANTHOTYPE_NO_OFFLINE = '1';
 const vite = 'node_modules/.bin/vite';
 const config = ['--config', 'worker/wrangler.jsonc'];
 

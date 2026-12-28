@@ -57,7 +57,7 @@ const log: string[] = [];
 page.on('console', (message) => log.push(`[${message.type()}] ${message.text()}`));
 page.on('pageerror', (error) => log.push(`[pageerror] ${error.stack ?? error.message}`));
 
-await page.goto(`${server.resolvedUrls?.local[0]}edit?backend=${backend}`);
+await page.goto(`${server.resolvedUrls?.local[0]}edit-page?backend=${backend}`);
 const isIdle = () => window.__anthotype?.isIdle() === true;
 await page.waitForFunction(isIdle);
 if (values.file) {

@@ -1,20 +1,12 @@
 import { CircleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ErrorCode } from '../../../shared/errors.ts';
-import {
-  device,
-  editor,
-  exporter,
-  offline,
-  useCanEdit,
-  useDevice,
-  useEditor,
-  useToast,
-} from '../app.ts';
+import { device, editor, exporter, useCanEdit, useDevice, useEditor, useToast } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { isMasking } from '../mask-editing.ts';
-import { reopenPage } from '../program.ts';
+import { offline } from '../offline/this-page.ts';
+import { updater } from '../offline/updates.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
@@ -135,9 +127,7 @@ interface ProblemProps {
 }
 
 /** The usual text is about photos that wait for their upload. */
-const CHOOSE_AGAIN = __HAS_LIBRARY__
-  ? '調整和步驟都還在。連上網路後從圖庫打開，或重新選同一個檔案，就能接著修。'
-  : '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
+const CHOOSE_AGAIN = '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
 const DOWNLOAD_AGAIN = '調整和步驟都還在。再下載一次原檔，就能接著修。';
 
 function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {
@@ -165,13 +155,14 @@ function DeviceAction({ problem, source }: { problem: ErrorCode; source: FileSou
   const [isUpdating, setUpdating] = useState(false);
   const update = async () => {
     setUpdating(true);
-    // Nothing keeps an old version of the library.
-    if (device.isLibrary) await reopenPage();
-    else
-      await offline.reopenWithUpdate(() => {
-        const { open } = device.state;
-        return open?.id === id && open.problem === 'EDITS_TOO_NEW';
-      });
+    const isStillNeeded = () => {
+      const { open } = device.state;
+      return open?.id === id && open.problem === 'EDITS_TOO_NEW';
+    };
+    // The library says below the photo what it waits for.
+    await (device.isLibrary
+      ? updater.updateOnceStored(isStillNeeded)
+      : offline.reopenWithUpdate(isStillNeeded));
     setUpdating(false);
   };
   const [label, act] = (() => {

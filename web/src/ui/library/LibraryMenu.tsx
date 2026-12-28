@@ -5,15 +5,18 @@ import { tryLogOut } from '../../cloud/session.ts';
 import { createLibraryDiagnostics } from '../../diagnostics.ts';
 import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
 import { kept } from '../../library/kept.ts';
+import { known } from '../../library/known.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
 import { syncing } from '../../sync/status.ts';
 import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
+import { InstallRow, OfflineRow } from '../InstallRows.tsx';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
 import { Popup } from '../Popup.tsx';
+import { VersionRow } from '../VersionRow.tsx';
 import { ClearKept, KeptRow } from './KeptOriginals.tsx';
 import menuStyles from '../Menu.module.css';
 import barStyles from '../TopBar.module.css';
@@ -73,6 +76,8 @@ export function LibraryMenu({ size, onSize }: Props) {
             setClearing(true);
           }}
         />
+        <OfflineRow />
+        <InstallRow onDone={() => setOpen(false)} />
         <button
           type="button"
           className={menuStyles.row}
@@ -85,6 +90,7 @@ export function LibraryMenu({ size, onSize }: Props) {
         </button>
         <LogOut />
         <div className={menuStyles.section}>
+          <VersionRow onOpen={() => setOpen(false)} />
           <CopyDiagnostics create={async () => createLibraryDiagnostics(await collectRecent())} />
         </div>
       </Popup>
@@ -105,6 +111,7 @@ function LogOut() {
     const problems = () => syncing.get().problems;
     const clear = async () => {
       await library.clear();
+      await known.clear();
       // The records that nobody has sent go as well.
       await recorder.look();
     };

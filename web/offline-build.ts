@@ -1,12 +1,12 @@
-// Adds what the edit page needs to open without a network and to be installed:
-// a service worker that knows every file of this build, and a manifest.
+// Adds what a page needs to open without a network and to be installed: a
+// service worker that knows every file of this build, and a manifest.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
 import type { Version } from './src/offline/files.ts';
 
-const PAGE = 'edit.html';
+/** The name is from when only the edit page had one. Installed apps still ask for it. */
 const MANIFEST = 'edit.webmanifest';
 
 type Files = Rolldown.OutputBundle;
@@ -30,7 +30,7 @@ const HEIC = /^assets\/web-heic_bg-/;
 
 /**
  * Follows the names from the page through everything it loads, which also finds
- * the workers and what they load. The library is not part of it.
+ * the workers and what they load. Other pages of the build are not part of it.
  */
 function findFiles(page: string, files: Files): string[] {
   const found = new Set(namedIn(page, files));
@@ -61,13 +61,19 @@ async function buildWorker(version: Version, mode: string): Promise<string> {
   return output.output[0].code;
 }
 
-/** `isStartPage`: the edit page is what the folder of the page shows. */
-export const offlineEditPage = (isStartPage: boolean): Plugin => {
-  const pages = isStartPage ? ['./', './index.html'] : ['./edit', './edit.html'];
-  const [start] = pages;
+interface Options {
+  /** The file of the page. */
+  page: string;
+  /** Where it can be opened. The first one is where an installed app starts. */
+  addresses: string[];
+  /** Which app this is, for devices that have installed it from another address. */
+  id?: string;
+}
+
+export const offlinePage = ({ page: file, addresses: pages, id: app }: Options): Plugin => {
   let mode = 'production';
   return {
-    name: 'offline-edit-page',
+    name: 'offline-page',
     apply: 'build',
     enforce: 'post',
     configResolved: (config) => {
@@ -76,13 +82,13 @@ export const offlineEditPage = (isStartPage: boolean): Plugin => {
     transformIndexHtml: {
       order: 'post',
       handler: (_, { filename }) =>
-        path.basename(filename) === PAGE
+        path.basename(filename) === file
           ? [{ tag: 'link', attrs: { rel: 'manifest', href: `./${MANIFEST}` }, injectTo: 'head' }]
           : [],
     },
     async generateBundle(_, files) {
-      const page = textOf(files[PAGE]);
-      if (!page) return this.error(`${PAGE} is missing`);
+      const page = textOf(files[file]);
+      if (!page) return this.error(`${file} is missing`);
       const list = findFiles(page, files);
       const id = createHash('sha256').update(page).update(list.join()).digest('hex').slice(0, 16);
       const heic = Object.keys(files).find((name) => HEIC.test(name));
@@ -97,9 +103,8 @@ export const offlineEditPage = (isStartPage: boolean): Plugin => {
         ...{ src: `./${name}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose },
       });
       const manifest = {
-        // No `id`, which would leave out the folder of GitHub Pages.
-        // The edit page leads to the library, which has to stay in the same window.
-        ...{ start_url: start, scope: './', name: 'anthotype', short_name: 'anthotype' },
+        ...(app && { id: app }),
+        ...{ start_url: pages[0], scope: './', name: 'anthotype', short_name: 'anthotype' },
         ...{ lang: 'zh-Hant', display: 'standalone' },
         ...{ background_color: '#1b1b1b', theme_color: '#262626' },
         icons: [

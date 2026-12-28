@@ -3,6 +3,7 @@
 import { clock } from '../page.ts';
 import type { Message } from './files.ts';
 import type { OfflineSurroundings, OfflineWorker, OfflineWorkers } from './offline.ts';
+import { OLD_PAGE } from './old-page.ts';
 
 /** Only Chromium has it, so TypeScript does not know it. */
 interface InstallEvent extends Event {
@@ -11,8 +12,8 @@ interface InstallEvent extends Event {
 
 /** Where offline-build.ts puts the worker, next to the page. */
 const WORKER = './offline.js';
-/** Only this page. The library next to it always comes from the server. */
-const SCOPE = __HAS_LIBRARY__ ? './edit' : './';
+/** The whole site. The worker leaves alone what is not in its list. */
+const SCOPE = './';
 
 const isStored = ({ state }: ServiceWorker) =>
   state === 'installed' || state === 'activating' || state === 'activated';
@@ -53,7 +54,7 @@ function asOfflineWorkers(registration: ServiceWorkerRegistration | undefined): 
 
 function connectWorkers(): OfflineSurroundings['workers'] {
   // The development server has no fixed list of files.
-  if (import.meta.env.DEV || !('serviceWorker' in navigator)) return null;
+  if (import.meta.env.DEV || !__HAS_OFFLINE__ || !('serviceWorker' in navigator)) return null;
   const { serviceWorker } = navigator;
   return {
     register: async () => asOfflineWorkers(await serviceWorker.register(WORKER, { scope: SCOPE })),
@@ -62,6 +63,11 @@ function connectWorkers(): OfflineSurroundings['workers'] {
       const registration = await serviceWorker.getRegistration(SCOPE);
       await registration?.update();
       return asOfflineWorkers(registration);
+    },
+    dropOld: async () => {
+      const { href } = new URL(`./${OLD_PAGE}`, location.href);
+      const all = await serviceWorker.getRegistrations();
+      await all.find(({ scope }) => scope === href)?.unregister();
     },
     whenSwitched: () =>
       new Promise((resolve) => {

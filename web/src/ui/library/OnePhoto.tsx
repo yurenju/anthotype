@@ -31,6 +31,7 @@ import { useIsDesktop } from '../use-is-desktop.ts';
 import { cancelEditing, EditPart, retryEditing, startEditing } from './edit-part.ts';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
 import { PhotoStage, Slide, type StagePhoto } from './PhotoStage.tsx';
+import { UpdateHint } from './UpdateHint.tsx';
 import barStyles from '../TopBar.module.css';
 import libraryStyles from './library.module.css';
 import styles from './one-photo.module.css';
@@ -199,7 +200,17 @@ export function OnePhoto({ id }: { id: string }) {
       </button>
     </div>
   );
-  const editState = <EditState id={id} />;
+  const editState = (
+    <>
+      <EditState id={id} />
+      {/* What was asked for comes first, and it is in the same place. */}
+      {!(isOnItsWay && !isEditing) && (
+        <div className={styles.states}>
+          <UpdateHint className={styles.update} />
+        </div>
+      )}
+    </>
+  );
   if (isEditing) {
     return (
       <section ref={place} className={styles.editing} aria-label="照片">

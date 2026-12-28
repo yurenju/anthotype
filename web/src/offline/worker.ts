@@ -1,5 +1,5 @@
-// The service worker of the edit page. offline-build.ts builds it as one file
-// that starts with the list of the files.
+// The service worker. offline-build.ts builds it as one file that starts with
+// the list of the files.
 import { OfflineFiles, type Message, type Version } from './files.ts';
 
 declare const __VERSION__: Version;
@@ -17,7 +17,10 @@ interface WorkerEvents {
 interface WorkerScope {
   registration: ServiceWorkerRegistration;
   clients: {
-    matchAll(options: { type: 'window'; includeUncontrolled: true }): Promise<{ url: string }[]>;
+    matchAll(options: {
+      type: 'window';
+      includeUncontrolled?: boolean;
+    }): Promise<{ id: string; url: string }[]>;
     claim(): Promise<void>;
   };
   skipWaiting(): Promise<void>;
@@ -34,8 +37,10 @@ const files = new OfflineFiles(__VERSION__, {
   caches,
   fetch: (address, options) => fetch(address, options),
   listPages: async () => {
-    const pages = await scope.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    return pages.map(({ url }) => url);
+    const { clients } = scope;
+    const mine = new Set((await clients.matchAll({ type: 'window' })).map(({ id }) => id));
+    const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return all.map(({ id, url }) => ({ address: url, isMine: mine.has(id) }));
   },
   // Only the active worker may.
   claimPages: () => scope.clients.claim().catch((thrown) => console.warn(thrown)),

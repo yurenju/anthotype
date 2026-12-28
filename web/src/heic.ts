@@ -10,7 +10,7 @@ export interface HeicSurroundings {
 
 /** Some servers say that a file depends on headers. The names are enough. */
 const ANY_HEADERS = { ignoreVary: true };
-/** The library may already be new while the edit page still is the version before. */
+/** Another tab may still be the version before. */
 const VERSIONS = 2;
 
 /** Another copy of this page on the same host has its own. */
