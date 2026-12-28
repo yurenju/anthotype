@@ -1,6 +1,6 @@
-// The service worker of the edit page. vite.config.ts builds it as one file
+// The service worker of the edit page. offline-build.ts builds it as one file
 // that starts with the list of the files.
-import { OfflineProgram, type Message, type Version } from './program.ts';
+import { OfflineFiles, type Message, type Version } from './files.ts';
 
 declare const __VERSION__: Version;
 
@@ -28,7 +28,7 @@ interface WorkerScope {
 }
 const scope = self as unknown as WorkerScope;
 
-const program = new OfflineProgram(__VERSION__, {
+const files = new OfflineFiles(__VERSION__, {
   address: location.href,
   scope: scope.registration.scope,
   caches,
@@ -40,15 +40,16 @@ const program = new OfflineProgram(__VERSION__, {
   // Only the active worker may.
   claimPages: () => scope.clients.claim().catch((thrown) => console.warn(thrown)),
   skipWaiting: () => scope.skipWaiting(),
+  now: () => Date.now(),
 });
 
-scope.addEventListener('install', (event) => event.waitUntil(program.store()));
-scope.addEventListener('activate', (event) => event.waitUntil(program.start()));
+scope.addEventListener('install', (event) => event.waitUntil(files.store()));
+scope.addEventListener('activate', (event) => event.waitUntil(files.start()));
 scope.addEventListener('fetch', (event) => {
-  const answer = program.answer(event.request);
+  const answer = files.answer(event.request);
   if (answer) event.respondWith(answer);
 });
 scope.addEventListener('message', (event) => {
-  const answer = program.reply(event.data);
+  const answer = files.reply(event.data);
   event.waitUntil(answer.then((isDone) => event.ports[0]?.postMessage(isDone)));
 });

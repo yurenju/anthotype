@@ -1,15 +1,15 @@
 // What `Offline` needs from the browser. No decisions here, because unit tests
 // replace all of it.
 import { clock } from '../page.ts';
-import type { OfflineSurroundings, Program, Programs } from './offline.ts';
-import type { Message } from './program.ts';
+import type { Message } from './files.ts';
+import type { OfflineSurroundings, OfflineWorker, OfflineWorkers } from './offline.ts';
 
 /** Only Chromium has it, so TypeScript does not know it. */
 interface InstallEvent extends Event {
   prompt(): Promise<unknown>;
 }
 
-/** Where vite.config.ts puts the worker, next to the page. */
+/** Where offline-build.ts puts the worker, next to the page. */
 const WORKER = './offline.js';
 /** Only this page. The library next to it always comes from the server. */
 const SCOPE = __HAS_LIBRARY__ ? './edit' : './';
@@ -17,7 +17,7 @@ const SCOPE = __HAS_LIBRARY__ ? './edit' : './';
 const isStored = ({ state }: ServiceWorker) =>
   state === 'installed' || state === 'activating' || state === 'activated';
 
-const asProgram = (worker: ServiceWorker): Program => ({
+const asOfflineWorker = (worker: ServiceWorker): OfflineWorker => ({
   get isStored() {
     return isStored(worker);
   },
@@ -42,23 +42,26 @@ const asProgram = (worker: ServiceWorker): Program => ({
     }),
 });
 
-function asPrograms(registration: ServiceWorkerRegistration | undefined): Programs {
+function asOfflineWorkers(registration: ServiceWorkerRegistration | undefined): OfflineWorkers {
   const { active, waiting, installing } = registration ?? {};
   const next = installing ?? waiting;
-  return { active: active ? asProgram(active) : null, next: next ? asProgram(next) : null };
+  return {
+    active: active ? asOfflineWorker(active) : null,
+    next: next ? asOfflineWorker(next) : null,
+  };
 }
 
-function connectPrograms(): OfflineSurroundings['programs'] {
+function connectWorkers(): OfflineSurroundings['workers'] {
   // The development server has no fixed list of files.
   if (import.meta.env.DEV || !('serviceWorker' in navigator)) return null;
   const { serviceWorker } = navigator;
   return {
-    register: async () => asPrograms(await serviceWorker.register(WORKER, { scope: SCOPE })),
-    find: async () => asPrograms(await serviceWorker.getRegistration(SCOPE)),
+    register: async () => asOfflineWorkers(await serviceWorker.register(WORKER, { scope: SCOPE })),
+    find: async () => asOfflineWorkers(await serviceWorker.getRegistration(SCOPE)),
     update: async () => {
       const registration = await serviceWorker.getRegistration(SCOPE);
       await registration?.update();
-      return asPrograms(registration);
+      return asOfflineWorkers(registration);
     },
     whenSwitched: () =>
       new Promise((resolve) => {
@@ -68,7 +71,7 @@ function connectPrograms(): OfflineSurroundings['programs'] {
 }
 
 export const browser: OfflineSurroundings = {
-  programs: connectPrograms(),
+  workers: connectWorkers(),
   onOnline: (work) => addEventListener('online', work),
   onInstallable: (work) =>
     addEventListener('beforeinstallprompt', (event) => {

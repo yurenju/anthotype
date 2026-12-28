@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { FakeBrowser, FakeCache, type Page, settle } from './testing/browser.ts';
+import { cacheOf, FakeBrowser, FakeCache, type Page, settle } from './testing/browser.ts';
 
 beforeEach((t) => {
   if ('mock' in t) t.mock.method(console, 'warn', () => {});
@@ -80,14 +80,14 @@ test('a new version waits until the page is opened again', async () => {
   const page = await browser.open();
   // Shows what it has, and loads the new version in the background.
   assert.match(page.text, /^page 1/);
-  assert.deepEqual(browser.cacheNames, ['anthotype-edit-1', 'anthotype-edit-2']);
+  assert.deepEqual(browser.cacheNames, [cacheOf('1'), cacheOf('2')]);
   assert.equal(await page.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
   assert.equal(page.reloads, 0);
   // What did not change is not loaded again.
   assert.ok(!browser.host.requests.includes('assets/engine.wasm'));
 
   await browser.close(page);
-  assert.deepEqual(browser.cacheNames, ['anthotype-edit-2']);
+  assert.deepEqual(browser.cacheNames, [cacheOf('2')]);
   browser.host.isOffline = true;
   const next = await browser.open();
   assert.match(next.text, /^page 2/);
@@ -111,7 +111,7 @@ test('a reload also brings the new version, but not while another tab has the ol
   page = await browser.reload(page);
   assert.match(page.text, /^page 2/);
   assert.equal(page.reloads, 0);
-  assert.deepEqual(browser.cacheNames, ['anthotype-edit-2']);
+  assert.deepEqual(browser.cacheNames, [cacheOf('2')]);
 });
 
 test('a page of another version is not stored', async () => {
@@ -127,25 +127,26 @@ test('someone who needs the new version gets it, or at least a reload', async ()
   const browser = new FakeBrowser();
   const page = await browser.open();
   browser.host.deploy('2');
-  await page.offline.reopenWithUpdate();
+  await page.offline.reopenWithUpdate(() => true);
   assert.equal(page.reloads, 1);
   const switched = await browser.reload(page);
   assert.match((await browser.reload(switched)).text, /^page 2/);
 
   browser.host.isOffline = true;
   const last = await browser.open();
-  await last.offline.reopenWithUpdate();
+  await last.offline.reopenWithUpdate(() => true);
   assert.equal(last.reloads, 1);
 });
 
 test('the library, the API and caches of other pages are left alone', async () => {
   const browser = new FakeBrowser();
-  const other = 'something-else';
-  browser.caches.set(other, new FakeCache());
+  // The last one is a copy of this page in another folder.
+  const others = ['something-else', 'anthotype-edit https://photos.test/copy/edit 1'];
+  for (const name of others) browser.caches.set(name, new FakeCache());
   const page = await browser.open();
-  const program = browser.active?.program;
+  const files = browser.active?.files;
   const ask = (url: string, method = 'GET', mode: RequestMode = 'cors') =>
-    program?.answer({ url, method, mode });
+    files?.answer({ url, method, mode });
   assert.equal(ask('https://photos.test/api/photos'), null);
   assert.equal(ask('https://photos.test/', 'GET', 'navigate'), null);
   assert.equal(ask('https://photos.test/licenses.txt', 'GET', 'navigate'), null);
@@ -154,7 +155,7 @@ test('the library, the API and caches of other pages are left alone', async () =
 
   browser.host.deploy('2');
   await browser.close(await browser.reload(page));
-  assert.deepEqual(browser.cacheNames, [other, 'anthotype-edit-2']);
+  assert.deepEqual(browser.cacheNames, [...others, cacheOf('2')]);
   // The library is new at once, and does not keep the edit page on the old version.
   assert.equal((await browser.open('')).text, 'library');
 });
@@ -175,4 +176,41 @@ test('it can be installed once the browser offers it, and until it is', async ()
   offer();
   page.installed();
   assert.equal(page.offline.state.canInstall, false);
+});
+
+test('a worker that does not answer keeps nobody from the page', async () => {
+  const browser = new FakeBrowser();
+  const page = await browser.open();
+  browser.host.deploy('2');
+  await browser.reload(page);
+  browser.isStuck = true;
+  const opening = browser.open();
+  await settle();
+  // Another tab is not open anymore, so only the silence is in the way.
+  browser.clock.advance(3000);
+  const next = await opening;
+  assert.equal(next.reloads, 0);
+  assert.match(next.text, /^page 1/);
+  assert.equal(filesOf(next), 'preparing');
+  while (browser.clock.advance(300_000)) await settle();
+  assert.equal(filesOf(next), 'unavailable');
+});
+
+test('a worker does not switch for a page that has stopped waiting', async () => {
+  const browser = new FakeBrowser();
+  const page = await browser.open();
+  browser.host.deploy('2');
+  await browser.reload(page);
+  browser.clock.goTo(5000);
+  assert.equal(await browser.next?.ask({ switchBefore: 4999 }), false);
+  assert.ok(browser.cacheNames.includes(cacheOf('1')));
+  assert.equal(await browser.next?.ask({ switchBefore: 5000 }), true);
+});
+
+test('someone who does something else in the meantime is not interrupted by the update', async () => {
+  const browser = new FakeBrowser();
+  const page = await browser.open();
+  browser.host.deploy('2');
+  await page.offline.reopenWithUpdate(() => false);
+  assert.equal(page.reloads, 0);
 });

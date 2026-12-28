@@ -101,9 +101,16 @@ test('a photo and its steps are still there after a reload, in one tab at a time
     await waitUntilIdle(page);
     expect((await historyOf(page)).current).toBe(2);
     await page.goBack();
-    // Needs the workers, the decoder and the hash, which were not loaded yet.
+    // Its hash and the export have not been used on this page yet.
     await choose(page, 'neutral.dng');
+    await (await slider(page, '曝光')).focus();
+    await page.keyboard.press('Shift+ArrowRight');
     await waitUntilStored(page);
+    await page.getByRole('button', { name: '匯出' }).click();
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
+    await downloading;
+    await page.getByRole('dialog').getByRole('button', { name: '完成' }).click();
     await context.setOffline(false);
     await page.getByRole('button', { name: '回到照片清單' }).click();
     await page.getByRole('button', { name: '選取' }).click();

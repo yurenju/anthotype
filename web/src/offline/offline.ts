@@ -1,33 +1,33 @@
 // Whether the edit page opens without a network, and whether it can be
-// installed. The files are stored by the service worker, see program.ts.
+// installed. The files are stored by the service worker, see files.ts.
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
-import type { Message } from './program.ts';
+import type { Message } from './files.ts';
 
 /** One version of the service worker. */
-export interface Program {
+export interface OfflineWorker {
   /** Whether all of its files were stored. */
   readonly isStored: boolean;
   ask(message: Message): Promise<boolean>;
   /** The same, as soon as it is through with that. */
   whenStored(): Promise<boolean>;
 }
-export interface Programs {
+export interface OfflineWorkers {
   /** What the open pages use. */
-  active: Program | null;
+  active: OfflineWorker | null;
   /** A newer one, or the first one. */
-  next: Program | null;
+  next: OfflineWorker | null;
 }
 
 export interface OfflineSurroundings {
   /** Null when the browser cannot do that. */
-  programs: {
+  workers: {
     /** Without a network, this is the one from the last time. */
-    register(): Promise<Programs>;
-    find(): Promise<Programs>;
+    register(): Promise<OfflineWorkers>;
+    find(): Promise<OfflineWorkers>;
     /** Asks the server for a newer one. */
-    update(): Promise<Programs>;
-    /** Resolves when this page gets another program. */
+    update(): Promise<OfflineWorkers>;
+    /** Resolves when this page gets another worker. */
     whenSwitched(): Promise<void>;
   } | null;
   onOnline(work: () => void): void;
@@ -44,8 +44,10 @@ export interface OfflineState {
   canInstall: boolean;
 }
 
-/** Longer than a switch ever takes. The page is empty until then. */
+/** The page is empty until then. */
 const SWITCH_MS = 3000;
+/** Enough for all files with a slow network. */
+const PREPARE_MS = 180_000;
 /** For someone who waits for a new version. */
 const UPDATE_MS = 20_000;
 
@@ -78,50 +80,54 @@ export class Offline {
    * returns true, the page is about to be loaded again.
    */
   async switchToNewVersion(): Promise<boolean> {
-    const { programs, reload } = this.#around;
-    if (!programs) return false;
-    const switching = (async () => {
-      const { active, next } = await programs.find();
-      if (!active || !next) return false;
-      // Until then, the old version is the one to use.
-      if (!next.isStored) return false;
-      const switched = programs.whenSwitched();
-      if (!(await next.ask('switch'))) return false;
-      await switched;
-      return true;
-    })();
-    const isSwitched = await this.#within(SWITCH_MS, switching);
-    if (isSwitched) reload();
-    return isSwitched;
+    const { workers, reload, clock } = this.#around;
+    if (!workers) return false;
+    let switched = Promise.resolve();
+    const asking = async () => {
+      const { active, next } = await workers.find();
+      // Until it is stored, the old version is the one to use.
+      if (!active || !next?.isStored) return false;
+      switched = workers.whenSwitched();
+      return next.ask({ switchBefore: clock.now() + SWITCH_MS });
+    };
+    if (!(await this.#within(SWITCH_MS, asking()))) return false;
+    // There is no way back now: the files of the old version are about to go.
+    await this.#within(
+      SWITCH_MS,
+      switched.then(() => true),
+    );
+    reload();
+    return true;
   }
 
   /** Stores everything that is needed without a network. */
   async prepare(): Promise<void> {
     this.store.set({ files: 'preparing' });
-    const isReady = await this.#tryPrepare().catch((thrown) => {
-      console.warn(thrown);
-      return false;
-    });
+    const isReady = await this.#within(PREPARE_MS, this.#tryPrepare());
     this.store.set({ files: isReady ? 'ready' : 'unavailable' });
   }
 
   async #tryPrepare(): Promise<boolean> {
-    const { programs } = this.#around;
-    if (!programs) return false;
-    const { active, next } = await programs.register();
+    const { workers } = this.#around;
+    if (!workers) return false;
+    let { active, next } = await workers.register();
     if (await active?.ask('prepare')) return true;
     // The server may not have the files of the old version anymore.
+    next ??= (await workers.update()).next;
     if (!(await next?.whenStored())) return false;
     // The first one takes care of this page as well.
     return active ? true : ((await next?.ask('prepare')) ?? false);
   }
 
-  /** For someone who needs the new version now. */
-  async reopenWithUpdate(): Promise<void> {
-    const { programs, reload } = this.#around;
-    const updating = async () => (await (await programs?.update())?.next?.whenStored()) ?? false;
+  /**
+   * For someone who needs the new version now. That can take a while, and they
+   * may be doing something else by then that a reload would interrupt.
+   */
+  async reopenWithUpdate(isStillNeeded: () => boolean): Promise<void> {
+    const { workers, reload } = this.#around;
+    const updating = async () => (await (await workers?.update())?.next?.whenStored()) ?? false;
     await this.#within(UPDATE_MS, updating());
-    reload();
+    if (isStillNeeded()) reload();
   }
 
   async install(): Promise<void> {

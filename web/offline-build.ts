@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin, type Rolldown } from 'vite';
-import type { Version } from './src/offline/program.ts';
+import type { Version } from './src/offline/files.ts';
 
 const PAGE = 'edit.html';
 const MANIFEST = 'edit.webmanifest';
@@ -29,7 +29,7 @@ const namedIn = (text: string, files: Files): string[] =>
  * Follows the names from the page through everything it loads, which also finds
  * the workers and what they load. The library is not part of it.
  */
-export function findFiles(page: string, files: Files): string[] {
+function findFiles(page: string, files: Files): string[] {
   const found = new Set(namedIn(page, files));
   // Grows while it is read.
   for (const name of found) for (const next of namedIn(textOf(files[name]), files)) found.add(next);

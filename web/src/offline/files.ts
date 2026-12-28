@@ -22,10 +22,13 @@ export interface Version {
 export type Message =
   /** Store what is missing, and take care of the pages that are open. */
   | 'prepare'
-  /** Start now instead of waiting, unless another page still needs the old version. */
-  | 'switch';
+  /**
+   * Start now instead of waiting, unless another page still needs the old
+   * version, or the page that asks has stopped waiting for it.
+   */
+  | { switchBefore: number };
 
-export interface ProgramSurroundings {
+export interface FilesSurroundings {
   /** Where the worker is. */
   address: string;
   /** All pages below are pages of this worker. */
@@ -36,25 +39,29 @@ export interface ProgramSurroundings {
   listPages: () => Promise<string[]>;
   claimPages: () => Promise<void>;
   skipWaiting: () => Promise<void>;
+  now(): number;
 }
 
 /** Other pages on the same host may have caches, too. */
-const PREFIX = 'anthotype-edit-';
+const PREFIX = 'anthotype-edit';
 /** Some servers say that a file depends on headers. The names are enough. */
 const ANY_HEADERS = { ignoreVary: true };
 
-export class OfflineProgram {
-  readonly #around: ProgramSurroundings;
+export class OfflineFiles {
+  readonly #around: FilesSurroundings;
+  /** Another copy of this page on the same host has its own files. */
+  readonly #prefix: string;
   readonly #cache: string;
   readonly #page: string;
   readonly #pages: Set<string>;
   readonly #files: Set<string>;
   readonly #named: string[];
 
-  constructor(version: Version, around: ProgramSurroundings) {
+  constructor(version: Version, around: FilesSurroundings) {
     const locate = (file: string) => new URL(file, around.address).href;
     this.#around = around;
-    this.#cache = PREFIX + version.id;
+    this.#prefix = `${PREFIX} ${around.scope} `;
+    this.#cache = this.#prefix + version.id;
     this.#page = locate(version.pages[0] ?? '');
     this.#pages = new Set(version.pages.map(locate));
     this.#files = new Set(version.files.map(locate));
@@ -103,7 +110,7 @@ export class OfflineProgram {
   async start(): Promise<void> {
     const { caches, claimPages } = this.#around;
     const names = await caches.keys();
-    const old = names.filter((name) => name.startsWith(PREFIX) && name !== this.#cache);
+    const old = names.filter((name) => name.startsWith(this.#prefix) && name !== this.#cache);
     await Promise.all(old.map((name) => caches.delete(name)));
     // The first page was opened without this worker. From now on it loads the
     // rest of its files from here.
@@ -119,37 +126,34 @@ export class OfflineProgram {
     if (method !== 'GET') return null;
     const { origin, pathname } = new URL(url);
     const address = origin + pathname;
-    if (mode === 'navigate') return this.#pages.has(address) ? this.#read(this.#page, url) : null;
-    return this.#files.has(address) ? this.#read(address, url) : null;
+    if (mode === 'navigate') return this.#pages.has(address) ? this.#read(this.#page) : null;
+    return this.#files.has(address) ? this.#read(address) : null;
   }
 
-  async #read(address: string, url: string): Promise<Response> {
+  async #read(address: string): Promise<Response> {
     const { caches, fetch } = this.#around;
     const cache = await caches.open(this.#cache);
     // The browser or someone may have cleared it.
-    return (await cache.match(address, ANY_HEADERS)) ?? fetch(url);
+    return (await cache.match(address, ANY_HEADERS)) ?? fetch(address);
   }
 
   async reply(message: Message): Promise<boolean> {
-    switch (message) {
-      case 'prepare':
-        await this.#around.claimPages();
-        if (await this.#isComplete()) return true;
-        try {
-          await this.store();
-          return true;
-        } catch (thrown) {
-          console.warn(thrown);
-          return false;
-        }
-      case 'switch': {
-        const pages = await this.#around.listPages();
-        const mine = pages.filter((page) => page.startsWith(this.#around.scope));
-        // The one that asks has only just been opened.
-        if (mine.length > 1) return false;
-        await this.#around.skipWaiting();
+    if (message === 'prepare') {
+      await this.#around.claimPages();
+      if (await this.#isComplete()) return true;
+      try {
+        await this.store();
         return true;
+      } catch (thrown) {
+        console.warn(thrown);
+        return false;
       }
     }
+    const pages = await this.#around.listPages();
+    const mine = pages.filter((page) => page.startsWith(this.#around.scope));
+    // The one that asks has only just been opened.
+    if (mine.length > 1 || this.#around.now() > message.switchBefore) return false;
+    await this.#around.skipWaiting();
+    return true;
   }
 }

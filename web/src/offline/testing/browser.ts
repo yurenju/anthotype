@@ -1,8 +1,8 @@
 // A host and a browser in memory. The browser starts and replaces service
-// workers by the same rules as a real one, and they run the real program.
+// workers by the same rules as a real one, and they run the real code.
 import { FakeClock } from '../../testing/clock.ts';
-import { Offline, type OfflineSurroundings, type Program } from '../offline.ts';
-import { OfflineProgram, type Version } from '../program.ts';
+import { OfflineFiles, type Version } from '../files.ts';
+import { Offline, type OfflineSurroundings, type OfflineWorker } from '../offline.ts';
 
 export const HOST = 'https://photos.test/';
 
@@ -10,6 +10,8 @@ export const HOST = 'https://photos.test/';
 export async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
+
+export const cacheOf = (id: string) => `anthotype-edit ${HOST}edit ${id}`;
 
 /** The engine is the same in all versions. */
 export const versionOf = (id: string): Version => ({
@@ -58,8 +60,8 @@ export class FakeCache implements Pick<Cache, 'match' | 'put'> {
   };
 }
 
-interface Worker extends Program {
-  program: OfflineProgram;
+interface Worker extends OfflineWorker {
+  files: OfflineFiles;
   state: 'installing' | 'installed' | 'active' | 'redundant';
   stored: Promise<boolean>;
 }
@@ -87,7 +89,7 @@ export class Page {
   /** Loads a file the way the page does. */
   async load(file: string): Promise<string> {
     const request = { url: HOST + file, method: 'GET', mode: 'cors' as const };
-    const response = await (this.worker?.program.answer(request) ??
+    const response = await (this.worker?.files.answer(request) ??
       this.#browser.host.fetch(request.url));
     if (!response.ok) throw new Error(`${file}: ${response.status}`);
     return response.text();
@@ -105,6 +107,8 @@ export class FakeBrowser {
   isOld = false;
   /** Files cannot be stored. */
   isFull = false;
+  /** The worker never answers. */
+  isStuck = false;
 
   get cacheNames(): string[] {
     return [...this.caches.keys()];
@@ -138,11 +142,12 @@ export class FakeBrowser {
     const isMine = pathname.startsWith('/edit');
     page.worker = isMine ? this.active : null;
     const request = { url: page.address, method: 'GET', mode: 'navigate' as const };
-    const response = await (page.worker?.program.answer(request) ?? this.host.fetch(page.address));
+    const response = await (page.worker?.files.answer(request) ?? this.host.fetch(page.address));
     page.text = await response.text();
     this.pages.add(page);
     if (!isMine) return;
-    if (this.active) void this.#look().catch(() => {});
+    // A moment after the page has started.
+    if (this.active) setImmediate(() => void this.#look().catch(() => {}));
     page.offline.connect(this.#surroundings(page));
     if (await page.offline.switchToNewVersion()) return;
     void page.offline.prepare();
@@ -153,7 +158,7 @@ export class FakeBrowser {
   async #look(): Promise<void> {
     await this.host.fetch(`${HOST}offline.js`);
     const { version } = this.host;
-    const cache = `anthotype-edit-${version.id}`;
+    const cache = cacheOf(version.id);
     const newest = this.next ?? this.active;
     if (newest && this.#cacheOf.get(newest) === cache) return;
     if (this.next) this.next.state = 'redundant';
@@ -165,7 +170,7 @@ export class FakeBrowser {
   readonly #cacheOf = new Map<Worker, string>();
 
   #createWorker(version: Version): Worker {
-    const program = new OfflineProgram(version, {
+    const files = new OfflineFiles(version, {
       address: `${HOST}offline.js`,
       scope: `${HOST}edit`,
       caches: {
@@ -193,18 +198,19 @@ export class FakeBrowser {
         }
       },
       skipWaiting: async () => this.#activate(),
+      now: this.clock.now,
     });
     const worker: Worker = {
-      program,
+      files,
       state: 'installing',
       get isStored() {
         return worker.state === 'installed' || worker.state === 'active';
       },
-      ask: (message) => program.reply(message),
+      ask: (message) => (this.isStuck ? new Promise(() => {}) : files.reply(message)),
       whenStored: () => worker.stored,
       stored: Promise.resolve(false),
     };
-    worker.stored = program.store().then(
+    worker.stored = files.store().then(
       () => {
         worker.state = 'installed';
         return true;
@@ -229,7 +235,7 @@ export class FakeBrowser {
     this.active = next;
     this.next = null;
     next.state = 'active';
-    void next.program.start();
+    void next.files.start();
     if (!old) return;
     old.state = 'redundant';
     for (const page of this.pages) {
@@ -240,19 +246,19 @@ export class FakeBrowser {
   }
 
   #surroundings(page: Page): OfflineSurroundings {
-    const programs = async () => ({ active: this.active, next: this.next });
+    const workers = async () => ({ active: this.active, next: this.next });
     return {
-      programs: this.isOld
+      workers: this.isOld
         ? null
         : {
             register: async () => {
               if (!this.active && !this.next) await this.#look();
-              return programs();
+              return workers();
             },
-            find: programs,
+            find: workers,
             update: async () => {
               await this.#look();
-              return programs();
+              return workers();
             },
             whenSwitched: () => new Promise((resolve) => (page.onSwitch = resolve)),
           },
