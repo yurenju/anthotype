@@ -3,6 +3,7 @@
 import './testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { AppError } from '../../shared/errors.ts';
 import { canEdit, editor, soak } from './app.ts';
 import { wholeCrop } from './crop.ts';
 import { createDiagnostics } from './diagnostics.ts';
@@ -227,4 +228,14 @@ test('diagnostics have no private data', async () => {
     'timings',
     'updateRate',
   ]);
+});
+
+test('diagnostics leave out messages that could come from anywhere', async () => {
+  await openPhoto();
+  editor.recordBug(new Error('cannot load https://example.com/IMG_1.JPG'));
+  editor.recordBug(new AppError({ code: 'RAW_CORRUPT', stage: 'decode', message: 'no strips' }));
+  const { recentErrors } = createDiagnostics(editor.state, null, { records: [], sync: null });
+  const [own, other] = recentErrors.map((error) => ({ ...error, at: '' }));
+  assert.deepEqual(own, { code: 'RAW_CORRUPT', stage: 'decode', message: 'no strips', at: '' });
+  assert.deepEqual(other, { code: 'INTERNAL', stage: 'page', at: '' });
 });

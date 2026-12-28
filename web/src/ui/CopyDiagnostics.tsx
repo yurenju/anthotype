@@ -3,9 +3,11 @@ import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import styles from './Menu.module.css';
 
-async function tryCopy(text: string): Promise<Result<null>> {
+/** Asks at once, because some browsers only allow it right after someone has pressed. */
+async function tryCopy(text: Promise<string>): Promise<Result<null>> {
   try {
-    await navigator.clipboard.writeText(text);
+    const blob = text.then((text) => new Blob([text], { type: 'text/plain' }));
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
     return ok(null);
   } catch (thrown) {
     return failed(new AppError({ code: 'INTERNAL', stage: 'clipboard', message: String(thrown) }));
@@ -16,9 +18,9 @@ async function tryCopy(text: string): Promise<Result<null>> {
 export function CopyDiagnostics({ create }: { create: () => Promise<object> }) {
   const [copied, setCopied] = useState<{ text: string; ok: boolean } | null>(null);
   const copy = async () => {
-    const text = JSON.stringify(await create(), null, 2);
+    const text = create().then((value) => JSON.stringify(value, null, 2));
     const result = await tryCopy(text);
-    setCopied({ text, ok: result.ok });
+    setCopied({ text: await text, ok: result.ok });
   };
   return (
     <>

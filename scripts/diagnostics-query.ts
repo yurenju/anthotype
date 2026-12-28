@@ -71,6 +71,8 @@ export interface Entry {
   line: LogLine | null;
   /** What Cloudflare says. May hold the data of strangers. */
   raw?: string;
+  /** All of it. */
+  event?: CloudflareEvent;
 }
 
 function readLine(source: unknown): LogLine | null {
@@ -94,7 +96,8 @@ const timeOf = (line: LogLine): number =>
 export function readEvents(events: readonly CloudflareEvent[]): Entry[] {
   const seen = new Set<string>();
   const entries: Entry[] = [];
-  for (const { timestamp, source, $metadata } of events) {
+  for (const event of events) {
+    const { timestamp, source, $metadata } = event;
     const line = readLine(source);
     const id = line?.[LOG_MARK] === 'device' ? `${line.device} ${line.id}` : $metadata.id;
     if (seen.has(id)) continue;
@@ -103,7 +106,7 @@ export function readEvents(events: readonly CloudflareEvent[]): Entry[] {
     else {
       const { trigger, statusCode, message, error } = $metadata;
       const raw = [trigger, statusCode, error ?? message].filter(Boolean).join(' ');
-      entries.push({ time: timestamp, line: null, raw });
+      entries.push({ time: timestamp, line: null, raw, event });
     }
   }
   return entries.toSorted((a, b) => a.time - b.time);
@@ -112,16 +115,17 @@ export function readEvents(events: readonly CloudflareEvent[]): Entry[] {
 export interface Choice {
   from: number;
   to: number;
-  /** `phone`, `computer`, or the beginning of the id of a device. */
+  /** `phone`, `computer`, or the short id of a device. */
   device?: string | undefined;
 }
 export const isDevice = (text: string): boolean =>
   text === 'phone' || text === 'computer' || isShortId(text);
 
+/** Lines that do not say which device it was stay, because they may matter. */
 export function choose(entries: readonly Entry[], { from, to, device }: Choice): Entry[] {
   return entries.filter(({ time, line }) => {
     if (time < from || time > to) return false;
-    return !device || line?.on === device || line?.device === device;
+    return !device || !line?.device || line.on === device || line.device === device;
   });
 }
 

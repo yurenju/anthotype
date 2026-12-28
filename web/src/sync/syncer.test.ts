@@ -293,7 +293,8 @@ test('a request without an answer shows up in the records', async () => {
   assert.deepEqual(start, { is: 'start', work: 'sync', operation, photo, attempt: 1 });
   // The Worker writes the same into its own record.
   assert.deepEqual(operations, [operation]);
-  assert.deepEqual(new Set(stuck), new Set(page.records.slice(1)));
+  assert.deepEqual(new Set(stuck.map(({ is }) => is)), new Set(['stuck', 'waits']));
+  assert.equal(stuck.length, 2);
   assert.deepEqual(
     stuck.find(({ is }) => is === 'stuck'),
     { is: 'stuck', work: 'sync', operation, photo, step: 'request', ms: 30_000 },
@@ -328,6 +329,36 @@ test('steps that nobody sends show up as well', async () => {
   assert.deepEqual(page.records, [
     { is: 'waits', photos: 1, ms: 30_000, leads: false, runs: false },
   ]);
+});
+
+test('steps that wait are noticed again after others turned out to be none of the library', async () => {
+  const page = await edited(phone, 0.5);
+  await phone.wait(10_000);
+  phone.lead({ page, work: () => {}, onLost: () => {} })();
+  page.records.length = 0;
+  await page.edit(1);
+  page.status.set({ problems: new Map([[hashOf('a.dng'), 'FILE_UNKNOWN']]) });
+  await phone.wait(60_000);
+  assert.deepEqual(page.records, []);
+  page.status.set({ problems: new Map() });
+  await page.edit(1.5);
+  await phone.wait(60_000);
+  assert.equal(page.records.length, 1);
+});
+
+test('hours without a network do not push out what happened before', async () => {
+  const page = await edited(phone, 0.5);
+  await phone.wait(10_000);
+  page.records.length = 0;
+  cloud.isOnline = false;
+  await page.edit(1);
+  await phone.wait(3 * 60 * 60_000);
+  assert.ok(page.records.length < 50, `${page.records.length} records`);
+  cloud.isOnline = true;
+  await phone.wait(60_000);
+  const last = page.records.findLast((record) => 'work' in record && record.work === 'sync');
+  assert.ok(last?.is === 'end' && last.result === 'done');
+  assert.ok((last.attempt ?? 0) > 100);
 });
 
 test('nothing is written down when there is nothing to send', async () => {

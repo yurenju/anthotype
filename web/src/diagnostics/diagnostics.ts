@@ -12,7 +12,7 @@ import { AppError } from '../../../shared/errors.ts';
 import { failed } from '../../../shared/result.ts';
 import { cloud, json, nameSender, trySend } from '../cloud/api.ts';
 import { type Recent, describeSyncState } from '../diagnostics.ts';
-import { isListKept } from '../library/list-kept.ts';
+import { isListKept, LIST_KEPT } from '../library/list-kept.ts';
 import { me } from '../me.ts';
 import { clock, onHide } from '../page.ts';
 import { syncing } from '../sync/status.ts';
@@ -34,12 +34,20 @@ const trySendRecords = (batch: DiagnosticBatch) =>
     signal: AbortSignal.timeout(PATIENCE_MS),
   });
 
+/** Of the page: whether it asks the server who it is. */
+let willAsk = true;
+const whose = () => whoseRecords(cloud.get().state, isListKept(), __HAS_LIBRARY__, willAsk);
+
 /** There is one for the page. */
 export const recorder = new Recorder({
   ...{ store: recordStore, clock, me, commit, onHide },
-  whose: () => whoseRecords(cloud.get().state, isListKept(), __HAS_LIBRARY__),
+  whose,
   onChange: (work) => {
     addEventListener('online', work);
+    // Another tab has logged in or out. Without a key, all of it is gone.
+    addEventListener('storage', ({ key }) => {
+      if (key === LIST_KEPT || key === null) work();
+    });
     let { state, expired } = cloud.get();
     cloud.subscribe(() => {
       const now = cloud.get();
@@ -60,7 +68,8 @@ export const begin = createBegin(recorder.record, clock);
 export const recordBug = createBugRecorder(recorder.record, location.origin);
 
 /** Once for the page. */
-export function startDiagnostics(): void {
+export function startDiagnostics(page: 'library' | 'edit'): void {
+  willAsk = page === 'library';
   recorder.start();
   addEventListener('error', ({ error }) => recordBug(error));
   addEventListener('unhandledrejection', ({ reason }) => recordBug(reason));
@@ -72,4 +81,6 @@ export const collectRecent = async (): Promise<Recent> => ({
   sync: describeSyncState(syncing.get()),
 });
 const device = shorten<ShortId>(me.device);
-if (device) nameSender(describeSender({ device, on: me.kind, commit }));
+const sender = device && describeSender({ device, on: me.kind, commit });
+// Cloudflare writes the headers of all requests down, also those of strangers.
+nameSender(() => (sender && whose() === 'owner' ? sender : null));

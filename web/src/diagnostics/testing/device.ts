@@ -21,6 +21,8 @@ export class DiagnosedDevice {
   /** The batch arrives, but nobody hears of it. */
   losesAnswers = false;
   isBusyElsewhere = false;
+  /** The batch is there, but its answer takes until then. */
+  beforeAnswer: Promise<void> | null = null;
   readonly batches: DiagnosticBatch[] = [];
   tries = 0;
   change: () => void = () => {};
@@ -59,6 +61,7 @@ export class DiagnosedDevice {
         this.tries++;
         if (this.problem) return problem(this.problem);
         this.batches.push(structuredClone(batch));
+        await this.beforeAnswer;
         return this.losesAnswers ? problem('OFFLINE') : ok({});
       },
       whenAlone: async (work) => {

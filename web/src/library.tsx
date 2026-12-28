@@ -64,7 +64,7 @@ void whenReady
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 followAddress();
-startDiagnostics();
+startDiagnostics('library');
 void library.start();
 createRoot(root).render(
   <StrictMode>

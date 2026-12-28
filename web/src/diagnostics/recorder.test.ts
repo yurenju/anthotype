@@ -17,15 +17,17 @@ beforeEach(async () => {
 });
 
 test('only a browser that has logged in, and not out again, belongs to the owner', () => {
-  assert.equal(whoseRecords('logged-in', false, true), 'owner');
+  assert.equal(whoseRecords('logged-in', false, true, true), 'owner');
   // The login has expired, or nobody has asked the server yet.
-  assert.equal(whoseRecords('login', true, true), 'owner');
-  assert.equal(whoseRecords(null, true, true), 'owner');
-  assert.equal(whoseRecords(null, false, true), 'unknown');
-  assert.equal(whoseRecords('login', false, true), 'stranger');
-  assert.equal(whoseRecords('setup', true, true), 'stranger');
+  assert.equal(whoseRecords('login', true, true, true), 'owner');
+  assert.equal(whoseRecords(null, true, true, true), 'owner');
+  assert.equal(whoseRecords(null, false, true, true), 'unknown');
+  // The edit page does not ask, so it was a logout or nobody has ever logged in.
+  assert.equal(whoseRecords(null, false, true, false), 'stranger');
+  assert.equal(whoseRecords('login', false, true, true), 'stranger');
+  assert.equal(whoseRecords('setup', true, true, true), 'stranger');
   // On GitHub Pages, whatever else its address has stored.
-  assert.equal(whoseRecords(null, true, false), 'stranger');
+  assert.equal(whoseRecords(null, true, false, false), 'stranger');
 });
 
 test('records go together a moment later, and then they are gone from the device', async () => {
@@ -222,4 +224,26 @@ test('a copy also has what an earlier page could not send, each record once', as
   // The list of someone else is not theirs.
   device.whose = 'unknown';
   assert.equal((await recorder.collect()).length, 1);
+});
+
+test('a tab that never stops sending does not hold up the others forever', async () => {
+  device.isBusyElsewhere = true;
+  recorder.record(event);
+  await device.wait(MINUTE);
+  assert.equal(device.logged, 0);
+  await device.wait(2 * MINUTE);
+  assert.equal(device.logged, 1);
+});
+
+test('a logout during a request leaves no trace', async () => {
+  const answer = Promise.withResolvers<void>();
+  device.beforeAnswer = answer.promise;
+  recorder.record(event);
+  await device.wait(MINUTE);
+  assert.equal(device.batches.length, 1);
+  device.whose = 'stranger';
+  await recorder.look();
+  answer.resolve();
+  await settle();
+  assert.equal(device.stored, null);
 });

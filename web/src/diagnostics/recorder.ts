@@ -28,6 +28,8 @@ const SECOND = 1000;
 const DAY = 24 * 60 * 60 * SECOND;
 /** Several records at a time. Every request counts for the daily limit. */
 const GATHER_MS = 10 * SECOND;
+/** For another tab that is sending. */
+const MAX_WAITS = 12;
 const LONGEST_WAIT = 30 * 60 * SECOND;
 const MAX_AGE = 7 * DAY;
 /** Of at most a few hundred bytes each. */
@@ -43,10 +45,12 @@ export function whoseRecords(
   state: Parameters<typeof maySeePhotos>[0],
   isListKept: boolean,
   hasLibrary: boolean,
+  /** The page asks the server who it is. Otherwise, there is nothing to wait for. */
+  willAsk: boolean,
 ): Whose {
   if (!hasLibrary) return 'stranger';
   if (maySeePhotos(state, isListKept)) return 'owner';
-  return state === null ? 'unknown' : 'stranger';
+  return state === null && willAsk ? 'unknown' : 'stranger';
 }
 
 export type RecordKey = [at: number, id: string];
@@ -99,6 +103,8 @@ export class Recorder {
   #isStarted = false;
   #isSending = false;
   #failures = 0;
+  /** How often in a row another tab was sending. */
+  #waits = 0;
   #cancelTimer: (() => void) | null = null;
 
   constructor(around: RecorderSurroundings) {
@@ -202,7 +208,10 @@ export class Recorder {
     this.#stopTimer();
     try {
       const isAlone = await this.#around.whenAlone(() => this.#sendAll());
-      if (!isAlone) this.#plan(GATHER_MS);
+      this.#waits = isAlone ? 0 : this.#waits + 1;
+      // The browser may have frozen that tab. At worst, some are sent twice.
+      if (this.#waits > MAX_WAITS) await this.#sendAll();
+      else if (!isAlone) this.#plan(GATHER_MS);
     } finally {
       this.#isSending = false;
     }
@@ -226,6 +235,8 @@ export class Recorder {
       this.#failures = 0;
       let isRemoved = false;
       await this.#use(async () => {
+        // After a logout, this would leave an empty database.
+        if (whose() !== 'owner') return;
         isRemoved = (await store.tryRemove(records.map(keyOf))).ok;
       });
       // Otherwise it would send the same ones forever.

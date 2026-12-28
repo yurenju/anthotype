@@ -305,9 +305,10 @@ export class Uploader {
       // The announcement says the same later, so an odd answer is not a problem.
       if (!checked.ok) console.warn(checked.error);
       const answer = checked.ok ? checked.value : null;
-      report(await this.#tryNote(files, answer));
+      const noted = await this.#tryNote(files, answer);
+      report(noted);
       for (const { id } of files) await this.#dropCopy(id);
-      operation.end('done');
+      finish(operation, noted);
     } finally {
       operation.end('cancelled');
       this.#isChecking = false;
@@ -389,13 +390,14 @@ export class Uploader {
     const operation = this.#around.begin('images', { hash, bytes: size, attempt });
     const made = await this.#whileNoticed(file.id, async () => {
       const counted = await this.#tryUpdate(file.id, { imageTries: file.imageTries + 1 });
-      if (!counted.ok) return null;
+      if (!counted.ok) {
+        operation.fail(counted.error);
+        return null;
+      }
       const copy = await this.#around.tryOpenCopy(file.id);
       return copy.ok ? this.#around.tryMakeImages({ kind: file.kind, file: copy.value }) : copy;
     });
-    if (made?.ok) operation.end('done');
-    else if (made) operation.fail(made.error);
-    else operation.end('cancelled');
+    if (made) finish(operation, made);
     // Without the count, a file that crashes the page would do it forever.
     if (!made) return this.#tryUpdate(file.id, { needsImages: false });
     if (!made.ok) {
@@ -669,6 +671,7 @@ export class Uploader {
     signal: AbortSignal,
     operation: Operation,
   ): Promise<Result<null>> {
+    operation.touch(size);
     const sent = await this.#ask<Upload>(operation, `/api/files/${hash}`, {
       method: 'PUT',
       body: copy,
@@ -703,6 +706,7 @@ export class Uploader {
       const start = (number - 1) * PART_SIZE;
       const part = copy.slice(start, start + PART_SIZE);
       if (!there.has(number)) {
+        operation.touch(part.size);
         const init = { method: 'PUT', body: part, signal };
         const sent = await this.#ask(operation, `${path}/parts/${number}`, init);
         if (!sent.ok) return this.#tryExplain(sent.error, copy, signal);

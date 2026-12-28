@@ -13,7 +13,7 @@ offline.connect(offlineBrowser);
 // in a page that is about to be loaded again.
 if (await offline.switchToNewVersion()) await new Promise(() => {});
 
-startDiagnostics();
+startDiagnostics('edit');
 connectEditor();
 
 const root = document.getElementById('root');

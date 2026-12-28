@@ -75,8 +75,9 @@ if (!existsSync(path.join(root, 'web/dist/index.html'))) {
 await ensureBucket();
 const base = parseConfig(readFileSync(path.join(root, 'worker/wrangler.jsonc'), 'utf8'));
 // The same as in the page, see web/vite.config.ts.
-const revision = await runCommand('git', ['rev-parse', '--short', 'HEAD']);
-const commit = revision.code === 0 ? revision.output.trim() : undefined;
+// Without git, only the records of the Worker do not know it.
+const revision = await runCommand('git', ['rev-parse', '--short', 'HEAD']).catch(() => null);
+const commit = revision?.code === 0 ? revision.output.trim() : undefined;
 const config = withDeployment(base, { name, domain, commit, databaseId: await databaseId() });
 // Beside the original, because the paths inside are relative to it.
 const file = 'worker/wrangler.deploy.json';

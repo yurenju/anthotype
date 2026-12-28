@@ -95,10 +95,10 @@ test('thumbnails and previews are only written down when they fail', async () =>
   const kinds = ['thumbnail', 'preview'];
   for (const kind of kinds) {
     const path = `/api/photos/${added?.photoId}/${kind}`;
+    lines = [];
     const stored = await device.send('PUT', `${path}?${query}`, image, 'image/webp');
     expect(stored.status).toBe(200);
     const { image: name } = await stored.json<{ image: string }>();
-    lines = [];
     expect((await device.request(`${path}/${name}`)).status).toBe(200);
     expect(lines).toEqual([]);
     expect((await device.request(`${path}/00000000`)).status).toBe(404);

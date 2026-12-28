@@ -62,6 +62,34 @@ test('without anything new for 30 seconds it is stuck, once, until it moves', ()
   assert.deepEqual(kinds(), ['start', 'stuck', 'moved', 'stuck']);
 });
 
+test('sending a large piece takes longer, and that is not stuck', () => {
+  const operation = begin('upload');
+  operation.step('original');
+  operation.touch(8_000_000);
+  goTo(150_000);
+  assert.deepEqual(kinds(), ['start']);
+  goTo(160_000);
+  assert.deepEqual(kinds(), ['start', 'stuck']);
+  // What comes after it is small again.
+  operation.step('preview');
+  goTo(190_000);
+  assert.deepEqual(kinds(), ['start', 'stuck', 'moved', 'stuck']);
+});
+
+test('tries that go on for days leave few records, but the one that works is there', () => {
+  const offline = new AppError({ code: 'OFFLINE', stage: 'api', message: '' });
+  for (let attempt = 1; attempt <= 1440; attempt++) begin('sync', { attempt }).fail(offline);
+  assert.ok(events.length < 40, `${events.length} records`);
+  events = [];
+  begin('sync', { attempt: 1441 }).end('done');
+  assert.deepEqual(kinds(), ['end']);
+  // One of them gets stuck.
+  events = [];
+  begin('sync', { attempt: 1441 });
+  goTo(30_000);
+  assert.deepEqual(kinds(), ['stuck']);
+});
+
 test('nothing comes after the end', () => {
   const operation = begin('sync');
   operation.end('cancelled');

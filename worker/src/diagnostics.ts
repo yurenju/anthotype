@@ -27,13 +27,16 @@ import { failure } from './library/failure.ts';
 /** As an object, so that Cloudflare can search its fields. */
 const write = (line: LogLine): void => console.log(line);
 
-/** Scrolling asks for hundreds of them, which would use up the daily limit of the log. */
-const PICTURES = /^\/api\/photos\/:id\/(thumbnail|preview)\/:name$/;
+/**
+ * Scrolling asks for hundreds of them, and an import sends two for each photo.
+ * They would use up the daily limit of the log.
+ */
+const PICTURES = /\/(thumbnail|preview)(\/:name)?$/;
 
-function isWorthIt(method: string, route: string, status: number): boolean {
+function isWorthIt(route: string, status: number): boolean {
   // Records about sending records would never end.
   if (route === DIAGNOSTICS_PATH) return false;
-  return status >= 400 || method !== 'GET' || !PICTURES.test(route);
+  return status >= 400 || !PICTURES.test(route);
 }
 
 /** Has to come before the guard. */
@@ -45,7 +48,7 @@ export const logRequests: MiddlewareHandler<AppBindings> = async (c, next) => {
   const { method } = c.req;
   const { status } = c.res;
   const route = matchedRoutes(c).findLast(({ path }) => path !== '/*')?.path ?? 'none';
-  if (!isWorthIt(method, route, status)) return;
+  if (!isWorthIt(route, status)) return;
   const code = c.get('failure');
   const operation = c.req.header(OPERATION_HEADER);
   const sender = readSender(c.req.header(SENDER_HEADER));

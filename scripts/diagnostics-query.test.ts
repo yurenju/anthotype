@@ -76,8 +76,9 @@ test('only the time and the device that someone has asked for', () => {
   const count = (more: object) => choose(entries, { ...all, ...more }).length;
   assert.equal(count({}), 5);
   assert.equal(count({ from: NOON + 1500, to: NOON + 50_000 }), 3);
-  assert.equal(count({ device: 'phone' }), 3);
-  assert.equal(count({ device: 'bbbbbbbb' }), 1);
+  // The line of Cloudflare may be from any device.
+  assert.equal(count({ device: 'phone' }), 4);
+  assert.equal(count({ device: 'bbbbbbbb' }), 2);
 });
 
 test('an operation stays together with the requests of it', () => {

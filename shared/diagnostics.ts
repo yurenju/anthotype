@@ -189,7 +189,7 @@ export interface DiagnosticBatch {
 }
 
 export const newShortId = (): ShortId => crypto.randomUUID().slice(0, 8) as ShortId;
-/** Null for something that is not a hash. */
+/** Undefined for something that is neither a hash nor an id. */
 export function shorten<T extends ShortId | PhotoCode>(id: string): T | undefined {
   const short = id.slice(0, 8);
   return SHORT_ID.test(short) ? (short as T) : undefined;

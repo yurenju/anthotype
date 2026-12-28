@@ -1,5 +1,5 @@
-import type { DiagnosticRecord } from '../../../shared/diagnostics.ts';
 // The diagnostic records on this device, in IndexedDB.
+import type { DiagnosticRecord } from '../../../shared/diagnostics.ts';
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';

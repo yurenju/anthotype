@@ -18,7 +18,7 @@ const usage = `pnpm diagnostics [options]
   --to <time>       default now
   --device <which>  phone, computer, or the id of a device from an earlier answer
   --zone <name>     for the times that it prints, such as Asia/Taipei
-  --json            one JSON object for each line
+  --json            one JSON object for each line, with all that Cloudflare has
   --all             also every request that Cloudflare has written down. These
                     may have the IP addresses of strangers: never copy them
                     into an issue, a pull request or a public log
@@ -94,14 +94,14 @@ const account = await findAccount();
 /** Someone who needs more should ask for less time. */
 const MAX_PAGES = 200;
 
-async function fetchEvents(until: number, name: string | null): Promise<CloudflareEvent[]> {
+async function fetchEvents(
+  since: number,
+  until: number,
+  name: string | null,
+): Promise<CloudflareEvent[]> {
   const events: CloudflareEvent[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
-    const query = createQuery(
-      { from: from as number, to: until },
-      name,
-      events.at(-1)?.$metadata.id,
-    );
+    const query = createQuery({ from: since, to: until }, name, events.at(-1)?.$metadata.id);
     const path = `/accounts/${account}/workers/observability/telemetry/query`;
     const { events: found } = await ask<{ events?: { events?: CloudflareEvent[] } }>(path, query);
     const more = found?.events ?? [];
@@ -112,14 +112,17 @@ async function fetchEvents(until: number, name: string | null): Promise<Cloudfla
   return events;
 }
 
+const events = await fetchEvents(from, to, null);
 // A device without a network sends its records much later.
-const events = await fetchEvents(now, null);
-if (values.all) events.push(...(await fetchEvents(to, worker)));
+if (to < now) events.push(...(await fetchEvents(to, now, null)));
+if (values.all) events.push(...(await fetchEvents(from, to, worker)));
 const entries = choose(readEvents(events), { from, to, device });
 
 if (values.json) {
-  for (const { time, line, raw } of entries) {
-    console.log(JSON.stringify({ time: new Date(time).toISOString(), ...(line ?? { raw }) }));
+  for (const { time, line, event } of entries) {
+    console.log(
+      JSON.stringify({ time: new Date(time).toISOString(), ...(line ?? { cloudflare: event }) }),
+    );
   }
 } else {
   for (const together of group(entries)) {

@@ -44,13 +44,14 @@ declare global {
   }
 }
 
-let sender: string | null = null;
+let getSender: () => string | null = () => null;
 /** From now on, requests say which device sends them, for the log of the Worker. */
-export const nameSender = (name: string): void => {
-  sender = name;
+export const nameSender = (get: () => string | null): void => {
+  getSender = get;
 };
 const signed = (init?: RequestInit): RequestInit => {
   const headers = new Headers(init?.headers);
+  const sender = getSender();
   if (sender) headers.set(SENDER_HEADER, sender);
   return { ...init, headers };
 };

@@ -37,6 +37,12 @@ const describePage = () => ({
 });
 
 /**
+ * What the decoder and the engine say is about the camera and the GPU. Other
+ * messages come from anywhere, and may have an address or a file name in them.
+ */
+const OWN_MESSAGES = /^(RAW|GPU)_/;
+
+/**
  * Text to paste into a bug report. Lists every field on purpose: file names,
  * places and picture contents must never get in here. `pnpm debug:browser
  * --diagnostics` reads it back.
@@ -63,7 +69,9 @@ export function createDiagnostics(
     timings: state.timings,
     updateRate: state.updateRate,
     deviceLosses: state.deviceLosses,
-    recentErrors: state.recentErrors,
+    recentErrors: state.recentErrors.map(({ message, ...error }) =>
+      OWN_MESSAGES.test(error.code) ? { ...error, message } : error,
+    ),
     soak,
     sync,
     records,

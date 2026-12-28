@@ -1,4 +1,3 @@
-import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
 // Sends the steps of this device to the cloud, and brings those of others.
 //
 // - Every step is in the record of its photo first, see device/photos.ts. This
@@ -15,6 +14,7 @@ import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
 //   no step waits for them.
 // - Nobody is asked for the passkey because of this. The page says that the
 //   steps wait for the login, and someone can go on editing.
+import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
 import { countShared, type StoredEdits } from '../../../shared/edits.ts';
 import type { AppError, ErrorCode } from '../../../shared/errors.ts';
 import {
@@ -278,7 +278,12 @@ export class Syncer {
     if (!isWaiting) return;
     this.#cancelWatch = clock.after(STUCK_MS, () => {
       const waiting = count();
-      if (waiting === 0 || this.#waitingSince === null) return;
+      if (waiting === 0 || this.#waitingSince === null) {
+        // Another tab has said that the last ones are not in the library.
+        this.#lastWaiting = 0;
+        this.#waitingSince = null;
+        return;
+      }
       const { trouble, problems } = status.get();
       const code = trouble ?? [...problems.values()].find((code) => code !== 'FILE_UNKNOWN');
       record({
@@ -335,7 +340,7 @@ export class Syncer {
       if (this.#allWait.until > now || !this.#isLeader) return;
       if (!sync?.write && !this.#inLibrary.get(id)) continue;
       if ((this.#waits.get(id)?.until ?? 0) > now) continue;
-      const attempt = (this.#waits.get(id)?.tries ?? 0) + 1;
+      const attempt = this.#attemptAfter(this.#waits.get(id), this.#allWait);
       const operation = this.#around.begin('sync', { hash: id, attempt });
       const sent = await this.#trySend(id, operation);
       finish(operation, sent);
@@ -369,7 +374,9 @@ export class Syncer {
       .map(({ id }) => ({ hash: id }));
     if (files.length === 0 || this.#allWait.until > now) return;
     const request: CheckFiles = { files };
-    const operation = this.#around.begin('sync-check', { attempt: this.#checkWait.tries + 1 });
+    const operation = this.#around.begin('sync-check', {
+      attempt: this.#attemptAfter(this.#checkWait, this.#allWait),
+    });
     operation.step('request');
     const send = this.#sendFor(operation);
     const checked = await send<CheckedFiles>('/api/files/check', json(request));
@@ -385,6 +392,10 @@ export class Syncer {
     // An import may be about to add them.
     if (mayAskAgain) this.#checkWait = this.#after(this.#checkWait, 5 * SECOND);
   }
+
+  /** For the diagnostic records. */
+  #attemptAfter = (own: Wait | undefined, all: Wait): number =>
+    Math.max(own?.tries ?? 0, all.tries) + 1;
 
   #after({ tries }: Wait, first: number, longest = LONGEST_WAIT): Wait {
     const until = this.#around.clock.now() + Math.min(longest, first * 2 ** tries);
@@ -502,7 +513,7 @@ export class Syncer {
         isWaiting = true;
         continue;
       }
-      const attempt = (wait?.tries ?? 0) + 1;
+      const attempt = this.#attemptAfter(wait, this.#allPicturesWait);
       const operation = this.#around.begin('sync-picture', { hash: id, attempt });
       operation.step('request');
       const sent = await trySendPicture(this.#sendFor(operation), id, picture.value);
