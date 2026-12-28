@@ -556,3 +556,13 @@ test('files are not removed when a newer version may know more about them', asyn
   await device.open();
   assert.equal(device.files.size, 2);
 });
+
+test('files without a record are removed when the other photos have thumbnails', async () => {
+  const tab = await edited(0.5);
+  await tab.photos.close();
+  await settle();
+  assert.notEqual(device.photo('a.dng').thumbnail, null);
+  device.files.set('other', new File([], 'other'));
+  await tab.reload();
+  assert.deepEqual([...device.files.keys()], [device.photo('a.dng').photo.file]);
+});

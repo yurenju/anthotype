@@ -244,10 +244,9 @@ export class DevicePhotos {
   async #tryListFiles(): Promise<Result<Set<string>>> {
     const listed = await this.#around.records.tryList();
     if (!listed.ok) return listed;
-    const isKnown = listed.value.every((photo) =>
-      // Not the thumbnail, which would have to be another object.
-      hasOnly({ ...EXAMPLE, thumbnail: null }, { ...photo, thumbnail: null }),
-    );
+    const example = { ...EXAMPLE, thumbnail: null };
+    // Only whether there is a thumbnail differs, which says nothing about the version.
+    const isKnown = listed.value.every((photo) => hasOnly(example, { ...photo, thumbnail: null }));
     // A newer version may keep more files than this one can find.
     if (!isKnown) return failed(problem('EDITS_TOO_NEW', 'nothing is removed'));
     return ok(new Set(listed.value.map(({ file }) => file)));
