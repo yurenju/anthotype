@@ -109,6 +109,9 @@ export interface OpenEdits {
   receive(id: string, cloud: CloudEdits, before: string): Promise<Received>;
 }
 
+/** Nobody may begin with other steps then. */
+const isFinal = ({ code }: AppError) => code === 'EDITS_TOO_NEW' || code === 'EDITS_OF_OTHER_FILE';
+
 const describe = (photo: DevicePhoto): SyncedPhoto => ({
   current: photo.current ?? null,
   revision: photo.sync?.revision ?? 0,
@@ -215,12 +218,6 @@ export class Syncer {
     this.#around.channel.post({ is: 'status', trouble: this.#trouble, problems });
   }
 
-  /** Without images, which are only edited on the edit page and never sent. */
-  async #tryListPhotos(): Promise<Result<DevicePhoto[]>> {
-    const listed = await this.#around.records.tryListPhotos();
-    return listed.ok ? ok(listed.value.filter(({ kind }) => kind !== 'image')) : listed;
-  }
-
   /** After every change of a record that someone else has made. */
   async #look(): Promise<void> {
     if (await this.#refresh()) await this.#run();
@@ -229,7 +226,7 @@ export class Syncer {
   /** Shows how it is. Returns whether something waits. */
   async #refresh(): Promise<boolean> {
     const look = ++this.#lastLook;
-    const listed = await this.#tryListPhotos();
+    const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) {
       console.warn(listed.error);
       return false;
@@ -276,7 +273,7 @@ export class Syncer {
 
   async #sendAll(): Promise<void> {
     const { clock } = this.#around;
-    const listed = await this.#tryListPhotos();
+    const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return console.warn(listed.error);
     // The last one first, because someone may want to go on with it elsewhere.
     const waiting = listed.value
@@ -300,8 +297,10 @@ export class Syncer {
         await this.#refreshOne(id);
       } else {
         this.#failed(id, sent.error);
+        // The other file of that photo was edited, which says nothing about the rest.
+        if (sent.error.code !== 'EDITS_OF_OTHER_FILE') failures++;
         // Probably not because of these photos.
-        if (++failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
+        if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
       }
       this.#publish();
     }
@@ -356,6 +355,10 @@ export class Syncer {
         2 * SECOND,
         code === 'OFFLINE' ? MINUTE : LONGEST_WAIT,
       );
+    } else if (code === 'EDITS_OF_OTHER_FILE') {
+      this.#problems.set(id, code);
+      // It stays like that, unless someone deletes the other file.
+      this.#waits.set(id, { tries: 0, until: this.#around.clock.now() + LONGEST_WAIT });
     } else {
       this.#problems.set(id, code);
       this.#waits.set(id, this.#after(this.#waits.get(id) ?? { tries: 0, until: 0 }, 2 * SECOND));
@@ -600,7 +603,7 @@ export class Syncer {
       stop();
       if (!cloud) return ok({ cloud: null, mayBeOld: false });
       if (cloud.ok) return ok({ cloud: cloud.value, mayBeOld: false });
-      if (isEdited || cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      if (isEdited || isFinal(cloud.error)) return cloud;
       console.warn(cloud.error);
       return ok({ cloud: null, mayBeOld: false });
     }
@@ -611,7 +614,7 @@ export class Syncer {
     stop();
     if (!cloud) return old;
     if (!cloud.ok) {
-      if (cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      if (isFinal(cloud.error)) return cloud;
       console.warn(cloud.error);
       return old;
     }

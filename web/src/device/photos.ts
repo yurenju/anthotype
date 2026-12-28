@@ -358,6 +358,14 @@ export class DevicePhotos {
   }
   /** Whether it was edited on this device. */
   has = (id: string): boolean => this.state.photos?.some((photo) => photo.id === id) ?? false;
+  /** The first of them that was edited here. */
+  findEdited = async (ids: readonly string[]): Promise<string | undefined> => {
+    // What came before may change it.
+    await this.#queue;
+    const isEdited = (id: string) =>
+      this.state.photos?.some((photo) => photo.id === id && (photo.current ?? 0) > 0);
+    return ids.find(isEdited);
+  };
   /** Whether `open` finds its original. */
   isHere = async (id: string): Promise<boolean> => {
     // What came before may change it.
