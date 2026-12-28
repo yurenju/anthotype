@@ -34,16 +34,18 @@ export async function isHeic(file: Blob): Promise<boolean> {
   return true;
 }
 
-/** The answer of the server for the cache, and what is in it. */
+/** The answer of the server for the cache, and the program in it. */
 export async function downloadHeicDecoder(
   address: string,
   fetch: HeicSurroundings['fetch'],
-): Promise<{ decoder: WebAssembly.Module; answer: Response }> {
+): Promise<{ program: ArrayBuffer; answer: Response }> {
   const response = await fetch(address);
   if (!response.ok) throw new Error(`${address} answered with ${response.status}`);
   const answer = response.clone();
+  const program = await response.arrayBuffer();
   // Some servers answer with a page when a file is gone, which must not stay.
-  return { decoder: await WebAssembly.compile(await response.arrayBuffer()), answer };
+  if (!WebAssembly.validate(program)) throw new Error(`${address} is not a program`);
+  return { program, answer };
 }
 
 /** Null when it is not there, or cannot be used. */
@@ -65,7 +67,8 @@ export async function loadHeicDecoder(
   const cache = await caches.open(heicCacheName(address)).catch(() => null);
   const kept = cache && (await readKept(cache, address));
   if (kept) return kept;
-  const { decoder, answer } = await downloadHeicDecoder(address, fetch);
+  const { program, answer } = await downloadHeicDecoder(address, fetch);
+  const decoder = await WebAssembly.compile(program);
   if (!cache) return decoder;
   try {
     // Another tab may have stored the same one in the meantime.
