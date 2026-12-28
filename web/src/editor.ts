@@ -1,5 +1,5 @@
-import { type AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
-import type { Result } from '../../shared/result.ts';
+import { AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
+import { failed, ok, type Result } from '../../shared/result.ts';
 import type { Raw, RawInfo } from './decoder.ts';
 import type { Backend, GpuInfo, Screen } from './engine.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
@@ -64,12 +64,17 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
     Engine,
     | 'asShotLight'
     | 'check'
+    | 'endExport'
+    | 'exportNext'
+    | 'exportProgress'
+    | 'fullSize'
     | 'loadChart'
     | 'loadRaw'
     | 'outputSize'
     | 'present'
     | 'readPixels'
     | 'setParams'
+    | 'startExport'
     | 'startHistogram'
     | 'startPick'
     | 'takeHistogram'
@@ -83,6 +88,15 @@ export interface EditorSurroundings {
   tryDecodeRaw(file: Blob): Promise<Result<Raw>>;
   /** Outputs of a curve, like the engine draws it. */
   curveOutputs(points: readonly CurvePoint[], inputs: number[]): number[];
+}
+
+interface ExportOptions {
+  /** Never makes the picture larger. Null is all pixels. */
+  longEdge: number | null;
+  /** From 0 to 1. */
+  onProgress: (done: number) => void;
+  /** Asked after every piece. */
+  isCancelled: () => boolean;
 }
 
 const isDeviceLost = (thrown: unknown): boolean =>
@@ -112,6 +126,8 @@ export class Editor {
   #screen: EngineScreen | null = null;
   /** Kept to load again on another device. */
   #source: Raw | 'chart' | null = null;
+  /** Of the opened file. Not in the state, which bug reports are made from. */
+  #fileName = '';
   /** Whether the engine holds the source. */
   #loaded = false;
   /** The parameters that the canvas shows, or null when it has to be drawn. */
@@ -174,6 +190,7 @@ export class Editor {
       if (!raw.ok) throw raw.error;
       const decoded = performance.now();
       const params = defaultParams();
+      this.#fileName = file instanceof File ? file.name : '';
       this.store.set({
         params,
         history: newHistory(params),
@@ -324,6 +341,74 @@ export class Editor {
     return result;
   }
 
+  get fileName(): string {
+    return this.#fileName;
+  }
+
+  /** Size of the finished picture. Only while there is a photo and nothing else is going on. */
+  exportSize(longEdge: number | null): { width: number; height: number } {
+    const { engine } = this.#requireScreen();
+    engine.setParams(JSON.stringify(this.state.params));
+    const [width = 0, height = 0] = engine.fullSize(longEdge);
+    return { width, height };
+  }
+
+  /**
+   * The edited photo as a JPEG, or null when it was cancelled. A failure is for
+   * the caller to show. The photo and its edits stay, also after a lost device.
+   */
+  async tryExport(options: ExportOptions): Promise<Result<Blob | null>> {
+    let result: Result<Blob | null> = ok(null);
+    await this.#run('export', async () => {
+      try {
+        result = ok(await this.#export(options));
+      } catch (thrown) {
+        const error = toAppError(thrown, 'export');
+        result = failed(error);
+        // Brings the photo back.
+        if (isDeviceLost(error)) throw error;
+        this.#remember(error);
+      }
+    });
+    return result;
+  }
+
+  async #export({ longEdge, onProgress, isCancelled }: ExportOptions): Promise<Blob | null> {
+    const { engine } = this.#requireScreen();
+    const source = this.#source;
+    if (!source || source === 'chart') {
+      throw new AppError({ code: 'NO_IMAGE', stage: 'export', message: 'no photo is open' });
+    }
+    // Not what is on the canvas, which can be the unedited photo.
+    engine.setParams(JSON.stringify(this.state.params));
+    // The browser can move blobs out of the memory.
+    const parts: Blob[] = [];
+    try {
+      engine.startExport(source.samples, longEdge);
+      while (!isCancelled()) {
+        const bytes = await engine.exportNext();
+        if (!bytes) return new Blob(parts, { type: 'image/jpeg' });
+        if (bytes.length > 0) parts.push(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+        onProgress(engine.exportProgress());
+      }
+      return null;
+    } catch (thrown) {
+      await this.#throwLoss(engine);
+      throw thrown;
+    } finally {
+      engine.endExport();
+    }
+  }
+
+  /**
+   * A lost device breaks what runs on it first and is reported a moment later.
+   * The loss is the error that matters.
+   */
+  async #throwLoss(engine: EngineScreen['engine']): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve));
+    engine.check();
+  }
+
   /**
    * Runs one action after the other, and records how it ended. When the device
    * is lost on the way, this builds a new one and brings the photo back.
@@ -403,10 +488,7 @@ export class Editor {
       try {
         await engine.loadRaw(source.infoJson, source.samples, PREVIEW_LONG_EDGE);
       } catch (thrown) {
-        // A lost device breaks what runs on it first and is reported a moment
-        // later. The loss is the error that matters.
-        await new Promise((resolve) => setTimeout(resolve));
-        engine.check();
+        await this.#throwLoss(engine);
         throw thrown;
       }
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];

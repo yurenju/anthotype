@@ -1,0 +1,139 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--color-shadow);
+}
+
+/* Above the backdrop, which comes and goes. */
+.positioner {
+  z-index: 1;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.head h2 {
+  padding-bottom: 4px;
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.size {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 4px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.size:has(:checked) {
+  background: var(--color-selected);
+}
+.size:has(:disabled) {
+  opacity: 0.35;
+  cursor: default;
+}
+.size:has(:focus-visible) {
+  outline: 2px solid var(--color-thumb);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .size:hover:not(:has(:disabled)) {
+    background: var(--color-selected);
+  }
+}
+
+.size input {
+  appearance: none;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 2px solid var(--color-text-muted);
+  border-radius: 50%;
+  outline: none;
+  cursor: inherit;
+}
+.size input:checked {
+  border: 6px solid var(--color-text);
+}
+
+.note {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.action {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+}
+
+.main {
+  background: var(--color-text);
+  color: var(--color-on-primary);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .main:hover:not(:disabled) {
+    background: var(--color-thumb);
+  }
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.progress .note {
+  margin-left: 0;
+}
+
+.track {
+  height: 4px;
+  margin: 8px 12px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-track);
+}
+.track div {
+  height: 100%;
+  background: var(--color-fill);
+}
+
+.message {
+  display: flex;
+  gap: 12px;
+  padding: 4px 12px 8px;
+}
+.message svg {
+  flex: none;
+}
+.message b {
+  font-weight: 600;
+}
+.message p {
+  margin: 4px 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

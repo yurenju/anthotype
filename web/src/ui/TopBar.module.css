@@ -37,3 +37,14 @@
 .hold:active:not(:disabled) {
   background: var(--color-selected);
 }
+
+/* Seven buttons have to fit into 360 px. */
+@media (max-width: 899.98px) {
+  .bar {
+    gap: 0;
+    padding: 4px max(4px, env(safe-area-inset-right)) 4px max(4px, env(safe-area-inset-left));
+  }
+  .button {
+    min-width: 48px;
+  }
+}

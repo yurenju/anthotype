@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { Backend } from '../src/engine.ts';
 import type { Crop, Params } from '../src/params.ts';
@@ -308,5 +308,41 @@ test('losing the device in the middle of an action keeps the photo', async ({ pa
   expect(again.photo?.model).toBe('Synthetic');
   (await gray(page)).forEach((value, i) => {
     expect(Math.abs(value - (before[i] as number))).toBeLessThanOrEqual(1);
+  });
+});
+
+test('an exported photo can be opened again', async ({ page, backend }) => {
+  await open(page, backend);
+  await choose(page, 'white-xy.dng');
+  await setParams(page, { exposure: 1 });
+  const expected = await gray(page);
+  await page.getByRole('button', { name: '匯出' }).click();
+  await expect(page.getByRole('radio', { name: '長邊 2048' })).toBeDisabled();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
+  // A phone asks first.
+  const save = page.getByRole('button', { name: '存到手機' });
+  if ((page.viewportSize()?.width ?? 0) < 900) await save.click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('white-xy.jpg');
+  await expect(page.getByRole('status').filter({ hasText: '已存到「下載」' })).toBeVisible();
+
+  const jpeg = readFileSync(await download.path()).toString('base64');
+  const [width, height, ...color] = await page.evaluate(
+    async ({ jpeg, at: [x, y] }) => {
+      const blob = await (await fetch(`data:image/jpeg;base64,${jpeg}`)).blob();
+      const picture = await createImageBitmap(blob);
+      const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+      context?.drawImage(picture, 0, 0);
+      const pixel = context?.getImageData(x, y, 1, 1).data.slice(0, 3) ?? [];
+      return [picture.width, picture.height, ...pixel];
+    },
+    { jpeg, at: GRAY },
+  );
+  expect([width, height]).toEqual([96, 64]);
+  // The edge of the patch is in the same block of the JPEG, which moves single
+  // pixels a little. Colors that are wrong would be further off.
+  color.forEach((value, i) => {
+    expect(Math.abs(value - (expected[i] as number))).toBeLessThanOrEqual(5);
   });
 });

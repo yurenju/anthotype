@@ -1,6 +1,6 @@
 # 介面樣式
 
-介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前三批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
+介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前四批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
 
 樣子可以看[樣式比較頁](https://claude.ai/artifact/NWMyzGQuow8arrNo3HmKm7)（只有擁有者的帳號打得開），選「B 深灰、A 圓點、B 一行、B 加圖示」。頁面和這份文件不同時，以文件為準。
 
@@ -95,9 +95,11 @@
 - **面板分組（電腦）**：標題一行，右邊是箭頭圖示，往上表示可以收合，往下表示可以展開。組和組之間用分隔線，不用卡片或陰影。
 - **面板切換（電腦）**：右側面板最上面兩個並排的按鈕，圖示在左、文字在右，選到的用 `selected`。
 - **裁切框**：1 px 的白色細線，裡面用很淡的三等分線，四角和四邊中間有加粗的把手。框外用半透明的 `canvas` 色（`--color-crop-shade`）蓋住。轉角度時格線改成九等分。拉平時畫的線是 2 px 的白線。游標在框外是雙向弧形箭頭，在正上方時弧形朝上，跟著位置轉向，白色加黑邊；Lucide 的圖示不能當游標，所以這個自己畫。
-- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字，裁切的工具例外，要加圖示。一個畫面最多一個主要按鈕，用 `text` 當底色。
+- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字，裁切的工具例外，要加圖示。手機的上方列有七個按鈕，360 px 寬也要放得下，所以按鈕之間沒有間隔。一個畫面最多一個主要按鈕，用 `text` 當底色。
 - **分頁（手機）**：圖示在上、文字在下，平均分配寬度。
 - **選單**：底色 `panel`，加 1 px 的 `line` 外框和陰影。每列至少 44 px，次要說明放右邊，用 `text-muted`。
+- **單選**：20 px 的圓圈，選到時是粗框，整列底色用 `selected`，右邊用 `text-muted` 寫說明。不能選時整列變淡，說明改成原因。
+- **匯出面板**：樣子和選單一樣，右上角有關閉按鈕。匯出時沒有關閉按鈕，只有「取消」，後面變暗。進度條和備份面板的一樣。完成和失敗時，圖示在左，右邊是標題和說明，按鈕在下面占滿整列，主要的在上。
 - **提示訊息**：放在照片上方中間，半透明黑底。只用來顯示拖拉中的數值和剛完成的動作，不用來顯示錯誤。
 - **對話框**：樣子和選單一樣，放在畫面中間，後面變暗。標題在左上，關閉按鈕在右上。一定要處理完才能繼續的，例如登入過期，沒有關閉按鈕。
 - **縮圖（圖庫）**：照日期分組，日期一行高 44 px，張數用 `text-muted`。照片保持比例排滿整列，沒有圓角，間隔手機 2 px、電腦 4 px。最後一列不硬撐滿。列高大約是：
@@ -131,6 +133,7 @@
 | 步驟 | `History` |
 | 比較 | `SquareSplitHorizontal` |
 | 重設 | `RotateCcw` |
+| 匯出 | `ImageDown` |
 | 選單 | `Menu` |
 | 亮度、顏色、效果、曲線 | `Sun`、`Droplet`、`Aperture`、`Spline` |
 | 裁切、調整 | `Crop`、`SlidersVertical` |
@@ -152,7 +155,7 @@
 | 選到的照片 | `Check` |
 | 上一張、下一張 | `ChevronLeft`、`ChevronRight` |
 | 照片的資訊 | `Info` |
-| 下載原檔 | `Download` |
+| 下載原檔、存檔 | `Download` |
 
 ## 檢查
 

@@ -17,6 +17,10 @@ pub enum ErrorCode {
     GpuFailed,
     /// The photo is larger than this device's textures allow.
     ImageTooLarge,
+    /// Not enough memory outside of the GPU.
+    OutOfMemory,
+    /// The picture could not be written as a file.
+    ExportFailed,
     /// The engine was asked to draw before anything was loaded.
     NoImage,
 }

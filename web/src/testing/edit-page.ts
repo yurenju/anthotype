@@ -11,11 +11,16 @@ import type { Params } from '../params.ts';
 import { nextFrame } from './browser.ts';
 
 /** 96 x 64 pixels. */
-export const PHOTO = { crop: { width: 96, height: 64 }, orientation: 1 };
+export const PHOTO: { crop: { width: number; height: number }; orientation: number } = {
+  crop: { width: 96, height: 64 },
+  orientation: 1,
+};
+/** Pieces of an export. The last one is only the end. */
+export const PIECES = 4;
 export const AS_SHOT = { temperature: 5503.7, tint: 9.2 };
 
 /** Like Rust, which throws JSON. */
-const refuse = (code: ErrorCode): never => {
+export const refuse = (code: ErrorCode): never => {
   // oxlint-disable-next-line typescript/only-throw-error
   throw JSON.stringify({ code, stage: 'test', message: code });
 };
@@ -30,6 +35,7 @@ export class FakeScreen {
   #params: Params | null = null;
   #hasPhoto = false;
   readonly #gpus: Gpus;
+  #export: { longEdge: number | null; done: number } | null = null;
 
   constructor(backend: Backend, gpus: Gpus) {
     this.gpu = { backend, name: 'fake', driver: '', maxTextureSize: 4096, maxBufferSize: 1e9 };
@@ -87,6 +93,30 @@ export class FakeScreen {
       this.#check();
       return { width: 1, height: 1, rgba8: new Uint8Array(4), free() {} };
     },
+    fullSize: (longEdge: number | null) => {
+      const [width = 0, height = 0] = this.engine.outputSize(false);
+      const scale = Math.min(1, (longEdge ?? Infinity) / Math.max(width, height));
+      return new Uint32Array([Math.round(width * scale), Math.round(height * scale)]);
+    },
+    startExport: (_samples: Uint16Array, longEdge: number | null) => {
+      this.#check();
+      this.#export = { longEdge, done: 0 };
+    },
+    exportNext: async () => {
+      if (!this.#export) return;
+      this.#export.done++;
+      await this.#gpus.whileExporting?.(this.#export.done);
+      this.#check();
+      if (this.#export.done > PIECES) return;
+      // Which picture it is, instead of a JPEG.
+      const { longEdge, done } = this.#export;
+      const text = done === 1 ? JSON.stringify({ longEdge, params: this.#params }) : '';
+      return new TextEncoder().encode(text);
+    },
+    exportProgress: () => (this.#export?.done ?? 0) / PIECES,
+    endExport: () => {
+      this.#export = null;
+    },
     startHistogram: this.#check,
     takeHistogram: () => new Uint32Array(7 * 64),
     startPick: (x: number, y: number) => {
@@ -105,6 +135,8 @@ class Gpus {
   /** All that were opened. */
   readonly screens: FakeScreen[] = [];
   whileLoading: (() => void | Promise<void>) | null = null;
+  /** Gets the number of the piece, from 1. */
+  whileExporting: ((piece: number) => void | Promise<void>) | null = null;
   /** Where someone pressed, as a share of the photo. */
   picked = [0, 0];
   /** The brightness of the place that someone presses: all, red, green, blue. */
@@ -163,9 +195,9 @@ export async function openPage(backend: Backend | null = 'webgpu'): Promise<void
   await editor.start(backend);
 }
 
-export async function openPhoto(): Promise<void> {
+export async function openPhoto(name = 'photo.dng'): Promise<void> {
   await openPage();
-  await editor.loadFile(new Blob());
+  await editor.loadFile(new File([], name));
   await settle();
 }
 

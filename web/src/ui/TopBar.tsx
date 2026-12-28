@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { redo, reset, undo } from '../actions.ts';
 import { canEdit, editor, showToast, useCanEdit, useEditor } from '../app.ts';
 import { defaultParams, sameParams } from '../params.ts';
+import { ExportPanel } from './ExportPanel.tsx';
 import { ICON } from './icon.ts';
 import { Menu } from './Menu.tsx';
 import { Popup } from './Popup.tsx';
@@ -54,6 +55,7 @@ export function TopBar({ isDesktop, ...menu }: Props) {
         <RotateCcw {...ICON} />
         重設
       </button>
+      <ExportPanel className={styles.button} isDesktop={isDesktop} />
       <Menu className={styles.button} {...menu} />
     </header>
   );
