@@ -213,6 +213,12 @@ export class Syncer {
     this.#around.channel.post({ is: 'status', trouble: this.#trouble, problems });
   }
 
+  /** Without images, which are only edited on the edit page and never sent. */
+  async #tryListPhotos(): Promise<Result<DevicePhoto[]>> {
+    const listed = await this.#around.records.tryListPhotos();
+    return listed.ok ? ok(listed.value.filter(({ kind }) => kind !== 'image')) : listed;
+  }
+
   /** After every change of a record that someone else has made. */
   async #look(): Promise<void> {
     if (await this.#refresh()) await this.#run();
@@ -221,7 +227,7 @@ export class Syncer {
   /** Shows how it is. Returns whether something waits. */
   async #refresh(): Promise<boolean> {
     const look = ++this.#lastLook;
-    const listed = await this.#around.records.tryListPhotos();
+    const listed = await this.#tryListPhotos();
     if (!listed.ok) {
       console.warn(listed.error);
       return false;
@@ -267,8 +273,8 @@ export class Syncer {
   }
 
   async #sendAll(): Promise<void> {
-    const { records, clock } = this.#around;
-    const listed = await records.tryListPhotos();
+    const { clock } = this.#around;
+    const listed = await this.#tryListPhotos();
     if (!listed.ok) return console.warn(listed.error);
     // The last one first, because someone may want to go on with it elsewhere.
     const waiting = listed.value

@@ -13,7 +13,7 @@ let phone: Machine;
 let computer: Machine;
 beforeEach(() => {
   mock.method(console, 'warn', () => {});
-  Object.assign(file, { problem: null, before: null });
+  Object.assign(file, { problem: null, before: null, kind: 'raw' });
   cloud = new FakeCloud();
   phone = new Machine(cloud, 'phone-1', 'phone');
   computer = new Machine(cloud, 'computer-1', 'computer');
@@ -56,6 +56,33 @@ test('every step gets to the cloud, and to the next device', async () => {
   await computer.wait(5000);
   assert.equal(cloud.count(PUT), sent);
   assert.equal(other.isSynced('a.dng'), true);
+});
+
+test('steps of a RAW from the edit page are sent, but those of an image stay here', async () => {
+  // Both files belong to the same photo in the library, which is edited as RAW.
+  addToLibrary(cloud, 'a.jpg');
+  const page = await phone.visit();
+  const edits = await phone.open();
+  for (const [name, kind] of [
+    ['a.jpg', 'image'],
+    ['a.dng', 'raw'],
+  ] as const) {
+    file.kind = kind;
+    await edits.choose(name);
+    await edits.edit(0.5);
+  }
+  // Also when it is opened again.
+  file.kind = 'image';
+  void edits.photos.open(hashOf('a.jpg'));
+  await settled();
+  await edits.edit(1);
+  assert.equal(edits.params.exposure, 1);
+  await phone.wait(60_000);
+  assert.deepEqual(inCloud(), ['打開照片', '曝光 0.5']);
+  assert.deepEqual([...cloud.edits.keys()], [hashOf('a.dng')]);
+  // The library does not say anything about them.
+  assert.equal(page.isSynced('a.jpg'), undefined);
+  assert.equal(countUnsynced(page.status.get()), 0);
 });
 
 test('a photo that was only opened sends nothing', async () => {

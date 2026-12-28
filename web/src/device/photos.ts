@@ -172,6 +172,8 @@ interface Current {
   chosen: File | null;
   /** The hash of an original that can be downloaded again. */
   inLibrary: string | null;
+  /** As it was decoded. A stored photo has it in its record. */
+  kind: PhotoKind;
   photo: DevicePhoto | null;
   hold: Hold | null;
   /** The steps on the disk. */
@@ -198,7 +200,7 @@ interface Waiting {
 
 const EXAMPLE: DevicePhoto = {
   ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
-  ...{ owner: '', current: 0, sync: EXAMPLE_SYNC },
+  ...{ owner: '', current: 0, kind: 'image', sync: EXAMPLE_SYNC },
 };
 
 const problem = (code: ErrorCode, message: string) =>
@@ -708,7 +710,7 @@ export class DevicePhotos {
       }
       outcome.is = 'new';
       const beginning = again ? { name, history: again.history } : asNew(file, kind);
-      this.#current = this.#start(beginning.history, file);
+      this.#current = this.#start(beginning.history, kind, file);
       const keeping = copy ? 'copying' : 'temporary';
       const unsaved = copy ? null : 'no-storage';
       this.store.set({ open: { id: null, name, keeping, ...NO_PROBLEMS, unsaved } });
@@ -729,9 +731,9 @@ export class DevicePhotos {
     }
   }
 
-  #start(history: History, chosen: File | null = null): Current {
+  #start(history: History, kind: PhotoKind, chosen: File | null = null): Current {
     return {
-      ...{ chosen, inLibrary: null, photo: null, hold: null },
+      ...{ chosen, inLibrary: null, kind, photo: null, hold: null },
       ...{ saved: null, latest: history, arrived: null, saving: null, pictured: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
@@ -784,7 +786,7 @@ export class DevicePhotos {
       }
       isNew = true;
       const [history, arrived] = this.#beginWith(cloud, kind) ?? [asNew(file, kind).history, null];
-      this.#current = { ...this.#start(history, file), inLibrary: id, arrived };
+      this.#current = { ...this.#start(history, kind, file), inLibrary: id, arrived };
       const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
       this.store.set({
         open: { id, name: file.name, keeping, ...NO_PROBLEMS, unsaved },
@@ -886,7 +888,13 @@ export class DevicePhotos {
       }
     } else void copy?.discard();
     const inLibrary = isLibrary ? id : null;
-    this.#current = { ...this.#start(history), inLibrary, photo, hold, saved: history };
+    this.#current = {
+      ...this.#start(history, photo.kind ?? 'raw'),
+      inLibrary,
+      photo,
+      hold,
+      saved: history,
+    };
     this.#present(id, { apart });
     return { name: photo.name, history };
   }
@@ -986,6 +994,7 @@ export class DevicePhotos {
     const blank: DevicePhoto = {
       ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
       ...{ addedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
+      ...(current.kind === 'image' && { kind: current.kind }),
     };
     const photo = withSteps(blank, history, arrived, now);
     // There is nothing to send.
