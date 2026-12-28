@@ -6,6 +6,15 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await open(page);
+    const expectLargeControls = async () => {
+      for (const control of await page.locator('button:visible, a:visible').all()) {
+        const box = await control.boundingBox();
+        const name = await control.textContent();
+        expect(box?.height, `${name}`).toBeGreaterThanOrEqual(44);
+        expect(box?.width, `${name}`).toBeGreaterThanOrEqual(44);
+      }
+    };
+    await expectLargeControls();
     await choose(page, 'white-xy.dng');
     const width = () => page.evaluate(() => document.documentElement.scrollWidth);
     expect(await width()).toBeLessThanOrEqual(360);
@@ -26,14 +35,6 @@ test(
       /^清晰度/,
       /^去朦朧/,
     ]);
-    const expectLargeControls = async () => {
-      for (const control of await page.locator('button:visible, a:visible').all()) {
-        const box = await control.boundingBox();
-        const name = await control.textContent();
-        expect(box?.height, `${name}`).toBeGreaterThanOrEqual(44);
-        expect(box?.width, `${name}`).toBeGreaterThanOrEqual(44);
-      }
-    };
     // The photo gets more than half of the height.
     const stage = await page.locator('#view').boundingBox();
     expect(stage?.height).toBeGreaterThan(320);
@@ -47,6 +48,13 @@ test(
     expect(await width()).toBeLessThanOrEqual(360);
     await expectLargeControls();
     await page.getByRole('tab', { name: '曲線' }).click();
+    // The bar has no room for it.
+    await expect(page.getByRole('button', { name: '重設' })).toBeHidden();
+    await page.getByRole('button', { name: '步驟' }).click();
+    await expect(page.getByRole('button', { name: '重設成沒有修圖' })).toBeVisible();
+    await expectLargeControls();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '重設成沒有修圖' })).toBeHidden();
     await openMenu(page);
     await expectLargeControls();
     expect(await width()).toBeLessThanOrEqual(360);
@@ -74,6 +82,7 @@ test('another tab does not make the photo jump', { tag: '@phone' }, async ({ pag
 
 test('the panel has its groups in order, and they can be closed', async ({ page }) => {
   await open(page);
+  await choose(page, 'white-xy.dng');
   const panel = page.getByRole('complementary', { name: '調整' });
   await expect(panel.getByRole('heading')).toHaveText(['亮度', '顏色', '效果', '細節', '曲線']);
   // It only scrolls up and down. Test browsers hide scroll bars. On Windows,

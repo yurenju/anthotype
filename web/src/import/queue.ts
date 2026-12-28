@@ -12,8 +12,8 @@
 import type { ErrorCode } from '../../../shared/errors.ts';
 import type { FileDetails, FileKind } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
+import { uploads } from '../copies.ts';
 import { type Database, tryUse } from '../database.ts';
-import { COPYING, listCopies, removeCopy } from './copies.ts';
 import { needsCopy } from './rules.ts';
 
 export interface QueuedFile {
@@ -171,23 +171,12 @@ class Queue {
 /** There is one for the page. */
 export const queue = new Queue();
 
-/**
- * Removes what was not finished when a tab was closed. Nobody is copying while
- * this has the lock, so a file without a record will never get one.
- */
+/** Removes what was not finished when a tab was closed. */
 export const removeLeftovers = (): Promise<void> =>
-  navigator.locks.request(COPYING, { ifAvailable: true }, async (lock) => {
-    if (!lock) return;
-    // Not from memory: another tab may have finished one a moment ago.
-    const waiting = await tryUse<Set<string>>(DATABASE, 'readonly', (transaction, done) =>
+  uploads.removeLeftovers(() =>
+    tryUse<Set<string>>(DATABASE, 'readonly', (transaction, done) =>
       readAll<QueuedFile>(transaction.objectStore(FILES), (files) =>
         done(new Set(files.filter(needsCopy).map(({ id }) => id))),
       ),
-    );
-    if (!waiting.ok) return console.warn(waiting.error);
-    try {
-      for (const id of await listCopies()) if (!waiting.value.has(id)) await removeCopy(id);
-    } catch (thrown) {
-      console.warn(thrown);
-    }
-  });
+    ),
+  );

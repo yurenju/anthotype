@@ -4,42 +4,17 @@
 import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../../shared/result.ts';
 import { cloud as login, tryApi, trySend } from '../../cloud/api.ts';
+import { FakeClock } from '../../testing/clock.ts';
 import type { Images, ImagesRequest } from '../images.worker.ts';
 import { isPaused, setPaused } from '../pause.ts';
 import type { Changes, QueuedFile, QueuedImages } from '../queue.ts';
 import { summarize } from '../summary.ts';
-import { type Clock, type UploaderSurroundings, Uploader } from '../uploader.ts';
+import { type UploaderSurroundings, Uploader } from '../uploader.ts';
 import { FakeCloud, sha256 } from './cloud.ts';
 
 export const EVENING = Date.UTC(2026, 11, 24, 18, 30, 5);
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
-
-class FakeClock implements Clock {
-  #now = EVENING;
-  readonly #timers = new Set<{ at: number; work: () => void }>();
-
-  now = (): number => this.#now;
-  after = (ms: number, work: () => void): (() => void) => {
-    const timer = { at: this.#now + ms, work };
-    this.#timers.add(timer);
-    return () => this.#timers.delete(timer);
-  };
-  /** Goes to the next timer that is due by then. */
-  advance(until: number): boolean {
-    const [next] = [...this.#timers]
-      .filter(({ at }) => at <= until)
-      .toSorted((a, b) => a.at - b.at);
-    if (!next) return false;
-    this.#timers.delete(next);
-    this.#now = Math.max(this.#now, next.at);
-    next.work();
-    return true;
-  }
-  goTo(time: number): void {
-    this.#now = time;
-  }
-}
 
 const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
 
@@ -62,7 +37,7 @@ export interface Tab {
 
 export class Device {
   readonly cloud: FakeCloud;
-  readonly clock = new FakeClock();
+  readonly clock = new FakeClock(EVENING);
   readonly files = new Map<string, QueuedFile>();
   readonly images = new Map<string, QueuedImages>();
   /** The originals on the device. */

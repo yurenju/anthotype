@@ -1,4 +1,4 @@
-import { type Params, sameParams } from './params.ts';
+import { completeParams, hasOnly, knowsParams, type Params, sameParams } from './params.ts';
 
 /** One finished change. Holds all parameters, so it does not matter which one changed. */
 export interface Step {
@@ -7,7 +7,7 @@ export interface Step {
   params: Params;
 }
 
-/** Plain data, to be saved as it is later. */
+/** Plain data, which is stored as it is. `readHistory` reads it back. */
 export interface History {
   /** The oldest first. The first one is the opened photo. */
   steps: Step[];
@@ -34,7 +34,26 @@ export function addStep(history: History, name: string, params: Params): History
   return { steps, current: steps.length - 1 };
 }
 
-/** Shows another step. Steps that do not exist change nothing. */
+/** Shows another step. The one that is shown and steps that do not exist change nothing. */
 export function goTo(history: History, index: number): History {
-  return history.steps[index] ? { ...history, current: index } : history;
+  return history.steps[index] && index !== history.current
+    ? { ...history, current: index }
+    : history;
+}
+
+/**
+ * What was stored, with the fields that did not exist back then. Null when a
+ * newer version has written something that this one does not know.
+ */
+export function readHistory(stored: unknown): History | null {
+  if (typeof stored !== 'object' || !stored) return null;
+  const history = stored as History;
+  if (!hasOnly({ steps: [], current: 0 }, history) || !history.steps[history.current]) return null;
+  const steps: Step[] = [];
+  for (const step of history.steps) {
+    if (!hasOnly({ name: '', params: {} }, { ...step, params: {} })) return null;
+    if (!knowsParams(step.params)) return null;
+    steps.push({ name: step.name, params: completeParams(step.params) });
+  }
+  return { steps, current: history.current };
 }

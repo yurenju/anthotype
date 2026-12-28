@@ -31,6 +31,7 @@ import {
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { json } from '../cloud/api.ts';
+import type { Clock } from '../page.ts';
 import { ratioOf } from './chosen.ts';
 import type { Images, ImagesRequest } from './images.worker.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
@@ -92,11 +93,6 @@ export interface UploaderSurroundings {
   /** The network is back. */
   onOnline(work: () => void): void;
   clock: Clock;
-}
-export interface Clock {
-  now(): number;
-  /** Returns how to cancel it. */
-  after(ms: number, work: () => void): () => void;
 }
 
 /** What this tab knows about a file that has failed. */

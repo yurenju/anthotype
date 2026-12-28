@@ -1,7 +1,7 @@
 // Finds out how much still fits on this device, by reserving it for a moment.
 // `navigator.storage.estimate()` cannot say that: to protect privacy, Chrome
 // reports the same 10 GB more than what is used, whatever the disk has.
-import { openFolder } from './copies.ts';
+import { uploads } from '../copies.ts';
 
 export interface SpaceRequest {
   /** More than this does not matter. */
@@ -15,7 +15,7 @@ const PROBE = 'probe';
 const PRECISION = 1_000_000;
 
 async function measure(wanted: number): Promise<number> {
-  const folder = await openFolder();
+  const folder = await uploads.open();
   const handle = await folder.getFileHandle(PROBE, { create: true });
   const probe = await handle.createSyncAccessHandle();
   const fits = (bytes: number): boolean => {

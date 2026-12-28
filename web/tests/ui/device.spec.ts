@@ -1,0 +1,78 @@
+import type { Page } from '@playwright/test';
+import {
+  choose,
+  expect,
+  getState,
+  open,
+  params,
+  samplePath,
+  slider,
+  test,
+  waitUntilIdle,
+} from '../fixtures.ts';
+
+const historyOf = async (page: Page) => (await getState(page)).history;
+/** The original and every step are written a moment after they are shown. */
+const waitUntilStored = (page: Page) => page.waitForFunction(() => window.__anthotype.isStored());
+
+// What happens when something goes wrong is in the unit tests. This is about
+// the storage, the locks and the history of a real browser.
+test('a photo and its steps are still there after a reload, in one tab at a time', async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '選擇 RAW' }).click();
+  await (await chooser).setFiles(samplePath('white-xy.dng'));
+  await waitUntilStored(page);
+  await (await slider(page, '曝光')).focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Control+z');
+  const before = await historyOf(page);
+  expect([before.steps.length, before.current]).toEqual([3, 1]);
+
+  await waitUntilStored(page);
+  await page.reload();
+  await waitUntilIdle(page);
+  expect(await historyOf(page)).toEqual(before);
+  await page.keyboard.press('Control+Shift+z');
+  expect((await params(page)).exposure).toBe(before.steps[2]?.params.exposure);
+
+  await waitUntilStored(page);
+
+  // Another tab says why it cannot be edited there, and takes it over.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole('alert')).toContainText('正在另一個分頁修');
+  await expect(other.getByRole('slider').first()).toHaveAttribute('aria-disabled', 'true');
+  await other.getByRole('button', { name: '裁切', exact: true }).click();
+  await expect(other.getByRole('button', { name: '1:1', exact: true })).toBeDisabled();
+  await expect(other.locator('#crop-frame')).toBeHidden();
+  await other.getByRole('button', { name: '調整', exact: true }).click();
+  await other.getByRole('button', { name: '在這裡修' }).click();
+  await expect(other.locator('#view canvas')).toBeVisible();
+  await waitUntilIdle(other);
+  expect(await historyOf(other)).toEqual({ ...before, current: 2 });
+  await expect(page.getByRole('alert')).toContainText('正在另一個分頁修');
+  await other.close();
+
+  // Going back closes the photo, and not the page.
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '裝置上的照片' })).toContainText('1 張');
+  const photo = page.getByRole('button', { name: 'white-xy.dng' });
+  await expect
+    .poll(() => photo.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBe(96);
+  await photo.click();
+  await waitUntilIdle(page);
+  expect((await historyOf(page)).current).toBe(2);
+
+  // The same content is the same photo.
+  await page.getByRole('button', { name: '回到照片清單' }).click();
+  await choose(page, 'white-xy.dng');
+  await expect(page.getByText('這張修過，接著上次的步驟')).toBeVisible();
+  expect((await historyOf(page)).current).toBe(2);
+});

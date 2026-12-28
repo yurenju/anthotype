@@ -18,11 +18,11 @@ const BACKENDS: { id: Backend; name: string }[] = [
 
 interface Props {
   className: string | undefined;
-  canChoose: boolean;
-  onChoose: () => void;
+  /** For another file, where no other button does that. */
+  choose?: { isPossible: boolean; onChoose: () => void };
 }
 
-export function Menu({ className, canChoose, onChoose }: Props) {
+export function Menu({ className, choose }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <Popup
@@ -43,17 +43,19 @@ export function Menu({ className, canChoose, onChoose }: Props) {
           回到圖庫
         </a>
       )}
-      <button
-        type="button"
-        className={styles.row}
-        disabled={!canChoose}
-        onClick={() => {
-          onChoose();
-          setOpen(false);
-        }}
-      >
-        選擇 RAW
-      </button>
+      {choose && (
+        <button
+          type="button"
+          className={styles.row}
+          disabled={!choose.isPossible}
+          onClick={() => {
+            choose.onChoose();
+            setOpen(false);
+          }}
+        >
+          選擇另一張 RAW
+        </button>
+      )}
       <BackendRow />
       <div className={styles.section}>
         <SoakRow />
@@ -78,7 +80,7 @@ function BackendRow() {
     // Keeps the choice when the page is opened again.
     const url = new URL(location.href);
     url.searchParams.set('backend', editor.state.gpu?.backend ?? backend);
-    history.replaceState(null, '', url);
+    history.replaceState(history.state, '', url);
   };
   return (
     <div className={styles.row}>

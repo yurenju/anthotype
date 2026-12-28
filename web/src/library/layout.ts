@@ -69,9 +69,33 @@ const UNKNOWN_RATIO = 4 / 3;
 /** A last row may be this much taller to fill the width. */
 const STRETCH = 1.15;
 
-function ratioOf(list: PhotoList, index: number): number {
-  const ratio = (list.ratios[index] ?? 0) / 1000;
-  return ratio ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : UNKNOWN_RATIO;
+/** Of the place for a photo. Zero is an unknown one. */
+export const usableRatio = (ratio: number): number =>
+  ratio ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio)) : UNKNOWN_RATIO;
+
+const ratioOf = (list: PhotoList, index: number): number =>
+  usableRatio((list.ratios[index] ?? 0) / 1000);
+
+/** The photos from `start` that share a row, up to `after`, and how high it is. */
+export function fillRow(
+  ratioOf: (photo: number) => number,
+  start: number,
+  end: number,
+  { width, gap, target }: Shape,
+): { after: number; height: number } {
+  let sum = ratioOf(start);
+  let height = width / sum;
+  let after = start + 1;
+  for (; after < end && height > target; after++) {
+    const ratio = ratioOf(after);
+    const lower = (width - (after - start) * gap) / (sum + ratio);
+    // Which one is closer to what it should be?
+    if (lower < target && height / target < target / lower) break;
+    sum += ratio;
+    height = lower;
+  }
+  if (after === end && height > target * STRETCH) height = target;
+  return { after, height };
 }
 
 const DAY = 24 * 60 * 60_000;
@@ -79,7 +103,7 @@ const dayOf = (takenAt: number | undefined) => Math.floor((takenAt ?? 0) / DAY);
 
 /** `missing` are the months that have not arrived, see `monthsMissing`. */
 export function layOut(list: PhotoList, missing: Months, shape: Shape): Layout {
-  const { width, gap, target } = shape;
+  const { gap, target } = shape;
   // Every photo alone, on a day of its own.
   const most = list.length * 2 + missing.length;
   const kinds: RowKind[] = [];
@@ -104,18 +128,7 @@ export function layOut(list: PhotoList, missing: Months, shape: Shape): Layout {
     while (end < list.length && dayOf(list.takenAt[end]) === day) end++;
     add('day', HEADER, 0, first, end - first);
     for (let start = first; start < end;) {
-      let sum = ratioOf(list, start);
-      let height = width / sum;
-      let after = start + 1;
-      for (; after < end && height > target; after++) {
-        const ratio = ratioOf(list, after);
-        const lower = (width - (after - start) * gap) / (sum + ratio);
-        // Which one is closer to what it should be?
-        if (lower < target && height / target < target / lower) break;
-        sum += ratio;
-        height = lower;
-      }
-      if (after === end && height > target * STRETCH) height = target;
+      const { after, height } = fillRow((photo) => ratioOf(list, photo), start, end, shape);
       add('photos', height, after === end ? SPACE : gap, start, after - start);
       start = after;
     }

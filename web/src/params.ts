@@ -124,23 +124,81 @@ export const DEFAULT_CROP: Crop = {
   chosen: WHOLE,
 };
 
-/** Adds what may be missing in parameters from outside, such as diagnostics. */
-export const completeParams = (
-  params: Partial<Omit<Params, 'curve' | 'crop'>> & {
-    curve?: Partial<Curves>;
-    crop?: Partial<Crop> | null;
-  },
-): Params => {
+type PartialParams = Partial<Omit<Params, 'curve' | 'crop'>> & {
+  curve?: Partial<Curves>;
+  crop?: Partial<Crop> | null;
+};
+
+/**
+ * Adds what may be missing in parameters from outside, such as diagnostics or
+ * those that an older version has stored. A missing field has no effect.
+ *
+ * Also brings the fields into one order, which `sameParams` depends on. A new
+ * field with fields of its own has to be completed here too, down to each of
+ * its values.
+ */
+export const completeParams = (params: PartialParams): Params => {
   const defaults = defaultParams();
+  const { whiteBalance = defaults.whiteBalance, crop } = params;
   return {
     ...defaults,
     // The engine takes a missing one as 0.
     sharpen: 0,
     ...params,
+    whiteBalance:
+      whiteBalance.mode === 'custom'
+        ? { mode: 'custom', temperature: whiteBalance.temperature, tint: whiteBalance.tint }
+        : { mode: 'asShot' },
     curve: { ...defaults.curve, ...params.curve },
-    crop: params.crop ? { ...DEFAULT_CROP, ...params.crop } : null,
+    crop: crop
+      ? {
+          ...DEFAULT_CROP,
+          ...crop,
+          frame: { ...WHOLE, ...crop.frame },
+          chosen: { ...WHOLE, ...crop.chosen },
+        }
+      : null,
   };
 };
+
+/** Every field that this version knows. One that can be null has an example here. */
+const example = () => ({
+  ...defaultParams(),
+  whiteBalance: { mode: 'custom', temperature: 0, tint: 0 },
+  crop: DEFAULT_CROP,
+});
+// As objects, so that the compiler misses a new one.
+const MODES: Record<Params['whiteBalance']['mode'], true> = { asShot: true, custom: true };
+const RATIOS: Record<Crop['ratio'], true> = {
+  ...{ original: true, free: true },
+  ...{ '1:1': true, '5:4': true, '4:3': true, '3:2': true, '16:9': true },
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Whether `value` has no field that is missing in `known`, at any depth. */
+export function hasOnly(known: object, value: object): boolean {
+  return Object.entries(value).every(([name, field]) => {
+    if (!Object.hasOwn(known, name)) return false;
+    const inside = (known as Record<string, unknown>)[name];
+    if (!isObject(field)) return !isObject(inside) || field === null;
+    return isObject(inside) && hasOnly(inside, field);
+  });
+}
+
+/**
+ * Whether this version understands everything in stored parameters. A newer one
+ * may have written more, which must neither be ignored nor dropped.
+ */
+export function knowsParams(params: unknown): params is PartialParams {
+  if (!isObject(params) || params.version !== 1 || !hasOnly(example(), params)) return false;
+  const { whiteBalance, crop } = params as PartialParams;
+  return (
+    (whiteBalance === undefined || Object.hasOwn(MODES, whiteBalance.mode)) &&
+    (crop?.ratio === undefined || Object.hasOwn(RATIOS, crop.ratio))
+  );
+}
 
 /** Both must start from `defaultParams`, so that the fields have one order. */
 export const sameParams = (a: Params, b: Params): boolean =>

@@ -112,6 +112,18 @@ interface ExportOptions {
   isCancelled: () => boolean;
 }
 
+/** What a photo starts with. */
+export interface Beginning {
+  /** Of the file. */
+  name: string;
+  history: History;
+}
+/** Without anything from before. */
+export const asNew = (file: Blob): Beginning => ({
+  name: file instanceof File ? file.name : '',
+  history: newHistory(defaultParams()),
+});
+
 const sameSize = (a: Size | null, b: Size | null): boolean =>
   a?.width === b?.width && a?.height === b?.height;
 
@@ -216,17 +228,26 @@ export class Editor {
     });
   }
 
-  loadFile(file: Blob): Promise<void> {
+  /**
+   * `begin` is asked for the steps once the file is decoded, while the last
+   * photo is still there. With null, that one stays.
+   */
+  loadFile(
+    file: Blob,
+    begin: () => Promise<Beginning | null> = async () => asNew(file),
+  ): Promise<void> {
     return this.#run('load', async () => {
       const start = performance.now();
       const raw = await this.around.tryDecodeRaw(file);
       if (!raw.ok) throw raw.error;
       const decoded = performance.now();
-      const params = defaultParams();
-      this.#fileName = file instanceof File ? file.name : '';
+      const beginning = await begin();
+      if (!beginning) return;
+      const { name, history } = beginning;
+      this.#fileName = name;
       this.store.set({
-        params,
-        history: newHistory(params),
+        params: currentParams(history),
+        history,
         comparing: false,
         opened: this.state.opened + 1,
         timings: null,
@@ -234,13 +255,56 @@ export class Editor {
       });
       this.#meter = new UpdateMeter();
       this.#closeup.allow();
+      const begun = performance.now();
       await this.#replaceSource(raw.value);
       const timings = {
         decodeMs: Math.round(decoded - start),
-        prepareMs: Math.round(performance.now() - decoded),
+        prepareMs: Math.round(performance.now() - begun),
       };
       this.store.set({ timings });
     });
+  }
+
+  /** Lets go of the photo and its steps. The engine stays. */
+  closePhoto(): Promise<void> {
+    return this.#run('close', async () => {
+      this.#source = null;
+      this.#fileName = '';
+      this.#unload();
+      const params = defaultParams();
+      this.store.set({
+        params,
+        history: newHistory(params),
+        comparing: false,
+        cropping: false,
+        timings: null,
+        updateRate: null,
+      });
+    });
+  }
+
+  /**
+   * Hands over a canvas with the whole picture of the last step, whatever the
+   * page shows of it. `read` has to do so at once: nobody sees it, because the
+   * right part is back before the browser draws. Null when there is none.
+   */
+  withPicture<T>(read: (canvas: HTMLCanvasElement) => T): T | null {
+    const screen = this.#screen;
+    if (!screen || !this.#loaded || !this.state.photo) return null;
+    try {
+      screen.engine.setParams(JSON.stringify(currentParams(this.state.history)));
+      screen.engine.present(false);
+      const result = read(screen.canvas);
+      this.#drawn = null;
+      this.#draw();
+      return result;
+    } catch (thrown) {
+      // Whatever is wrong, the next frame finds it again and says so.
+      console.warn(thrown);
+      this.#drawn = null;
+      this.#requestDraw();
+      return null;
+    }
   }
 
   /** The built-in chart, to check the engine without a file. */
@@ -534,15 +598,20 @@ export class Editor {
     }
   }
 
-  async #loadSource(): Promise<void> {
-    const { engine } = this.#requireScreen();
-    const source = this.#source;
+  /** The engine may still have the photo, but nothing is drawn from it anymore. */
+  #unload(): void {
     this.#loaded = false;
     this.#drawn = null;
     this.#histogram.running = false;
     this.#closeup.forget();
     this.#section = null;
     this.store.set({ photo: null, size: null, fullSize: null, section: null, histogram: null });
+  }
+
+  async #loadSource(): Promise<void> {
+    const { engine } = this.#requireScreen();
+    const source = this.#source;
+    this.#unload();
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {

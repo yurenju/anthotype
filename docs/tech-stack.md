@@ -22,7 +22,7 @@
 | 畫面 | React、TypeScript（[ADR 0004](adr/0004-react-ui.md)） | 使用中 |
 | 樣式和元件 | CSS Modules、Base UI，規則見[介面樣式](design-system.md) | 使用中 |
 | 圖示 | lucide-react | 使用中 |
-| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 圖庫的清單和匯入使用中，修圖步驟等做到時再用 |
+| 裝置上的資料 | IndexedDB、OPFS（[ADR 0005](adr/0005-indexeddb-working-copy.md)） | 使用中 |
 | 錯誤處理 | 自己寫的小型 `Result`（`shared/result.ts`） | 使用中 |
 | 後端 | 一個 Cloudflare Worker，API 用 Hono | 使用中 |
 | 雲端資料 | D1 直接寫 SQL，原檔放 R2（[ADR 0006](adr/0006-content-hash.md)） | 使用中 |
@@ -87,7 +87,18 @@ React 只管控制項和版面。拖拉滑桿時由 `Editor` 直接叫引擎重�
 
 ### 修圖
 
-修圖步驟先寫進 IndexedDB，再同步到 D1，然後到其他裝置。所以換一台裝置，仍然看得到完整的步驟記錄，也能復原和重設。
+打開的照片連原檔一起存在裝置上，還不會同步到雲端。之後同步時也是先寫進裝置，再送到 D1，換一台裝置仍然看得到完整的步驟記錄。
+
+程式在 `web/src/device`。`DevicePhotos`（`photos.ts`）決定什麼時候存、誰可以存，只透過 `DeviceSurroundings` 用到儲存、鎖、網址和時間，瀏覽器的版本在 `surroundings.ts`，單元測試用 `testing` 裡的假裝置和假分頁。
+
+- **放在哪裡**：原檔在 OPFS 的 `edited-originals`，照片資料、步驟和縮圖在 IndexedDB 的 `anthotype-edits`（`records.ts`）。和匯入等待上傳的檔案分開，因為匯入會清掉它的目錄裡沒有紀錄的檔案。兩個目錄的做法一樣，寫在 `web/src/copies.ts`。
+- **先寫原檔，再寫紀錄**：重複使用匯入的 `save.worker.ts`，一邊寫一邊算 SHA-256。寫檔和解碼同時做，不用等存好就能修。原檔 `flush()` 完、照片也真的畫出來，才寫紀錄。沒有紀錄的檔案是中斷留下的，下次打開時用 Web Locks 確定沒有分頁在寫，再清掉。有任何一筆紀錄看不懂時就不清，因為新版可能多存了檔案。
+- **認出同一個檔案**：用雜湊值。只有清單裡有同樣大小的照片時，打開前才等雜湊算完，所以新照片不會變慢。空間不夠再存一份時，改成只算雜湊，修過的照片還是認得出來。
+- **每一步都存完整的步驟清單**：`Editor` 的 `history` 一變就存。上一次還沒寫完時，後面的幾步合成一次寫。存不進去時，畫面一直顯示提示，下一步也會再試。
+- **讀回來的步驟要經過 `readHistory`**：缺少的欄位由 `completeParams` 補成沒有效果的值，並固定順序，因為 `sameParams` 比的是 JSON 字串。`knowsParams` 找到看不懂的欄位時不打開，也不寫回去。**新增調整時，在 `completeParams` 補齊新的欄位**，包括巢狀和陣列裡的，`version` 維持 1。`knowsParams` 從 `defaultParams` 認得欄位，可以是 `null` 的欄位、陣列的內容和新的選項要自己加。
+- **一張照片只有一個分頁能修**：用 Web Locks。接手時用 `BroadcastChannel` 請另一個分頁存完再放手，1.5 秒沒有回應就直接拿走。被凍結的分頁醒來後可能還想寫，所以打開時會在紀錄寫上新的 `owner`，寫入時在同一個 transaction 裡核對。
+- **縮圖**：最後一步之後 1.5 秒、離開照片，或頁面到背景時才做。`Editor.withPicture` 在同一個工作裡畫出整張成品、縮小、再畫回原本看到的範圍，所以不用重新解碼，也看不到閃動。
+- **網址**：`#photo=<雜湊值>`，還沒存好的是 `#photo=new`（`address.ts`）。回到清單是真的返回上一頁，所以返回鍵和箭頭的效果一樣。
 
 ### 完整畫素
 

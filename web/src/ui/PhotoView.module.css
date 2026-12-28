@@ -35,6 +35,10 @@
   pointer-events: none;
 }
 
+.belowNote {
+  top: 76px;
+}
+
 .ratio {
   position: absolute;
   bottom: 12px;

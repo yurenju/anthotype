@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addStep, currentParams, goTo, newHistory } from './history.ts';
+import { addStep, currentParams, goTo, newHistory, readHistory } from './history.ts';
 import { defaultParams } from './params.ts';
 
 const exposed = (exposure: number) => ({ ...defaultParams(), exposure });
@@ -30,8 +30,20 @@ test('the same parameters are no step, and keep what was undone', () => {
 test('there is nothing before the first and after the last step', () => {
   assert.equal(goTo(three, -1), three);
   assert.equal(goTo(three, 3), three);
+  // Or it would count as a change of the photo.
+  assert.equal(goTo(three, 2), three);
 });
 
 test('survives being saved', () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(three)), three);
+  assert.deepEqual(readHistory(structuredClone(three)), three);
+});
+
+test('steps that this version does not fully know are not read', () => {
+  const [first, ...rest] = three.steps;
+  const { params } = three.steps[1] as (typeof three.steps)[number];
+  assert.equal(readHistory({ ...three, branches: [] }), null);
+  assert.equal(readHistory({ ...three, steps: [{ ...first, at: 1 }, ...rest] }), null);
+  const newer = { name: 'new', params: { ...params, masks: [] } };
+  // Also when it was undone.
+  assert.equal(readHistory({ steps: [first, newer], current: 0 }), null);
 });

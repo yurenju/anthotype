@@ -1,19 +1,23 @@
 // Copies chosen files to this device and calculates their hashes on the way,
-// so a file is only read once.
+// so a file is only read once. The name of this worker is the one of the folder.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
+import { edited, uploads } from '../copies.ts';
 import { whenLoaded } from '../program.ts';
 import init, { Hasher } from '../wasm/web-hash.js';
 import wasmUrl from '../wasm/web-hash_bg.wasm?url';
-import { openFolder, removeCopy } from './copies.ts';
 
 export interface SaveRequest {
   id: string;
   file: File;
+  /** Without it, this only calculates the hash. */
+  isKept: boolean;
 }
 export type SaveReply = { bytes: number } | { hash: string } | { error: ErrorInfo };
 
 /** Large enough to be fast, and small enough for a phone with a file of 100 MB. */
 const PIECE = 4 * 1024 * 1024;
+
+const folder = self.name === edited.name ? edited : uploads;
 
 const reply = (message: SaveReply) => self.postMessage(message);
 
@@ -39,12 +43,16 @@ const loaded = whenLoaded(init({ module_or_path: wasmUrl }), 'copy');
 // Its error counts when it is awaited.
 loaded.catch(() => {});
 
+async function create(id: string): Promise<FileSystemSyncAccessHandle> {
+  const handle = await (await folder.open()).getFileHandle(id, { create: true });
+  return handle.createSyncAccessHandle();
+}
+
 /** When it returns, the whole file is on the disk. */
-async function save({ id, file }: SaveRequest): Promise<string> {
+async function save({ id, file, isKept }: SaveRequest): Promise<string> {
   await loaded;
   const hasher = new Hasher();
-  const handle = await (await openFolder()).getFileHandle(id, { create: true });
-  const copy = await handle.createSyncAccessHandle();
+  const copy = isKept ? await create(id) : null;
   try {
     let at = 0;
     let next: Promise<Uint8Array<ArrayBuffer>> | null = file.size > 0 ? readPiece(file, 0) : null;
@@ -56,19 +64,19 @@ async function save({ id, file }: SaveRequest): Promise<string> {
       // Its error counts when it is awaited.
       next?.catch(() => {});
       hasher.update(piece);
-      if (copy.write(piece, { at }) !== piece.length) {
+      if (copy && copy.write(piece, { at }) !== piece.length) {
         throw new AppError({ code: 'DEVICE_FULL', stage: 'copy', message: 'a write was cut' });
       }
       at = after;
       reply({ bytes: piece.length });
     }
-    copy.flush();
-    if (copy.getSize() !== file.size) {
+    copy?.flush();
+    if (copy && copy.getSize() !== file.size) {
       throw new AppError({ code: 'DEVICE_STORAGE_FAILED', stage: 'copy', message: 'wrong size' });
     }
     return hasher.finish();
   } finally {
-    copy.close();
+    copy?.close();
     hasher.free();
   }
 }
@@ -77,7 +85,7 @@ self.addEventListener('message', async ({ data }: MessageEvent<SaveRequest>) => 
   try {
     reply({ hash: await save(data) });
   } catch (thrown) {
-    await removeCopy(data.id);
+    if (data.isKept) await folder.remove(data.id);
     reply({ error: toDeviceError(thrown).toJSON() });
   }
 });

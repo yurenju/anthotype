@@ -1,4 +1,4 @@
-import { canEdit, canExport, editor, exporter, showToast } from './app.ts';
+import { canEdit, canExport, device, editor, exporter, showToast, soak } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { selectPoint } from './curve-editing.ts';
 import { defaultParams } from './params.ts';
@@ -39,4 +39,22 @@ export function openExport(): void {
   if (!canExport()) return;
   finishWheel();
   exporter.open();
+}
+
+/**
+ * For the back button of a phone. Whether it had something else to close than
+ * the photo, or nothing may be closed now.
+ */
+export function closeOverlay(): boolean {
+  if (soak.store.get().running) return true;
+  const { isOpen } = exporter;
+  exporter.close();
+  return isOpen;
+}
+
+/** Once more what could not be stored. Says so, because then the note is gone. */
+export async function retrySaving(): Promise<void> {
+  await device.retry();
+  const { open } = device.state;
+  if (open?.keeping === 'stored' && !open.unsaved) showToast('已經存好了', 2600);
 }

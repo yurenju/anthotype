@@ -66,6 +66,10 @@ export type ErrorCode =
   | 'DEVICE_STORAGE_FAILED'
   /** A file that waited for its upload is not on this device anymore. */
   | 'DEVICE_FILE_MISSING'
+  /** Another tab has the photo open. Two would replace each other's steps. */
+  | 'EDITED_ELSEWHERE'
+  /** A newer version of the page has stored something that this one does not know. */
+  | 'EDITS_TOO_NEW'
   /** The page was closed before it had copied this file. */
   | 'IMPORT_INTERRUPTED'
   /** A part of the page could not be loaded: no network, or there is a newer version. */

@@ -1,9 +1,10 @@
 // What an import needs from the browser. No decisions here, because unit
 // tests replace all of it.
 import { tryApi, trySend } from '../cloud/api.ts';
+import { uploads } from '../copies.ts';
+import { clock, holdPage } from '../page.ts';
 import type { ChooserSurroundings } from './chooser.ts';
 import type { CopierSurroundings } from './copier.ts';
-import { removeCopy, tryOpenCopy, whileCopying } from './copies.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
 import type { Tabs } from './not-imported.ts';
 import { queue } from './queue.ts';
@@ -40,12 +41,10 @@ const tabs: Tabs = {
   onLeave: (work) => addEventListener('pagehide', work),
 };
 
-const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
 export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroundings = {
   queue,
-  tryOpenCopy,
-  removeCopy,
+  tryOpenCopy: uploads.tryOpen,
+  removeCopy: uploads.remove,
   tryMakeImages,
   digest: async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes)),
   tryApi,
@@ -54,12 +53,12 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
   watchLeaving,
   onOnline: (work) => addEventListener('online', work),
   startSaveWorker: () =>
-    new Worker(new URL('./save.worker.ts', import.meta.url), { type: 'module' }),
-  whileCopying,
-  holdPage: (isHeld) => {
-    if (isHeld) addEventListener('beforeunload', askBeforeClosing);
-    else removeEventListener('beforeunload', askBeforeClosing);
-  },
+    new Worker(new URL('./save.worker.ts', import.meta.url), {
+      type: 'module',
+      name: uploads.name,
+    }),
+  whileCopying: uploads.whileCopying,
+  holdPage,
   tabs,
   startScanWorker: () =>
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),
@@ -72,11 +71,5 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
     },
     back: () => history.back(),
   },
-  clock: {
-    now: () => Date.now(),
-    after: (ms, work) => {
-      const timer = setTimeout(work, ms);
-      return () => clearTimeout(timer);
-    },
-  },
+  clock,
 };
