@@ -43,6 +43,13 @@ export const useCanEdit = (): boolean => {
   return useEditor(isReady) && !running;
 };
 
+/** Not while the page explains a problem, such as a white balance that cannot be drawn. */
+export const canExport = (): boolean => canEdit() && editor.state.error === null;
+export const useCanExport = (): boolean => {
+  const hasError = useEditor((state) => state.error !== null);
+  return useCanEdit() && !hasError;
+};
+
 /** The light of the shot, or a normal one without a photo. */
 export const asShotLight = ({ photo }: State): Light =>
   usableLight({

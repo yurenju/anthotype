@@ -5,6 +5,7 @@ import { restartImporter, withImporter } from '../../import/load.ts';
 import { useImports } from '../../import/status.ts';
 import { ICON } from '../icon.ts';
 import { Popup } from '../Popup.tsx';
+import { ProgressBar } from '../ProgressBar.tsx';
 import { useLibraryStatus } from './use-library-status.ts';
 import barStyles from '../TopBar.module.css';
 import styles from './import.module.css';
@@ -75,29 +76,13 @@ function Row({ section }: { section: Section }) {
       {Icon && <Icon {...ICON} />}
       <div role={isAlert ? 'alert' : undefined}>
         {title}
-        {bar && <Bar name={title} {...bar} />}
+        {bar && <ProgressBar name={title} {...bar} />}
         {lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
         {status && <p role="status">{status}</p>}
       </div>
       {isAlert ? <div className={styles.actions}>{buttons}</div> : buttons}
-    </div>
-  );
-}
-
-function Bar({ name, done, all }: { name: string; done: number; all: number }) {
-  const percent = all > 0 ? Math.min(100, (done / all) * 100) : 0;
-  return (
-    <div
-      className={styles.track}
-      role="progressbar"
-      aria-label={name}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(percent)}
-    >
-      <div style={{ width: `${percent}%` }} />
     </div>
   );
 }

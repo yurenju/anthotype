@@ -16,7 +16,7 @@ export const PHOTO: { crop: { width: number; height: number }; orientation: numb
   orientation: 1,
 };
 /** Pieces of an export. The last one is only the end. */
-export const PIECES = 4;
+const PIECES = 4;
 export const AS_SHOT = { temperature: 5503.7, tint: 9.2 };
 
 /** Like Rust, which throws JSON. */

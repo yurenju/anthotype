@@ -11,8 +11,9 @@ use wgpu::{Texture, TextureFormat, TextureUsages};
 /// Side of a tile, in pixels of the photo. Turned by 45 degrees and with a
 /// margin of 64, it still fits into a texture of 2048, which every device has.
 const TILE: u32 = 1024;
-/// Rows that the encoder of exports takes at once.
-const STRIP: u32 = 64;
+/// Tiles have a multiple of this many rows, except for the last ones and very
+/// low ones. An export encodes as many at once.
+pub const TILE_ROWS: u32 = 64;
 /// What reading between pixels needs around a place.
 const BETWEEN: u32 = 2;
 
@@ -41,9 +42,9 @@ impl FullSize {
         let scale = scale(full, size);
         let side = |i: usize| {
             let side = ((f64::from(TILE) / scale[i]) as u32).max(1);
-            // Whole strips of a JPEG, so that no rows have to wait.
-            if side > STRIP {
-                side - side % STRIP
+            // So that no rows of an export have to wait for the next tile.
+            if side > TILE_ROWS {
+                side - side % TILE_ROWS
             } else {
                 side
             }

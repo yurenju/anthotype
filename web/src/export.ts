@@ -47,6 +47,7 @@ export function describeProblem(code: ErrorCode, canShrink: boolean): string {
     const next = canShrink ? smaller : '請關掉其他分頁或程式，再試一次';
     return `記憶體不夠算這麼大的照片。調整都還在，${next}。`;
   }
+  if (code === 'IMAGE_TOO_LARGE' && canShrink) return `照片太大。調整都還在，${smaller}。`;
   const next = canShrink ? `可以再試一次，或${smaller.slice(2)}` : '可以再試一次';
   const reason = code === 'GPU_DEVICE_LOST' ? '顯示卡中斷過，已經恢復' : ERROR_TEXTS[code].title;
   return `${reason}。調整都還在，${next}。`;
@@ -100,17 +101,17 @@ export class Exporter {
       onProgress: (progress) => this.store.set({ progress }),
       isCancelled: () => this.state.cancelling,
     });
-    if (!result.ok) {
-      // Without an engine, the page itself says what to do.
-      const { gpu, photo } = this.#editor.state;
-      if (gpu && photo) {
-        this.store.set({ step: 'failed', problem: result.error.code });
-      } else {
-        this.store.set(NOTHING);
-      }
+    const { gpu, photo } = this.#editor.state;
+    if (!gpu || !photo) {
+      // The page itself says what to do.
+      this.store.set(NOTHING);
       return;
     }
-    if (!result.value || this.state.cancelling) {
+    if (!result.ok && !this.state.cancelling) {
+      this.store.set({ step: 'failed', problem: result.error.code });
+      return;
+    }
+    if (this.state.cancelling || !result.ok || !result.value) {
       this.store.set({ step: 'choose' });
       return;
     }

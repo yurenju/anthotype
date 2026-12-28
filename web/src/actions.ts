@@ -1,4 +1,4 @@
-import { canEdit, editor, exporter, showToast } from './app.ts';
+import { canEdit, canExport, editor, exporter, showToast } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { selectPoint } from './curve-editing.ts';
 import { defaultParams } from './params.ts';
@@ -36,7 +36,7 @@ export function reset(): void {
 }
 
 export function openExport(): void {
-  if (!canEdit()) return;
+  if (!canExport()) return;
   finishWheel();
   exporter.open();
 }

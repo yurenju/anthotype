@@ -9,7 +9,16 @@ import { canEdit, editor, exporter } from './app.ts';
 import { wholeCrop } from './crop.ts';
 import { describeProblem, exportName, Exporter } from './export.ts';
 import { defaultParams } from './params.ts';
-import { gpus, openPage, openPhoto, params, PHOTO, refuse, steps } from './testing/edit-page.ts';
+import {
+  gpus,
+  openPage,
+  openPhoto,
+  params,
+  PHOTO,
+  refuse,
+  settle,
+  steps,
+} from './testing/edit-page.ts';
 
 const LARGE = { width: 8160, height: 6120 };
 let saved: { content: Blob; name: string }[] = [];
@@ -191,6 +200,27 @@ test('a lost device is rebuilt, and the export can be tried again', async () => 
   assert.equal((await asked()).params.exposure, 1.5);
 });
 
+test('a failure after cancelling does not matter', async () => {
+  page.open();
+  gpus.whileExporting = () => {
+    page.cancel();
+    refuse('OUT_OF_MEMORY');
+  };
+  await page.start(true);
+  assert.equal(page.state.step, 'choose');
+});
+
+test('when the engine was gone before the export, the page can still try again', async () => {
+  page.open();
+  gpus.missing.add('webgpu').add('webgl2');
+  editor.simulateDeviceLoss();
+  await settle();
+  assert.equal(editor.state.gpu, null);
+  await page.start(true);
+  assert.equal(page.state.step, 'closed');
+  assert.equal(editor.state.error?.code, 'GPU_UNAVAILABLE');
+});
+
 test('when no engine is left, the page says so instead of the panel', async () => {
   page.open();
   gpus.whileExporting = () => {
@@ -200,6 +230,15 @@ test('when no engine is left, the page says so instead of the panel', async () =
   await page.start(true);
   assert.equal(page.state.step, 'closed');
   assert.equal(editor.state.error?.code, 'GPU_DEVICE_LOST');
+});
+
+test('a photo that cannot be drawn cannot be exported', async () => {
+  const whiteBalance = { mode: 'custom', temperature: 2000, tint: 100 } as const;
+  editor.setParams({ ...params(), whiteBalance });
+  await settle();
+  assert.equal(editor.state.error?.code, 'PARAMS_INVALID');
+  openExport();
+  assert.equal(exporter.isOpen, false);
 });
 
 test('the button needs a photo, and nothing is undone behind the panel', async () => {
@@ -226,6 +265,10 @@ test('a failure says what can be done now', () => {
     assert.equal(describeProblem(code, true), `${memory}可以改用比較小的尺寸。`);
     assert.equal(describeProblem(code, false), `${memory}請關掉其他分頁或程式，再試一次。`);
   }
+  assert.equal(
+    describeProblem('IMAGE_TOO_LARGE', true),
+    '照片太大。調整都還在，可以改用比較小的尺寸。',
+  );
   const describe = (code: ErrorCode) => describeProblem(code, false);
   assert.equal(describe('GPU_DEVICE_LOST'), '顯示卡中斷過，已經恢復。調整都還在，可以再試一次。');
   assert.equal(describe('EXPORT_FAILED'), '寫不出 JPEG。調整都還在，可以再試一次。');

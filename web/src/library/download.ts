@@ -2,6 +2,7 @@ import { AppError } from '../../../shared/errors.ts';
 import { originalPath, type Photo } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { tryApi } from '../cloud/api.ts';
+import { download } from '../save-file.ts';
 
 /**
  * Hands an original to the downloads of the browser. A link alone would save
@@ -16,11 +17,6 @@ export async function tryDownload(photoId: string, hash: string): Promise<Result
     const message = 'this original is not in the cloud';
     return failed(new AppError({ code: 'NOT_FOUND', stage: 'download', message }));
   }
-  const link = document.createElement('a');
-  link.href = originalPath(hash);
-  link.download = file.name;
-  document.body.append(link);
-  link.click();
-  link.remove();
+  download(originalPath(hash), file.name);
   return ok(null);
 }

@@ -36,19 +36,6 @@
   padding: 4px 12px;
 }
 
-.track {
-  height: 4px;
-  margin: 6px 0 2px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--color-track);
-}
-
-.track > div {
-  height: 100%;
-  background: var(--color-fill);
-}
-
 /* -- What to import -- */
 
 .confirm {

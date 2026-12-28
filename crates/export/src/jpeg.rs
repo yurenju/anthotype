@@ -15,6 +15,7 @@ const BLOCK: usize = 8;
 /// Rows of a strip. Restart markers count from 0 to 7, so with eight rows of
 /// blocks they start again at 0 in every strip.
 const STRIP: usize = 8 * BLOCK;
+const _: () = assert!(STRIP == anthotype_engine::TILE_ROWS as usize);
 
 const START_OF_FRAME: u8 = 0xC0;
 const START_OF_SCAN: u8 = 0xDA;
@@ -182,6 +183,23 @@ mod tests {
                 assert!(actual == expected, "{width} x {height}, {rows} rows");
             }
         }
+    }
+
+    #[test]
+    fn restart_markers_count_across_strips() {
+        // Decoders may skip to the marker they expect, so a wrong one matters.
+        let mut writer = JpegWriter::new((20, 150), 90).unwrap();
+        let file = writer.write(&picture(20, 150)).unwrap();
+        // In compressed data, FF is followed by 0 unless it starts a marker.
+        let markers: Vec<u8> = file[scan_start(&file)..]
+            .windows(2)
+            .filter(|pair| pair[0] == 0xFF && pair[1] != 0)
+            .map(|pair| pair[1])
+            .collect();
+        // Between 19 rows of blocks, and the end of the file.
+        let mut expected: Vec<u8> = (0..18).map(|i| 0xD0 + i % 8).collect();
+        expected.push(0xD9);
+        assert_eq!(markers, expected);
     }
 
     #[test]

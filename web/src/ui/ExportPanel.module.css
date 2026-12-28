@@ -107,16 +107,9 @@
   margin-left: 0;
 }
 
-.track {
-  height: 4px;
-  margin: 8px 12px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--color-track);
-}
-.track div {
-  height: 100%;
-  background: var(--color-fill);
+/* The bar has a margin of its own. */
+.bar {
+  margin: 0 12px 8px;
 }
 
 .message {

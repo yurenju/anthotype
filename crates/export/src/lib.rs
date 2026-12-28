@@ -82,11 +82,6 @@ impl Export {
         self.jpeg.write(&self.rows).map(Some)
     }
 
-    /// Size of the picture.
-    pub fn size(&self) -> (u32, u32) {
-        self.size
-    }
-
     /// From 0 to 1.
     pub fn progress(&self) -> f64 {
         self.done as f64 / self.tiles.len() as f64

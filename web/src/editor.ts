@@ -365,8 +365,8 @@ export class Editor {
       } catch (thrown) {
         const error = toAppError(thrown, 'export');
         result = failed(error);
-        // Brings the photo back.
-        if (isDeviceLost(error)) throw error;
+        // Brings the photo back, or lets the page say that there is no engine.
+        if (isDeviceLost(error) || !this.#screen) throw error;
         this.#remember(error);
       }
     });

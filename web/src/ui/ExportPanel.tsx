@@ -2,12 +2,13 @@ import { Popover } from '@base-ui/react/popover';
 import { CircleAlert, CircleCheck, Download, ImageDown, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { openExport } from '../actions.ts';
-import { exporter, useCanEdit } from '../app.ts';
+import { exporter, useCanExport } from '../app.ts';
 import { describeProblem, type ExportSize, type ExportState } from '../export.ts';
 import { describeBytes } from '../library/details.ts';
 import { useStore } from '../store.ts';
 import type { Size } from '../view.ts';
 import { ICON } from './icon.ts';
+import { ProgressBar } from './ProgressBar.tsx';
 import styles from './ExportPanel.module.css';
 import popup from './popup.module.css';
 
@@ -23,7 +24,7 @@ interface Props {
 
 /** The button in the top bar, and everything until the file is saved. */
 export function ExportPanel({ className, isDesktop }: Props) {
-  const ready = useCanEdit();
+  const ready = useCanExport();
   const step = useExport((state) => state.step);
   const isOpen = step !== 'closed';
   const isRunning = step === 'running';
@@ -37,11 +38,14 @@ export function ExportPanel({ className, isDesktop }: Props) {
   return (
     <Popover.Root
       open={isOpen}
-      modal={isRunning}
+      // Nothing behind it can be changed, so that what it says stays true.
+      modal
       onOpenChange={(open, { reason }) => {
         if (open) openExport();
+        // A finished file would have to be computed again.
+        else if (step !== 'choose' && reason === 'outside-press') return;
         else if (!isRunning) exporter.close();
-        // Neither Escape nor a press next to the panel ends it.
+        // Neither does Escape end an export.
         else if (reason === 'close-press') exporter.cancel();
       }}
     >
@@ -142,15 +146,8 @@ function Running() {
         <span className={styles.note}>{describeSize(sizes[size] ?? sizes.full)}</span>
         {percent}%
       </div>
-      <div
-        className={styles.track}
-        role="progressbar"
-        aria-label="匯出進度"
-        aria-valuenow={percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div style={{ width: `${percent}%` }} />
+      <div className={styles.bar}>
+        <ProgressBar name="匯出進度" done={progress} all={1} />
       </div>
       <Popover.Close data-main className={styles.action} disabled={cancelling}>
         {cancelling ? '正在取消…' : '取消'}
