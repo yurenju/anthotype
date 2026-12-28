@@ -3,7 +3,7 @@
 mod npy;
 
 use anthotype_engine::chart::Chart;
-use anthotype_engine::{Engine, Params, Stage, StageImage, color_cast, compare_rgba8};
+use anthotype_engine::{Engine, FullSize, Params, Stage, StageImage, color_cast, compare_rgba8};
 use anthotype_frame::{Error, RawFrame};
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -34,7 +34,8 @@ enum Command {
         #[arg(long, conflicts_with = "file")]
         chart: bool,
         /// Longest side of the picture. The page uses 2560. All pixels when
-        /// left out.
+        /// left out, computed part by part. Only with --dump-stages all at
+        /// once, so the colors can differ a little.
         #[arg(long)]
         long_edge: Option<u32>,
         /// Also write the result of every processing step to this folder: an
@@ -94,6 +95,10 @@ impl From<String> for Failure {
         Self::Message(message)
     }
 }
+
+/// Longest side of the picture that the page edits, and that a picture with all
+/// pixels takes its measurements from. Same as in web/src/editor.ts.
+const PREVIEW_LONG_EDGE: u32 = 2560;
 
 type CliResult<T> = Result<T, Failure>;
 
@@ -180,21 +185,30 @@ async fn render(
 ) -> CliResult<()> {
     let mut engine = Engine::headless().await?;
     let mut dumped = Vec::new();
-    if let Some(file) = file {
+    let image = if let Some(file) = file {
         let RawFrame { info, samples } = decode(&file)?;
         engine.set_params(params)?;
         if let Some(folder) = dump_stages {
             for image in engine.dump_stages(info, &samples, long_edge).await? {
                 dumped.push(write_stage(&folder, &image)?);
             }
-        } else {
+            engine.read_pixels().await?
+        } else if long_edge.is_some() {
             engine.load_raw(info, &samples, long_edge).await?;
+            engine.read_pixels().await?
+        } else {
+            engine
+                .load_raw(info, &samples, Some(PREVIEW_LONG_EDGE))
+                .await?;
+            engine
+                .read_whole_full_size(&samples, FullSize::default())
+                .await?
         }
     } else {
         engine.load_chart()?;
         engine.set_params(params)?;
-    }
-    let image = engine.read_pixels().await?;
+        engine.read_pixels().await?
+    };
     write_png(out, (image.width, image.height), &image.pixels)?;
     let report = json!({
         "out": out,

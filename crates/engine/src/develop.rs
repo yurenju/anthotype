@@ -8,7 +8,7 @@ use crate::pass::Pass;
 use crate::stages::Stage;
 use crate::surroundings::Surroundings;
 use anthotype_frame::color::{self, Mat3, Vec3};
-use anthotype_frame::{RawInfo, Result};
+use anthotype_frame::{RawInfo, Rect, Result};
 use half::f16;
 use wgpu::{Texture, TextureFormat, TextureUsages};
 
@@ -37,11 +37,36 @@ pub(crate) struct DevelopSettings {
 #[derive(Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub preview: &'a Texture,
+    /// Where the preview is in the photo.
+    pub part: Part,
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
     pub details: &'a Details,
     pub haze: &'a Haze,
     pub curves: &'a CurveTexture,
+}
+
+/// The part of a photo that a texture has, in its top left corner.
+#[derive(Clone, Copy)]
+pub(crate) struct Part {
+    pub area: Rect,
+    /// Size of the whole photo, with pixels as large as those in the texture.
+    pub photo: (u32, u32),
+}
+
+impl Part {
+    /// All of it.
+    pub fn whole(photo: &Texture) -> Self {
+        let photo = (photo.width(), photo.height());
+        let (width, height) = photo;
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        Self { area, photo }
+    }
 }
 
 /// The look of one photo on the GPU.
@@ -209,7 +234,10 @@ struct Uniforms {
     haze_light: f32,
     /// Whether the picture has to be read between the pixels of the preview.
     is_between: u32,
-    padding: [u32; 3],
+    padding: u32,
+    part_origin: [f32; 2],
+    photo_size: [f32; 2],
+    part_size: [f32; 2],
 }
 
 pub(crate) struct Develop {
@@ -225,6 +253,8 @@ impl Develop {
 
     /// `area` is the part of the picture (x, y, width, height) that fills the
     /// target. When it is larger than the target, pixels in between are left out.
+    /// With `region`, only that part (x, y, width, height) of the target changes.
+    #[expect(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -233,9 +263,11 @@ impl Develop {
         stage: Stage,
         area: [f32; 4],
         target: &wgpu::Texture,
+        region: Option<[u32; 4]>,
     ) -> Result<()> {
         let Sources {
             preview,
+            part,
             look,
             surroundings,
             details,
@@ -314,7 +346,10 @@ impl Develop {
             dehaze: amount(params.dehaze),
             haze_light: haze.light,
             is_between: picture.is_between.into(),
-            padding: [0; 3],
+            padding: 0,
+            part_origin: [part.area.x as f32, part.area.y as f32],
+            photo_size: [part.photo.0 as f32, part.photo.1 as f32],
+            part_size: [part.area.width as f32, part.area.height as f32],
         };
         let inputs = [
             preview,
@@ -326,7 +361,7 @@ impl Develop {
             &details.texture,
             &haze.texture,
         ];
-        self.pass.draw(gpu, &uniforms, &inputs, target, None);
+        self.pass.draw(gpu, &uniforms, &inputs, target, region);
         gpu.check()
     }
 }

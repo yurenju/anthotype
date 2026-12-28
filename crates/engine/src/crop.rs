@@ -1,7 +1,7 @@
 //! Which part of the photo the picture shows, and where each of its pixels is
 //! in the preview.
 
-use anthotype_frame::{Error, ErrorCode, Result};
+use anthotype_frame::{Error, ErrorCode, Rect, Result};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -226,6 +226,34 @@ impl Picture {
 
     fn at(&self, x: f64, y: f64) -> [f64; 2] {
         [0, 1].map(|i| self.origin[i] + x * self.step_x[i] + y * self.step_y[i])
+    }
+
+    /// Only this part of the picture.
+    pub fn part(self, area: Rect) -> Self {
+        Self {
+            size: (area.width, area.height),
+            origin: self.at(area.x.into(), area.y.into()),
+            ..self
+        }
+    }
+
+    /// The same picture on a preview whose corner is somewhere else.
+    pub fn moved(self, by: [f64; 2]) -> Self {
+        Self {
+            origin: [0, 1].map(|i| self.origin[i] + by[i]),
+            ..self
+        }
+    }
+
+    /// The smallest and the largest position in the preview, for x and y.
+    pub fn reach(&self) -> [(f64, f64); 2] {
+        let (width, height) = (f64::from(self.size.0), f64::from(self.size.1));
+        [0, 1].map(|i| {
+            let ends = [width * self.step_x[i], height * self.step_y[i]];
+            let low: f64 = ends.iter().map(|v| v.min(0.0)).sum();
+            let high: f64 = ends.iter().map(|v| v.max(0.0)).sum();
+            (self.origin[i] + low, self.origin[i] + high)
+        })
     }
 
     /// Left and right change places.
