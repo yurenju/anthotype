@@ -2,6 +2,7 @@
 //! frame and parameters and draws with wgpu.
 
 pub mod chart;
+mod closeup;
 mod color_noise;
 mod compare;
 mod crop;
@@ -22,6 +23,7 @@ mod prepare;
 mod stages;
 mod surroundings;
 
+pub use closeup::View;
 pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use crop::{Crop, Frame, Framing, Ratio};
 pub use curve::{Curve, CurvePoint, Curves};

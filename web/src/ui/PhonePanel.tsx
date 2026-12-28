@@ -3,6 +3,7 @@ import { Aperture, Crop, Droplet, Focus, Spline, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Adjustment, COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { asShotLight, editor, useCanEdit, useEditor } from '../app.ts';
+import { useDetailOpen } from '../zoom.ts';
 import { PhoneCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { ICON } from './icon.ts';
@@ -22,6 +23,7 @@ export function PhonePanel() {
   const [tab, setTab] = useState('light');
   // Not a tab of its own state, so that it stays open in another layout.
   const cropping = useEditor((state) => state.cropping);
+  useDetailOpen(tab === 'detail' && !cropping);
   const open = (next: string) => {
     if (next !== 'crop') setTab(next);
     editor.setCropping(next === 'crop');

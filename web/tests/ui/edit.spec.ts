@@ -231,34 +231,49 @@ async function placeOf(page: Page) {
   return { width: box.width, x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-test('the photo zooms and moves', async ({ page }) => {
-  await open(page);
-  await choose(page, 'white-xy.dng');
-  const fitted = await placeOf(page);
-  const at = { x: fitted.x + fitted.width / 4, y: fitted.y };
+/** How different pixels next to each other are, in the middle of the photo. */
+async function roughness(page: Page): Promise<number> {
+  const { x, y } = await placeOf(page);
+  const clip = { x: Math.round(x - 60), y: Math.round(y - 60), width: 120, height: 120 };
+  const png = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (png) => {
+    const picture = await createImageBitmap(
+      await (await fetch(`data:image/png;base64,${png}`)).blob(),
+    );
+    const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    context?.drawImage(picture, 0, 0);
+    const pixels = context?.getImageData(0, 0, picture.width, picture.height).data ?? [];
+    let sum = 0;
+    for (let i = 4; i < pixels.length; i += 4) {
+      sum += Math.abs((pixels[i] as number) - (pixels[i - 4] as number));
+    }
+    return sum / (pixels.length / 4);
+  }, png);
+}
 
-  await page.mouse.dblclick(at.x, at.y);
-  const near = await placeOf(page);
-  expect(near.width).toBeCloseTo(fitted.width * 3, 0);
-  // The place under the pointer stays: it was a quarter right of the center.
-  expect(near.x + near.width / 4).toBeCloseTo(at.x, 0);
-
-  await drag(page, at, 50);
-  expect((await placeOf(page)).x).toBeCloseTo(near.x + 50, 0);
-
-  // Zooming out ends with the whole photo in the middle.
-  await page.mouse.wheel(0, 5000);
-  await expect.poll(async () => (await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
-  expect((await placeOf(page)).x).toBeCloseTo(fitted.x, 0);
-
-  await page.mouse.wheel(0, -500);
-  await expect.poll(async () => (await placeOf(page)).width).toBeGreaterThan(fitted.width * 1.2);
-  // Edits keep the place, a new photo starts over.
-  await (await slider(page, '曝光')).focus();
-  await page.keyboard.press('ArrowRight');
-  expect((await placeOf(page)).width).toBeGreaterThan(fitted.width * 1.2);
-  await choose(page, 'neutral.dng');
-  expect((await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
+// How far it zooms and what is computed when is in the unit tests, and whether
+// the pixels are right in crates/engine/tests/full_size.rs.
+test('a double tap brings all pixels of the photo to the screen', async ({ page }) => {
+  // The small picture of this photo has all of its pixels. The others have a
+  // tiny one, which is less than half as rough.
+  let expected = 0;
+  for (const options of ['webgl2', 'webgl2&preview=48', 'webgpu&preview=48']) {
+    await page.goto(`./edit?backend=${options}`);
+    await waitUntilIdle(page);
+    await choose(page, 'noisy.dng');
+    const fitted = await placeOf(page);
+    const width = (await getState(page)).fullSize?.width ?? 0;
+    expect(width).toBeGreaterThan(200);
+    await page.mouse.dblclick(fitted.x + 100, fitted.y);
+    const ratio = Math.round((fitted.width * 1.5 * 100) / width);
+    await expect(page.locator('#ratio')).toHaveText(`${ratio}%`);
+    if (expected === 0) expected = await roughness(page);
+    await expect.poll(() => roughness(page)).toBeGreaterThan(expected * 0.8);
+    // A wheel may not zoom the page instead.
+    await page.mouse.wheel(0, 5000);
+    await expect(page.locator('#ratio')).toBeHidden();
+    expect((await placeOf(page)).width).toBeCloseTo(fitted.width, 0);
+  }
 });
 
 test('two fingers zoom', { tag: '@phone' }, async ({ page }) => {

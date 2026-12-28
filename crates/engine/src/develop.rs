@@ -248,7 +248,8 @@ struct Uniforms {
     part_size: [f32; 2],
     part_start: [i32; 2],
     sharpen: f32,
-    last_padding: u32,
+    /// Whether to leave the target as it is where the part does not reach.
+    is_layer: u32,
 }
 
 pub(crate) struct Develop {
@@ -265,6 +266,7 @@ impl Develop {
     /// `area` is the part of the picture (x, y, width, height) that fills the
     /// target. When it is larger than the target, pixels in between are left out.
     /// With `region`, only that part (x, y, width, height) of the target changes.
+    /// With `is_layer`, only places that `Sources::part` has do.
     #[expect(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -275,6 +277,7 @@ impl Develop {
         area: [f32; 4],
         target: &wgpu::Texture,
         region: Option<[u32; 4]>,
+        is_layer: bool,
     ) -> Result<()> {
         let Sources {
             preview,
@@ -370,7 +373,7 @@ impl Develop {
                 Stage::Rec2020 | Stage::Denoise => 0.0,
                 _ => amount(params.sharpen),
             },
-            last_padding: 0,
+            is_layer: is_layer.into(),
         };
         let inputs = [
             preview,

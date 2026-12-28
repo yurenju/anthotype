@@ -75,6 +75,8 @@ struct Uniforms {
     part_start: vec2i,
     // From 0 to 1.
     sharpen: f32,
+    // 1 when places outside of the part stay as they are.
+    is_layer: u32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -454,6 +456,9 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         p = floor(p) + 0.5;
     }
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
+    if u.is_layer == 1u && (any(source < vec2f(0.0)) || any(source >= u.part_size)) {
+        discard;
+    }
     var balanced: vec3f;
     if u.is_between == 0u {
         balanced = preview_at(vec2i(source));

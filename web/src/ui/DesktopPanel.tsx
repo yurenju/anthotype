@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Crop, SlidersVertical } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, exporter, useEditor } from '../app.ts';
+import { useDetailOpen } from '../zoom.ts';
 import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
@@ -57,6 +58,8 @@ function ModeSwitch({ cropping }: { cropping: boolean }) {
 }
 
 function Adjustments({ cropping }: { cropping: boolean }) {
+  const [isDetailOpen, setDetailOpen] = useState(true);
+  useDetailOpen(isDetailOpen && !cropping);
   return (
     <>
       <Group title="亮度">
@@ -74,7 +77,7 @@ function Adjustments({ cropping }: { cropping: boolean }) {
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
       </Group>
-      <Group title="細節">
+      <Group title="細節" onOpenChange={setDetailOpen}>
         {DETAIL.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
@@ -87,7 +90,13 @@ function Adjustments({ cropping }: { cropping: boolean }) {
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+interface GroupProps {
+  title: string;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+}
+
+function Group({ title, onOpenChange, children }: GroupProps) {
   const [open, setOpen] = useState(true);
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
@@ -95,7 +104,10 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       render={<section aria-label={title} />}
       className={styles.group}
       open={open}
-      onOpenChange={(next) => setOpen(next)}
+      onOpenChange={(next) => {
+        setOpen(next);
+        onOpenChange?.(next);
+      }}
     >
       <h2 className={styles.heading}>
         <Collapsible.Trigger className={styles.trigger} title={open ? '收合' : '展開'}>

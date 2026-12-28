@@ -1,4 +1,5 @@
 use crate::chart::Chart;
+use crate::closeup::{Closeup, Next, View};
 use crate::crop::{Crop, Framing, Picture};
 use crate::curve::Curves;
 use crate::details::{self, DetailPasses, Details};
@@ -7,13 +8,15 @@ use crate::full_size::{FullSize, FullSizeTextures, Plan};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
+use crate::noise::Noise;
 use crate::params::{Params, WhiteBalance};
-use crate::prepare::{Prepare, Prepared, check_samples, scaled_size};
+use crate::prepare::{Prepare, Prepared, SensorRows, check_samples, scale, scaled_size};
 use crate::stages::{Stage, StageImage, StageSink};
 use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{Error, ErrorCode, RawInfo, Rect, Result, temperature};
 use half::f16;
+use std::ops::Range;
 use wgpu::{TextureFormat, TextureUsages};
 
 /// Longest side of the sampled picture that histograms are counted from. Enough
@@ -42,6 +45,9 @@ struct Photo {
     haze: Haze,
     /// Kept between the parts of a full-size picture.
     full_size: Option<FullSizeTextures>,
+    /// What the screen shows, while it shows more than the preview has.
+    closeup: Option<Closeup>,
+    noise: Noise,
 }
 
 impl Photo {
@@ -226,6 +232,8 @@ impl Engine {
             details: Details::none(&self.gpu)?,
             haze: Haze::none(&self.gpu)?,
             full_size: None,
+            closeup: None,
+            noise: Noise::default(),
         });
         self.gpu.check()
     }
@@ -285,7 +293,11 @@ impl Engine {
         self.photo = None;
         self.histogram = None;
         self.pick = None;
-        let Prepared { preview, fine } = self
+        let Prepared {
+            preview,
+            fine,
+            noise,
+        } = self
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
             .await?;
@@ -299,6 +311,8 @@ impl Engine {
             details: Details::none(&self.gpu)?,
             haze: Haze::none(&self.gpu)?,
             full_size: None,
+            closeup: None,
+            noise,
         };
         self.measure(&mut photo).await?;
         self.photo = Some(photo);
@@ -362,6 +376,7 @@ impl Engine {
             area,
             &target,
             None,
+            false,
         )?;
         Ok(target)
     }
@@ -394,7 +409,24 @@ impl Engine {
     /// Draws the current photo to the screen.
     pub fn present(&mut self, framing: Framing) -> Result<()> {
         self.gpu.check()?;
-        let (width, height) = self.output_size(framing)?;
+        let size = self.output_size(framing)?;
+        self.present_with(size, |engine, target| {
+            engine.draw(Stage::Curve, framing, target)
+        })
+    }
+
+    /// Fills the screen with a part of the picture. Uses what `compute_closeup`
+    /// has, and the preview for the rest.
+    pub fn present_view(&mut self, view: View) -> Result<()> {
+        self.present_with(view.size, |engine, target| engine.draw_view(view, target))
+    }
+
+    fn present_with(
+        &mut self,
+        (width, height): (u32, u32),
+        draw: impl FnOnce(&mut Self, &wgpu::Texture) -> Result<()>,
+    ) -> Result<()> {
+        self.gpu.check()?;
         let screen = self.screen.as_mut().ok_or_else(no_screen)?;
         if (screen.config.width, screen.config.height) != (width, height) {
             (screen.config.width, screen.config.height) = (width, height);
@@ -412,9 +444,122 @@ impl Engine {
                 return Err(Error::new(ErrorCode::GpuDeviceLost, "present", message));
             }
         };
-        self.draw(Stage::Curve, framing, &frame.texture)?;
+        draw(self, &frame.texture)?;
         self.gpu.queue.present(frame);
         self.gpu.check()
+    }
+
+    fn draw_view(&mut self, view: View, target: &wgpu::Texture) -> Result<()> {
+        let photo = self.photo.as_ref().ok_or_else(no_image)?;
+        let (whole, info) = photo.full_picture(self.params.crop.as_ref())?;
+        let picture = view.on(&whole);
+        let size = (info.crop.width, info.crop.height);
+        let (width, height) = view.size;
+        let area = [0.0, 0.0, width as f32, height as f32];
+        let mut draw = |preview, fine, part: Part, is_layer: bool| {
+            let corner = [part.area.x, part.area.y].map(|v| -f64::from(v));
+            let picture = picture
+                .on_smaller(scale(size, part.photo))
+                .moved(corner)
+                .aligned();
+            let settings = photo.settings_for(&self.params, picture)?;
+            let sources = photo.sources(preview, fine, part, &self.curves);
+            let region = if is_layer {
+                let Some(region) = picture.shows((part.area.width, part.area.height)) else {
+                    return Ok(());
+                };
+                Some(region)
+            } else {
+                None
+            };
+            let stage = Stage::Curve;
+            self.develop.draw(
+                &self.gpu, sources, &settings, stage, area, target, region, is_layer,
+            )
+        };
+        let closeup = photo.closeup.as_ref();
+        if !closeup.is_some_and(|closeup| closeup.covers(&picture, size)) {
+            let part = Part::whole(&photo.preview);
+            draw(&photo.preview, &photo.fine, part, false)?;
+        }
+        for (closeup, part) in closeup.map_or_else(Vec::new, Closeup::layers) {
+            draw(&closeup.clean, &closeup.fine, part, true)?;
+        }
+        Ok(())
+    }
+
+    /// Prepares to compute what a view shows from all pixels of the photo, or as
+    /// many as the screen has. Keeps what is there already. Then ask
+    /// `next_closeup` what to do.
+    pub fn start_closeup(&mut self, view: View) -> Result<()> {
+        self.gpu.check()?;
+        let photo = self.photo.as_mut().ok_or_else(no_image)?;
+        let last = photo.closeup.take();
+        let (whole, info) = photo.full_picture(self.params.crop.as_ref())?;
+        let size = (info.crop.width, info.crop.height);
+        let picture = view.on(&whole);
+        let closeup = Closeup::new(&self.gpu, &mut self.prepare, &picture, size, last)?;
+        photo.closeup = Some(closeup);
+        self.gpu.check()
+    }
+
+    /// Rows of the sensor that `compute_closeup` needs for the next piece. None
+    /// of them while the GPU still works on the last one, and `None` when
+    /// everything is there.
+    pub fn next_closeup(&mut self) -> Result<Option<Range<u32>>> {
+        let photo = self.photo.as_mut().ok_or_else(no_image)?;
+        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.raw) else {
+            return Ok(None);
+        };
+        Ok(match closeup.next(&self.gpu, info)? {
+            Next::Wait => Some(0..0),
+            Next::Rows(rows) => Some(rows),
+            Next::Done => None,
+        })
+    }
+
+    /// Computes one piece. `samples` start with the first of the rows that
+    /// `next_closeup` has asked for. Does not wait for the GPU.
+    pub fn compute_closeup(&mut self, samples: &[u16]) -> Result<()> {
+        let Some(rows) = self.next_closeup()? else {
+            return Ok(());
+        };
+        let photo = self.photo.as_mut().ok_or_else(no_image)?;
+        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.raw) else {
+            return Ok(());
+        };
+        if samples.len() < rows.len() * info.width as usize {
+            let message = "the samples have too few rows";
+            return Err(Error::new(ErrorCode::RawCorrupt, "closeup", message));
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let rows = SensorRows {
+            first: rows.start,
+            samples,
+        };
+        closeup.compute(&self.gpu, &mut self.prepare, info, photo.noise, rows)
+    }
+
+    /// Frees the memory of the closeup.
+    pub fn free_closeup(&mut self) {
+        if let Some(photo) = &mut self.photo {
+            photo.closeup = None;
+        }
+    }
+
+    /// Draws a view and returns its pixels.
+    pub async fn read_view(&mut self, view: View) -> Result<Rgba8Image> {
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let format = TextureFormat::Rgba8Unorm;
+        let target = self.gpu.texture("view", view.size, format, usage)?;
+        self.draw_view(view, &target)?;
+        Ok(Rgba8Image {
+            width: view.size.0,
+            height: view.size.1,
+            pixels: self.gpu.read(&target, view.size).await?,
+        })
     }
 
     /// Draws the current photo and returns its pixels.
@@ -469,7 +614,7 @@ impl Engine {
 
         let textures = match kept.filter(|kept| kept.fit(&plan)) {
             Some(kept) => kept,
-            None => FullSizeTextures::new(&self.gpu, info, samples, &plan)?,
+            None => FullSizeTextures::new(&self.gpu, info, photo.noise, &plan)?,
         };
         self.gpu.check()?;
         let on_sensor = Rect {
@@ -477,10 +622,13 @@ impl Engine {
             y: info.crop.y + plan.source.y,
             ..plan.source
         };
-        let start = self
-            .prepare
-            .draw_tile(&self.gpu, info, samples, &textures.tiles, on_sensor, None)
-            .await?;
+        let start = self.prepare.draw_tile(
+            &self.gpu,
+            info,
+            SensorRows::all(samples),
+            &textures.tiles,
+            on_sensor,
+        );
 
         let settings = photo.settings_for(&self.params, plan.picture)?;
         let part = Part {
@@ -504,6 +652,7 @@ impl Engine {
             [0.0, 0.0, width, height],
             developed,
             Some([0, 0, plan.developed.0, plan.developed.1]),
+            false,
         )?;
         if textures.developed.is_some() {
             self.prepare.reduce(
@@ -644,6 +793,7 @@ impl Engine {
             area,
             target,
             None,
+            false,
         )
     }
 

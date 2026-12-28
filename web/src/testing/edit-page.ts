@@ -17,6 +17,8 @@ export const PHOTO: { crop: { width: number; height: number }; orientation: numb
 };
 /** Pieces of an export. The last one is only the end. */
 const PIECES = 4;
+/** Pieces of a closeup. */
+export const CLOSEUP = 3;
 /** What the photo says about the shot. */
 export const SHOT = { model: 'Synthetic', time: '2026:06:18 08:47:35', place: null as unknown };
 export const AS_SHOT = { temperature: 5503.7, tint: 9.2 };
@@ -32,8 +34,12 @@ export class FakeScreen {
   readonly gpu;
   isLost = false;
   isClosed = false;
+  /** Something went wrong in the background. Whoever asks first hears of it. */
+  fault: ErrorCode | null = null;
   /** What is on the canvas. */
-  shown: { params: Params; whole: boolean } | null = null;
+  shown: { params: Params; whole: boolean; section?: number[] } | null = null;
+  /** Pieces of the closeup that are computed, or null without one. */
+  pieces: number | null = null;
   #params: Params | null = null;
   #hasPhoto = false;
   readonly #gpus: Gpus;
@@ -52,6 +58,9 @@ export class FakeScreen {
 
   readonly #check = (): void => {
     if (this.isLost) refuse('GPU_DEVICE_LOST');
+    const { fault } = this;
+    this.fault = null;
+    if (fault) refuse(fault);
   };
   readonly engine = {
     check: this.#check,
@@ -82,6 +91,29 @@ export class FakeScreen {
       this.#check();
       if (this.#params) this.shown = { params: this.#params, whole };
     },
+    presentView: (area: Float64Array, width: number, height: number) => {
+      this.#check();
+      if (!this.#params) return;
+      this.shown = { params: this.#params, whole: false, section: [...area, width, height] };
+    },
+    startCloseup: () => {
+      this.#check();
+      if (this.#gpus.closeupProblem) refuse(this.#gpus.closeupProblem);
+      this.#gpus.closeups++;
+      this.pieces = 0;
+    },
+    nextCloseup: () => {
+      this.#check();
+      return (this.pieces ?? CLOSEUP) < CLOSEUP ? new Uint32Array([2, 5]) : undefined;
+    },
+    computeCloseup: (samples: Uint16Array) => {
+      this.#check();
+      this.#gpus.closeupSamples = samples;
+      this.pieces = (this.pieces ?? 0) + 1;
+    },
+    freeCloseup: () => {
+      this.pieces = null;
+    },
     outputSize: (whole: boolean) => {
       const crop = this.#params?.crop;
       const size = originalSize(PHOTO);
@@ -96,7 +128,9 @@ export class FakeScreen {
       return { width: 1, height: 1, rgba8: new Uint8Array(4), free() {} };
     },
     fullSize: (longEdge: number | null) => {
-      const [width = 0, height = 0] = this.engine.outputSize(false);
+      const [width, height] = [...this.engine.outputSize(false)].map(
+        (side) => side * this.#gpus.fullScale,
+      ) as [number, number];
       const scale = Math.min(1, (longEdge ?? Infinity) / Math.max(width, height));
       return new Uint32Array([Math.round(width * scale), Math.round(height * scale)]);
     },
@@ -138,6 +172,13 @@ class Gpus {
   /** All that were opened. */
   readonly screens: FakeScreen[] = [];
   whileLoading: (() => void | Promise<void>) | null = null;
+  /** Pixels of the photo per pixel of the preview. */
+  fullScale = 1;
+  /** How many closeups were started. */
+  closeups = 0;
+  /** Why none can be started. */
+  closeupProblem: ErrorCode | null = null;
+  closeupSamples: Uint16Array = new Uint16Array();
   /** Size of the second piece of an export. */
   pieceBytes = 0;
   /** Gets the number of the piece, from 1. */
@@ -171,7 +212,7 @@ const tryDecodeRaw = async (): Promise<Result<Raw>> => {
     asShot: { source: 'whiteXy', neutral: [], whiteXy: [0.33, 0.34] },
     ...{ baselineExposure: 0, warnings: [] },
   };
-  return ok({ info, infoJson: '{}', shot: { ...SHOT }, samples: new Uint16Array() });
+  return ok({ info, infoJson: '{}', shot: { ...SHOT }, samples: new Uint16Array(100 * 70) });
 };
 
 /** Lets everything happen that is already under way, and draws. */
@@ -200,8 +241,9 @@ export async function openPage(backend: Backend | null = 'webgpu'): Promise<void
   await editor.start(backend);
 }
 
-export async function openPhoto(name = 'photo.dng'): Promise<void> {
+export async function openPhoto(name = 'photo.dng', fullScale = 1): Promise<void> {
   await openPage();
+  gpus.fullScale = fullScale;
   await editor.loadFile(new File([], name));
   await settle();
 }
