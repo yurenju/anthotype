@@ -84,7 +84,7 @@ ask() { # variable, default or '', question, hint...
 }
 ask_secret() { # variable, question, hint...
   local _to="$1"; shift
-  question "$@" "貼上後按 Enter，畫面不會顯示。"; echo
+  question "$@" "貼上後畫面不會有變化，直接按 Enter。"; echo
   _read "$_to" "${BOLD}>${RESET} " -s
   ok "收到 $(printf %s "${!_to}" | wc -m | tr -d ' ') 個字"
 }
@@ -301,7 +301,7 @@ settings_guide() {
     'w|Cloudflare 的 workers.dev' 'd|自己的網域'
   DOMAIN=''
   if [[ "$kind" == d ]]; then
-    ask_domain "網域是什麼？" "選沒有用過的子網域，例如 photos.example.com。" \
+    ask_domain "輸入你的網域" "選沒有用過的子網域，例如 photos.example.com。" \
       "網域要先加進同一個 Cloudflare 帳號。"
     echo
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
@@ -365,7 +365,7 @@ choose_account() {
     step "在「Account Details」找到「Account ID」。"
     step "按旁邊的複製。"
     while :; do
-      ask ACCOUNT '' "Account ID 是什麼？"
+      ask ACCOUNT '' "把 Account ID 貼到這裡"
       [[ "$ACCOUNT" =~ ^[0-9a-f]{32}$ ]] && break
       bad "這不是 Account ID" "它有 32 個字，只有 0-9 和 a-f。"
     done
@@ -408,20 +408,20 @@ read_token() { # sets CF_TOKEN and ACCOUNT when the token can be used
     'n|打開網頁建立' 's|已經有了，直接貼上'
   if [[ "$answer" == n ]]; then
     open_url "$(token_page "$kind")"
-    step "登入 Cloudflare。" "還沒有帳號就先註冊、驗證 email，再打開一次網址。"
-    step "對一下權限，少的就補上：" ''
-    say '     Workers Scripts      Edit' '     D1                   Edit' '     Workers R2 Storage   Edit'
-    if [[ "$kind" == plain ]]; then
-      step "「Account Resources」只選要用的帳號。"
-    else
-      say '     Workers Routes       Edit' '     Zone                 Read' '     DNS                  Read'
-      step "「Account Resources」只選要用的帳號。"
-      step "「Zone Resources」選「Specific zone」和你的網域。"
-    fi
-    step "建立並複製 token，存進密碼管理員。" "它只會顯示一次，之後可能還要用。"
+    say '' "在打開的網頁上建立一個 token，它是讓 GitHub 部署用的密碼："
+    step "登入 Cloudflare，會看到建立 token 的表單。" "還沒有帳號就先註冊、驗證 email，再打開一次網址。"
+    step "看「Permissions」有沒有這幾列，沒有的就自己加：" ''
+    say '     Account   Workers Scripts      Edit' '     Account   D1                   Edit' \
+      '     Account   Workers R2 Storage   Edit'
+    [[ "$kind" == plain ]] || say '     Zone      Workers Routes       Edit' \
+      '     Zone      Zone                 Read' '     Zone      DNS                  Read'
+    step "在「Account Resources」選你的帳號。"
+    [[ "$kind" == plain ]] || step "在「Zone Resources」選「Specific zone」，再選你的網域。"
+    step "按「Continue to summary」，再按「Create Token」。"
+    step "複製出現的 token，先存進密碼管理員。" "它只會顯示一次，之後可能還要用。"
   fi
   while :; do
-    ask_secret token "token 是什麼？"
+    ask_secret token "把 token 貼到這裡"
     if ! [[ "$token" =~ ^[A-Za-z0-9_-]{20,}$ ]]; then bad "這不像 token" "請再複製一次。"; continue; fi
     CF_TOKEN="$token"
     cf GET /user/tokens/verify && [[ "$(field result.status)" == active ]] && break
@@ -452,7 +452,7 @@ token_ready() {
 check_domain() {
   local zone='' part name service types i
   if [[ -z "$DOMAIN" ]]; then
-    ask_domain "網域是什麼？" "要檢查它，但存在 GitHub 的讀不回來。"
+    ask_domain "輸入你的網域" "要檢查它，但存在 GitHub 的讀不回來。"
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
   fi
   part="$DOMAIN"
@@ -728,7 +728,7 @@ passkey_guide() {
     step "用密碼管理員產生 32 個以上的英文和數字。"
     step "存起來，等一下在網站還要貼一次。"
     while :; do
-      ask_secret code "設定碼是什麼？"
+      ask_secret code "把設定碼貼到這裡"
       is_strong "$code" && break
       bad "這組設定碼不能用" "太容易猜，或有英文、數字、- 和 _ 以外的字。"
     done
