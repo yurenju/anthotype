@@ -6,6 +6,8 @@ import { expect } from '../../fixtures.ts';
 import { drawJpeg, importFiles, makeDng, openEmpty, sha256, waitUntilSafe } from '../../photos.ts';
 
 const one = (page: Page) => page.getByRole('region', { name: '照片' });
+/** About the photo. The one after it is about versions. */
+const statusOf = (page: Page) => one(page).getByRole('status').first();
 const picture = (page: Page) => one(page).getByRole('img');
 const panel = (page: Page, name: string) => one(page).getByRole('region', { name });
 const button = (page: Page, name: string) => one(page).getByRole('button', { name, exact: true });
@@ -124,12 +126,12 @@ test('the thumbnail is there at once, and the preview takes its place without mo
   const filled = Math.max(before.width / stage.width, before.height / stage.height);
   expect(filled).toBeGreaterThan(0.9);
   expect(before.width / before.height).toBeCloseTo(1.5, 2);
-  await expect(one(page).getByRole('status')).toHaveText('載入中…');
+  await expect(statusOf(page)).toHaveText('載入中…');
 
   release();
   await hasPreview(page, photo?.id);
   expect(await boxOf(page)).toEqual(before);
-  await expect(one(page).getByRole('status')).toBeEmpty();
+  await expect(statusOf(page)).toBeEmpty();
   const sizes = await picture(page)
     .locator('img')
     .evaluateAll((images: HTMLImageElement[]) =>
@@ -604,7 +606,7 @@ test('without the preview it says so, and tries again', async ({ page }) => {
     isFailing ? route.fulfill({ status: 503, json: {} }) : route.continue(),
   );
   await tile(page, photos[2]?.id).click();
-  const status = one(page).getByRole('status');
+  const status = statusOf(page);
   await expect(status).toContainText('現在看到的是縮圖。雲端檔案空間沒有回應');
   await expect(picture(page).locator('img')).toHaveCount(1);
   isFailing = false;

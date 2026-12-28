@@ -459,8 +459,9 @@ test('without enough space, it says how much is missing before it starts', async
   await open(page);
   await limitSpace(page, 120 * MB);
   await choose(page, info, { 'P1.dng': makeDng({ capturedAt: EVENING }, 40 * MB) });
-  // 42 MB for the file, 2 MB for its pictures and 100 MB that stay free.
-  await expect(confirm(page).getByRole('alert')).toHaveText(/空間不夠，還差 1[89] MB/);
+  // 42 MB for the file, 2 MB for its pictures and 100 MB that stay free. The
+  // databases of the page take almost 1 MB, and how much depends on the browser.
+  await expect(confirm(page).getByRole('alert')).toHaveText(/空間不夠，還差 (1[89]|20) MB/);
   await expect(importNow(page)).toBeDisabled();
   await confirm(page)
     .getByRole('button', { name: /P1\.dng/ })
