@@ -4,14 +4,15 @@
 
 ## Agent 流程
 
+- **流程**：照 `clarify-scope`、`write-issue`、`build-ticket`、`build-spec` 技能，這裡只寫這個專案的事。沒有指名技能、直接要求實作時也一樣。
 - **路線圖**：要做的事和粗略順序在 `docs/roadmap.md`。輪到的項目才開 spec，做完一項就更新它。
-- **Issue**：放在 GitHub Issues。開、讀、認領 issue 的做法見 `docs/agents/issue-tracker.md`。
+- **Issue**：放在 GitHub Issues，見 `docs/agents/issue-tracker.md`。
 - **Label**：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，意思見 `docs/agents/issue-tracker.md`。
 - **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
 - **技術選型**：用什麼套件、怎麼處理錯誤和測試，見 `docs/tech-stack.md`。加套件前先看。
 - **介面樣式**：顏色、尺寸、元件和圖示照 `docs/design-system.md`。改畫面前先看。
 - **檢查**：改完就跑 `pnpm check`，push 前要通過 `pnpm verify`。
-- **分支與 PR**：單一 issue 一個分支一個 PR，小的 spec 也是一個 PR。大的 spec 每個 ticket 一個 PR，疊成 stack，見 `docs/agents/issue-tracker.md`。不直接推 `main`，由使用者合併。
+- **專案的限制**：不直接推 `main`，由使用者合併。合併後會自動部署到使用者放照片的 Cloudflare，所以每個 PR 都要能直接部署，資料庫的變更要能套用在已經有照片的圖庫上。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
 
