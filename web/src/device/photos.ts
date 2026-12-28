@@ -257,6 +257,11 @@ export class DevicePhotos {
     if (current.latest.steps.length > 1) return true;
     return this.state.open?.keeping === 'copying' && this.#editor.state.photo !== null;
   }
+  /** Whether the open photo is on the disk with its last step. */
+  get isStored(): boolean {
+    const current = this.#current;
+    return current !== null && current.photo !== null && current.saved === current.latest;
+  }
   #isHeld = false;
   #holdPage(): void {
     const isAtRisk = this.#isAtRisk;

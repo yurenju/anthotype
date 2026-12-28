@@ -29,7 +29,8 @@ const api = {
   },
   switchBackend: (backend: Backend) => editor.switchBackend(backend),
   getState: () => editor.state,
-  getDevice: () => device.state,
+  /** Whether a reload would bring back the open photo with its last step. */
+  isStored: () => device.isStored,
   /** Whether nothing is being opened, closed or built, whatever the result. */
   isIdle: () => !editor.state.busy && !device.state.busy,
   getDraws: () => editor.draws,

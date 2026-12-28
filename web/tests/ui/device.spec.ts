@@ -12,9 +12,8 @@ import {
 } from '../fixtures.ts';
 
 const historyOf = async (page: Page) => (await getState(page)).history;
-/** The original and the first record are written a moment after the photo is shown. */
-const waitUntilStored = (page: Page) =>
-  page.waitForFunction(() => window.__anthotype.getDevice().open?.keeping === 'stored');
+/** The original and every step are written a moment after they are shown. */
+const waitUntilStored = (page: Page) => page.waitForFunction(() => window.__anthotype.isStored());
 
 // What happens when something goes wrong is in the unit tests. This is about
 // the storage, the locks and the history of a real browser.
@@ -35,11 +34,14 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   const before = await historyOf(page);
   expect([before.steps.length, before.current]).toEqual([3, 1]);
 
+  await waitUntilStored(page);
   await page.reload();
   await waitUntilIdle(page);
   expect(await historyOf(page)).toEqual(before);
   await page.keyboard.press('Control+Shift+z');
   expect((await params(page)).exposure).toBe(before.steps[2]?.params.exposure);
+
+  await waitUntilStored(page);
 
   // Another tab says why it cannot be edited there, and takes it over.
   const other = await context.newPage();
