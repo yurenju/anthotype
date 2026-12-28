@@ -1,6 +1,7 @@
 use crate::color::Vec3;
 use crate::look::Look;
 use crate::profile::ColorProfile;
+use crate::shot::Shot;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,4 +88,5 @@ pub struct RawFrame {
     pub info: RawInfo,
     /// One value per photosite, row by row.
     pub samples: Vec<u16>,
+    pub shot: Shot,
 }

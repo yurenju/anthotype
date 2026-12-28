@@ -7,6 +7,12 @@ import type { Size } from './view.ts';
 /** Of the small size. */
 export const SMALL_EDGE = 2048;
 
+/** The choice about the place, on this device. Without it, there is none in a file. */
+const PLACE_KEY = 'anthotype.export-place';
+
+/** Chrome on Android refuses to share more, and only says so afterwards. */
+const MAX_SHARED_BYTES = 50 * 1024 * 1024;
+
 export type ExportSize = 'full' | 'small';
 
 export interface ExportState {
@@ -14,12 +20,20 @@ export interface ExportState {
   size: ExportSize;
   /** What the sizes are for this photo. Small is null when full is not larger. */
   sizes: { full: Size; small: Size | null };
+  /** Whether the original says where it was taken. */
+  hasPlace: boolean;
+  /** Whether someone wants the place in the file. */
+  wantsPlace: boolean;
   /** From 0 to 1. */
   progress: number;
   /** Until the piece that is being computed is over. */
   cancelling: boolean;
   problem: ErrorCode | null;
-  file: { name: string; content: Blob } | null;
+  file: File | null;
+  /** Whether the system can hand the file to another app. */
+  canShare: boolean;
+  /** After sharing went wrong. Changing one's mind is not that. */
+  shareFailed: boolean;
   /** Whether the file was handed to the downloads. */
   saved: boolean;
 }
@@ -28,10 +42,14 @@ const NOTHING: ExportState = {
   step: 'closed',
   size: 'full',
   sizes: { full: { width: 0, height: 0 }, small: null },
+  hasPlace: false,
+  wantsPlace: false,
   progress: 0,
   cancelling: false,
   problem: null,
   file: null,
+  canShare: false,
+  shareFailed: false,
   saved: false,
 };
 
@@ -53,15 +71,23 @@ export function describeProblem(code: ErrorCode, canShrink: boolean): string {
   return `${reason}。調整都還在，${next}。`;
 }
 
+/** What the browser does with a finished file. Unit tests replace it. */
+export interface ExportSurroundings {
+  save(file: File): void;
+  canShare(file: File): boolean;
+  /** Rejects with an AbortError when someone closes the menu. */
+  share(file: File): Promise<void>;
+}
+
 /** The steps from choosing a size to a saved file. */
 export class Exporter {
   readonly store = new Store<ExportState>(NOTHING);
   readonly #editor: Editor;
-  readonly #save: (content: Blob, name: string) => void;
+  readonly #around: ExportSurroundings;
 
-  constructor(editor: Editor, save: (content: Blob, name: string) => void) {
+  constructor(editor: Editor, around: ExportSurroundings) {
     this.#editor = editor;
-    this.#save = save;
+    this.#around = around;
   }
 
   get state(): ExportState {
@@ -80,7 +106,13 @@ export class Exporter {
     const full = this.#editor.exportSize(null);
     const isLarger = Math.max(full.width, full.height) > SMALL_EDGE;
     const small = isLarger ? this.#editor.exportSize(SMALL_EDGE) : null;
-    this.store.set({ ...NOTHING, step: 'choose', sizes: { full, small } });
+    this.store.set({
+      ...NOTHING,
+      step: 'choose',
+      sizes: { full, small },
+      hasPlace: this.#editor.hasPlace,
+      wantsPlace: localStorage.getItem(PLACE_KEY) === 'yes',
+    });
   }
 
   /** Also throws the file away. An export has to be cancelled first. */
@@ -92,12 +124,19 @@ export class Exporter {
     this.store.set({ size });
   }
 
+  /** Also counts for the next photos, until it is changed. */
+  setWantsPlace(wantsPlace: boolean): void {
+    localStorage.setItem(PLACE_KEY, wantsPlace ? 'yes' : 'no');
+    this.store.set({ wantsPlace });
+  }
+
   /** With `saveAtOnce`, nobody has to press a button for the finished file. */
   async start(saveAtOnce: boolean): Promise<void> {
     if (!this.isOpen || this.state.step === 'running') return;
     this.store.set({ step: 'running', progress: 0, cancelling: false, problem: null });
     const result = await this.#editor.tryExport({
       longEdge: this.state.size === 'small' ? SMALL_EDGE : null,
+      withPlace: this.state.wantsPlace,
       onProgress: (progress) => this.store.set({ progress }),
       isCancelled: () => this.state.cancelling,
     });
@@ -116,7 +155,9 @@ export class Exporter {
       return;
     }
     const name = exportName(this.#editor.fileName);
-    this.store.set({ step: 'done', file: { name, content: result.value } });
+    const file = new File([result.value], name, { type: result.value.type });
+    const canShare = file.size <= MAX_SHARED_BYTES && this.#around.canShare(file);
+    this.store.set({ step: 'done', file, canShare });
     if (saveAtOnce) this.save();
   }
 
@@ -133,7 +174,23 @@ export class Exporter {
   save(): void {
     const { file } = this.state;
     if (!file) return;
-    this.#save(file.content, file.name);
-    this.store.set({ saved: true });
+    this.#around.save(file);
+    this.store.set({ saved: true, shareFailed: false });
+  }
+
+  /** Opens the menu of the system with other apps. */
+  async share(): Promise<void> {
+    const { file } = this.state;
+    if (!file) return;
+    this.store.set({ shareFailed: false });
+    try {
+      await this.#around.share(file);
+    } catch (thrown) {
+      const name = thrown instanceof Error ? thrown.name : '';
+      // The menu was closed, or is still open from the press before.
+      if (name === 'AbortError' || name === 'InvalidStateError') return;
+      this.#editor.recordBug(new Error(`sharing failed: ${name}`));
+      if (this.state.file === file) this.store.set({ shareFailed: true });
+    }
   }
 }

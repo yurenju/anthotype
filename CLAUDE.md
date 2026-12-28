@@ -36,7 +36,7 @@
 
 - `crates/frame`：解碼器和引擎共用的型別、色彩計算、錯誤代碼。
 - `crates/engine`：引擎和 WGSL 著色器。不依賴瀏覽器，也不讀檔案。
-- `crates/export`：用引擎把照片一塊一塊算完，寫成 JPEG。
+- `crates/export`：用引擎把照片一塊一塊算完，寫成 JPEG，加上拍攝資料。
 - `crates/raw`：把 RAW 檔變成引擎要的資料，用 rawler 解碼，再補上它沒讀的 DNG 欄位。
 - `crates/samples`：產生合成 RAW。
 - `crates/cli`：命令列工具 `anthotype`。

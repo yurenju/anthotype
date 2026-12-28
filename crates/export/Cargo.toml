@@ -14,6 +14,7 @@ jpeg-encoder = "0.7.1"
 [dev-dependencies]
 anthotype-raw.workspace = true
 anthotype-samples.workspace = true
+kamadak-exif = "0.6"
 image = { workspace = true, features = ["jpeg"] }
 moxcms = "0.8"
 pollster.workspace = true

@@ -1,14 +1,14 @@
 import { Editor, type State } from './editor.ts';
 import { Exporter } from './export.ts';
 import { type Light, usableLight } from './params.ts';
-import { saveFile } from './save-file.ts';
+import { canShare, saveFile, shareFile } from './save-file.ts';
 import { Soak } from './soak.ts';
 import { Store, useStore } from './store.ts';
 
 /** What all components share. There is one page with one photo. */
 export const editor = new Editor();
 export const soak = new Soak(editor);
-export const exporter = new Exporter(editor, saveFile);
+export const exporter = new Exporter(editor, { save: saveFile, canShare, share: shareFile });
 
 const toast = new Store<{ text: string | null }>({ text: null });
 let toastTimer: ReturnType<typeof setTimeout> | undefined;

@@ -20,8 +20,18 @@ export interface RawInfo {
   warnings: string[];
 }
 
+/**
+ * `Shot` in crates/frame/src/shot.rs, for an exported file. It has the place, so
+ * it must stay out of the state, the console and errors.
+ */
+export interface Shot {
+  place: unknown;
+  [field: string]: unknown;
+}
+
 export interface Raw {
   info: RawInfo;
+  shot: Shot;
   /** All of `RawInfo`, in the form the engine reads. */
   infoJson: string;
   samples: Uint16Array<ArrayBuffer>;
@@ -58,10 +68,10 @@ async function tryDecode(
 export async function tryDecodeRaw(file: Blob, onReady?: () => void): Promise<Result<Raw>> {
   const reply = await tryDecode({ file }, onReady);
   if (!reply.ok) return reply;
-  const { info: infoJson, samples } = reply.value as RawReply;
+  const { info: infoJson, shot, samples } = reply.value as RawReply;
   // The look holds megabytes of tables that only the engine needs.
   const { look: _, ...info } = JSON.parse(infoJson);
-  return ok({ info, infoJson, samples });
+  return ok({ info, infoJson, shot: JSON.parse(shot), samples });
 }
 
 /** A PNG, at most `longEdge` long. Browsers cannot read TIFF. */
