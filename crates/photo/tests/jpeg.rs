@@ -213,6 +213,10 @@ fn all_ways_to_compute_the_picture_agree() {
     engine.start_closeup(view).unwrap();
     let row = photo.info.row();
     while let Some(rows) = engine.next_closeup().unwrap() {
+        // The GPU is still busy with the last piece.
+        if rows.is_empty() {
+            continue;
+        }
         let samples = anthotype_frame::Samples::from(&photo.samples);
         let part = samples.part(rows.start as usize * row..rows.end as usize * row);
         engine.compute_closeup(part).unwrap();

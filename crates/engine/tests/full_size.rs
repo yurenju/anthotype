@@ -587,6 +587,10 @@ fn close_up(engine: &mut Engine, info: &PhotoInfo, samples: Samples, area: Rect)
     };
     engine.start_closeup(view).unwrap();
     while let Some(rows) = engine.next_closeup().unwrap() {
+        // The GPU is still busy with the last piece.
+        if rows.is_empty() {
+            continue;
+        }
         let [from, to] = [rows.start, rows.end].map(|y| y as usize * info.row());
         engine.compute_closeup(samples.part(from..to)).unwrap();
     }
