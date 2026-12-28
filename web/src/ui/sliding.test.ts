@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function slider(id: string, width = 200) {
-  const all = [...LIGHT, ...COLOR, ...EFFECTS, mixAdjustment('blue', 'luminance')];
+  const all = [...LIGHT, ...COLOR.raw, ...EFFECTS, mixAdjustment('blue', 'luminance')];
   const adjustment = all.find((one) => one.id === id) as Adjustment;
   const state = newSliding();
   // New ones for every event, like after every render.

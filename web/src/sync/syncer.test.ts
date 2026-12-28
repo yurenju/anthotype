@@ -12,7 +12,7 @@ let phone: Machine;
 let computer: Machine;
 beforeEach(() => {
   mock.method(console, 'warn', () => {});
-  Object.assign(file, { problem: null, before: null });
+  Object.assign(file, { problem: null, before: null, kind: 'raw' });
   cloud = new FakeCloud();
   phone = new Machine(cloud, 'phone-1', 'phone');
   computer = new Machine(cloud, 'computer-1', 'computer');
@@ -55,6 +55,79 @@ test('every step gets to the cloud, and to the next device', async () => {
   await computer.wait(5000);
   assert.equal(cloud.count(PUT), sent);
   assert.equal(other.isSynced('a.dng'), true);
+});
+
+test('the steps of an image get to the next device too', async () => {
+  file.kind = 'image';
+  addToLibrary(cloud, 'b.jpg');
+  const page = await phone.visit();
+  await page.open('b.jpg');
+  await page.edit(0.5);
+  assert.equal(page.isSynced('b.jpg'), true);
+  const other = await computer.visit();
+  await other.open('b.jpg', true);
+  assert.deepEqual(other.steps, ['打開照片', '曝光 0.5']);
+  // They begin like those of an image and not of a RAW.
+  assert.equal(other.tab.editor.state.history.steps[0]?.params.sharpen, 0);
+  assert.equal(computer.photo('b.jpg').photo.kind, 'image');
+  await other.edit(1);
+  await page.return();
+  assert.deepEqual(page.steps, ['打開照片', '曝光 0.5', '曝光 1']);
+});
+
+test('steps from the edit page are sent, but those of a RAW and an image never mix', async () => {
+  // Both files belong to the same photo in the library.
+  addToLibrary(cloud, 'a.jpg', 'a.dng');
+  const page = await phone.visit();
+  const edits = await phone.open();
+  file.kind = 'image';
+  await edits.choose('a.jpg');
+  await edits.edit(0.5);
+  await phone.wait(60_000);
+  assert.equal(page.isSynced('a.jpg'), true);
+  file.kind = 'raw';
+  await edits.choose('a.dng');
+  await edits.edit(1);
+  await phone.wait(60_000);
+  assert.deepEqual(inCloud(), ['打開照片', '曝光 0.5']);
+  assert.equal(page.problem('a.dng'), 'EDITS_OF_OTHER_FILE');
+  // Nothing is lost, and nobody goes on with them in the library.
+  assert.deepEqual(edits.steps, ['打開照片', '曝光 1']);
+  void edits.photos.close();
+  await settled();
+  for (const tab of [page, await computer.visit()]) {
+    const opened = await tab.open('a.dng');
+    assert.equal(!opened.ok && opened.error.code, 'EDITS_OF_OTHER_FILE');
+  }
+});
+
+test('photos whose other file was edited hold up no other', async () => {
+  const page = await phone.visit();
+  cloud.isOnline = false;
+  const names = ['1', '2', '3', '4'].map((name) => `${name}.dng`);
+  for (const name of ['a.dng', ...names]) {
+    await page.open(name);
+    await page.edit(1);
+    await phone.wait(1000);
+  }
+  cloud.isOnline = true;
+  const other = await computer.visit();
+  file.kind = 'image';
+  for (const name of names) {
+    const jpg = name.replace('dng', 'jpg');
+    addToLibrary(cloud, name);
+    addToLibrary(cloud, jpg, name);
+    await other.open(jpg);
+    await other.edit(1);
+  }
+  // The newest are sent first, and `a.dng` is the oldest.
+  await page.return();
+  assert.equal(page.problem('4.dng'), 'EDITS_OF_OTHER_FILE');
+  assert.equal(page.isSynced('a.dng'), true);
+  // They are not tried again and again.
+  const sent = cloud.requests.length;
+  await phone.wait(20 * 60_000);
+  assert.equal(cloud.requests.length, sent);
 });
 
 test('a photo that was only opened sends nothing', async () => {
@@ -109,6 +182,35 @@ test('when nobody comes back, it tries again by itself, but less and less often'
   stop();
   await phone.wait(31 * 60_000);
   assert.equal(page.isSynced('a.dng'), true);
+});
+
+test('a wait that ends while other photos are sent is not forgotten', async () => {
+  const page = await edited(phone, 0.5);
+  addToLibrary(cloud, 'b.dng');
+  cloud.isOnline = false;
+  await page.edit(1);
+  await page.leave();
+  await page.open('b.dng');
+  await page.edit(1);
+  await page.leave();
+  cloud.isOnline = true;
+  // The first one fails, and the second one takes longer than the wait for that.
+  let requests = 0;
+  const { fetch } = cloud;
+  const slow = Promise.withResolvers<void>();
+  const slowly: typeof fetch = async (path, init) => {
+    if (init?.method !== 'PUT' || !String(path).endsWith('/edits')) return fetch(path, init);
+    if (++requests === 1) return refusal('DATABASE_BUSY', 503);
+    if (requests === 2) await slow.promise;
+    return fetch(path, init);
+  };
+  Object.assign(cloud, { fetch: slowly });
+  await page.return();
+  await phone.wait(10_000);
+  slow.resolve();
+  await settled();
+  await phone.wait(60_000);
+  assert.deepEqual([page.isSynced('a.dng'), page.isSynced('b.dng')], [true, true]);
 });
 
 test('an expired login does not interrupt anyone', async () => {

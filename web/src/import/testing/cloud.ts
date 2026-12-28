@@ -7,6 +7,7 @@ import {
   type AddedFile,
   type AddFiles,
   type CheckFiles,
+  type FileKind,
   type FileState,
   type NewFile,
   partCount,
@@ -18,6 +19,7 @@ interface CloudFile {
   photoId: string;
   name: string;
   size: number;
+  kind: FileKind;
   capturedAt: number | null;
   /** What was announced last. */
   displayable: boolean;
@@ -41,9 +43,11 @@ const bytesOf = async (body: BodyInit | null | undefined) =>
 const isSameSecond = (one: number | null, other: number | null) =>
   one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
 
-/** The steps of one file. */
+/** The steps of one photo. */
 interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more' | 'library'> {
   ids: string[];
+  /** The hash of the one that was edited last. */
+  file: string | null;
   /** Also those that arrived early. */
   contents: Map<string, { id: string }>;
   /** What the library shows of it, or null for the original. */
@@ -133,6 +137,7 @@ export class FakeCloud {
     if (kind === 'files' && !id) return this.#add(json<AddFiles>());
     if (kind === 'files' && action === 'edits') {
       if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
+      if (number !== 'pictures' && this.#isApart(id)) return refusal('EDITS_OF_OTHER_FILE', 409);
       if (number === 'steps') return this.#stageSteps(id, json<SendSteps>());
       if (number) return this.#setPicture(id, number, searchParams, body);
       if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
@@ -173,8 +178,15 @@ export class FakeCloud {
     return Response.json({ files: states, photos });
   }
 
+  /** The steps are for a RAW and this is none, or the other way round. */
+  #isApart(hash: string): boolean {
+    const file = this.files.get(hash);
+    const edited = this.files.get(this.edits.get(file?.photoId ?? '')?.file ?? '');
+    return edited !== undefined && (edited.kind === 'raw') !== (file?.kind === 'raw');
+  }
   #editsOf(hash: string): CloudEdits {
     const none = {
+      file: null,
       revision: 0,
       write: null,
       current: 0,
@@ -189,7 +201,7 @@ export class FakeCloud {
     return edits;
   }
   #readEdits(hash: string, from: number, known: string[]): Response {
-    const { ids, contents, look: _, ...edits } = this.#editsOf(hash);
+    const { ids, contents, look: _, file: __, ...edits } = this.#editsOf(hash);
     const steps = ids.slice(from, from + BATCH).map((id) => contents.get(id));
     const library = this.libraryId;
     const more = from + BATCH < ids.length;
@@ -219,6 +231,7 @@ export class FakeCloud {
       revision: revision + 1,
       ids: next,
       contents: all,
+      file: hash,
     });
     return Response.json({ revision: revision + 1, library, pictured });
   }
@@ -251,11 +264,11 @@ export class FakeCloud {
   }
 
   announce(file: NewFile, importId = 'import'): AddedFile {
-    const { hash, name, size, capturedAt, displayable } = file;
+    const { hash, name, size, kind, capturedAt, displayable } = file;
     const before = this.files.get(hash);
     const photoId = before?.photoId ?? this.#partnerOf(file, importId) ?? file.photoId;
     const stored = before?.stored ?? false;
-    this.files.set(hash, { photoId, name, size, capturedAt, displayable, stored, importId });
+    this.files.set(hash, { photoId, name, size, kind, capturedAt, displayable, stored, importId });
     const photo = this.photos.get(photoId) ?? { thumbnail: null, preview: null };
     this.photos.set(photoId, photo);
     return {

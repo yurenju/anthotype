@@ -32,6 +32,15 @@ test('a TIFF needs our decoder, although it is no RAW', async () => {
   assert.deepEqual([image.width, width, height], [90, 900, 600]);
 });
 
+test('a HEIC is developed, whatever its name is', async () => {
+  const file = new Blob(['\0\0\0\x18ftypheic\0\0\0\0mif1heic']);
+  for (const kind of ['jpeg', 'other'] as const) {
+    const all = programs();
+    assert.equal((await openPicture({ kind, file }, all)).width, 6000);
+    assert.deepEqual(all.used, ['develop']);
+  }
+});
+
 test('a RAW needs the engine, and everything else only the browser', async () => {
   const raw = programs();
   assert.equal((await openPicture({ kind: 'raw', file }, raw)).width, 6000);

@@ -1,6 +1,8 @@
 //! RAW files to frames. rawler unpacks the samples; this crate adds the DNG
 //! fields it leaves out and turns every failure into a fixed error code.
 
+mod directory;
+mod exif;
 mod look;
 mod opcodes;
 mod shot;
@@ -26,6 +28,8 @@ use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+pub use directory::{Directory, Entry};
+pub use exif::read_exif;
 pub use tiff::{TiffPreview, tiff_preview};
 
 const STAGE: &str = "decode";
@@ -65,7 +69,7 @@ fn decode_file(file: Vec<u8>) -> Result<RawFrame> {
     let exif = decoder.raw_metadata(&source, &params);
     let exif = exif.map_or_else(|_| Exif::default(), |metadata| metadata.exif);
     let info = read_info(&*decoder, &image, &exif)?;
-    let shot = read_shot(&image, &exif);
+    let shot = read_shot(Some(&image.make), Some(&image.model), &exif);
     let RawImageData::Integer(samples) = image.data else {
         return Err(unsupported_sensor("floating point samples"));
     };

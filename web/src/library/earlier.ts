@@ -31,17 +31,21 @@ export interface EarlierSurroundings {
   };
 }
 
+const NAMELESS_RAW = { kind: 'raw', displayable: true, label: 'RAW' } as const;
+const NAMELESS_IMAGE = { kind: 'jpeg', displayable: true, label: 'JPG' } as const;
+
 async function toChosen(
-  { name, addedAt }: DevicePhoto,
+  { name, addedAt, kind: edited }: DevicePhoto,
   original: File,
   readMetadata: EarlierSurroundings['readMetadata'],
 ): Promise<ChosenFile> {
   // Its time in OPFS is when it was copied, and its name there says nothing.
   const file = new File([original], name, { lastModified: addedAt });
   const sorted = sortFile(name);
-  // It could be edited, so it is a RAW, whatever its name says.
-  const type =
-    sorted.is === 'photo' ? sorted : ({ kind: 'raw', displayable: true, label: 'RAW' } as const);
+  // It could be edited, whatever its name says. An image without an extension
+  // counts as a JPEG, because the library opens other kinds only by their name.
+  const known = edited === 'image' ? NAMELESS_IMAGE : NAMELESS_RAW;
+  const type = sorted.is === 'photo' ? sorted : known;
   const { kind, displayable, label } = type;
   const metadata = await readMetadata(file).catch(() => null);
   return { ...{ file, name, folder: '', kind, displayable, label }, metadata, known: false };

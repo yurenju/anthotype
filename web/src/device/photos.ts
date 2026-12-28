@@ -26,7 +26,7 @@ import { currentStep, hasNoIds, type History, readHistory } from '../history.ts'
 import type { SaveRequest } from '../import/save.worker.ts';
 import { Saver, type SaveWorker } from '../import/saver.ts';
 import type { Clock } from '../page.ts';
-import { sameParams } from '../params.ts';
+import { type PhotoKind, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
 import type { Look, ShownLook } from '../sync/look.ts';
 import type { Pictures } from '../sync/pictures.ts';
@@ -184,6 +184,8 @@ interface Current {
   chosen: File | null;
   /** The hash of an original that can be downloaded again. */
   inLibrary: string | null;
+  /** As it was decoded. A stored photo has it in its record. */
+  kind: PhotoKind;
   photo: DevicePhoto | null;
   hold: Hold | null;
   /** The steps on the disk. */
@@ -354,6 +356,14 @@ export class DevicePhotos {
   }
   /** Whether it was edited on this device. */
   has = (id: string): boolean => this.state.photos?.some((photo) => photo.id === id) ?? false;
+  /** The first of them that was edited here. */
+  findEdited = async (ids: readonly string[]): Promise<string | undefined> => {
+    // What came before may change it.
+    await this.#queue;
+    const isEdited = (id: string) =>
+      this.state.photos?.some((photo) => photo.id === id && (photo.current ?? 0) > 0);
+    return ids.find(isEdited);
+  };
   /** Whether `open` finds its original. */
   isHere = async (id: string): Promise<boolean> => {
     // What came before may change it.
@@ -691,7 +701,7 @@ export class DevicePhotos {
     }
     const copy = this.state.storageProblem ? null : this.#copy(file);
     const outcome: { is: 'undecoded' | 'known' | 'overtaken' | 'new' } = { is: 'undecoded' };
-    await this.#editor.loadFile(file, async () => {
+    await this.#editor.loadFile(file, async (kind) => {
       const known = copy && (await this.#findSame(file, copy));
       // Someone did not want to wait for it, and has gone back.
       if (!this.#place.isOpen) return null;
@@ -705,8 +715,8 @@ export class DevicePhotos {
         }
       }
       outcome.is = 'new';
-      const beginning = again ? { name, history: again.history } : asNew(file);
-      this.#current = this.#start(beginning.history, file);
+      const beginning = again ? { name, history: again.history } : asNew(file, kind);
+      this.#current = this.#start(beginning.history, kind, file);
       const keeping = copy ? 'copying' : 'temporary';
       const unsaved = copy ? null : 'no-storage';
       this.store.set({ open: { id: null, name, keeping, ...NO_PROBLEMS, unsaved } });
@@ -727,9 +737,9 @@ export class DevicePhotos {
     }
   }
 
-  #start(history: History, chosen: File | null = null): Current {
+  #start(history: History, kind: PhotoKind, chosen: File | null = null): Current {
     return {
-      ...{ chosen, inLibrary: null, photo: null, hold: null },
+      ...{ chosen, inLibrary: null, kind, photo: null, hold: null },
       ...{ saved: null, latest: history, arrived: null, saving: null, pictured: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
@@ -764,7 +774,7 @@ export class DevicePhotos {
     let refusal: AppError | null = null;
     let isAsked = false;
     let isNew = false;
-    await this.#editor.loadFile(file, async () => {
+    await this.#editor.loadFile(file, async (kind) => {
       isAsked = true;
       const hash = await this.#tryHash(file, copy);
       if (!hash.ok) refusal = hash.error;
@@ -781,8 +791,8 @@ export class DevicePhotos {
         if (beginning !== 'gone') return beginning;
       }
       isNew = true;
-      const [history, arrived] = this.#beginWith(cloud) ?? [asNew(file).history, null];
-      this.#current = { ...this.#start(history, file), inLibrary: id, arrived };
+      const [history, arrived] = this.#beginWith(cloud, kind) ?? [asNew(file, kind).history, null];
+      this.#current = { ...this.#start(history, kind, file), inLibrary: id, arrived };
       const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
       this.store.set({
         open: { id, name: file.name, keeping, ...NO_PROBLEMS, unsaved },
@@ -802,9 +812,9 @@ export class DevicePhotos {
   }
 
   /** Null when the cloud has no steps of the photo. */
-  #beginWith(cloud: CloudEdits | null): [History, Arrived] | null {
+  #beginWith(cloud: CloudEdits | null, kind: PhotoKind): [History, Arrived] | null {
     if (!cloud?.history) return null;
-    const history = asNew(new Blob()).history;
+    const history = asNew(new Blob(), kind).history;
     const next = reconcile({ history, editedAt: 0, sync: null }, cloud, this.#editor.author);
     if (!next.history) return null;
     return [next.history, { ...next, history: next.history, before: versionOf(null) }];
@@ -884,7 +894,13 @@ export class DevicePhotos {
       }
     } else void copy?.discard();
     const inLibrary = isLibrary ? id : null;
-    this.#current = { ...this.#start(history), inLibrary, photo, hold, saved: history };
+    this.#current = {
+      ...this.#start(history, photo.kind ?? 'raw'),
+      inLibrary,
+      photo,
+      hold,
+      saved: history,
+    };
     this.#present(id, { apart });
     return { name: photo.name, history };
   }
@@ -993,6 +1009,7 @@ export class DevicePhotos {
     const blank: DevicePhoto = {
       ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
       ...{ addedAt: now, openedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
+      ...(current.kind === 'image' && { kind: current.kind }),
     };
     const photo = withSteps(blank, history, arrived, now);
     // There is nothing to send.

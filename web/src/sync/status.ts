@@ -46,6 +46,10 @@ const WAITING: { [code in ErrorCode]?: Omit<SyncText, 'icon'> } = {
   OFFLINE: { text: '等網路，先存在這裡', short: '等網路同步' },
   LOGIN_REQUIRED: { text: '登入後同步', needsLogin: true },
   FILE_UNKNOWN: { text: '等照片上傳，先存在這裡', short: '等照片上傳' },
+  EDITS_OF_OTHER_FILE: {
+    text: '雲端修的是同一張照片的另一個檔案，這些步驟只留在這裡',
+    short: '只留在這裡',
+  },
   EDITS_TOO_NEW: { text: '更新頁面後才能同步' },
 };
 const REFUSED = { text: '雲端沒有收下，等一下再送', short: '等一下再同步' };

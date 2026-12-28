@@ -91,7 +91,7 @@ test('a slider changes one amount of one mask, and names it', () => {
     groups.map((group) => group.map(({ label }) => label).join(' ')),
     ['曝光 對比 亮部 陰影 白色 黑色', '色溫 色調 飽和度', '紋理 清晰度 去朦朧'],
   );
-  const light = { temperature: 5000, tint: 0 };
+  const light = { kind: 'raw' as const, temperature: 5000, tint: 0 };
   for (const adjustment of groups.flat()) {
     const next = adjustment.set(params, -3, light);
     assert.equal(adjustment.get(next, light), -3);

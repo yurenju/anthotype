@@ -2,13 +2,35 @@ import type { ErrorCode } from '../../shared/errors.ts';
 
 /** What the page shows for each error: what happened, and what to do now. */
 export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
-  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選相機或手機拍的 RAW。' },
+  RAW_UNSUPPORTED: {
+    title: '不支援這個檔案',
+    text: '請選 RAW、JPG、HEIC、TIFF、PNG、WebP 或 AVIF。',
+  },
   RAW_SENSOR_UNSUPPORTED: {
     title: '還不支援這種感光元件',
     text: '例如 Fujifilm 的 X-Trans。請選其他相機拍的 RAW。',
   },
-  RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的 RAW。' },
-  IMAGE_TOO_LARGE: { title: '照片太大', text: '照片超過這台裝置能處理的大小。' },
+  RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
+  IMAGE_UNSUPPORTED: {
+    title: '還不能修這種圖檔',
+    text: '目前可以修 RAW，以及大部分的 JPG、HEIC、TIFF、PNG、WebP 和 AVIF。',
+  },
+  IMAGE_COLORS_UNSUPPORTED: {
+    title: '不能修 CMYK 的照片',
+    text: '這是印刷用的色彩。請先用其他軟體轉成 RGB，再打開。',
+  },
+  IMAGE_CORRUPT: {
+    title: '讀不出照片',
+    text: '檔案內容損壞。請重新複製一份，或選別的照片。',
+  },
+  IMAGE_NOT_DECODED: {
+    title: '瀏覽器打不開這張照片',
+    text: '這個瀏覽器可能不支援 AVIF，或檔案損壞了。請換一個瀏覽器，或重新複製檔案。',
+  },
+  IMAGE_TOO_LARGE: {
+    title: '照片太大',
+    text: '照片超過能處理的大小。可以先用其他軟體縮小，再打開。',
+  },
   GPU_UNAVAILABLE: {
     title: '不能用這個後端',
     text: '這台裝置或瀏覽器不支援。可以從選單換另一個後端。',
@@ -28,7 +50,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     text: '這台相機算不出這種光線，畫面停在上一組。',
   },
   GPU_FAILED: { title: '算圖失敗', text: '調整還在，可以再試一次。' },
-  NO_IMAGE: { title: '沒有照片', text: '請選一張 RAW。' },
+  NO_IMAGE: { title: '沒有照片', text: '請選一張照片。' },
   NOT_FOUND: { title: '找不到', text: '可能已經換了位置。請重新整理再試一次。' },
   DATABASE_FAILED: {
     title: '雲端資料庫沒有回應',
@@ -78,6 +100,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '另一台裝置也改過這張照片',
     text: '兩邊的步驟都會留著，等一下會自動同步。',
   },
+  EDITS_OF_OTHER_FILE: {
+    title: '這張照片修的是另一個檔案',
+    text: '同一張照片的 RAW 和一般圖檔，目前只能修其中一個。請從圖庫再打開一次。',
+  },
   EDITS_INCOMPLETE: { title: '有些步驟沒有送到', text: '等一下會自動再送一次。' },
   LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
   CLOUD_UNAVAILABLE: {
@@ -120,6 +146,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   PROGRAM_NOT_LOADED: {
     title: '程式沒有載入',
     text: '請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
+  },
+  DECODER_NOT_LOADED: {
+    title: '還不能打開 HEIC',
+    text: '第一次打開 HEIC 時，要連上網路下載需要的程式，之後離線也能用。請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
   },
   IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },

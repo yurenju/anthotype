@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Adjustment, COLOR, DETAIL, LIGHT, snap } from './adjustments.ts';
-import { defaultParams } from './params.ts';
+import { type AsShot, defaultParams, initialParams } from './params.ts';
 
-const asShot = { temperature: 5503.7, tint: 9.2 };
-const find = (id: string) =>
-  [...LIGHT, ...COLOR, ...DETAIL].find((adjustment) => adjustment.id === id) as Adjustment;
+const asShot: AsShot = { kind: 'raw', temperature: 5503.7, tint: 9.2 };
+const image: AsShot = { kind: 'image', temperature: 0, tint: 0 };
+const find = (id: string, { kind } = asShot) =>
+  [...LIGHT, ...COLOR[kind], ...DETAIL].find((adjustment) => adjustment.id === id) as Adjustment;
 
 test('values stay on the steps and inside the range', () => {
   assert.equal(snap(find('exposure'), 0.149), 0.15);
@@ -47,4 +48,23 @@ test('both sliders back at the shot means no edit', () => {
   assert.equal(params.whiteBalance.mode, 'custom');
   params = tint.set(params, tint.initial(asShot), asShot);
   assert.deepEqual(params, defaultParams());
+});
+
+test('an image has no light, so its sliders count from zero', () => {
+  const temperature = find('temperature', image);
+  const start = initialParams('image');
+  assert.deepEqual(
+    [temperature.min, temperature.max, temperature.get(start, image)],
+    [-100, 100, 0],
+  );
+  assert.equal(temperature.format(20), '+20');
+  const warmer = temperature.set(start, 20, image);
+  assert.deepEqual(warmer.whiteBalance, { mode: 'relative', temperature: 20, tint: 0 });
+  assert.equal(temperature.get(warmer, image), 20);
+  assert.deepEqual(temperature.set(warmer, 0, image), start);
+});
+
+test('sharpening starts at 0 for an image', () => {
+  assert.equal(find('sharpen').initial(image), 0);
+  assert.equal(initialParams('image').sharpen, 0);
 });

@@ -15,6 +15,7 @@ const around: LogOutSurroundings = {
     tryPlanLeaving: async () => plan,
     forget: async (ids) => void done.push(`forget ${ids.join()}`),
   },
+  problems: () => new Map(),
   tryLogOut: async () => {
     done.push('log out');
     return answer;
@@ -24,7 +25,7 @@ const around: LogOutSurroundings = {
 beforeEach(() => {
   mock.method(console, 'warn', () => {});
   done = [];
-  plan = ok({ ids: ['a', 'b'], unsynced: 0, notStored: 0 });
+  plan = ok({ ids: ['a', 'b'], unsynced: 0, apart: 0, notStored: 0 });
   answer = ok(null);
 });
 
@@ -34,12 +35,19 @@ test('when everything is in the cloud, a logout asks nothing', async () => {
 });
 
 test('someone is told what stays before anything happens', async () => {
-  plan = ok({ ids: ['a'], unsynced: 2, notStored: 1 });
-  const staying = { unsynced: 2, notStored: 1, unsent: 0, isUnsure: false };
+  plan = ok({ ids: ['a'], unsynced: 2, apart: 0, notStored: 1 });
+  const staying = { unsynced: 2, apart: 0, notStored: 1, unsent: 0, isUnsure: false };
   assert.deepEqual(await tryLeave(around, 0, false), ok(staying));
   assert.deepEqual(done, []);
   assert.deepEqual(await tryLeave(around, 0, true), ok(null));
   assert.deepEqual(done, ['forget a', 'log out', 'clear']);
+});
+
+test('steps that the cloud never takes are named as well', async () => {
+  plan = ok({ ids: [], unsynced: 0, apart: 1, notStored: 0 });
+  const left = await tryLeave(around, 0, false);
+  assert.equal(left.ok && left.value?.apart, 1);
+  assert.deepEqual(done, []);
 });
 
 test('photos of an import that are still on their way count too', async () => {

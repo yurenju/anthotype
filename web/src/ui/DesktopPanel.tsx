@@ -1,7 +1,7 @@
 import { CircleDashed, Crop, SlidersVertical } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
-import { editor, exporter, useEditor } from '../app.ts';
+import { editor, exporter, useEditor, usePhotoKind } from '../app.ts';
 import { useDetailOpen } from '../zoom.ts';
 import { ColorMixPanel } from './ColorMix.tsx';
 import { DesktopCropPanel } from './CropPanel.tsx';
@@ -75,6 +75,7 @@ function ModeSwitch({ mode }: { mode: Mode }) {
 }
 
 function Adjustments({ isOpen }: { isOpen: boolean }) {
+  const kind = usePhotoKind();
   const [isDetailOpen, setDetailOpen] = useState(true);
   useDetailOpen(isDetailOpen && isOpen);
   return (
@@ -85,7 +86,7 @@ function Adjustments({ isOpen }: { isOpen: boolean }) {
         ))}
       </Group>
       <Group title="顏色">
-        {COLOR.map((adjustment) => (
+        {COLOR[kind].map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
         {/* Not kept either, like the curve. */}

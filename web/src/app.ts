@@ -1,8 +1,8 @@
 import { DevicePhotos, type DeviceState } from './device/photos.ts';
-import { Editor, type State } from './editor.ts';
+import { Editor, kindOf, type State } from './editor.ts';
 import { Exporter } from './export.ts';
 import { Offline, type OfflineState } from './offline/offline.ts';
-import { type Light, usableLight } from './params.ts';
+import { type AsShot, usableLight } from './params.ts';
 import { canShare, saveFile, shareFile } from './save-file.ts';
 import { Soak } from './soak.ts';
 import { Store, useStore } from './store.ts';
@@ -61,9 +61,11 @@ export const useCanExport = (): boolean => {
   return useCanEdit() && !hasError;
 };
 
-/** The light of the shot, or a normal one without a photo. */
-export const asShotLight = ({ photo }: State): Light =>
-  usableLight({
-    temperature: photo?.asShotTemperature ?? 5500,
-    tint: photo?.asShotTint ?? 0,
-  });
+/** Where the white balance starts: the light of the shot, or a normal one without a photo. */
+export function asShotLight({ photo }: State): AsShot {
+  if (photo?.kind === 'image') return { kind: 'image', temperature: 0, tint: 0 };
+  const { asShotTemperature: temperature = 5500, asShotTint: tint = 0 } = photo ?? {};
+  return { kind: 'raw', ...usableLight({ temperature, tint }) };
+}
+
+export const usePhotoKind = () => useEditor(kindOf);

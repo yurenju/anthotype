@@ -6,6 +6,7 @@ import { kept } from '../../library/kept.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
+import { syncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
@@ -95,7 +96,8 @@ function LogOut() {
   const logOut = async () => {
     setRunning(true);
     setError(null);
-    const around = { kept, tryLogOut, clear: () => library.clear() };
+    const problems = () => syncing.get().problems;
+    const around = { kept, problems, tryLogOut, clear: () => library.clear() };
     const left = await tryLeave(around, unsent, staying !== null);
     setRunning(false);
     if (left.ok) setStaying(left.value);
@@ -120,7 +122,7 @@ function LogOut() {
   );
 }
 
-function describeStaying({ unsent, unsynced, notStored, isUnsure }: Staying): string[] {
+function describeStaying({ unsent, unsynced, apart, notStored, isUnsure }: Staying): string[] {
   const texts = [];
   if (unsent > 0) {
     texts.push(`還有 ${unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。`);
@@ -128,6 +130,11 @@ function describeStaying({ unsent, unsynced, notStored, isUnsure }: Staying): st
   if (unsynced > 0) {
     texts.push(
       `還有 ${unsynced} 張照片的修改沒有同步。登出後它們會留在這台裝置，再登入才會接著送。`,
+    );
+  }
+  if (apart > 0) {
+    texts.push(
+      `有 ${apart} 張照片，雲端修的是同一張的另一個檔案。這裡的步驟不會同步，登出後只留在這台裝置。`,
     );
   }
   if (notStored > 0) {

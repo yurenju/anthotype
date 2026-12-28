@@ -5,6 +5,7 @@ import {
   customLight,
   DEFAULT_CROP,
   defaultParams,
+  initialParams,
   knowsParams,
   sameParams,
 } from './params.ts';
@@ -12,15 +13,18 @@ import {
 test('the sliders start from the shot, inside the range of the engine', () => {
   const params = defaultParams();
   const candle = { temperature: 1900, tint: -170 };
-  assert.deepEqual(customLight(params, candle), { temperature: 2000, tint: -150 });
+  assert.deepEqual(customLight(params, { kind: 'raw', ...candle }), {
+    temperature: 2000,
+    tint: -150,
+  });
   const daylight = { temperature: 5503.7, tint: 9.2 };
-  assert.deepEqual(customLight(params, daylight), daylight);
+  assert.deepEqual(customLight(params, { kind: 'raw', ...daylight }), daylight);
 });
 
 test('a custom light replaces the shot', () => {
   const light = { temperature: 4000, tint: 5 };
   const params = { ...defaultParams(), whiteBalance: { mode: 'custom' as const, ...light } };
-  assert.deepEqual(customLight(params, { temperature: 6000, tint: 0 }), light);
+  assert.deepEqual(customLight(params, { kind: 'raw', temperature: 6000, tint: 0 }), light);
 });
 
 test('what is missing in parameters from outside is no edit, as for the engine', () => {
@@ -159,4 +163,11 @@ test('a mix from outside gets its missing colors and values, in the usual order'
     colorMix: { ...colorMix, blue: { hue: 0, saturation: 0, luminance: -20 } },
   };
   assert.ok(sameParams(completeParams({ ...old, colorMix: mixed }), expected));
+});
+
+test('the white balance of an image is stored and comes back', () => {
+  const whiteBalance = { mode: 'relative' as const, temperature: -30, tint: 12 };
+  const params = { ...initialParams('image'), whiteBalance };
+  assert.ok(knowsParams(JSON.parse(JSON.stringify(params))));
+  assert.deepEqual(completeParams(params), params);
 });

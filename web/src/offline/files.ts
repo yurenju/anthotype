@@ -5,7 +5,11 @@
 //   all of its files are there.
 // - A new version is stored while the old one is in use. The browser starts it
 //   when no page uses the old one anymore, and then the old files go.
+// - The decoder for HEIC is not among them. Once someone has needed it, every
+//   version brings its own, see ../heic.ts.
 // - Everything else, such as the library and the API, is not touched.
+
+import { downloadHeicDecoder, heicCacheName } from '../heic.ts';
 
 /** One build of the edit page. Addresses are relative to the folder of the worker. */
 export interface Version {
@@ -16,6 +20,8 @@ export interface Version {
   named: string[];
   /** Everything that the page may load. The names change with the content. */
   files: string[];
+  /** The decoder for HEIC, which only some people need. */
+  heic: string;
 }
 
 /** From the page. The answer is whether it worked. */
@@ -56,6 +62,7 @@ export class OfflineFiles {
   readonly #pages: Set<string>;
   readonly #files: Set<string>;
   readonly #named: string[];
+  readonly #heic: string;
 
   constructor(version: Version, around: FilesSurroundings) {
     const locate = (file: string) => new URL(file, around.address).href;
@@ -66,17 +73,39 @@ export class OfflineFiles {
     this.#pages = new Set(version.pages.map(locate));
     this.#files = new Set(version.files.map(locate));
     this.#named = version.named;
+    this.#heic = locate(version.heic);
   }
 
   /** Stores what is missing. Throws when something could not be stored. */
   async store(): Promise<void> {
     const cache = await this.#around.caches.open(this.#cache);
+    if (await this.#lacksHeic()) await this.#storeHeic();
     await Promise.all(
       [this.#page, ...this.#files].map(async (address) => {
         if (await cache.match(address, ANY_HEADERS)) return;
         await cache.put(address, await this.#load(address));
       }),
     );
+  }
+
+  /** Null when nobody has opened a HEIC on this device. */
+  async #heicCache(): Promise<Cache | null> {
+    const { caches } = this.#around;
+    const name = heicCacheName(this.#heic);
+    return (await caches.keys()).includes(name) ? caches.open(name) : null;
+  }
+
+  /** Only the one of another version is there. */
+  async #lacksHeic(): Promise<boolean> {
+    const cache = await this.#heicCache();
+    if (!cache || (await cache.keys()).length === 0) return false;
+    return !(await cache.match(this.#heic, ANY_HEADERS));
+  }
+
+  async #storeHeic(): Promise<void> {
+    const cache = await this.#heicCache();
+    const { answer } = await downloadHeicDecoder(this.#heic, this.#around.fetch);
+    await cache?.put(this.#heic, this.#check(this.#heic, answer));
   }
 
   async #load(address: string): Promise<Response> {
@@ -99,6 +128,7 @@ export class OfflineFiles {
   }
 
   async #isComplete(): Promise<boolean> {
+    if (await this.#lacksHeic()) return false;
     const cache = await this.#around.caches.open(this.#cache);
     const found = await Promise.all(
       [this.#page, ...this.#files].map((address) => cache.match(address, ANY_HEADERS)),
@@ -112,6 +142,13 @@ export class OfflineFiles {
     const names = await caches.keys();
     const old = names.filter((name) => name.startsWith(this.#prefix) && name !== this.#cache);
     await Promise.all(old.map((name) => caches.delete(name)));
+    // Someone may have opened the first HEIC while this version was waiting. Then the
+    // old decoder stays as a sign that the new one is needed, and `prepare` gets it.
+    const heic = await this.#heicCache();
+    if (heic && !(await this.#lacksHeic())) {
+      const others = (await heic.keys()).filter(({ url }) => url !== this.#heic);
+      await Promise.all(others.map((request) => heic.delete(request)));
+    }
     // The first page was opened without this worker. From now on it loads the
     // rest of its files from here.
     await claimPages();

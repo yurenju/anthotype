@@ -318,3 +318,15 @@ test('a photo that nobody knows is gone, unless this device cannot say', async (
   await device.settle();
   assert.equal(all.show(unknown).state, 'gone');
 });
+
+test('the cloud can be asked again about a photo that is known', async () => {
+  const all = setUp();
+  await all.look(A);
+  const asked = () => all.cloud.count(/^GET \/api\/photos/);
+  const before = asked();
+  all.loader.reload(A);
+  assert.equal(all.loader.store.get().opened.get(A)?.state, 'loading');
+  await all.device.settle();
+  assert.equal(asked(), before + 1);
+  assert.equal(all.loader.store.get().opened.get(A)?.state, 'done');
+});

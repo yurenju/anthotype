@@ -21,6 +21,7 @@ import { ok, type Result } from '../../../shared/result.ts';
 import { json, type trySend } from '../cloud/api.ts';
 import type { Pictures } from '../sync/pictures.ts';
 import { isSynced } from '../sync/state.ts';
+import type { SyncStatus } from '../sync/status.ts';
 import type { DeviceSurroundings } from './photos.ts';
 import { type DevicePhoto, isUnderstood, type Records, tryListFiles } from './records.ts';
 
@@ -45,6 +46,8 @@ export interface Leaving {
   ids: string[];
   /** Photos whose last steps are only here. */
   unsynced: number;
+  /** Those that the cloud never takes, because it has steps of another file of the photo. */
+  apart: number;
   /** Edited photos whose original is only here, or on its way. */
   notStored: number;
 }
@@ -105,21 +108,23 @@ export class KeptOriginals {
     return 0;
   };
 
-  /** What a logout would do. */
-  async tryPlanLeaving(): Promise<Result<Leaving>> {
+  /** What a logout would do. `problems`: why the sync has not sent something. */
+  async tryPlanLeaving(problems: SyncStatus['problems']): Promise<Result<Leaving>> {
     const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return listed;
     const states = await this.#tryAsk(listed.value);
     if (!states.ok) return states;
     // An older copy of the database may have come back, without the last steps.
-    const sent = listed.value.find(({ sync }) => sync?.write);
-    const library = sent ? await this.#tryAskForLibrary(sent) : ok(null);
+    const stored = listed.value.filter(({ id }) => states.value.get(id) === 'stored');
+    const library = await this.#tryAskForLibrary(stored);
     if (!library.ok) return library;
     const isElsewhere = ({ sync }: DevicePhoto) =>
       Boolean(sync?.write) && sync?.library !== library.value;
-    const leaving: Leaving = { ids: [], unsynced: 0, notStored: 0 };
+    const leaving: Leaving = { ids: [], unsynced: 0, apart: 0, notStored: 0 };
     for (const photo of listed.value) {
       if (states.value.get(photo.id) !== 'stored') leaving.notStored++;
+      else if (!hasSyncedSteps(photo) && problems.get(photo.id) === 'EDITS_OF_OTHER_FILE')
+        leaving.apart++;
       else if (!hasSyncedSteps(photo) || isElsewhere(photo) || (await this.#hasNewPicture(photo)))
         leaving.unsynced++;
       else leaving.ids.push(photo.id);
@@ -163,14 +168,19 @@ export class KeptOriginals {
     }
   }
 
-  /** The id of the library that the cloud has now. */
-  async #tryAskForLibrary({ id, sync }: DevicePhoto): Promise<Result<string | null>> {
-    // Without the steps, because this device has them.
-    const path = `${editsPath(id)}?from=0&known=${sync?.write}`;
-    const batch = await this.#around.send<EditsBatch>(path);
-    // Without the photo, all of them are asked about its original anyway.
-    if (!batch.ok && batch.error.code === 'FILE_UNKNOWN') return ok(null);
-    return batch.ok ? ok(batch.value.library) : batch;
+  /** The id of the library that the cloud has now. Null when it does not say it for any photo. */
+  async #tryAskForLibrary(photos: readonly DevicePhoto[]): Promise<Result<string | null>> {
+    for (const { id, sync } of photos) {
+      if (!sync?.write) continue;
+      // Without the steps, because this device has them.
+      const path = `${editsPath(id)}?from=0&known=${sync.write}`;
+      const batch = await this.#around.send<EditsBatch>(path);
+      if (batch.ok) return ok(batch.value.library);
+      const { code } = batch.error;
+      // Only about this photo, and the next one can say it as well.
+      if (code !== 'FILE_UNKNOWN' && code !== 'EDITS_OF_OTHER_FILE') return batch;
+    }
+    return ok(null);
   }
 
   /** What the cloud has of these originals. */

@@ -61,7 +61,7 @@ const ends = (index = 0) => {
 const expose = (value: number, index = 0) => {
   const [exposure] = maskAdjustments(mask(index).id, maskName(mask(index)), 'light');
   assert.ok(exposure);
-  editor.setParams(exposure.set(params(), value, { temperature: 5000, tint: 0 }));
+  editor.setParams(exposure.set(params(), value, { kind: 'raw', temperature: 5000, tint: 0 }));
   editor.commit(`${exposure.name} ${exposure.format(value)}`);
 };
 
@@ -334,7 +334,7 @@ test('parts are picked, moved, inverted and deleted on their own', async () => {
   invertShape(id, 1);
   assert.deepEqual([gradient().invert, circle().invert], [false, true]);
   const softness = softnessAdjustment(id, '線性 1 減去的圓形', 1);
-  editor.setParams(softness.set(params(), 20, { temperature: 5000, tint: 0 }));
+  editor.setParams(softness.set(params(), 20, { kind: 'raw', temperature: 5000, tint: 0 }));
   editor.commit(`${softness.name} 20`);
   assert.equal(circle().softness, 20);
   deleteShape(id, 1);
@@ -445,7 +445,7 @@ test('a circle is moved, resized, turned and inverted, and its fading changed', 
 
   await settle();
   const softness = softnessAdjustment(mask().id, maskName(mask()), 0);
-  editor.setParams(softness.set(params(), 20, { temperature: 5000, tint: 0 }));
+  editor.setParams(softness.set(params(), 20, { kind: 'raw', temperature: 5000, tint: 0 }));
   editor.commit(`${softness.name} ${softness.format(20)}`);
   // It has to be seen while its edge changes.
   assert.equal(maskEditing().showing, true);

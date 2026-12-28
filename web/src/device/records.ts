@@ -33,6 +33,8 @@ export interface DevicePhoto {
   openedAt?: number;
   /** The position of the step that is shown. Older versions did not write it. */
   current?: number;
+  /** Missing for a RAW. Says how the photo begins before its original is read. */
+  kind?: 'image';
   /** Missing when it was never compared with the cloud. */
   sync?: SyncState;
 }
@@ -40,7 +42,7 @@ export interface DevicePhoto {
 /** With every field, for `hasOnly`. */
 const EXAMPLE: DevicePhoto = {
   ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
-  ...{ owner: '', openedAt: 0, current: 0, sync: EXAMPLE_SYNC },
+  ...{ owner: '', openedAt: 0, current: 0, kind: 'image', sync: EXAMPLE_SYNC },
 };
 /** False when a newer version has written it. That one may keep more than this one can find. */
 export const isUnderstood = (photo: DevicePhoto): boolean => hasOnly(EXAMPLE, photo);

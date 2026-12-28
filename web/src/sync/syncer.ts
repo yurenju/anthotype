@@ -51,6 +51,8 @@ const LONGEST_WAIT = 30 * MINUTE;
 const PATIENCE_MS = 4 * SECOND;
 /** Of different photos in a row. The rest does not have to try it too. */
 const MAX_FAILURES = 3;
+/** While something waits, nothing may stop for longer than that. Failures still wait longer. */
+const LOOK_AGAIN_MS = 30 * SECOND;
 /** For someone who drags. The other photos do not have to wait for the end of it. */
 const DRAG_MS = 1 * SECOND;
 /** Then the picture of an open photo is worth sending. */
@@ -106,6 +108,9 @@ export interface OpenEdits {
   /** Waits until nobody is in the middle of something. */
   receive(id: string, cloud: CloudEdits, before: string): Promise<Received>;
 }
+
+/** Nobody may begin with other steps then. */
+const isFinal = ({ code }: AppError) => code === 'EDITS_TOO_NEW' || code === 'EDITS_OF_OTHER_FILE';
 
 const describe = (photo: DevicePhoto): SyncedPhoto => ({
   current: photo.current ?? null,
@@ -274,8 +279,8 @@ export class Syncer {
   }
 
   async #sendAll(): Promise<void> {
-    const { records, clock } = this.#around;
-    const listed = await records.tryListPhotos();
+    const { clock } = this.#around;
+    const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return console.warn(listed.error);
     // The last one first, because someone may want to go on with it elsewhere.
     const waiting = listed.value
@@ -301,8 +306,10 @@ export class Syncer {
         await this.#refreshOne(id);
       } else {
         this.#failed(id, sent.error);
+        // The other file of that photo was edited, which says nothing about the rest.
+        if (sent.error.code !== 'EDITS_OF_OTHER_FILE') failures++;
         // Probably not because of these photos.
-        if (++failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
+        if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
       }
       this.#publish();
     }
@@ -356,6 +363,10 @@ export class Syncer {
         2 * SECOND,
         code === 'OFFLINE' ? MINUTE : LONGEST_WAIT,
       );
+    } else if (code === 'EDITS_OF_OTHER_FILE') {
+      this.#problems.set(id, code);
+      // It stays like that, unless someone deletes the other file.
+      this.#waits.set(id, { tries: 0, until: this.#around.clock.now() + LONGEST_WAIT });
     } else {
       this.#problems.set(id, code);
       this.#waits.set(id, this.#after(this.#waits.get(id) ?? { tries: 0, until: 0 }, 2 * SECOND));
@@ -372,8 +383,8 @@ export class Syncer {
     const times = [this.#allWait, this.#checkWait, ...this.#waits.values()].map(
       ({ until }) => until,
     );
-    const next = Math.min(...times.filter((time) => time > now));
-    if (next === Number.POSITIVE_INFINITY) return;
+    // A wait may have ended during the last try, and then nothing else would start the next one.
+    const next = Math.min(now + LOOK_AGAIN_MS, ...times.filter((time) => time > now));
     this.#cancelTimer = clock.after(next - now, () => void this.#run());
   }
 
@@ -600,7 +611,7 @@ export class Syncer {
       stop();
       if (!cloud) return ok({ cloud: null, mayBeOld: false });
       if (cloud.ok) return ok({ cloud: cloud.value, mayBeOld: false });
-      if (isEdited || cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      if (isEdited || isFinal(cloud.error)) return cloud;
       console.warn(cloud.error);
       return ok({ cloud: null, mayBeOld: false });
     }
@@ -611,7 +622,7 @@ export class Syncer {
     stop();
     if (!cloud) return old;
     if (!cloud.ok) {
-      if (cloud.error.code === 'EDITS_TOO_NEW') return cloud;
+      if (isFinal(cloud.error)) return cloud;
       console.warn(cloud.error);
       return old;
     }

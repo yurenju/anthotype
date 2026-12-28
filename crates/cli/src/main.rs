@@ -4,7 +4,7 @@ mod npy;
 
 use anthotype_engine::chart::Chart;
 use anthotype_engine::{Engine, FullSize, Params, Stage, StageImage, color_cast, compare_rgba8};
-use anthotype_frame::{Error, RawFrame};
+use anthotype_frame::{Error, PhotoFrame, PhotoInfo, RawFrame};
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print what the decoder read from a RAW file as JSON.
+    /// Print what the decoder read from a photo as JSON.
     Inspect { file: PathBuf },
     /// Render a RAW and compare its overall color with the picture that the
     /// camera stored in the file. For `pnpm samples:report`.
@@ -39,7 +39,8 @@ enum Command {
         #[arg(long)]
         long_edge: Option<u32>,
         /// Also write the result of every processing step to this folder: an
-        /// .npy file with 32-bit floats and a .png to look at.
+        /// .npy file with 32-bit floats and a .png to look at. Those before the
+        /// resizing are only for RAW.
         #[arg(long, conflicts_with = "chart")]
         dump_stages: Option<PathBuf>,
         /// Parameters as JSON, or the path of a JSON file.
@@ -61,7 +62,7 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Write the synthetic RAW files used by the tests.
+    /// Write the synthetic photos used by the tests.
     MakeSamples { folder: PathBuf },
     /// Measure the color difference (CIEDE2000) of two images. Exits with 1
     /// when it is over a limit.
@@ -118,8 +119,23 @@ fn main() -> ExitCode {
 fn run(command: Command) -> CliResult<ExitCode> {
     match command {
         Command::Inspect { file } => {
-            let info = decode(&file)?.info;
-            let mut info = serde_json::to_value(&info).expect("info is plain data");
+            let mut info = match open(&file)?.info {
+                PhotoInfo::Raw(info) => serde_json::to_value(&info),
+                PhotoInfo::Image(info) => serde_json::to_value(&info),
+            }
+            .expect("info is plain data");
+            // A curve can be a table too.
+            if let Some(curves) = info
+                .pointer_mut("/color/curves")
+                .and_then(|v| v.as_array_mut())
+            {
+                for values in curves
+                    .iter_mut()
+                    .filter_map(|curve| curve.get_mut("values"))
+                {
+                    *values = json!("...");
+                }
+            }
             // The large tables are not for reading.
             for table in [
                 "/look/localGain/gains",
@@ -186,7 +202,7 @@ async fn render(
     let mut engine = Engine::headless().await?;
     let mut dumped = Vec::new();
     let image = if let Some(file) = file {
-        let RawFrame { info, samples, .. } = decode(&file)?;
+        let PhotoFrame { info, samples, .. } = open(&file)?;
         engine.set_params(params)?;
         if let Some(folder) = dump_stages {
             for image in engine.dump_stages(info, &samples, long_edge).await? {
@@ -194,12 +210,10 @@ async fn render(
             }
             engine.read_pixels().await?
         } else if long_edge.is_some() {
-            engine.load_raw(info, &samples, long_edge).await?;
+            engine.load(info, &samples, long_edge).await?;
             engine.read_pixels().await?
         } else {
-            engine
-                .load_raw(info, &samples, Some(PREVIEW_LONG_EDGE))
-                .await?;
+            engine.load(info, &samples, Some(PREVIEW_LONG_EDGE)).await?;
             engine
                 .read_whole_full_size(&samples, FullSize::default())
                 .await?
@@ -222,7 +236,7 @@ async fn render(
 }
 
 async fn survey(path: &Path) -> CliResult<()> {
-    let RawFrame { info, samples, .. } = decode(path)?;
+    let RawFrame { info, samples, .. } = anthotype_raw::decode(read_file(path)?)?;
     let mut report = json!({
         "make": info.make,
         "model": info.model,
@@ -233,7 +247,7 @@ async fn survey(path: &Path) -> CliResult<()> {
     });
     let mut engine = Engine::headless().await?;
     // Averaging needs no more detail.
-    engine.load_raw(info, &samples, Some(512)).await?;
+    engine.load(info, &samples, Some(512)).await?;
     let image = engine.read_pixels().await?;
     let picture = anthotype_raw::embedded_picture(read_file(path)?);
     // [green to red, blue to yellow], or null without a picture.
@@ -274,8 +288,13 @@ fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
     Ok(path)
 }
 
-fn decode(path: &Path) -> CliResult<RawFrame> {
-    Ok(anthotype_raw::decode(read_file(path)?)?)
+fn open(path: &Path) -> CliResult<PhotoFrame> {
+    let file = read_file(path)?;
+    Ok(if anthotype_photo::format_name(&file) == Some("HEIC") {
+        anthotype_heic::decode(&file)?
+    } else {
+        anthotype_photo::open(file)?
+    })
 }
 
 fn read_file(path: &Path) -> CliResult<Vec<u8>> {

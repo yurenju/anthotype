@@ -7,6 +7,13 @@ export type ErrorCode =
   | 'RAW_UNSUPPORTED'
   | 'RAW_SENSOR_UNSUPPORTED'
   | 'RAW_CORRUPT'
+  /** A picture in a format that cannot be edited. */
+  | 'IMAGE_UNSUPPORTED'
+  /** A picture in colors for printing. */
+  | 'IMAGE_COLORS_UNSUPPORTED'
+  | 'IMAGE_CORRUPT'
+  /** The browser decodes this format, and could not. It does not say why. */
+  | 'IMAGE_NOT_DECODED'
   | 'GPU_UNAVAILABLE'
   | 'GPU_DEVICE_LOST'
   | 'GPU_OUT_OF_MEMORY'
@@ -56,6 +63,8 @@ export type ErrorCode =
   | 'EDITS_CONFLICT'
   /** The cloud does not have all steps that were named. Send them again. */
   | 'EDITS_INCOMPLETE'
+  /** The steps of the photo are for its RAW and this is an image, or the other way round. */
+  | 'EDITS_OF_OTHER_FILE'
   // In the page, around the API.
   | 'OFFLINE'
   /** Cloudflare answered instead of the Worker, for example at the daily limit. */
@@ -82,6 +91,8 @@ export type ErrorCode =
   | 'IMPORT_INTERRUPTED'
   /** A part of the page could not be loaded: no network, or there is a newer version. */
   | 'PROGRAM_NOT_LOADED'
+  /** The same for the decoder for HEIC, which is downloaded for the first one. */
+  | 'DECODER_NOT_LOADED'
   /** The browser cannot draw it. */
   | 'IMAGE_UNREADABLE'
   /** A bug in the page or the Worker itself. */

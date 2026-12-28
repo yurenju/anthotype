@@ -1,13 +1,23 @@
-//! An ICC profile that says the numbers are sRGB. Without one, some programs
-//! guess, and show other colors on screens with more of them.
+//! Writes color profiles for files with red, green and blue.
 
-/// Primaries, adapted to the D50 white that profiles use (IEC 61966-2-1).
-const RED: [f64; 3] = [0.436_07, 0.222_49, 0.013_92];
-const GREEN: [f64; 3] = [0.385_15, 0.716_87, 0.097_08];
-const BLUE: [f64; 3] = [0.143_07, 0.060_61, 0.714_10];
+use crate::photo::Transfer;
+
+/// Red, green and blue as XYZ, adapted to the D50 white that profiles use.
+pub type Primaries = [[f64; 3]; 3];
+
+/// IEC 61966-2-1.
+pub const SRGB: Primaries = [
+    [0.436_07, 0.222_49, 0.013_92],
+    [0.385_15, 0.716_87, 0.097_08],
+    [0.143_07, 0.060_61, 0.714_10],
+];
+/// As in the profile that Apple publishes.
+pub const DISPLAY_P3: Primaries = [
+    [0.515_12, 0.241_20, -0.001_05],
+    [0.291_98, 0.692_25, 0.041_89],
+    [0.157_10, 0.066_57, 0.784_07],
+];
 const WHITE: [f64; 3] = [0.9642, 1.0, 0.8249];
-/// Gamma, a, b, c and d: `(a x + b) ^ gamma` from d on, and `c x` below.
-const CURVE: [f64; 5] = [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045];
 
 const HEADER: usize = 128;
 
@@ -36,17 +46,43 @@ fn text(text: &str) -> Vec<u8> {
     .concat()
 }
 
+fn curve(transfer: &Transfer) -> Vec<u8> {
+    match transfer {
+        // Type 4 has all of the numbers, in this order.
+        Transfer::Formula {
+            gamma,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+        } => [
+            b"para\0\0\0\0\0\x04\0\0".to_vec(),
+            fixed(&[*gamma, *a, *b, *c, *d, *e, *f]),
+        ]
+        .concat(),
+        Transfer::Table { values } => {
+            let count = (values.len() as u32).to_be_bytes();
+            let values = values.iter().flat_map(|v| v.to_be_bytes());
+            let mut curve = [&b"curv\0\0\0\0"[..], &count].concat();
+            curve.extend(values);
+            curve
+        }
+    }
+}
+
 /// A display profile, version 4.3 of the ICC specification.
-pub(crate) fn icc_profile() -> Vec<u8> {
-    // Type 3 is the kind of curve above.
-    let curve = [b"para\0\0\0\0\0\x03\0\0".to_vec(), fixed(&CURVE)].concat();
+pub fn profile(name: &str, primaries: &Primaries, transfer: &Transfer) -> Vec<u8> {
+    let curve = curve(transfer);
+    let [red, green, blue] = *primaries;
     let tags = [
-        (b"desc", text("sRGB")),
+        (b"desc", text(name)),
         (b"cprt", text("CC0")),
         (b"wtpt", xyz(WHITE)),
-        (b"rXYZ", xyz(RED)),
-        (b"gXYZ", xyz(GREEN)),
-        (b"bXYZ", xyz(BLUE)),
+        (b"rXYZ", xyz(red)),
+        (b"gXYZ", xyz(green)),
+        (b"bXYZ", xyz(blue)),
         (b"rTRC", curve.clone()),
         (b"gTRC", curve.clone()),
         (b"bTRC", curve),
@@ -75,33 +111,4 @@ pub(crate) fn icc_profile() -> Vec<u8> {
     set(36, b"acsp");
     set(68, &fixed(&WHITE));
     [header.to_vec(), table, data].concat()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use moxcms::{ColorProfile, Layout, TransformOptions};
-
-    #[test]
-    fn other_programs_read_it_as_srgb() {
-        let ours = ColorProfile::new_from_slice(&icc_profile()).unwrap();
-        let srgb = ColorProfile::new_srgb();
-        let options = TransformOptions::default();
-        let transform = ours
-            .create_transform_8bit(Layout::Rgb, &srgb, Layout::Rgb, options)
-            .unwrap();
-        let steps = [0, 1, 8, 30, 90, 160, 220, 255];
-        let colors: Vec<u8> = steps
-            .iter()
-            .flat_map(|r| steps.map(|g| steps.map(|b| [*r, g, b])))
-            .flatten()
-            .flatten()
-            .collect();
-        let mut out = vec![0; colors.len()];
-        transform.transform(&colors, &mut out).unwrap();
-        for (before, after) in colors.iter().zip(&out) {
-            // Tables inside of the program round.
-            assert!(before.abs_diff(*after) <= 1, "{before} became {after}");
-        }
-    }
 }

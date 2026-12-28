@@ -26,7 +26,7 @@ export function App() {
           isDesktop={isDesktop}
           // The chart does not come from the list.
           done={{ isPossible: canChoose && hasPhoto, act: device.close }}
-          source={{ label: '選擇 RAW', isPossible: canChoose, act: choose }}
+          source={{ label: '選擇照片', isPossible: canChoose, act: choose }}
         />
       ) : (
         <>

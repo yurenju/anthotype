@@ -92,6 +92,16 @@ test('one press imports them with their names', async () => {
   assert.equal(first?.metadata?.capturedAt, TIME);
 });
 
+test('an image is not imported as a RAW', async () => {
+  photos = [
+    { ...photo('a', 'IMG_1.heic', 4), kind: 'image' },
+    { ...photo('b', 'photo', 1), kind: 'image' },
+  ];
+  await importEarlier(['a', 'b'], around);
+  const kinds = imported.flatMap(({ files }) => files).map(({ name, kind }) => `${name} ${kind}`);
+  assert.deepEqual(kinds.toSorted(), ['IMG_1.heic other', 'photo jpeg']);
+});
+
 test('only what was asked for is imported', async () => {
   await importEarlier(['b'], around);
   assert.deepEqual(

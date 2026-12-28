@@ -1,4 +1,5 @@
 import { AppError, toAppError } from '../../shared/errors.ts';
+import type { Samples } from './decoder.ts';
 import type { EngineScreen } from './editor.ts';
 import { sameSection, type Section } from './view.ts';
 
@@ -18,8 +19,8 @@ export interface Subject {
   section: Section;
   /** Tells apart crops where the same section is another part of the photo. */
   crop: string;
-  samples: Uint16Array;
-  /** Samples in a row of the sensor. */
+  samples: Samples;
+  /** Samples in a row. */
   rowLength: number;
 }
 

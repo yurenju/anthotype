@@ -78,6 +78,7 @@ fn bad_files_print_an_error_code() {
     for (name, code) in [
         ("damaged.dng", "RAW_CORRUPT"),
         ("x-trans.dng", "RAW_SENSOR_UNSUPPORTED"),
+        ("photo.avif", "IMAGE_UNSUPPORTED"),
     ] {
         let inspect = anthotype(&["inspect", &sample(name)]);
         assert_eq!(inspect.status.code(), Some(1));
@@ -85,6 +86,9 @@ fn bad_files_print_an_error_code() {
         // rawler may print a crash message before.
         let error = json(stderr.lines().last().unwrap().as_bytes());
         assert_eq!(error["code"], code, "{name}");
+        // The page can open this one.
+        let is_avif = name.ends_with(".avif");
+        assert_eq!(error["message"].as_str().unwrap().contains("page"), is_avif);
     }
 }
 
@@ -147,4 +151,35 @@ fn full_size_pictures_are_the_same_as_at_once() {
     // Rounding to one step of the display.
     let compare = anthotype(&["compare", &parts, &whole, "--max", "1.5"]);
     assert!(compare.status.success(), "{compare:?}");
+}
+
+#[test]
+fn pictures_can_be_inspected_and_rendered() {
+    let picture = anthotype_samples::Picture {
+        profile: Some(anthotype_samples::Profile::DisplayP3),
+        orientation: 6,
+        shot: true,
+        ..Default::default()
+    };
+    for (name, file) in [
+        ("photo.jpg", picture.to_jpeg()),
+        ("photo.tif", picture.to_tiff()),
+        ("photo.png", picture.to_png()),
+        ("photo.webp", picture.to_webp()),
+        ("photo.heic", anthotype_samples::heic::TILES.to_vec()),
+    ] {
+        let photo = temp(name);
+        std::fs::write(&photo, file).unwrap();
+        let info = json(&anthotype(&["inspect", &photo]).stdout);
+        assert_eq!(info["model"], "Synthetic", "{name}");
+        assert_eq!(info["color"]["profile"], "Display P3", "{name}");
+
+        let out = temp("photo-out.png");
+        let render = anthotype(&["render", &photo, "--out", &out]);
+        assert!(render.status.success(), "{render:?}");
+        // The file is on its side.
+        let times = if name == "photo.heic" { 2 } else { 1 };
+        let size = image::image_dimensions(&out).unwrap();
+        assert_eq!(size, (64 * times, 96 * times), "{name}");
+    }
 }

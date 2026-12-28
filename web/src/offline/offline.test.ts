@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { cacheOf, FakeBrowser, FakeCache, type Page, settle } from './testing/browser.ts';
+import { loadHeicDecoder } from '../heic.ts';
+import {
+  cacheOf,
+  FakeBrowser,
+  FakeCache,
+  HOST,
+  type Page,
+  PROGRAM,
+  settle,
+} from './testing/browser.ts';
 
 beforeEach((t) => {
   if ('mock' in t) t.mock.method(console, 'warn', () => {});
@@ -92,6 +101,68 @@ test('a new version waits until the page is opened again', async () => {
   const next = await browser.open();
   assert.match(next.text, /^page 2/);
   assert.equal(await next.load('assets/decoder-2.js'), 'content of assets/decoder-2.js');
+});
+
+/** Opens a HEIC on this page, which downloads the decoder of its version. */
+const openHeic = ({ host, caches }: FakeBrowser, id: string) => {
+  const open = async (name: string) => {
+    const cache = caches.get(name) ?? new FakeCache();
+    caches.set(name, cache);
+    return cache as unknown as Cache;
+  };
+  return loadHeicDecoder(`${HOST}assets/heic-${id}.wasm`, { caches: { open }, fetch: host.fetch });
+};
+const heicRequests = ({ host }: FakeBrowser) =>
+  host.requests.filter((address) => address.includes('heic'));
+
+test('only those who have opened a HEIC get its decoder, also with a new version', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  browser.host.deploy('2');
+  await browser.close(await browser.open());
+  assert.deepEqual(heicRequests(browser), []);
+
+  await openHeic(browser, '2');
+  browser.host.deploy('3');
+  await browser.close(await browser.open());
+  assert.deepEqual(heicRequests(browser), ['assets/heic-2.wasm', 'assets/heic-3.wasm']);
+  browser.host.isOffline = true;
+  assert.equal(filesOf(await browser.open()), 'ready');
+  await openHeic(browser, '3');
+  // It is not needed anymore.
+  await assert.rejects(openHeic(browser, '2'));
+});
+
+test('a page instead of the decoder is not taken for it', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  await openHeic(browser, '1');
+  browser.host.deploy('2');
+  browser.host.files.set('assets/heic-2.wasm', '<!doctype html>');
+  assert.match((await browser.open()).text, /^page 1/);
+  assert.equal(browser.active?.state, 'active');
+  assert.equal(browser.next, null);
+});
+
+test('the first HEIC may come while a new version waits, and that needs its decoder', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  browser.host.deploy('2');
+  const page = await browser.open();
+  // The files of version 1 are gone from the server, but the browser had this one.
+  browser.host.files.set('assets/heic-1.wasm', PROGRAM);
+  await openHeic(browser, '1');
+  browser.host.isOffline = true;
+  await browser.close(page);
+  const next = await browser.open();
+  assert.match(next.text, /^page 2/);
+  assert.equal(filesOf(next), 'unavailable');
+  browser.host.isOffline = false;
+  next.online();
+  await settle();
+  assert.equal(filesOf(next), 'ready');
+  browser.host.isOffline = true;
+  await openHeic(browser, '2');
 });
 
 test('a reload also brings the new version, but not while another tab has the old one', async () => {

@@ -16,12 +16,17 @@ export function createDiagnostics(state: State, soak: SoakResult | null) {
     gpu: state.gpu,
     params: state.params,
     photo: photo && {
+      kind: photo.kind,
       make: photo.make,
       model: photo.model,
       width: photo.width,
       height: photo.height,
-      baselineExposure: photo.baselineExposure,
-      whiteBalanceSource: photo.asShot.source,
+      ...(photo.kind === 'raw'
+        ? {
+            baselineExposure: photo.baselineExposure,
+            whiteBalanceSource: photo.asShot.source,
+          }
+        : { colorProfile: photo.color.profile }),
       warnings: photo.warnings,
     },
     timings: state.timings,

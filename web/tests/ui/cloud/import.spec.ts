@@ -161,7 +161,7 @@ const expectColor = (actual: number[] | undefined, expected: number[], tolerance
   }
 };
 
-test('a JPEG gets pictures that stand upright, and what cannot be drawn is backed up', async ({
+test('a JPEG and a HEIC get pictures that stand upright, and what cannot be drawn is backed up', async ({
   page,
 }, info) => {
   await logIn(page);
@@ -170,6 +170,7 @@ test('a JPEG gets pictures that stand upright, and what cannot be drawn is backe
   const exif = { capturedAt: EVENING, orientation: 6 };
   const files = {
     'IMG_1.HEIC': Buffer.from(makeHeic({ capturedAt: '2026:12:23 12:00:00' })),
+    'IMG_2.HEIC': readFileSync(samplePath('photo.heic')),
     'a.jpg': await drawJpeg(page, { width: 3000, height: 2000, exif }),
     'damaged.dng': readFileSync(samplePath('damaged.dng')),
   };
@@ -189,7 +190,19 @@ test('a JPEG gets pictures that stand upright, and what cannot be drawn is backe
     expectColor(colors[1], [0x33, 0x66, 0xcc]);
   }
 
-  await expect(photos(page)).toHaveCount(3);
+  // Our own decoder reads it. Two patches of the chart, turned to the right.
+  const patches: [number, number][] = [
+    [0.375, 0.42],
+    [0.375, 0.08],
+  ];
+  for (const kind of ['thumbnail', 'preview'] as const) {
+    const picture = await look(page, 'IMG_2.HEIC', kind, patches);
+    expect(picture).toMatchObject({ type: 'image/webp', width: 128, height: 192 });
+    expectColor(picture.colors[0], [175, 54, 60]);
+    expectColor(picture.colors[1], [56, 61, 150]);
+  }
+
+  await expect(photos(page)).toHaveCount(4);
   await expect(photos(page).filter({ hasText: 'IMG_1.HEIC' })).toHaveAccessibleName(
     '2026 年 12 月 23 日 週三 12:00，IMG_1.HEIC，不能顯示',
   );

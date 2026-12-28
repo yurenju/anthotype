@@ -1,24 +1,41 @@
 import { AppError, toAppError } from '../../shared/errors.ts';
 import { failed, ok, type Result } from '../../shared/result.ts';
-import type { RawReply, Reply, Request, SmallPicture } from './decoder.worker.ts';
+import type { PhotoReply, Reply, Request, SmallPicture } from './decoder.worker.ts';
+import type { PhotoKind } from './params.ts';
 import { workerError } from './program.ts';
 
-/** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
-export interface RawInfo {
+interface AnyInfo {
+  kind: PhotoKind;
   make: string;
   model: string;
-  /** Of the sensor, with borders that are not shown. */
+  /** Of the samples. The sensor of a RAW can have borders that are not shown. */
   width: number;
   height: number;
   /** The part to show, before `orientation` turns it. */
   crop: { width: number; height: number };
   /** EXIF, 1 to 8. */
   orientation: number;
+  warnings: string[];
+}
+
+/** The fields of `RawInfo` in crates/frame/src/raw.rs that the page shows. */
+export interface RawInfo extends AnyInfo {
+  kind: 'raw';
   asShot: { source: string; neutral: number[]; whiteXy: number[] };
   /** Stops the engine adds to the exposure. */
   baselineExposure: number;
-  warnings: string[];
 }
+
+/** The same for `ImageInfo` in crates/frame/src/photo.rs. */
+export interface ImageInfo extends AnyInfo {
+  kind: 'image';
+  color: { profile: string };
+}
+
+export type PhotoInfo = RawInfo | ImageInfo;
+
+/** Row by row. A RAW has one per pixel, and an image red, green and blue. */
+export type Samples = Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>;
 
 /**
  * `Shot` in crates/frame/src/shot.rs, for an exported file. It has the place, so
@@ -29,12 +46,20 @@ export interface Shot {
   [field: string]: unknown;
 }
 
-export interface Raw {
-  info: RawInfo;
+export interface Decoded {
+  info: PhotoInfo;
   shot: Shot;
-  /** All of `RawInfo`, in the form the engine reads. */
+  /** All that the decoder found, in the form the engine reads. */
   infoJson: string;
-  samples: Uint16Array<ArrayBuffer>;
+  samples: Samples;
+}
+
+function readInfo(kind: PhotoKind, json: string): PhotoInfo {
+  // The tables in here can hold megabytes, and only the engine needs them.
+  const { look: _, color, ...info } = JSON.parse(json);
+  if (kind === 'raw') return { kind, ...info, color };
+  const crop = { width: info.width, height: info.height };
+  return { kind, ...info, crop, color: { profile: color.profile } };
 }
 
 /**
@@ -45,7 +70,7 @@ export interface Raw {
 async function tryDecode(
   request: Request,
   onReady?: () => void,
-): Promise<Result<RawReply | SmallPicture>> {
+): Promise<Result<PhotoReply | SmallPicture>> {
   const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' });
   try {
     const reply = await new Promise<Exclude<Reply, { ready: true }>>((resolve, reject) => {
@@ -65,13 +90,11 @@ async function tryDecode(
 }
 
 /** `onReady`: everything is loaded, and only the file itself is left to do. */
-export async function tryDecodeRaw(file: Blob, onReady?: () => void): Promise<Result<Raw>> {
+export async function tryDecodePhoto(file: Blob, onReady?: () => void): Promise<Result<Decoded>> {
   const reply = await tryDecode({ file }, onReady);
   if (!reply.ok) return reply;
-  const { info: infoJson, shot, samples } = reply.value as RawReply;
-  // The look holds megabytes of tables that only the engine needs.
-  const { look: _, ...info } = JSON.parse(infoJson);
-  return ok({ info, infoJson, shot: JSON.parse(shot), samples });
+  const { kind, info: infoJson, shot, samples } = reply.value as PhotoReply;
+  return ok({ info: readInfo(kind, infoJson), infoJson, shot: JSON.parse(shot), samples });
 }
 
 /** A PNG, at most `longEdge` long. Browsers cannot read TIFF. */
