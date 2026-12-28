@@ -69,6 +69,25 @@ fn linear(from: [f64; 2], to: [f64; 2], amounts: MaskAmounts) -> Mask {
     }
 }
 
+fn radial(center: [f64; 2], radius: [f64; 2], angle: f64, softness: f64) -> Mask {
+    let mut mask = linear([0.0; 2], [1.0; 2], exposure(-2.0));
+    mask.shapes = vec![MaskShape::Radial {
+        op: MaskOp::Add,
+        invert: false,
+        center,
+        radius,
+        angle,
+        softness,
+    }];
+    mask
+}
+
+fn inverted(mut mask: Mask) -> Mask {
+    let (MaskShape::Linear { invert, .. } | MaskShape::Radial { invert, .. }) = &mut mask.shapes[0];
+    *invert = !*invert;
+    mask
+}
+
 /// It only starts to fade to the right of the photo.
 fn everywhere(amounts: MaskAmounts) -> Mask {
     linear([5.0, 0.5], [6.0, 0.5], amounts)
@@ -210,6 +229,62 @@ fn a_gradient_fades_between_its_ends() {
     }
 }
 
+#[test]
+fn an_ellipse_fades_from_its_edge_to_the_inside() {
+    let size = (240, 160);
+    let mut engine = load(size, 1, gray);
+    for (center, radius, angle, softness) in [
+        // A circle, although the photo is wider than high.
+        ([0.5, 0.5], [0.25, 0.25], 0.0, 50.0),
+        ([0.4, 0.6], [0.3, 0.12], 0.0, 100.0),
+        ([0.5, 0.5], [0.3, 0.12], 30.0, 50.0),
+        ([0.5, 0.5], [0.3, 0.12], 90.0, 100.0),
+        ([0.5, 0.5], [0.3, 0.12], -60.0, 0.0),
+        // Partly out of the photo.
+        ([-0.1, 1.1], [0.4, 0.5], 10.0, 80.0),
+    ] {
+        for invert in [false, true] {
+            let mask = radial(center, radius, angle, softness);
+            let mask = if invert { inverted(mask) } else { mask };
+            let image = render(&mut engine, masked(vec![mask]));
+            let turn = f64::to_radians(angle);
+            for y in (0..size.1).step_by(7) {
+                for x in (0..size.0).step_by(7) {
+                    let x_away = f64::from(x) + 0.5 - center[0] * 240.0;
+                    let y_away = f64::from(y) + 0.5 - center[1] * 160.0;
+                    // Turned back, so that the axes are those of the ellipse.
+                    let along = x_away * turn.cos() + y_away * turn.sin();
+                    let across = y_away * turn.cos() - x_away * turn.sin();
+                    let away = (along / (radius[0] * 240.0)).hypot(across / (radius[1] * 240.0));
+                    let soft = softness / 100.0;
+                    let share = if soft > 0.0 {
+                        left((away - (1.0 - soft)) / soft)
+                    } else if (away - 1.0).abs() < 0.01 {
+                        // The sharp edge itself.
+                        continue;
+                    } else {
+                        f64::from(away < 1.0)
+                    };
+                    let share = if invert { 1.0 - share } else { share };
+                    let expected = encode(GRAY * (-2.0 * share).exp2());
+                    let name = format!("{center:?} {radius:?} {angle} {softness} at {x}, {y}");
+                    assert_near(pixel(&image, x, y), [expected; 3], &name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_inverted_gradient_is_the_same_as_one_the_other_way() {
+    let mut engine = load((240, 160), 1, gray);
+    let (from, to) = ([0.2, 0.3], [0.6, 0.8]);
+    let turned = inverted(linear(from, to, exposure(-2.0)));
+    let turned = render(&mut engine, masked(vec![turned]));
+    let other = render(&mut engine, masked(vec![linear(to, from, exposure(-2.0))]));
+    assert!(largest_difference(&turned, &other) <= 1);
+}
+
 /// Where TIFF 6.0 puts a stored place, in a photo of this size, for each value
 /// of the tag.
 fn orient(orientation: u8, (x, y): (f64, f64), (w, h): (f64, f64)) -> (f64, f64) {
@@ -276,6 +351,61 @@ fn a_mask_stays_on_the_same_things() {
             let diagonal = f64::from(image.width).hypot(f64::from(image.height));
             assert!(
                 (wrong as f64) < diagonal * 6.0,
+                "orientation {orientation}, {flip} {turns} {angle}: {wrong}"
+            );
+        }
+    }
+}
+
+/// The same for an ellipse, with a scene that has a bright one.
+#[test]
+fn an_ellipse_stays_on_the_same_things() {
+    let (width, height) = (240.0, 160.0);
+    // 60 x 30 pixels, turned by 30 degrees in the stored photo.
+    let (center, turn) = ((130.0, 70.0), 30.0_f64);
+    let light = |x: f64, y: f64| {
+        let (x, y) = (x - center.0, y - center.1);
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let away = ((x * cos + y * sin) / 60.0).hypot((y * cos - x * sin) / 30.0);
+        if away < 1.0 { [0.4; 3] } else { [0.1; 3] }
+    };
+    for orientation in 1..=8 {
+        let mut engine = load((240, 160), orientation, light);
+        let (x, y) = orient(orientation, center, (width, height));
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let end = (center.0 + cos * 60.0, center.1 + sin * 60.0);
+        let end = orient(orientation, end, (width, height));
+        let angle = (end.1 - y).atan2(end.0 - x).to_degrees();
+        let upright = if orientation >= 5 {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let place = [x / upright.0, y / upright.1];
+        let mask = radial(place, [60.0 / width, 30.0 / width], angle, 0.0);
+        for (flip, turns, angle) in [(false, 0, 0.0), (true, 1, 12.0)] {
+            let mut params = masked(vec![mask.clone()]);
+            params.crop = Some(Crop {
+                flip,
+                turns,
+                angle,
+                frame: Frame {
+                    x: 0.5,
+                    y: 0.5,
+                    width: 0.7,
+                    height: 0.7,
+                },
+                ..Default::default()
+            });
+            let image = render(&mut engine, params);
+            let expected = encode(0.1);
+            let pixels = image.pixels.as_chunks::<4>().0;
+            let off = |v: u8| (f64::from(v) - expected).abs() > 1.5;
+            let wrong = pixels.iter().filter(|pixel| off(pixel[1])).count();
+            // Up to 3 pixels at each side of the edge, which is shorter than
+            // that of a rectangle around it.
+            assert!(
+                wrong < 360 * 6,
                 "orientation {orientation}, {flip} {turns} {angle}: {wrong}"
             );
         }

@@ -297,11 +297,27 @@ mod tests {
             },
         };
         assert_eq!(params.unwrap().masks, [expected]);
+        let params = with_masks(
+            r#"[{"id":"a","number":1,"shapes":[
+                {"kind":"radial","invert":true,"center":[0.4,0.5],"radius":[0.3,0.2]}]}]"#,
+        );
+        let expected = MaskShape::Radial {
+            op: MaskOp::Add,
+            invert: true,
+            center: [0.4, 0.5],
+            radius: [0.3, 0.2],
+            angle: 0.0,
+            softness: 50.0,
+        };
+        assert_eq!(params.unwrap().masks[0].shapes, [expected]);
     }
 
     #[test]
     fn rejects_bad_masks_and_names_the_field() {
         let line = r#"{"kind":"linear","from":[0.5,0.2],"to":[0.5,0.6]}"#;
+        let circle =
+            r#"{"kind":"radial","center":[0.4,0.5],"radius":[0.3,0.2],"angle":45,"softness":70}"#;
+        assert!(with_masks(&format!(r#"[{{"id":"a","number":1,"shapes":[{circle}]}}]"#)).is_ok());
         let mask = |shapes: &str, amounts: &str| {
             format!(r#"{{"id":"a","number":1,"shapes":[{shapes}],"amounts":{amounts}}}"#)
         };
@@ -326,9 +342,22 @@ mod tests {
                 "masks[0].shapes[0].to",
             ),
             (
-                mask(&line.replace(r#""from""#, r#""invert":true,"from""#), "{}"),
-                "masks[0].shapes[0].invert",
+                mask(&circle.replace("0.3", "0"), "{}"),
+                "masks[0].shapes[0].radius[0]",
             ),
+            (
+                mask(&circle.replace("45", "361"), "{}"),
+                "masks[0].shapes[0].angle",
+            ),
+            (
+                mask(&circle.replace("70", "101"), "{}"),
+                "masks[0].shapes[0].softness",
+            ),
+            (
+                mask(&circle.replace("0.4", "-11"), "{}"),
+                "masks[0].shapes[0].center[0]",
+            ),
+            (mask(&circle.replace("center", "from"), "{}"), "from"),
             (mask(&line.replace("linear", "star"), "{}"), "star"),
         ] {
             let error = with_masks(&format!("[{masks}]")).unwrap_err();

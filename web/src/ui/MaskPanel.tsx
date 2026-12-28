@@ -3,6 +3,8 @@ import {
   Aperture,
   ChevronLeft,
   CircleDashed,
+  CircleDot,
+  Contrast,
   Droplet,
   Eye,
   EyeOff,
@@ -19,11 +21,14 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { useCanEdit, useEditor } from '../app.ts';
 import {
-  addLinear,
+  addShape,
   deleteMask,
+  hasRoom,
+  invertMask,
   isMasking,
   selectMask,
   setTuning,
@@ -31,17 +36,20 @@ import {
   toggleShowing,
   useMaskEditing,
 } from '../mask-editing.ts';
-import { findMask, maskAdjustments, maskName } from '../masks.ts';
-import type { Mask } from '../params.ts';
+import { findMask, KINDS, maskAdjustments, maskName, softnessAdjustment } from '../masks.ts';
+import type { Mask, MaskShape } from '../params.ts';
 import { Group } from './Group.tsx';
 import { ICON } from './icon.ts';
 import { OneAtATime } from './Items.tsx';
 import { MaskThumbnail } from './MaskThumbnail.tsx';
+import { Ruler } from './Ruler.tsx';
 import { Slider } from './Slider.tsx';
 import { TabList } from './TabList.tsx';
 import styles from './MaskPanel.module.css';
 
-const EMPTY = '只調整照片的一部分，例如壓暗天空。';
+const EMPTY = '只調整照片的一部分。線性適合天空和地面，圓形適合人或主體。';
+const KIND_ICONS = { linear: PanelTopDashed, radial: CircleDot };
+const ALL_KINDS: MaskShape['kind'][] = ['linear', 'radial'];
 
 function useSelectedMask(): Mask | undefined {
   const id = useMaskEditing((state) => state.selected);
@@ -54,16 +62,52 @@ export function useIsInMask(): boolean {
   return useEditor(isMasking) && mask !== undefined;
 }
 
+const isRadial = ({ shapes: [shape] }: Mask): boolean => shape?.kind === 'radial';
+
+/** One button for each shape that a mask can have. */
+function Kinds({
+  verb = '',
+  first,
+}: {
+  verb?: string;
+  first?: RefObject<HTMLButtonElement | null>;
+}) {
+  const disabled = !useCanEdit();
+  return (
+    <div className={styles.kinds}>
+      {ALL_KINDS.map((kind, i) => {
+        const Icon = KIND_ICONS[kind];
+        return (
+          <button
+            key={kind}
+            ref={i === 0 ? first : undefined}
+            type="button"
+            className={styles.add}
+            disabled={disabled}
+            onClick={() => addShape(kind)}
+          >
+            <Icon {...ICON} />
+            {verb}
+            {KINDS[kind]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** They stay the same while the mask changes, which keeps what is picked. */
 function useAdjustments(mask: Mask) {
-  const { id, number } = mask;
+  const { id } = mask;
+  const name = maskName(mask);
   return useMemo(
     () => ({
-      light: maskAdjustments({ id, number }, 'light'),
-      color: maskAdjustments({ id, number }, 'color'),
-      effects: maskAdjustments({ id, number }, 'effects'),
+      light: maskAdjustments(id, name, 'light'),
+      color: maskAdjustments(id, name, 'color'),
+      effects: maskAdjustments(id, name, 'effects'),
+      softness: softnessAdjustment(id, name),
     }),
-    [id, number],
+    [id, name],
   );
 }
 
@@ -71,14 +115,10 @@ function useAdjustments(mask: Mask) {
 export function DesktopMaskPanel() {
   const masks = useEditor((state) => state.params.masks);
   const selected = useSelectedMask();
-  const disabled = !useCanEdit();
   return (
     <>
       {masks.length === 0 && <p className={styles.hint}>{EMPTY}</p>}
-      <button type="button" className={styles.add} disabled={disabled} onClick={addLinear}>
-        <PanelTopDashed {...ICON} />
-        新增線性
-      </button>
+      <Kinds verb="新增" />
       <ul className={styles.list} aria-label="遮罩清單">
         {masks.map((mask) => (
           <Row key={mask.id} mask={mask} isSelected={mask === selected} />
@@ -120,13 +160,15 @@ function Row({ mask, isSelected }: { mask: Mask; isSelected: boolean }) {
 }
 
 function SelectedMask({ mask }: { mask: Mask }) {
-  const { light, color, effects } = useAdjustments(mask);
+  const { light, color, effects, softness } = useAdjustments(mask);
   return (
     <>
       <div className={styles.tools}>
         <ShowButton className={styles.tool} />
+        <InvertButton mask={mask} />
         <DeleteButton mask={mask} />
       </div>
+      {isRadial(mask) && <Slider adjustment={softness} />}
       <Tuning>
         <Group title="亮度">
           {light.map((adjustment) => (
@@ -171,26 +213,31 @@ export function PhoneMaskPanel() {
 }
 
 function Cards() {
-  const add = useFocusWhenLost();
+  const [isAdding, setAdding] = useState(false);
   const masks = useEditor((state) => state.params.masks);
-  const disabled = !useCanEdit();
-  if (masks.length === 0) {
-    return (
-      <div className={styles.empty}>
-        <p>{EMPTY}</p>
-        <button
-          ref={add}
-          type="button"
-          className={styles.add}
-          disabled={disabled}
-          onClick={addLinear}
-        >
-          <PanelTopDashed {...ICON} />
-          新增線性
+  if (masks.length === 0) return <Choice text={EMPTY} />;
+  if (isAdding) return <Choice text="要新增哪一種？" onCancel={() => setAdding(false)} />;
+  return <List masks={masks} onAdd={() => setAdding(hasRoom())} />;
+}
+
+function Choice({ text, onCancel }: { text: string; onCancel?: () => void }) {
+  const first = useFocusWhenLost();
+  return (
+    <div className={styles.empty}>
+      <p>{text}</p>
+      <Kinds first={first} />
+      {onCancel && (
+        <button type="button" onClick={onCancel}>
+          取消
         </button>
-      </div>
-    );
-  }
+      )}
+    </div>
+  );
+}
+
+function List({ masks, onAdd }: { masks: readonly Mask[]; onAdd: () => void }) {
+  const add = useFocusWhenLost();
+  const disabled = !useCanEdit();
   return (
     <>
       <div className={styles.head}>
@@ -199,7 +246,7 @@ function Cards() {
       </div>
       <ul className={styles.cards} aria-label="遮罩清單">
         <li>
-          <button ref={add} type="button" disabled={disabled} onClick={addLinear}>
+          <button ref={add} type="button" disabled={disabled} onClick={onAdd}>
             <Plus {...ICON} />
             新增
           </button>
@@ -224,7 +271,7 @@ function Cards() {
 }
 
 function OneMask({ mask }: { mask: Mask }) {
-  const { light, color, effects } = useAdjustments(mask);
+  const { light, color, effects, softness } = useAdjustments(mask);
   const back = useFocusWhenLost();
   const disabled = !useCanEdit();
   const Icon = mask.enabled ? Eye : EyeOff;
@@ -250,9 +297,14 @@ function OneMask({ mask }: { mask: Mask }) {
             <Icon {...ICON} />
             {mask.enabled ? '關掉' : '打開'}
           </button>
+          <InvertButton mask={mask} />
           <DeleteButton mask={mask} />
         </div>
-        <p>拖照片上的白點，改位置、方向和漸變的寬度</p>
+        {isRadial(mask) ? (
+          <Ruler adjustment={softness} isAlone />
+        ) : (
+          <p>拖照片上的白點，改位置、方向和漸變的寬度</p>
+        )}
       </Tabs.Panel>
       <Tuning>
         <Tabs.Panel value="light" keepMounted>
@@ -285,6 +337,23 @@ function ShowButton({ className }: { className: string | undefined }) {
     >
       <Highlighter {...ICON} />
       看範圍
+    </button>
+  );
+}
+
+function InvertButton({ mask }: { mask: Mask }) {
+  const disabled = !useCanEdit();
+  return (
+    <button
+      type="button"
+      className={styles.tool}
+      title="改成套用在範圍以外"
+      aria-pressed={mask.shapes[0]?.invert}
+      disabled={disabled}
+      onClick={() => invertMask(mask.id)}
+    >
+      <Contrast {...ICON} />
+      反轉
     </button>
   );
 }

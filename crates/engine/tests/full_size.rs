@@ -66,24 +66,36 @@ fn wide_edits(crop: Option<Crop>) -> Params {
         dehaze: 80.0,
         contrast: 20.0,
         saturation: 10.0,
-        // With most of its line outside of many parts.
-        masks: vec![Mask {
-            id: "a".to_owned(),
-            number: 1,
-            enabled: true,
-            shapes: vec![MaskShape::Linear {
+        // With most of them outside of many parts.
+        masks: [
+            MaskShape::Linear {
                 op: MaskOp::Add,
                 invert: false,
                 from: [0.3, 0.2],
                 to: [0.7, 0.8],
-            }],
+            },
+            MaskShape::Radial {
+                op: MaskOp::Add,
+                invert: true,
+                center: [0.4, 0.6],
+                radius: [0.3, 0.15],
+                angle: 30.0,
+                softness: 40.0,
+            },
+        ]
+        .map(|shape| Mask {
+            id: "a".to_owned(),
+            number: 1,
+            enabled: true,
+            shapes: vec![shape],
             amounts: MaskAmounts {
-                exposure: -1.0,
+                exposure: -0.6,
                 temperature: 40.0,
                 clarity: -60.0,
                 ..Default::default()
             },
-        }],
+        })
+        .into(),
         crop,
         ..Default::default()
     }

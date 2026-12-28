@@ -9,6 +9,7 @@ import {
   maskAdjustments,
   maskName,
   newLinear,
+  newRadial,
   removeMask,
 } from './masks.ts';
 import { defaultParams, type Params } from './params.ts';
@@ -26,6 +27,13 @@ test('a new mask gets the number after the largest, and the others keep theirs',
   assert.deepEqual(names(addMask(fewer, 'd', shape)), ['線性 1', '線性 3', '線性 4']);
 });
 
+test('gradients and circles are counted on their own', () => {
+  const circle = newRadial({ center: [0.5, 0.5], radius: [0.2, 0.2], angle: 0 });
+  const params = addMask(addMask(withMasks('a', 'b'), 'c', circle), 'd', circle);
+  assert.deepEqual(names(params), ['線性 1', '線性 2', '圓形 1', '圓形 2']);
+  assert.deepEqual(names(addMask(params, 'e', shape)).at(-1), '線性 3');
+});
+
 test('there can be 16 masks, also when they are off', () => {
   const ids = Array.from({ length: 16 }, (_, i) => `${i}`);
   assert.equal(isFull(withMasks(...ids.slice(1))), false);
@@ -35,7 +43,7 @@ test('there can be 16 masks, also when they are off', () => {
 test('a slider changes one amount of one mask, and names it', () => {
   const params = withMasks('a', 'b');
   const groups = (['light', 'color', 'effects'] as const).map((group) =>
-    maskAdjustments({ id: 'b', number: 2 }, group),
+    maskAdjustments('b', '線性 2', group),
   );
   assert.deepEqual(
     groups.map((group) => group.map(({ label }) => label).join(' ')),
@@ -64,4 +72,26 @@ test('the small picture fades by pixels, and not by shares', () => {
   assert.equal(coverage(mask, photo, [1.1, 1]), 0);
   // The corner is 200 * 200 of 200² + 100² along the line, which is 0.8.
   assert.ok(Math.abs(coverage(mask, photo, [1, 0]) - (1 - 0.8 ** 2 * (3 - 1.6))) < 1e-9);
+});
+
+test('the small picture has ellipses, and inverted shapes', () => {
+  const photo = { width: 200, height: 100 };
+  // 40 x 20 pixels, standing upright.
+  const ellipse = {
+    ...newRadial({ center: [0.5, 0.5], radius: [0.2, 0.1], angle: 90 }),
+    softness: 50,
+  };
+  const [mask] = addMask(defaultParams(), 'a', ellipse).masks;
+  assert.ok(mask);
+  const near = (place: readonly [number, number], expected: number, of = mask) =>
+    assert.ok(Math.abs(coverage(of, photo, place) - expected) < 1e-9, place.join());
+  near([0.5, 0.5], 1);
+  near([0.5, 0.5 + 0.2], 1);
+  // Three quarters of the way to the edge are in the middle of the fading.
+  near([0.5, 0.5 + 0.3], 0.5);
+  near([0.5 + 0.075, 0.5], 0.5);
+  near([0.5 + 0.11, 0.5], 0);
+  const inverted = { ...mask, shapes: [{ ...ellipse, invert: true }] };
+  near([0.5, 0.5], 0, inverted);
+  near([0.5 + 0.11, 0.5], 1, inverted);
 });

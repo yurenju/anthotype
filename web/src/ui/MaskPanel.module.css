@@ -12,8 +12,13 @@
   gap: 8px;
   align-items: center;
   justify-content: center;
-  width: 100%;
+  flex: 1;
   background: var(--color-selected);
+}
+
+.kinds {
+  display: flex;
+  gap: 8px;
 }
 
 .hint {
@@ -158,8 +163,13 @@
 
 /* As high as the sliders in the other tabs, or the photo would move. */
 .range {
+  display: grid;
+  grid-template-rows: auto 1fr;
   height: 144px;
-  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+}
+
+.range .tools {
+  padding: 4px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
 }
 
 .range p {
