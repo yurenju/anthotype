@@ -210,6 +210,20 @@ test('the next step also stores the ones before it', async () => {
   assert.deepEqual((await tab.reload()).steps, ['打開照片', '曝光 0.5', '曝光 1', '曝光 2']);
 });
 
+test('a reload waits until someone lets go of a slider', async () => {
+  const tab = await edited(0.5);
+  tab.photos.settle();
+  await settle();
+  assert.equal(tab.photos.settle(), 'settled');
+  tab.editor.setParams({ ...tab.params, exposure: 1 });
+  assert.equal(tab.photos.settle(), 'storing');
+  tab.editor.commit('曝光 1');
+  await settle();
+  tab.photos.settle();
+  await settle();
+  assert.equal(tab.photos.settle(), 'settled');
+});
+
 test('before a reload that someone asks for, everything is stored first', async () => {
   const tab = await device.open('', true);
   assert.equal(tab.photos.settle(), 'settled');

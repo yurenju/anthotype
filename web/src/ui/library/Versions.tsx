@@ -2,7 +2,7 @@ import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
-import { describeLatest } from '../../offline/describe-update.ts';
+import { describeLatest, hasNewVersion } from '../../offline/describe-update.ts';
 import { updater, useUpdate } from '../../offline/updates.ts';
 import { useStore } from '../../store.ts';
 import { ICON } from '../icon.ts';
@@ -54,7 +54,7 @@ function Version() {
   const state = useUpdate((state) => state);
   const isOnline = useSyncExternalStore(subscribeToNetwork, () => navigator.onLine);
   const isBusy = state.step !== 'idle';
-  const isReady = state.files === 'ready';
+  const isReady = state.files === 'ready' && hasNewVersion(state, __COMMIT__);
   const update = () => {
     close();
     void updater.update();

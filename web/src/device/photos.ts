@@ -586,7 +586,8 @@ export class DevicePhotos {
     if (!current) return 'settled';
     const { unsaved = null, keeping = null } = this.state.open ?? {};
     if (this.#isAtRisk && (unsaved || keeping === 'temporary')) return 'stuck';
-    if (this.#isAtRisk || current.saving) return 'storing';
+    // Letting go of the slider makes the step.
+    if (this.#isAtRisk || current.saving || this.#editor.isChanging) return 'storing';
     if (this.#settling?.history !== current.latest) {
       const settling = { history: current.latest, isDone: false };
       this.#settling = settling;

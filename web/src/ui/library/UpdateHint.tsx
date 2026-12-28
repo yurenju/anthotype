@@ -11,7 +11,10 @@ const BUTTONS: Record<Hint['buttons'][number], [label: string, act: () => unknow
 
 /** That there is a new version, and how far the update is. `className` says where. */
 export function UpdateHint({ className = '' }: { className?: string | undefined }) {
-  const hint = describeHint(useUpdate((state) => state));
+  const hint = describeHint(
+    useUpdate((state) => state),
+    __COMMIT__,
+  );
   // Always there, or screen readers would not say what appears in it.
   return (
     <div role="status" className={className}>

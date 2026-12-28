@@ -6,12 +6,12 @@ import type { Holding } from '../offline/holding.ts';
 
 export function describeEditHolding(
   settled: Settled,
-  { step, saved }: Pick<ExportState, 'step' | 'saved'>,
+  { step, saved, shared }: Pick<ExportState, 'step' | 'saved' | 'shared'>,
 ): Holding | null {
   if (settled === 'stuck') return { text: '有步驟還沒有存起來', isStuck: true };
   if (step === 'running') return { text: '正在匯出照片', isStuck: false };
   // It only exists in this page, until someone saves or shares it.
-  if (step === 'done' && !saved) return { text: '匯出的照片還沒有存', isStuck: true };
+  if (step === 'done' && !saved && !shared) return { text: '匯出的照片還沒有存', isStuck: true };
   return settled === 'storing' ? { text: '正在存好步驟', isStuck: false } : null;
 }
 
@@ -19,9 +19,13 @@ export function describeEditHolding(
 export function describeImportHolding({
   copying,
   confirming,
-}: Pick<ImportStatus, 'copying' | 'confirming'>): Holding | null {
+  missed,
+}: Pick<ImportStatus, 'copying' | 'confirming' | 'missed'>): Holding | null {
   if (confirming) return { text: '正在選要匯入的照片', isStuck: true };
-  if (!copying?.running) return null;
-  const { photos, photosDone } = copying;
-  return { text: `正在匯入照片（${photosDone} / ${photos}）`, isStuck: false };
+  if (copying?.running) {
+    const { photos, photosDone } = copying;
+    return { text: `正在匯入照片（${photosDone} / ${photos}）`, isStuck: false };
+  }
+  // Only this page knows which ones, and someone may be about to clear the card.
+  return missed.length > 0 ? { text: `有 ${missed.length} 個檔案沒有匯入`, isStuck: true } : null;
 }

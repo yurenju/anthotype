@@ -4,6 +4,7 @@ import { clock } from '../page.ts';
 import { useStore } from '../store.ts';
 import { isProgramCache } from './files.ts';
 import { holdings } from './holding.ts';
+import { OLD_PAGE } from './old-page.ts';
 import { browser as offlineBrowser } from './surroundings.ts';
 import { type TabMessage, Updater, type UpdateState } from './updater.ts';
 
@@ -30,7 +31,7 @@ async function readLatest(): Promise<string | null> {
 async function clearProgram(): Promise<void> {
   const folder = new URL('./', location.href).href;
   const all = (await navigator.serviceWorker?.getRegistrations()) ?? [];
-  const mine = all.filter(({ scope }) => [folder, `${folder}edit`].includes(scope));
+  const mine = all.filter(({ scope }) => [folder, folder + OLD_PAGE].includes(scope));
   await Promise.all(mine.map((registration) => registration.unregister()));
   const names = (await caches.keys()).filter((name) => isProgramCache(name, folder));
   await Promise.all(names.map((name) => caches.delete(name)));
@@ -55,15 +56,7 @@ export const updater = new Updater({
       if (document.visibilityState === 'visible') work();
     });
   },
-  onSwitched: (work) => {
-    const { serviceWorker } = navigator;
-    // The first worker of all brings no other version.
-    let hadOne = Boolean(serviceWorker?.controller);
-    serviceWorker?.addEventListener('controllerchange', () => {
-      if (hadOne) work();
-      hadOne = true;
-    });
-  },
+  onSwitched: (work) => navigator.serviceWorker?.addEventListener('controllerchange', work),
   clearProgram,
   leaveNote: (commit) => {
     try {

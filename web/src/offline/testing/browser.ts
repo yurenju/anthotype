@@ -82,6 +82,8 @@ export class Page {
   readonly offline = new Offline();
   worker: Worker | null = null;
   isOpen = true;
+  /** The one from before the library still takes care of it. */
+  hasOldWorker = false;
   text = '';
   reloads = 0;
   onSwitch = () => {};
@@ -171,7 +173,8 @@ export class FakeBrowser {
 
   async #navigate(page: Page): Promise<void> {
     const isMine = page.address.startsWith(HOST + this.#scope);
-    page.worker = isMine ? this.active : null;
+    page.hasOldWorker = this.hasOld && page.address.startsWith(`${HOST}edit`);
+    page.worker = isMine && !page.hasOldWorker ? this.active : null;
     const request = { url: page.address, method: 'GET', mode: 'navigate' as const };
     const response = await (page.worker?.files.answer(request) ?? this.host.fetch(page.address));
     page.text = await response.text();
@@ -267,10 +270,14 @@ export class FakeBrowser {
         },
       },
       fetch: this.host.fetch,
-      listPages: async () => [...this.pages].map(({ address }) => address),
+      listPages: async () =>
+        [...this.pages].map(({ address, worker: mine }) => ({ address, isMine: mine === worker })),
       claimPages: async () => {
         for (const page of this.pages) {
-          if (page.address.startsWith(HOST + this.#scope)) page.worker = this.active;
+          const isMine = page.address.startsWith(HOST + this.#scope) && !page.hasOldWorker;
+          if (!isMine || page.worker === this.active) continue;
+          page.worker = this.active;
+          page.onOther();
         }
       },
       skipWaiting: async () => this.#activate(),

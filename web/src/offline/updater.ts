@@ -32,7 +32,7 @@ export interface UpdaterSurroundings {
   tabs: { post(message: TabMessage): void; onMessage(work: (message: TabMessage) => void): void };
   /** Someone comes back to the page, or the network is back. */
   onReturn: (work: () => void) => void;
-  /** Another version takes care of this page, which did not start without one. */
+  /** Another worker takes care of this page, which is not always another version. */
   onSwitched: (work: () => void) => void;
   /** Removes the program from this device, and nothing else. */
   clearProgram(): Promise<void>;
@@ -95,6 +95,8 @@ export class Updater {
   #answers = new Map<string, Holding | null>();
   #question = '';
   #isReloading = false;
+  /** Someone wants to change the version, in this tab or in another one. */
+  #isAsked = false;
 
   constructor(around: UpdaterSurroundings) {
     this.#around = around;
@@ -128,13 +130,15 @@ export class Updater {
     const { tabs, onSwitched, look } = this.#around;
     tabs.onMessage((message) => {
       if (message.is === 'question') {
+        this.#isAsked = true;
         const answer = { is: 'answer', id: message.id, tab: this.#tab, holding: look() } as const;
         tabs.post(answer);
       } else if (message.id === this.#question) {
         this.#answers.set(message.tab, message.holding);
       }
     });
-    onSwitched(() => void this.#finish());
+    // No page is loaded again without a reason that someone knows.
+    onSwitched(() => this.#isAsked && void this.#finish());
   }
 
   /** Only one at a time; a second call joins the first. */
@@ -247,12 +251,16 @@ export class Updater {
       return this.#stop('連不到伺服器，沒有重設');
     }
     for (;;) {
-      if (attempt !== this.#attempt) return;
-      const holding = this.#around.look();
-      if (!holding) break;
-      if (holding.isStuck) return this.#stop(describeStuck(holding));
-      this.store.set({ reason: describeWait(holding) });
+      // Other tabs lose their program as well. One that says nothing does not
+      // stop this, because it may be what the device is stuck on.
+      this.#ask();
       await this.#wait(LOOK_MS);
+      if (attempt !== this.#attempt) return;
+      const own = this.#around.look();
+      const holding = own ?? this.#lookAtOthers();
+      if (!holding) break;
+      if (holding.isStuck) return this.#stop(own ? describeStuck(own) : holding.text);
+      this.store.set({ reason: own ? describeWait(own) : holding.text });
     }
     this.store.set({ step: 'switching', reason: null });
     this.#isReloading = true;
@@ -260,7 +268,24 @@ export class Updater {
     this.#around.reload();
   };
 
+  /**
+   * For someone who needs the new version now, which may not be here yet. By
+   * then, they may be doing something else that a reload would interrupt.
+   */
+  updateOnceStored = async (isStillNeeded: () => boolean): Promise<void> => {
+    await this.check();
+    await this.#followed?.whenStored();
+    // The state says so a moment later.
+    await Promise.resolve();
+    if (!isStillNeeded()) return;
+    const { files, latest } = this.state;
+    if (files === 'ready') return this.update();
+    if (latest === 'unreachable') return this.#stop('沒有網路，查不到最新版本');
+    this.#stop(files === 'failed' ? '新版沒有下載完，等一下再試一次' : '還沒有更新的版本');
+  };
+
   #begin(): void {
+    this.#isAsked = true;
     this.#attempt++;
     this.store.set({ step: 'waiting', reason: null, obstacle: null, isHidden: false });
   }

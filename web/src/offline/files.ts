@@ -14,6 +14,7 @@
 //   goes as soon as this one can do everything, see offline.ts.
 
 import { downloadHeicDecoder, heicCacheName } from '../heic.ts';
+import { OLD_PAGE } from './old-page.ts';
 
 /** One build of the page. Addresses are relative to the folder of the worker. */
 export interface Version {
@@ -50,8 +51,8 @@ export interface FilesSurroundings {
   scope: string;
   caches: Pick<CacheStorage, 'open' | 'keys' | 'delete' | 'match'>;
   fetch: (address: string, options?: RequestInit) => Promise<Response>;
-  /** Addresses of all open pages, with those of other workers. */
-  listPages: () => Promise<string[]>;
+  /** All open pages. `isMine`: this worker takes care of it, and no other one. */
+  listPages: () => Promise<{ address: string; isMine: boolean }[]>;
   claimPages: () => Promise<void>;
   skipWaiting: () => Promise<void>;
   now(): number;
@@ -59,8 +60,6 @@ export interface FilesSurroundings {
 
 /** Other pages on the same host may have caches, too. */
 const PREFIX = 'anthotype-edit';
-/** Where the edit page was, next to the library. */
-const OLD_PAGE = 'edit';
 /** Some servers say that a file depends on headers. The names are enough. */
 const ANY_HEADERS = { ignoreVary: true };
 
@@ -213,16 +212,20 @@ export class OfflineFiles {
     return true;
   }
 
-  async #listPages(): Promise<string[]> {
+  async #listPages() {
     const pages = await this.#around.listPages();
-    return pages.filter((page) => page.startsWith(this.#around.scope));
+    return pages.filter(({ address }) => address.startsWith(this.#around.scope));
   }
 
-  /** The files of the old edit page, unless someone still has it open. */
+  /**
+   * The files of the old edit page, unless its own worker still takes care of
+   * an open page. An installed app may start at its address for ever.
+   */
   async #clearOldPage(): Promise<void> {
     const { caches, scope } = this.#around;
     const old = scope + OLD_PAGE;
-    if ((await this.#listPages()).some((page) => page.startsWith(old))) return;
+    const pages = await this.#listPages();
+    if (pages.some(({ address, isMine }) => !isMine && address.startsWith(old))) return;
     const names = (await caches.keys()).filter((name) => name.startsWith(`${PREFIX} ${old} `));
     await Promise.all(names.map((name) => caches.delete(name)));
   }

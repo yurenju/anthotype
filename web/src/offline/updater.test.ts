@@ -232,3 +232,66 @@ test('without a network, a reset would leave nothing to open', async () => {
   assert.deepEqual(browser.cacheNames, [cacheOf('1')]);
   assert.match(state().obstacle ?? '', /連不到伺服器/);
 });
+
+test('a reset waits for other tabs, which then get the program as well', async () => {
+  const other = await browser.open();
+  other.holding = { text: '正在匯出照片', isStuck: false };
+  void page.updater.reset();
+  await settle();
+  await pass(600);
+  assert.match(state().reason ?? '', /^另一個分頁正在匯出照片/);
+  assert.equal(page.reloads, 0);
+  other.holding = null;
+  await pass(600);
+  assert.deepEqual([page.reloads, other.reloads], [1, 0]);
+  await browser.reload(page);
+  await settle();
+  assert.equal(other.reloads, 1);
+});
+
+test('a page is not loaded again only because another worker takes care of it', async () => {
+  browser = new FakeBrowser();
+  const first = await browser.open();
+  assert.ok(first.worker);
+  assert.equal(first.reloads, 0);
+  first.worker = null;
+  await browser.open();
+  assert.ok(first.worker);
+  assert.equal(first.reloads, 0);
+});
+
+test('whoever needs the new version gets it as soon as it is stored', async () => {
+  const other = await browser.open();
+  const slow = Promise.withResolvers<void>();
+  const { fetch } = browser.host;
+  browser.host.fetch = async (address) => {
+    if (address.includes('decoder')) await slow.promise;
+    return fetch(address);
+  };
+  browser.host.deploy('2');
+  void page.updater.updateOnceStored(() => true);
+  await pass(5000);
+  assert.equal(page.reloads, 0);
+  slow.resolve();
+  await settle();
+  await pass(600);
+  assert.deepEqual([page.reloads, other.reloads], [1, 1]);
+});
+
+test('when there is none to get, or it is not needed anymore, it says so or does nothing', async () => {
+  void page.updater.updateOnceStored(() => true);
+  await settle();
+  assert.equal(state().obstacle, '還沒有更新的版本');
+  page.updater.dismiss();
+  browser.host.isOffline = true;
+  void page.updater.updateOnceStored(() => true);
+  await settle();
+  assert.match(state().obstacle ?? '', /^沒有網路/);
+  page.updater.dismiss();
+  browser.host.isOffline = false;
+  browser.host.deploy('2');
+  void page.updater.updateOnceStored(() => false);
+  await settle();
+  await pass(600);
+  assert.deepEqual([state().files, state().step, page.reloads], ['ready', 'idle', 0]);
+});

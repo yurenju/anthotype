@@ -259,7 +259,8 @@ test('the old edit page only goes when the library opens without a network', asy
   // This page may still need them.
   assert.ok(browser.cacheNames.includes(old));
   await browser.close(page);
-  await browser.open();
+  // An installed app always starts here.
+  await browser.open('edit');
   assert.deepEqual(browser.cacheNames, [cacheOf('1')]);
 });
 

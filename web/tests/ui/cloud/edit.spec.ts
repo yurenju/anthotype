@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 // From a photo of the library to one that is edited, and back. What can go
 // wrong is in the unit tests, see web/src/library/edit-session.test.ts. This is
 // about the network, the storage and the screen of a real browser.
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { root } from '../../../../scripts/tools.ts';
 import { logIn, test } from '../../cloud.ts';

@@ -2,7 +2,7 @@
 // Creates the database and the bucket the first time. docs/deploy.md lists the
 // settings, which all come from the environment.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { hideAddresses, parseConfig, withDeployment } from './deploy-config.ts';
 import { root, run as runCommand, wrangler } from './tools.ts';
@@ -72,6 +72,8 @@ async function ensureBucket() {
 if (!existsSync(path.join(root, 'web/dist/index.html'))) {
   fail('The page is not built. Run `pnpm build` first.');
 }
+// The page is only for tests, and shows photos of the device without a login.
+rmSync(path.join(root, 'web/dist/edit-page.html'), { force: true });
 await ensureBucket();
 const base = parseConfig(readFileSync(path.join(root, 'worker/wrangler.jsonc'), 'utf8'));
 // The same as in the page, see web/vite.config.ts.

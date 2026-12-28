@@ -1,4 +1,5 @@
-// Whether the page opens without a network, and whether it can be installed. The files are stored by the service worker, see files.ts.
+// Whether the page opens without a network, and whether it can be installed. The
+// files are stored by the service worker, see files.ts.
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import type { Message } from './files.ts';

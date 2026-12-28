@@ -36,6 +36,8 @@ export interface ExportState {
   shareFailed: boolean;
   /** Whether the file was handed to the downloads. */
   saved: boolean;
+  /** Another app has got the file. */
+  shared: boolean;
 }
 
 const NOTHING: ExportState = {
@@ -51,6 +53,7 @@ const NOTHING: ExportState = {
   canShare: false,
   shareFailed: false,
   saved: false,
+  shared: false,
 };
 
 /**
@@ -191,6 +194,7 @@ export class Exporter {
     this.store.set({ shareFailed: false });
     try {
       await this.#around.share(file);
+      if (this.state.file === file) this.store.set({ shared: true });
     } catch (thrown) {
       const name = thrown instanceof Error ? thrown.name : '';
       // The menu was closed, or is still open from the press before.

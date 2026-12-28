@@ -6,6 +6,7 @@ import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { isMasking } from '../mask-editing.ts';
 import { offline } from '../offline/this-page.ts';
+import { updater } from '../offline/updates.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
@@ -154,10 +155,14 @@ function DeviceAction({ problem, source }: { problem: ErrorCode; source: FileSou
   const [isUpdating, setUpdating] = useState(false);
   const update = async () => {
     setUpdating(true);
-    await offline.reopenWithUpdate(() => {
+    const isStillNeeded = () => {
       const { open } = device.state;
       return open?.id === id && open.problem === 'EDITS_TOO_NEW';
-    });
+    };
+    // The library says below the photo what it waits for.
+    await (device.isLibrary
+      ? updater.updateOnceStored(isStillNeeded)
+      : offline.reopenWithUpdate(isStillNeeded));
     setUpdating(false);
   };
   const [label, act] = (() => {

@@ -3,6 +3,7 @@
 import { clock } from '../page.ts';
 import type { Message } from './files.ts';
 import type { OfflineSurroundings, OfflineWorker, OfflineWorkers } from './offline.ts';
+import { OLD_PAGE } from './old-page.ts';
 
 /** Only Chromium has it, so TypeScript does not know it. */
 interface InstallEvent extends Event {
@@ -64,7 +65,7 @@ function connectWorkers(): OfflineSurroundings['workers'] {
       return asOfflineWorkers(registration);
     },
     dropOld: async () => {
-      const { href } = new URL('./edit', location.href);
+      const { href } = new URL(`./${OLD_PAGE}`, location.href);
       const all = await serviceWorker.getRegistrations();
       await all.find(({ scope }) => scope === href)?.unregister();
     },

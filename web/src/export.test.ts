@@ -186,7 +186,9 @@ test('a file can be shared and saved, in any order', async () => {
   page.open();
   await page.start(false);
   assert.equal(page.state.canShare, true);
+  assert.equal(page.state.shared, false);
   await page.share();
+  assert.equal(page.state.shared, true);
   page.save();
   await page.share();
   assert.deepEqual(shared, [page.state.file, page.state.file]);

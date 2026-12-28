@@ -26,15 +26,18 @@ test('the menu points at a new version, also when only the browser knows it', ()
   assert.equal(hasNewVersion(state({ commit: null }), RUNNING), false);
   assert.equal(hasNewVersion(state({ commit: NEW }), RUNNING), true);
   assert.equal(hasNewVersion(state({ commit: null, files: 'ready' }), RUNNING), true);
+  // The page came past the stored files, which are still those of the version before.
+  assert.equal(hasNewVersion(state({ files: 'ready' }), RUNNING), false);
 });
 
 test('the hint comes when the new version only has to start', () => {
-  const say = (change: Partial<UpdateState>) => describeHint(state(change));
+  const say = (change: Partial<UpdateState>) => describeHint(state(change), RUNNING);
   assert.equal(say({ commit: NEW, files: 'loading' }), null);
   const ready = { commit: NEW, files: 'ready' } as const;
   assert.deepEqual(say(ready), { text: '有新版本 b84e07d', buttons: ['update', 'hide'] });
   assert.equal(say({ ...ready, isHidden: true }), null);
   assert.equal(say({ files: 'ready', commit: null })?.text, '有新版本');
+  assert.equal(say({ files: 'ready' }), null);
   // What someone has asked for is shown in any case.
   const waiting = { ...ready, isHidden: true, step: 'waiting', reason: '正在匯出照片' } as const;
   assert.deepEqual(say(waiting), { text: '正在匯出照片', buttons: ['cancel'] });
