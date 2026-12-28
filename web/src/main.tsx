@@ -2,6 +2,7 @@ import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { editor, offline } from './app.ts';
+import { recordBug, startDiagnostics } from './diagnostics/diagnostics.ts';
 import { browser as offlineBrowser } from './offline/surroundings.ts';
 import { browser as libraryBrowser } from './offline/to-library-surroundings.ts';
 import { ToLibrary } from './offline/to-library.ts';
@@ -20,6 +21,7 @@ if (__HAS_LIBRARY__) {
   toLibrary.watch();
 }
 
+startDiagnostics('edit');
 connectEditor();
 
 const root = document.getElementById('root');
@@ -29,7 +31,10 @@ createRoot(root).render(
     {/* The photo and the edits are not part of the components. */}
     <CrashGuard
       text="照片和調整還在，可以重新打開畫面。"
-      onBug={(error) => editor.recordBug(error)}
+      onBug={(error) => {
+        editor.recordBug(error);
+        recordBug(error);
+      }}
     >
       <App />
     </CrashGuard>

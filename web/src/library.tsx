@@ -3,6 +3,7 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { recordBug, startDiagnostics } from './diagnostics/diagnostics.ts';
 import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
 import { followAddress } from './library/address.ts';
@@ -78,10 +79,11 @@ void whenReady
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 followAddress();
+startDiagnostics('library');
 void library.start();
 createRoot(root).render(
   <StrictMode>
-    <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={console.error}>
+    <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={recordBug}>
       <LoginGate>
         <Library />
       </LoginGate>

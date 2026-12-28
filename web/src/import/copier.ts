@@ -1,10 +1,11 @@
 // Copies what someone has chosen to this device, one file after the other.
 // Until a file has its record in the queue, the only copy is the one on the
 // card, so this never counts it earlier than that.
-import { type ErrorCode, toAppError } from '../../../shared/errors.ts';
+import { type AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
+import type { Begin, Operation } from '../diagnostics/operation.ts';
 import { type ChosenFile, type ChosenPhoto, filesToImport, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
 import type { Changes, QueuedFile } from './queue.ts';
@@ -26,6 +27,8 @@ export interface CopierSurroundings {
   /** Whether the browser has to ask before it closes the page. */
   holdPage(isHeld: boolean): void;
   tabs: Tabs;
+  /** For the diagnostic records. */
+  begin: Begin;
 }
 
 interface Job {
@@ -184,12 +187,17 @@ export class Copier {
     // Files that are already copied are safe. The others are only on the card,
     // and the page would have to ask for them again.
     this.#around.holdPage(true);
+    const { photos, bytes } = imports.get().copying ?? NOTHING;
+    const operation = this.#around.begin('import', { files: this.#waiting.length, photos, bytes });
+    let files = 0;
+    let missing = 0;
+    let lastError: AppError | null = null;
     for (let job = this.#waiting.shift(); job; job = this.#waiting.shift()) {
       const current = job;
       // One at a time, so that whoever measures the space gets a turn.
       const save = () =>
         this.#around
-          .whileCopying(() => this.#trySave(this.prepare(), current))
+          .whileCopying(() => this.#trySave(this.prepare(), current, operation))
           .catch((thrown) => failed(toAppError(thrown, 'copy')));
       let saved = await save();
       if (!saved.ok && saved.error.code === 'DEVICE_FULL') {
@@ -197,7 +205,9 @@ export class Copier {
         const bytes = Math.max(current.file.file.size, ROOM_AT_ONCE);
         if ((await this.#around.makeRoom(bytes)) > 0) saved = await save();
       }
+      operation.touch();
       if (saved.ok) {
+        files++;
         job.photo.left--;
         const { photosDone } = imports.get().copying ?? NOTHING;
         if (job.photo.left === 0) this.#report({ photosDone: photosDone + 1 });
@@ -207,6 +217,8 @@ export class Copier {
       const { code } = saved.error;
       console.warn(saved.error);
       const missed = STOPS_ALL.has(code) ? [job, ...this.#waiting.splice(0)] : [job];
+      lastError = saved.error;
+      missing += missed.length;
       for (const each of missed) this.#missed.set(each.id, each);
       this.#notImported.fail(new Set(missed.map(({ id }) => id)), code);
     }
@@ -214,16 +226,25 @@ export class Copier {
     // between would never be copied.
     this.#around.holdPage(false);
     this.#report({ running: false });
+    const { photosDone, bytesDone } = imports.get().copying ?? NOTHING;
+    const done = { files, photos: photosDone, bytes: bytesDone, missed: missing };
+    if (lastError) operation.fail(lastError, done);
+    else operation.end('done', done);
     this.release();
     this.#onDone(this.#notImported.files.length === 0);
   }
 
-  async #trySave(saver: Saver, { file, importId, photo }: Job): Promise<Result<null>> {
+  async #trySave(
+    saver: Saver,
+    { file, importId, photo }: Job,
+    operation: Operation,
+  ): Promise<Result<null>> {
     const id = crypto.randomUUID();
     const start = imports.get().copying?.bytesDone ?? 0;
-    const hash = await saver.trySave({ id, file: file.file, isKept: true }, (bytes) =>
-      this.#report({ bytesDone: (imports.get().copying?.bytesDone ?? 0) + bytes }),
-    );
+    const hash = await saver.trySave({ id, file: file.file, isKept: true }, (bytes) => {
+      operation.touch();
+      this.#report({ bytesDone: (imports.get().copying?.bytesDone ?? 0) + bytes });
+    });
     if (!hash.ok) {
       this.#report({ bytesDone: start });
       await this.#around.removeCopy(id);

@@ -24,6 +24,13 @@ export interface SyncStatus {
 export const syncing = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
 export const useSyncing = <S>(select: (status: SyncStatus) => S): S => useStore(syncing, select);
 
+/** For these, it makes no difference whether someone logs in again. */
+const NEVER_SENT = new Set<ErrorCode | undefined>(['FILE_UNKNOWN', 'EDITS_OF_OTHER_FILE']);
+/** Photos of the library whose steps are still to be sent. */
+export const countUnsynced = ({ photos, problems }: SyncStatus): number =>
+  [...(photos ?? [])].filter(([id, { isSynced }]) => !isSynced && !NEVER_SENT.has(problems.get(id)))
+    .length;
+
 /** The originals that are on this device for the next time that someone edits them. */
 export function countKept({ photos }: SyncStatus): { photos: number; bytes: number } {
   const sizes = [...(photos?.values() ?? [])]

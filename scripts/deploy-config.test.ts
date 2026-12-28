@@ -29,6 +29,19 @@ test('names and the id come from outside', () => {
   assert.equal(config.routes, undefined);
 });
 
+test('the log has every request, and the version of the Worker', () => {
+  const base = parseConfig(checkedIn);
+  assert.deepEqual(base.observability, {
+    enabled: true,
+    head_sampling_rate: 1,
+    logs: { enabled: true, invocation_logs: true },
+  });
+  const deployment = { name: 'photos', databaseId: 'some-id' };
+  const config = withDeployment(base, { ...deployment, commit: 'abc1234' });
+  assert.deepEqual(config.vars, { COMMIT: 'abc1234' });
+  assert.equal(withDeployment(base, deployment).vars, undefined);
+});
+
 test('an own domain is the only address, because a passkey belongs to one', () => {
   const config = withDeployment(parseConfig(checkedIn), {
     name: 'photos',

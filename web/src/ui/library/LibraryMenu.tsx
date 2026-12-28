@@ -2,11 +2,14 @@ import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { tryLogOut } from '../../cloud/session.ts';
+import { createLibraryDiagnostics } from '../../diagnostics.ts';
+import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
 import { kept } from '../../library/kept.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
 import { syncing } from '../../sync/status.ts';
+import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
@@ -81,6 +84,9 @@ export function LibraryMenu({ size, onSize }: Props) {
           新增裝置
         </button>
         <LogOut />
+        <div className={menuStyles.section}>
+          <CopyDiagnostics create={async () => createLibraryDiagnostics(await collectRecent())} />
+        </div>
       </Popup>
       <ClearKept open={clearing} onClose={() => setClearing(false)} />
       <AddDevice open={adding} onClose={() => setAdding(false)} />
@@ -97,7 +103,12 @@ function LogOut() {
     setRunning(true);
     setError(null);
     const problems = () => syncing.get().problems;
-    const around = { kept, problems, tryLogOut, clear: () => library.clear() };
+    const clear = async () => {
+      await library.clear();
+      // The records that nobody has sent go as well.
+      await recorder.look();
+    };
+    const around = { kept, problems, tryLogOut, clear };
     const left = await tryLeave(around, unsent, staying !== null);
     setRunning(false);
     if (left.ok) setStaying(left.value);

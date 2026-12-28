@@ -1,3 +1,4 @@
+import type { DiagnosticEvent } from '../../../../shared/diagnostics.ts';
 // A phone or a computer with the library open, and the cloud that they share.
 // Everything is in memory.
 import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
@@ -5,6 +6,7 @@ import { failed, ok, type Result } from '../../../../shared/result.ts';
 import type { Author } from '../../author.ts';
 import { KeptOriginals } from '../../device/kept.ts';
 import { Device, type Tab } from '../../device/testing/device.ts';
+import { createBegin } from '../../diagnostics/operation.ts';
 import { type FakeCloud, sha256 } from '../../import/testing/cloud.ts';
 import { EditPlace } from '../../library/edit-session.ts';
 import { Store } from '../../store.ts';
@@ -33,6 +35,8 @@ export class SyncedTab {
   readonly tab: Tab;
   readonly syncer: Syncer;
   readonly kept: KeptOriginals;
+  /** What it has written down for whoever looks for a problem. */
+  readonly records: DiagnosticEvent[] = [];
   readonly status = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
   /** The network or someone is back. */
   comeBack: () => void = () => {};
@@ -57,7 +61,9 @@ export class SyncedTab {
       const body = await response.json();
       return response.ok ? ok(body as T) : failed(new AppError(body.error));
     };
+    const record = (event: DiagnosticEvent) => void this.records.push(event);
     this.syncer = new Syncer({
+      ...{ record, begin: createBegin(record, clock) },
       ...{ send, ask: send },
       ...{ status: this.status, clock, me: author, records: machine.records(tab) },
       tryHold: machine.holdFor(tab),

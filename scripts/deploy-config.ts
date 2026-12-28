@@ -6,6 +6,8 @@ export interface Deployment {
   databaseId: string;
   /** Without one, the address is below workers.dev. */
   domain?: string | undefined;
+  /** The version, for the log. */
+  commit?: string | undefined;
 }
 
 export interface WranglerConfig {
@@ -13,6 +15,7 @@ export interface WranglerConfig {
   d1_databases: { binding: string; database_name: string; database_id?: string }[];
   r2_buckets: { binding: string; bucket_name: string }[];
   workers_dev?: boolean;
+  vars?: Record<string, string>;
   routes?: { pattern: string; custom_domain: boolean }[];
   [other: string]: unknown;
 }
@@ -23,7 +26,7 @@ export const parseConfig = (text: string): WranglerConfig =>
 
 export function withDeployment(
   base: WranglerConfig,
-  { name, databaseId, domain }: Deployment,
+  { name, databaseId, domain, commit }: Deployment,
 ): WranglerConfig {
   return {
     ...base,
@@ -36,6 +39,7 @@ export function withDeployment(
     r2_buckets: base.r2_buckets.map((bucket) => ({ ...bucket, bucket_name: name })),
     // A passkey only works at the address where it was made, so there is one.
     workers_dev: !domain,
+    ...(commit && { vars: { COMMIT: commit } }),
     ...(domain && { routes: [{ pattern: domain, custom_domain: true }] }),
   };
 }

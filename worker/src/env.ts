@@ -4,4 +4,6 @@ export interface Env {
   FILES: R2Bucket;
   /** A secret that someone sets in the dashboard, see docs/deploy.md. */
   SETUP_CODE?: string;
+  /** The version, which scripts/deploy.ts fills in. */
+  COMMIT?: string;
 }
