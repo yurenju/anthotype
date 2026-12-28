@@ -46,12 +46,14 @@ pub(crate) struct Sources<'a> {
     pub curves: &'a CurveTexture,
 }
 
-/// The part of a photo that a texture has, in its top left corner.
+/// The part of a photo that a texture has.
 #[derive(Clone, Copy)]
 pub(crate) struct Part {
     pub area: Rect,
     /// Size of the whole photo, with pixels as large as those in the texture.
     pub photo: (u32, u32),
+    /// The texel where the area starts.
+    pub start: [i32; 2],
 }
 
 impl Part {
@@ -65,7 +67,11 @@ impl Part {
             width,
             height,
         };
-        Self { area, photo }
+        Self {
+            area,
+            photo,
+            start: [0; 2],
+        }
     }
 }
 
@@ -238,6 +244,8 @@ struct Uniforms {
     part_origin: [f32; 2],
     photo_size: [f32; 2],
     part_size: [f32; 2],
+    part_start: [i32; 2],
+    last_padding: [u32; 2],
 }
 
 pub(crate) struct Develop {
@@ -350,6 +358,8 @@ impl Develop {
             part_origin: [part.area.x as f32, part.area.y as f32],
             photo_size: [part.photo.0 as f32, part.photo.1 as f32],
             part_size: [part.area.width as f32, part.area.height as f32],
+            part_start: part.start,
+            last_padding: [0; 2],
         };
         let inputs = [
             preview,

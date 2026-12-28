@@ -2,7 +2,9 @@
 //! the parameters, so slider changes never repeat it. Works tile by tile, so
 //! the full-size photo is never on the GPU as a whole.
 
+use crate::color_noise::{self, CELL, Cells, ColorNoise};
 use crate::gpu::Gpu;
+use crate::noise::Noise;
 use crate::pass::Pass;
 use crate::platform;
 use crate::stages::{Stage, StageSink};
@@ -15,6 +17,14 @@ const TILE: u32 = 1024;
 /// Extra pixels that demosaicing and highlight recovery read around a tile.
 const DEMOSAIC_BORDER: i32 = 2;
 const HIGHLIGHT_BORDER: i32 = 1;
+/// Extra pixels that removing the noise reads around a tile.
+const NOISE_BORDER: u32 = color_noise::BORDER;
+
+/// Side of the textures for a tile with this many pixels. There is room for the
+/// pixels around it, and both ends are at a whole cell of the color noise.
+pub(crate) fn side_with_border(side: u32) -> u32 {
+    (side + 2 * NOISE_BORDER + CELL).next_multiple_of(CELL)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -54,6 +64,7 @@ struct ResizeUniforms {
 pub(crate) struct Prepare {
     mosaic: Pass,
     demosaic: Pass,
+    color_noise: ColorNoise,
     resize: Pass,
 }
 
@@ -61,14 +72,19 @@ pub(crate) struct Prepare {
 pub(crate) struct TileTextures {
     samples: Texture,
     mosaic: Texture,
-    /// Balanced camera color. Alpha tells how much of a pixel is blown out.
-    pub rgb: Texture,
+    rgb: Texture,
+    cells: Cells,
+    /// Balanced camera color without color noise. Alpha tells how much of a
+    /// pixel is blown out.
+    pub clean: Texture,
     gains: Texture,
+    noise: Noise,
 }
 
 impl TileTextures {
     /// For tiles of at most this size.
-    pub fn new(gpu: &Gpu, info: &RawInfo, (width, height): (u32, u32)) -> Result<Self> {
+    pub fn new(gpu: &Gpu, info: &RawInfo, samples: &[u16], largest: (u32, u32)) -> Result<Self> {
+        let (width, height) = (side_with_border(largest.0), side_with_border(largest.1));
         let with_border = |border: i32| (width + 2 * border as u32, height + 2 * border as u32);
         let upload = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
         let target = TextureUsages::TEXTURE_BINDING
@@ -94,7 +110,10 @@ impl TileTextures {
                 target,
             )?,
             rgb: gpu.texture("rgb", (width, height), TextureFormat::Rgba16Float, target)?,
+            cells: Cells::new(gpu, (width, height))?,
+            clean: gpu.texture("clean", (width, height), TextureFormat::Rgba16Float, target)?,
             gains,
+            noise: Noise::measure(info, samples),
         })
     }
 }
@@ -103,9 +122,16 @@ impl TileTextures {
 /// not know how large the textures are.
 impl Drop for TileTextures {
     fn drop(&mut self) {
-        for texture in [&self.samples, &self.mosaic, &self.rgb, &self.gains] {
+        for texture in [
+            &self.samples,
+            &self.mosaic,
+            &self.rgb,
+            &self.clean,
+            &self.gains,
+        ] {
             texture.destroy();
         }
+        self.cells.destroy();
     }
 }
 
@@ -156,6 +182,7 @@ impl Prepare {
         Self {
             mosaic: Pass::new(gpu, "mosaic", include_str!("mosaic.wgsl")),
             demosaic: Pass::new(gpu, "demosaic", include_str!("demosaic.wgsl")),
+            color_noise: ColorNoise::new(gpu),
             resize: Pass::new(gpu, "resize", include_str!("resize.wgsl")),
         }
     }
@@ -181,7 +208,12 @@ impl Prepare {
                 | TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::COPY_SRC,
         )?;
-        let tiles = TileTextures::new(gpu, info, (TILE, TILE))?;
+        let tiles = TileTextures::new(
+            gpu,
+            info,
+            samples,
+            (TILE.min(crop.width), TILE.min(crop.height)),
+        )?;
         gpu.check()?;
 
         let whole = (crop.width, crop.height);
@@ -204,18 +236,19 @@ impl Prepare {
                     y: crop.y + covered.y,
                     ..covered
                 };
-                self.draw_tile(gpu, info, samples, &tiles, area, sink.as_deref_mut())
+                let start = self
+                    .draw_tile(gpu, info, samples, &tiles, area, sink.as_deref_mut())
                     .await?;
                 let uniforms = ResizeUniforms {
                     crop_origin: [crop.x as f32, crop.y as f32],
                     scale: scale.map(|v| v as f32),
-                    source_origin: [area.x as i32, area.y as i32],
+                    source_origin: [area.x as i32 - start[0], area.y as i32 - start[1]],
                     is_display: 0,
                     padding: 0,
                 };
                 let region = Some([x, y, width, height]);
                 self.resize
-                    .draw(gpu, &uniforms, &[&tiles.rgb], &preview, region);
+                    .draw(gpu, &uniforms, &[&tiles.clean], &preview, region);
                 gpu.check()?;
                 platform::yield_now().await;
             }
@@ -266,7 +299,8 @@ impl Prepare {
         self.resize.draw(gpu, &uniforms, &[picture], target, region);
     }
 
-    /// Fills `tiles.rgb` with this area of the sensor.
+    /// Fills `tiles.clean` with this area of the sensor and some pixels around
+    /// it. Returns the texel where the area starts.
     pub async fn draw_tile(
         &mut self,
         gpu: &Gpu,
@@ -274,10 +308,13 @@ impl Prepare {
         samples: &[u16],
         tiles: &TileTextures,
         area: Rect,
-        sink: Option<&mut StageSink>,
-    ) -> Result<()> {
-        let origin = [area.x as i32, area.y as i32];
-        let samples_origin = upload_samples(gpu, info, samples, &tiles.samples, area);
+        mut sink: Option<&mut StageSink>,
+    ) -> Result<[i32; 2]> {
+        let cell = CELL as i32;
+        let origin =
+            [area.x, area.y].map(|v| (v as i32 - NOISE_BORDER as i32).div_euclid(cell) * cell);
+        let start = [area.x as i32 - origin[0], area.y as i32 - origin[1]];
+        let samples_origin = upload_samples(gpu, info, samples, &tiles.samples, origin);
         let range = |i: usize| info.white[i] - info.black[i];
         let (gain_origin, gain_spacing) = info
             .gain_map
@@ -311,7 +348,16 @@ impl Prepare {
             red: [red % 2, red / 2],
             padding: [0; 2],
         };
-        if let Some(sink) = sink {
+        let mut color_noise = color_noise::Uniforms::new(
+            info,
+            tiles.noise,
+            uniforms.gain_origin,
+            uniforms.gain_density,
+        );
+        color_noise.origin = origin;
+        let before = start.map(|v| v as u32);
+        if let Some(sink) = &mut sink {
+            let border = before.map(|v| v + DEMOSAIC_BORDER as u32);
             for (last_stage, stage) in [
                 Stage::Normalize,
                 Stage::LensShading,
@@ -324,20 +370,30 @@ impl Prepare {
                 uniforms.last_stage = last_stage as u32;
                 self.mosaic
                     .draw(gpu, &uniforms, &inputs, &tiles.mosaic, None);
-                sink.add_tile(gpu, stage, &tiles.mosaic, DEMOSAIC_BORDER as u32, area)
+                sink.add_tile(gpu, stage, &tiles.mosaic, border, area)
                     .await?;
             }
-            self.demosaic
-                .draw(gpu, &demosaic, &[&tiles.mosaic], &tiles.rgb, None);
-            sink.add_tile(gpu, Stage::Demosaic, &tiles.rgb, 0, area)
-                .await
         } else {
             self.mosaic
                 .draw(gpu, &uniforms, &inputs, &tiles.mosaic, None);
-            self.demosaic
-                .draw(gpu, &demosaic, &[&tiles.mosaic], &tiles.rgb, None);
-            Ok(())
         }
+        self.demosaic
+            .draw(gpu, &demosaic, &[&tiles.mosaic], &tiles.rgb, None);
+        self.color_noise.draw(
+            gpu,
+            &color_noise,
+            &tiles.rgb,
+            &tiles.gains,
+            &tiles.cells,
+            &tiles.clean,
+        );
+        if let Some(sink) = sink {
+            sink.add_tile(gpu, Stage::Demosaic, &tiles.rgb, before, area)
+                .await?;
+            sink.add_tile(gpu, Stage::ColorNoise, &tiles.clean, before, area)
+                .await?;
+        }
+        Ok(start)
     }
 }
 
@@ -362,23 +418,24 @@ fn channels(cfa: &str) -> [usize; 4] {
     out
 }
 
-/// Uploads the samples that a tile reads. Returns their sensor position.
+/// Uploads the samples for a tile whose textures start here. Returns their
+/// sensor position.
 fn upload_samples(
     gpu: &Gpu,
     info: &RawInfo,
     samples: &[u16],
     texture: &Texture,
-    area: Rect,
+    origin: [i32; 2],
 ) -> [i32; 2] {
-    let border = (DEMOSAIC_BORDER + HIGHLIGHT_BORDER) as u32;
+    let border = DEMOSAIC_BORDER + HIGHLIGHT_BORDER;
     let active = info.active_area;
-    let range = |start: u32, len: u32, first: u32, active_len: u32| {
-        let from = start.saturating_sub(border).max(first);
-        let to = (start + len + border).min(first + active_len);
+    let range = |start: i32, size: u32, first: u32, active_len: u32| {
+        let from = (start - border).max(first as i32) as u32;
+        let to = ((start - border + size as i32) as u32).min(first + active_len);
         (from, to - from)
     };
-    let (x, width) = range(area.x, area.width, active.x, active.width);
-    let (y, height) = range(area.y, area.height, active.y, active.height);
+    let (x, width) = range(origin[0], texture.width(), active.x, active.width);
+    let (y, height) = range(origin[1], texture.height(), active.y, active.height);
     let row = info.width as usize;
     let first = y as usize * row + x as usize;
     let last = first + (height as usize - 1) * row + width as usize;

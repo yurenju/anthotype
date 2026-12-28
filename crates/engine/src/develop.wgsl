@@ -68,8 +68,9 @@ struct Uniforms {
     // the size of the whole photo, both in pixels of the preview.
     part_origin: vec2f,
     photo_size: vec2f,
-    // Texels of the preview that belong to the photo.
+    // Texels of the preview that belong to the part, and the first of them.
     part_size: vec2f,
+    part_start: vec2i,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -401,6 +402,11 @@ fn rebalance(camera: vec4f) -> vec3f {
     return camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
 }
 
+// A pixel of the preview, counted from the start of the part.
+fn preview_at(at: vec2i) -> vec3f {
+    return rebalance(textureLoad(preview, at + u.part_start, 0));
+}
+
 // The balanced preview at any position, which counts pixels from the corner.
 fn preview_between(position: vec2f) -> vec3f {
     let last = vec2i(u.part_size) - 1;
@@ -414,7 +420,7 @@ fn preview_between(position: vec2f) -> vec3f {
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
             let texel = vec2i(first) + vec2i(x, y) - 1;
-            let color = rebalance(textureLoad(preview, clamp(texel, vec2i(0), last), 0));
+            let color = preview_at(clamp(texel, vec2i(0), last));
             sum += color * across[x] * down[y];
             low = min(low, color);
             high = max(high, color);
@@ -434,7 +440,7 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let source = u.origin + p.x * u.step_x + p.y * u.step_y;
     var balanced: vec3f;
     if u.is_between == 0u {
-        balanced = rebalance(textureLoad(preview, vec2i(source), 0));
+        balanced = preview_at(vec2i(source));
     } else {
         balanced = preview_between(source);
     }

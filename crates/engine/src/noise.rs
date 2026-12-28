@@ -1,0 +1,228 @@
+//! How noisy the sensor samples of a photo are. Removing noise needs to know
+//! which differences are noise and which are part of the picture.
+//!
+//! The noise of a sensor follows a line: the light itself adds a variance that
+//! grows with the brightness, and reading the sensor adds a fixed one. Both are
+//! measured in the photo, in the many small squares that show something even.
+
+use anthotype_frame::RawInfo;
+
+/// Variance of a sample as `shot * sample + read`. Samples go from 0 at black
+/// to 1 at white, before lens shading and white balance.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Noise {
+    pub shot: f64,
+    pub read: f64,
+}
+
+/// Samples of one color on each side of a measured square.
+const SQUARE: usize = 8;
+/// The photo is measured in about this many squares.
+const SQUARES: usize = 40_000;
+/// Squares of similar brightness are sorted into this many groups per stop.
+const GROUPS_PER_STOP: f64 = 2.0;
+/// Darker squares all go in the first group.
+const DARKEST: f64 = 1.0 / 4096.0;
+/// Brighter ones may be blown out, which hides the noise.
+const BRIGHTEST: f64 = 0.8;
+/// Groups with fewer squares say nothing.
+const FEWEST: usize = 24;
+/// Of a group, the square at this share of the ranking counts: more even than
+/// most, because the uneven ones show a texture.
+const EVEN_SHARE: f64 = 0.2;
+/// The variance found there is this much of the real one, when all squares of
+/// the group are even: the 49 differences of a square are a small sample.
+const EVEN_BIAS: f64 = 0.76;
+/// Less than the rounding of 16 bits.
+const SMALLEST: f64 = 1e-12;
+/// Of fitting the line again.
+const ROUNDS: usize = 8;
+
+struct Square {
+    mean: f64,
+    variance: f64,
+}
+
+struct Group {
+    mean: f64,
+    variance: f64,
+    count: f64,
+}
+
+impl Noise {
+    pub fn measure(info: &RawInfo, samples: &[u16]) -> Self {
+        let squares = squares(info, samples);
+        let mut groups: Vec<Vec<Square>> = Vec::new();
+        for square in squares {
+            let stops = (square.mean.max(DARKEST) / DARKEST).log2();
+            let index = (stops * GROUPS_PER_STOP) as usize;
+            if groups.len() <= index {
+                groups.resize_with(index + 1, Vec::new);
+            }
+            groups[index].push(square);
+        }
+        let groups: Vec<Group> = groups
+            .into_iter()
+            .filter(|group| group.len() >= FEWEST)
+            .map(|mut group| {
+                group.sort_by(|a, b| a.variance.total_cmp(&b.variance));
+                let even = &group[(group.len() as f64 * EVEN_SHARE) as usize];
+                Group {
+                    mean: group.iter().map(|s| s.mean).sum::<f64>() / group.len() as f64,
+                    variance: even.variance / EVEN_BIAS,
+                    count: group.len() as f64,
+                }
+            })
+            .collect();
+        Self::fit(&groups)
+    }
+
+    /// The line through the groups. Those far above it show a texture that is
+    /// everywhere at their brightness, so they count less in the next round.
+    fn fit(groups: &[Group]) -> Self {
+        let mut noise = Self::fit_with(groups, |_| 1.0);
+        for _ in 0..ROUNDS {
+            let line = noise;
+            noise = Self::fit_with(groups, |group| {
+                let expected = line.shot * group.mean + line.read;
+                let ratio = group.variance / expected.max(SMALLEST);
+                if ratio > 1.0 { ratio.powi(-4) } else { 1.0 }
+            });
+        }
+        noise
+    }
+
+    /// Errors count relative to the variance, which spans many stops.
+    fn fit_with(groups: &[Group], trust: impl Fn(&Group) -> f64) -> Self {
+        let weights: Vec<f64> = groups
+            .iter()
+            .map(|g| trust(g) * g.count.sqrt() / g.variance.max(SMALLEST).powi(2))
+            .collect();
+        let sum = |value: &dyn Fn(&Group) -> f64| -> f64 {
+            groups.iter().zip(&weights).map(|(g, w)| w * value(g)).sum()
+        };
+        let (total, x, y) = (sum(&|_| 1.0), sum(&|g| g.mean), sum(&|g| g.variance));
+        let (xx, xy) = (sum(&|g| g.mean * g.mean), sum(&|g| g.mean * g.variance));
+        if total <= 0.0 {
+            return Self::default();
+        }
+        let spread = total * xx - x * x;
+        // Groups of one brightness say nothing about the slope.
+        let shot = if spread > 1e-9 * total * xx {
+            (total * xy - x * y) / spread
+        } else {
+            0.0
+        };
+        let read = (y - shot * x) / total;
+        if shot < 0.0 {
+            let read = y / total;
+            Self { shot: 0.0, read }
+        } else if read < 0.0 {
+            let shot = xy / xx;
+            Self { shot, read: 0.0 }
+        } else {
+            Self { shot, read }
+        }
+    }
+}
+
+/// Mean and noise of small squares all over the photo, one color each.
+fn squares(info: &RawInfo, samples: &[u16]) -> Vec<Square> {
+    let active = info.active_area;
+    // Samples of one color are two apart, so a square covers twice its side.
+    let side = 2 * SQUARE;
+    let (columns, rows) = (active.width as usize / side, active.height as usize / side);
+    // Every n-th one, which is no multiple of the row in most photos.
+    let step = (columns * rows / SQUARES).max(1);
+    let row = info.width as usize;
+    let mut out = Vec::new();
+    for index in (0..columns * rows).step_by(step) {
+        // All four positions of the pattern take turns.
+        let position = (index / step) % 4;
+        let x = active.x as usize + index % columns * side + position % 2;
+        let y = active.y as usize + index / columns * side + position / 2;
+        let color = (y % 2 * 2) + x % 2;
+        let (black, white) = (f64::from(info.black[color]), f64::from(info.white[color]));
+        let at = |column: usize, line: usize| {
+            let sample = samples[(y + 2 * line) * row + x + 2 * column];
+            (f64::from(sample) - black) / (white - black)
+        };
+        let mut sum = 0.0;
+        let mut brightest = 0.0_f64;
+        for line in 0..SQUARE {
+            for column in 0..SQUARE {
+                sum += at(column, line);
+                brightest = brightest.max(at(column, line));
+            }
+        }
+        if brightest > BRIGHTEST {
+            continue;
+        }
+        // Slopes cancel out in this difference of four neighbors, whose
+        // variance is that of four samples.
+        let mut squares = 0.0;
+        for line in 0..SQUARE - 1 {
+            for column in 0..SQUARE - 1 {
+                let difference = at(column, line) + at(column + 1, line + 1)
+                    - at(column + 1, line)
+                    - at(column, line + 1);
+                squares += difference * difference;
+            }
+        }
+        out.push(Square {
+            mean: sum / (SQUARE * SQUARE) as f64,
+            variance: squares / (4 * (SQUARE - 1) * (SQUARE - 1)) as f64,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(mean: f64, variance: f64) -> Group {
+        Group {
+            mean,
+            variance,
+            count: 100.0,
+        }
+    }
+
+    #[test]
+    fn the_line_goes_through_the_groups() {
+        let of = |noise: Noise| {
+            let groups =
+                [0.001, 0.02, 0.1, 0.6].map(|mean| group(mean, noise.shot * mean + noise.read));
+            Noise::fit(&groups)
+        };
+        let noise = Noise {
+            shot: 0.002,
+            read: 0.00001,
+        };
+        let found = of(noise);
+        assert!((found.shot / noise.shot - 1.0).abs() < 1e-6, "{found:?}");
+        assert!((found.read / noise.read - 1.0).abs() < 1e-6, "{found:?}");
+        assert_eq!(of(Noise::default()), Noise::default());
+    }
+
+    #[test]
+    fn textures_do_not_count_as_noise() {
+        let mut groups = [0.001, 0.02, 0.1, 0.3, 0.6].map(|mean| group(mean, 0.002 * mean + 1e-5));
+        groups[2].variance *= 5.0;
+        groups[3].variance *= 20.0;
+        let found = Noise::fit(&groups);
+        assert!((found.shot / 0.002 - 1.0).abs() < 0.02, "{found:?}");
+        assert!((found.read / 1e-5 - 1.0).abs() < 0.02, "{found:?}");
+    }
+
+    /// Less noise in brighter places or below nothing in black makes no sense.
+    #[test]
+    fn noise_is_never_negative() {
+        let falling = Noise::fit(&[group(0.1, 0.002), group(0.5, 0.001)]);
+        assert!(falling.shot == 0.0 && falling.read > 0.0, "{falling:?}");
+        let steep = Noise::fit(&[group(0.1, 0.0001), group(0.5, 0.002)]);
+        assert!(steep.shot > 0.0 && steep.read == 0.0, "{steep:?}");
+        assert_eq!(Noise::fit(&[]), Noise::default());
+    }
+}
