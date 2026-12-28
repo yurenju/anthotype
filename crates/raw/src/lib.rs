@@ -1,6 +1,7 @@
 //! RAW files to frames. rawler unpacks the samples; this crate adds the DNG
 //! fields it leaves out and turns every failure into a fixed error code.
 
+mod directory;
 mod exif;
 mod look;
 mod opcodes;
@@ -27,7 +28,8 @@ use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-pub use exif::{is_picture_tiff, read_exif};
+pub use directory::{Directory, Entry};
+pub use exif::read_exif;
 pub use tiff::{TiffPreview, tiff_preview};
 
 const STAGE: &str = "decode";

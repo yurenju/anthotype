@@ -1,54 +1,20 @@
 //! Opens synthetic files and compares the picture with the colors that were put
 //! into it.
 
-use anthotype_engine::{Crop, Engine, Frame, FullSize, Params, Rgba8Image, View, WhiteBalance};
-use anthotype_frame::{ErrorCode, PhotoFrame, PhotoInfo, color};
-use anthotype_samples::{HEIGHT, Ink, PATCH, PATCHES, Picture, Profile, Sample, WIDTH};
-use pollster::block_on;
+mod common;
 
-/// About the smallest difference people can see. The JPEG and the picture both
-/// round to 8 bits, which stays well below it.
-const MAX_DELTA_E: f64 = 1.0;
+use anthotype_engine::{Crop, Frame, FullSize, Params, Rgba8Image, View, WhiteBalance};
+use anthotype_frame::{ErrorCode, PhotoFrame, PhotoInfo, color};
+use anthotype_samples::{HEIGHT, Ink, PATCH, Picture, Profile, Sample, WIDTH};
+use common::{assert_patches, engine, pixel};
+use pollster::block_on;
 
 fn open(picture: &Picture) -> PhotoFrame {
     anthotype_photo::open(picture.to_jpeg()).unwrap()
 }
 
-fn engine(photo: &PhotoFrame, params: Params) -> Engine {
-    let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load(photo.info.clone(), &photo.samples, None)).unwrap();
-    engine.set_params(params).unwrap();
-    engine
-}
-
 fn render(picture: &Picture, params: Params) -> Rgba8Image {
     block_on(engine(&open(picture), params).read_pixels()).unwrap()
-}
-
-fn pixel(image: &Rgba8Image, x: u32, y: u32) -> [u8; 3] {
-    let i = (y * image.width + x) as usize * 4;
-    image.pixels[i..i + 3].try_into().unwrap()
-}
-
-/// Checks the center of every patch. `place` maps a position in the file to one
-/// in the picture.
-fn assert_patches(
-    image: &Rgba8Image,
-    name: &str,
-    expected: impl Fn([u8; 3]) -> [u8; 3],
-    place: impl Fn(u32, u32) -> (u32, u32),
-) {
-    for (i, patch) in (0..).zip(PATCHES) {
-        let center = |n: u32| n * PATCH + PATCH / 2;
-        let (x, y) = place(center(i % 6), center(i / 6));
-        let (actual, expected) = (pixel(image, x, y), expected(patch));
-        let [a, b] = [actual, expected].map(color::srgb8_to_lab);
-        let delta = color::delta_e_2000(a, b);
-        assert!(
-            delta < MAX_DELTA_E,
-            "{name}, patch {i}: expected {expected:?}, got {actual:?}, difference {delta:.2}"
-        );
-    }
 }
 
 #[test]
@@ -267,12 +233,6 @@ fn files_that_cannot_be_edited() {
     let mut damaged = jpeg.clone();
     let middle = jpeg.len() * 3 / 4;
     damaged[middle..middle + 40].fill(0xaa);
-    let tiff = [
-        &b"II*\0\x08\0\0\0\x01\0"[..],
-        // PhotometricInterpretation: RGB.
-        &[6, 1, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0],
-        &[0; 4],
-    ];
     use ErrorCode::*;
     for (name, file, code) in [
         ("CMYK", cmyk.to_jpeg(), ImageColorsUnsupported),
@@ -285,9 +245,7 @@ fn files_that_cannot_be_edited() {
         ("a few wrong bytes", damaged, ImageCorrupt),
         ("start only", jpeg[..20].to_vec(), ImageCorrupt),
         ("huge", huge, ImageTooLarge),
-        ("PNG", b"\x89PNG\r\n\x1a\n".to_vec(), ImageUnsupported),
         ("HEIC", b"\0\0\0\x18ftypheic".to_vec(), ImageUnsupported),
-        ("TIFF", tiff.concat(), ImageUnsupported),
         ("text", b"hello".to_vec(), RawUnsupported),
     ] {
         let error = anthotype_photo::open(file).unwrap_err();

@@ -8,7 +8,11 @@ publish.workspace = true
 
 [dependencies]
 anthotype-frame.workspace = true
+flate2 = "1"
+image-webp = "0.2"
 jpeg-encoder = "0.7.1"
+png = "0.18"
+weezl = "0.1"
 
 [lints]
 workspace = true

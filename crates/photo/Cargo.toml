@@ -9,7 +9,12 @@ publish.workspace = true
 [dependencies]
 anthotype-frame.workspace = true
 anthotype-raw.workspace = true
+bytemuck.workspace = true
+flate2 = "1"
+image-webp = "0.2"
 moxcms = "0.8"
+png = "0.18"
+weezl = "0.1"
 zune-core = "0.5"
 zune-jpeg = "0.5"
 

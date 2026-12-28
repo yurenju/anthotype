@@ -100,6 +100,15 @@ impl ImageColor {
             to_rec2020: color::srgb_to_rec2020(),
         }
     }
+
+    pub fn display_p3() -> Self {
+        let matrix = color::to_rec2020(&color::DISPLAY_P3_PRIMARIES, color::D65);
+        Self {
+            profile: "Display P3".to_owned(),
+            curves: [Transfer::SRGB; 3],
+            to_rec2020: matrix.expect("its primaries are independent"),
+        }
+    }
 }
 
 /// The two kinds of photos. They differ until there is linear light, and in where

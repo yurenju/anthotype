@@ -5,11 +5,17 @@
 mod dng;
 mod picture;
 mod random;
+mod special;
+mod tiff;
 
 use anthotype_frame::color::{self, Mat3, Vec3};
 use dng::Value;
-pub use picture::{Ink, Picture, Profile};
+pub use picture::{Alpha, Ink, OPACITY, Picture, Profile};
 pub use random::Random;
+pub use special::{
+    animated_png, animated_webp, crc, deep_png, deep_tiff, png_chunk, png_of, tiff_with_sensor,
+};
+pub use tiff::{Compression, Tiff};
 
 /// Olympus E-M5 Mark II under D65, as published by Adobe.
 pub const XYZ_TO_CAMERA: Mat3 = [
