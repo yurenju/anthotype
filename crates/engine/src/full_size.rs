@@ -25,8 +25,7 @@ pub struct FullSize {
     pub long_edge: Option<u32>,
     /// Photo pixels around each part that steps before the crop can read, on
     /// top of what demosaicing, removing the noise and the crop need themselves.
-    /// Up to 190 fits on
-    /// every device.
+    /// Up to 190 fits on every device.
     pub margin: u32,
 }
 

@@ -26,6 +26,14 @@ test('denoising goes from none to 100 and has no sign', () => {
   assert.equal(denoise.format(60), '60');
 });
 
+test('sharpening starts at 40 for a RAW and goes back there', () => {
+  const sharpen = find('sharpen');
+  const changed = sharpen.set(defaultParams(), 0, asShot);
+  assert.equal(sharpen.get(changed, asShot), 0);
+  assert.equal(sharpen.initial(asShot), 40);
+  assert.deepEqual(sharpen.set(changed, sharpen.initial(asShot), asShot), defaultParams());
+});
+
 test('moving one slider of the light keeps the other', () => {
   const params = find('temperature').set(defaultParams(), 7000, asShot);
   assert.deepEqual(params.whiteBalance, { mode: 'custom', temperature: 7000, tint: 9.2 });

@@ -48,7 +48,7 @@ type Amount =
   | 'vibrance'
   | 'saturation';
 
-type Strength = 'denoise';
+type Strength = 'sharpen' | 'denoise';
 
 const amount = (id: Amount, label: string): Adjustment => ({
   id,
@@ -104,7 +104,7 @@ export const COLOR: Adjustment[] = [
   amount('saturation', '飽和度'),
 ];
 
-/** An amount that starts from nothing, so it needs no sign. */
+/** An amount that cannot be negative, so it needs no sign. */
 const strength = (id: Strength, label: string): Adjustment => ({
   id,
   label,
@@ -124,7 +124,7 @@ export const EFFECTS: Adjustment[] = [
   amount('dehaze', '去朦朧'),
 ];
 
-export const DETAIL: Adjustment[] = [strength('denoise', '降噪')];
+export const DETAIL: Adjustment[] = [strength('sharpen', '銳利化'), strength('denoise', '降噪')];
 
 /** The closest value that the slider can have. */
 export function snap({ min, max, step }: Adjustment, value: number): number {

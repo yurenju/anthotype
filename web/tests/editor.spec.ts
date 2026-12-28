@@ -178,6 +178,7 @@ test('photos look the same as on the command line', async ({ page, backend }, te
       texture: 60,
       clarity: 80,
       dehaze: 50,
+      sharpen: 70,
       denoise: 60,
       vibrance: 40,
       saturation: -10,

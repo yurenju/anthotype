@@ -1,4 +1,4 @@
-// Second step of finding the grain, see grain.rs: the mean of the pixels around
+// Second step of finding the grain, see fine.rs: the mean of the pixels around
 // that are as bright. Runs a few times on its own result.
 
 struct Uniforms {
@@ -16,7 +16,7 @@ struct Uniforms {
 // Brightness and lens shading factor.
 @group(0) @binding(1) var source: texture_2d<f32>;
 
-// Same as in grain.rs.
+// Same as in fine.rs.
 const COUNT: i32 = 2;
 // A pixel that differs this much from those next to it, in multiples of the
 // variance, is no noise but a small light or a fine line.

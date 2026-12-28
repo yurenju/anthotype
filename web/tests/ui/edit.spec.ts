@@ -101,7 +101,7 @@ test('every slider changes the photo', async ({ page }) => {
     expect(await readColors(page, places), name).toEqual(before);
   }
 
-  // This one only takes noise away, and starts at its lowest value.
+  // These two need noise or edges, and cannot be negative.
   await choose(page, 'noisy.dng');
   const noisy = await readColors(page, places);
   const denoise = await slider(page, '降噪');
@@ -111,6 +111,15 @@ test('every slider changes the photo', async ({ page }) => {
   expect(await params(page)).toEqual({ ...defaultParams(), denoise: 60 });
   expect(await readColors(page, places)).not.toEqual(noisy);
   await denoise.dblclick();
+  expect(await params(page)).toEqual(defaultParams());
+  expect(await readColors(page, places)).toEqual(noisy);
+  const sharpen = await slider(page, '銳利化');
+  await expect(sharpen).toHaveAttribute('aria-valuetext', '40');
+  await sharpen.focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+  expect(await params(page)).toEqual({ ...defaultParams(), sharpen: 0 });
+  expect(await readColors(page, places)).not.toEqual(noisy);
+  await sharpen.dblclick();
   expect(await readColors(page, places)).toEqual(noisy);
 });
 

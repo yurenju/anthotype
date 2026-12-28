@@ -37,6 +37,8 @@ pub struct Params {
     #[serde(default)]
     pub dehaze: f64,
     #[serde(default)]
+    pub sharpen: f64,
+    #[serde(default)]
     pub denoise: f64,
     #[serde(default)]
     pub vibrance: f64,
@@ -74,6 +76,7 @@ impl Default for Params {
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,
+            sharpen: 0.0,
             denoise: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
@@ -125,7 +128,9 @@ impl Params {
         ] {
             check(name, amount, &AMOUNT_RANGE)?;
         }
-        check("denoise", params.denoise, &STRENGTH_RANGE)?;
+        for (name, strength) in [("sharpen", params.sharpen), ("denoise", params.denoise)] {
+            check(name, strength, &STRENGTH_RANGE)?;
+        }
         params.curve.check()?;
         if let Some(crop) = &params.crop {
             crop.check()?;
@@ -188,6 +193,10 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"denoise":-1}"#,
                 "denoise",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"sharpen":101}"#,
+                "sharpen",
             ),
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"texture":"x"}"#,

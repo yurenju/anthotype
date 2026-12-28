@@ -39,8 +39,8 @@ pub(crate) struct Sources<'a> {
     pub preview: &'a Texture,
     /// Where the preview is in the photo.
     pub part: Part,
-    /// See grain.rs.
-    pub grain: &'a Texture,
+    /// See fine.rs.
+    pub fine: &'a Texture,
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
     pub details: &'a Details,
@@ -247,7 +247,8 @@ struct Uniforms {
     photo_size: [f32; 2],
     part_size: [f32; 2],
     part_start: [i32; 2],
-    last_padding: [u32; 2],
+    sharpen: f32,
+    last_padding: u32,
 }
 
 pub(crate) struct Develop {
@@ -278,7 +279,7 @@ impl Develop {
         let Sources {
             preview,
             part,
-            grain,
+            fine,
             look,
             surroundings,
             details,
@@ -309,7 +310,7 @@ impl Develop {
             step_x: to_gpu(picture.step_x),
             step_y: to_gpu(picture.step_y),
             last_stage: match stage {
-                Stage::Rec2020 | Stage::Denoise => 0,
+                Stage::Rec2020 | Stage::Denoise | Stage::Sharpen => 0,
                 Stage::LocalGain => 1,
                 Stage::Dehaze => 2,
                 Stage::Exposure => 3,
@@ -365,7 +366,11 @@ impl Develop {
             photo_size: [part.photo.0 as f32, part.photo.1 as f32],
             part_size: [part.area.width as f32, part.area.height as f32],
             part_start: part.start,
-            last_padding: [0; 2],
+            sharpen: match stage {
+                Stage::Rec2020 | Stage::Denoise => 0.0,
+                _ => amount(params.sharpen),
+            },
+            last_padding: 0,
         };
         let inputs = [
             preview,
@@ -376,7 +381,7 @@ impl Develop {
             &curves.texture,
             &details.texture,
             &haze.texture,
-            grain,
+            fine,
         ];
         self.pass.draw(gpu, &uniforms, &inputs, target, region);
         gpu.check()

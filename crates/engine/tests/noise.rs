@@ -283,15 +283,15 @@ fn removing_noise_leaves_no_seams() {
     info.gain_map = Some(gain_map());
     let scene = |x: u32, y: u32| COLORS[((x / 37 + y / 53) % 6) as usize];
     let samples = samples(&info, 1.0, scene);
-    let denoised = |info: &RawInfo| drawn(info, &samples, 100.0, Stage::Denoise, None);
-    let whole = [Result::new(&info, &samples).after, denoised(&info)];
+    let sharpened = |info: &RawInfo| drawn_with(info, &samples, both(), Stage::Sharpen, None);
+    let whole = [Result::new(&info, &samples).after, sharpened(&info)];
     info.crop = Rect {
         x: 301,
         y: 45,
         width: width - 301,
         height: height - 45,
     };
-    let part = [Result::new(&info, &samples).after, denoised(&info)];
+    let part = [Result::new(&info, &samples).after, sharpened(&info)];
     for (whole, part) in whole.iter().zip(&part) {
         for y in 0..part.height {
             for x in 0..part.width {
@@ -328,11 +328,7 @@ fn an_export_has_as_little_noise() {
     info.gain_map = Some(gain_map());
     let samples = samples(&info, 1.0, |x, y| COLORS[((x / 37 + y / 53) % 6) as usize]);
     let mut engine = block_on(Engine::headless()).unwrap();
-    let params = Params {
-        denoise: 100.0,
-        ..Params::default()
-    };
-    engine.set_params(params).unwrap();
+    engine.set_params(both()).unwrap();
     block_on(engine.load_raw(info, &samples, None)).unwrap();
     let whole = block_on(engine.read_pixels()).unwrap();
     let parts = block_on(engine.read_whole_full_size(&samples, FullSize::default())).unwrap();
@@ -353,6 +349,15 @@ fn drawn(
         ..Params::default()
     };
     drawn_with(info, samples, params, stage, long_edge)
+}
+
+/// Denoised and sharpened as much as possible.
+fn both() -> Params {
+    Params {
+        sharpen: 100.0,
+        denoise: 100.0,
+        ..Params::default()
+    }
 }
 
 fn drawn_with(
@@ -443,11 +448,11 @@ fn denoising_keeps_strong_edges_in_place() {
 }
 
 #[test]
-fn no_denoising_leaves_all_the_grain() {
+fn sliders_at_0_change_nothing() {
     let info = info(3 * PATCH, 2 * PATCH);
     let samples = samples(&info, 1.0, patches);
     let [camera, drawn] =
-        [Stage::Resize, Stage::Denoise].map(|stage| drawn(&info, &samples, 0.0, stage, None));
+        [Stage::Resize, Stage::Sharpen].map(|stage| drawn(&info, &samples, 0.0, stage, None));
     let as_shot = &info.as_shot;
     let to_rec2020 = info
         .color
@@ -495,14 +500,14 @@ fn details_do_not_bring_back_the_grain() {
     assert!(grain(-100.0, 0.0) < 1.1 * plain);
 }
 
-/// What denoising does is found in all pixels, so a small picture shows the same
+/// What both sliders do is found in all pixels, so a small picture shows the same
 /// as a small copy of the large one.
 #[test]
-fn denoising_is_the_same_at_every_size() {
+fn both_sliders_do_the_same_at_every_size() {
     let info = info(480, 320);
     let samples = samples(&info, 1.0, patches);
-    let large = drawn(&info, &samples, 100.0, Stage::Denoise, None);
-    let small = drawn(&info, &samples, 100.0, Stage::Denoise, Some(120));
+    let large = drawn_with(&info, &samples, both(), Stage::Sharpen, None);
+    let small = drawn_with(&info, &samples, both(), Stage::Sharpen, Some(120));
     for y in 0..small.height {
         for x in 0..small.width {
             let pixels = (0..4).flat_map(|v| (0..4).map(move |u| (4 * x + u, 4 * y + v)));
@@ -515,5 +520,117 @@ fn denoising_is_the_same_at_every_size() {
                 "at {x}, {y}: {actual:?} instead of {expected:?}"
             );
         }
+    }
+}
+
+/// Brightness across an edge that is as soft as those of a real lens, for
+/// different amounts of sharpening.
+fn soft_edge(noise: f64, amounts: [f64; 4]) -> [Vec<f64>; 4] {
+    let info = info(200, 160);
+    let scene = |x: u32, _| {
+        let step = 1.0 / (1.0 + (-(f64::from(x) - 99.5) / 0.8).exp());
+        [0.05 + 0.25 * step; 3]
+    };
+    let samples = samples(&info, noise, scene);
+    amounts.map(|sharpen| {
+        let params = Params {
+            sharpen,
+            ..Params::default()
+        };
+        let image = drawn_with(&info, &samples, params, Stage::Sharpen, None);
+        (88..112)
+            .map(|x| rec2020_brightness(mean((8..152).map(|y| pixel(&image, x, y)))))
+            .collect()
+    })
+}
+
+#[test]
+fn sharpening_makes_edges_steeper_without_halos() {
+    for noise in [0.0, 1.0] {
+        let edges = soft_edge(noise, [0.0, 40.0, 70.0, 100.0]);
+        let steepest = edges.clone().map(|edge| {
+            let steps = edge.windows(2).map(|pair| pair[1] - pair[0]);
+            steps.fold(0.0, f64::max)
+        });
+        for pair in steepest.windows(2) {
+            assert!(pair[1] > 1.03 * pair[0], "noise {noise}: {steepest:?}");
+        }
+        for edge in &edges[1..] {
+            for (value, before) in edge.iter().zip(&edges[0]) {
+                // A line next to the edge shows when it differs by more than a
+                // tenth of the step.
+                let (lowest, highest) = (0.05 - 0.025, 0.3 + 0.025);
+                assert!(
+                    (lowest..highest).contains(value),
+                    "noise {noise}: {before} became {value}"
+                );
+            }
+        }
+    }
+}
+
+/// The dark side of a window frame must not turn black, and the bright side must
+/// not glow.
+#[test]
+fn sharpening_draws_no_lines_along_strong_edges() {
+    let info = info(200, 40);
+    // Without a soft edge, demosaicing draws lines of its own.
+    let scene = |x: u32, _| {
+        let step = 1.0 / (1.0 + (-(f64::from(x) - 99.5) / 0.8).exp());
+        [0.01 + 0.89 * step; 3]
+    };
+    let samples = samples(&info, 0.0, scene);
+    let [before, after] = [0.0, 100.0].map(|sharpen| {
+        let params = Params {
+            sharpen,
+            ..Params::default()
+        };
+        drawn_with(&info, &samples, params, Stage::Sharpen, None)
+    });
+    for (x, y) in (90..110).flat_map(|x| (10..12).map(move |y| (x, y))) {
+        let around = (y - 1..=y + 1).flat_map(|y| (x - 1..=x + 1).map(move |x| (x, y)));
+        let near = around.map(|(x, y)| rec2020_brightness(pixel(&before, x, y)));
+        let (darkest, brightest) = near.fold((f64::INFINITY, 0.0_f64), |(low, high), v| {
+            (low.min(v), high.max(v))
+        });
+        let value = rec2020_brightness(pixel(&after, x, y));
+        // A third of a stop is hard to see in one pixel at such an edge.
+        assert!(
+            (darkest * 0.79..brightest * 1.26).contains(&value),
+            "{darkest} to {brightest} became {value} at {x}, {y}"
+        );
+    }
+}
+
+/// Even places keep their grain as it is, and stay smooth without it.
+#[test]
+fn sharpening_does_not_make_even_places_rough() {
+    let info = info(3 * PATCH, 2 * PATCH);
+    let samples = samples(&info, 1.0, patches);
+    let grain = |sharpen, denoise, patch: u32| {
+        let params = Params {
+            sharpen,
+            denoise,
+            ..Params::default()
+        };
+        let image = drawn_with(&info, &samples, params, Stage::Sharpen, None);
+        let (left, top) = (patch % 3 * PATCH, patch / 3 * PATCH);
+        let values: Vec<f64> = (top + 8..top + PATCH - 8)
+            .flat_map(|y| (left + 8..left + PATCH - 8).map(move |x| (x, y)))
+            .map(|(x, y)| rec2020_brightness(pixel(&image, x, y)))
+            .collect();
+        spread(&values).1
+    };
+    for patch in 0..COLORS.len() as u32 {
+        let before = grain(0.0, 0.0, patch);
+        // Nobody sees 5% more or less grain.
+        let sharpened = grain(100.0, 0.0, patch);
+        assert!(
+            (0.95..1.05).contains(&(sharpened / before)),
+            "patch {patch}: {before} became {sharpened}"
+        );
+        // Still four times less, as in `more_denoising_leaves_less_grain`.
+        let both = grain(100.0, 100.0, patch);
+        assert!(both < before / 4.0, "patch {patch}: {before} became {both}");
     }
 }
