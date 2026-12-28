@@ -10,7 +10,6 @@ import { findEarlier, importEarlier } from '../../library/earlier.ts';
 import { Store, useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
 import noteStyles from '../DeviceNotes.module.css';
-import styles from './library.module.css';
 
 const records = openRecords();
 
@@ -41,7 +40,7 @@ export function EarlierPhotos() {
     offer.set({ isStarting: false, problem });
   };
   return (
-    <div className={`${noteStyles.note} ${styles.earlier}`} role="status">
+    <div className={noteStyles.note} role="status">
       <span>{problem ?? `有 ${ids.length} 張以前在這台裝置修過的照片，還不在圖庫`}</span>
       {ids.length > 0 && (
         <button type="button" disabled={isStarting} onClick={start}>

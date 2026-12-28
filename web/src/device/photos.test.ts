@@ -210,6 +210,54 @@ test('the next step also stores the ones before it', async () => {
   assert.deepEqual((await tab.reload()).steps, ['打開照片', '曝光 0.5', '曝光 1', '曝光 2']);
 });
 
+test('before a reload that someone asks for, everything is stored first', async () => {
+  const tab = await device.open('', true);
+  assert.equal(tab.photos.settle(), 'settled');
+  await openOriginal(tab, 'a');
+  // Turns of the wheel that are not a step yet.
+  let isTurning = true;
+  tab.finishEdits = () => {
+    if (isTurning) tab.step(0.5);
+    isTurning = false;
+  };
+  const write = Promise.withResolvers<void>();
+  device.beforeWrite = write.promise;
+  assert.equal(tab.photos.settle(), 'storing');
+  await settle();
+  assert.equal(tab.photos.settle(), 'storing');
+  write.resolve();
+  await settle();
+  // The library shows it after the reload, so its picture has to be there as well.
+  const slow = Promise.withResolvers<void>();
+  device.beforeLook = slow.promise;
+  assert.equal(tab.photos.settle(), 'storing');
+  slow.resolve();
+  await settle();
+  assert.equal(tab.photos.settle(), 'settled');
+  assert.equal(shown(tab).at(-1), lookHash(0.5));
+});
+
+test('what cannot be stored keeps the page from a reload', async () => {
+  const tab = await edited(0.5);
+  device.writeProblem = 'DEVICE_STORAGE_FAILED';
+  await tab.edit(1);
+  assert.equal(tab.photos.settle(), 'stuck');
+  device.writeProblem = null;
+  await tab.photos.retry();
+  tab.photos.settle();
+  await settle();
+  assert.equal(tab.photos.settle(), 'settled');
+
+  // Someone has agreed that this one is not stored, but not to lose it now.
+  device.copyProblem = 'DEVICE_FULL';
+  await tab.choose('b.dng');
+  assert.equal(tab.photos.settle(), 'stuck');
+  tab.photos.answer('yes');
+  await settle();
+  await tab.edit(0.5);
+  assert.equal(tab.photos.settle(), 'stuck');
+});
+
 test('steps that come while one is written share the next write', async () => {
   const tab = await edited();
   const write = Promise.withResolvers<void>();

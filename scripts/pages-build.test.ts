@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { root, run } from './tools.ts';
 
 async function build(...mode: string[]) {
@@ -14,6 +16,8 @@ async function build(...mode: string[]) {
   const result = {
     pages: readdirSync(folder).filter((name) => name.endsWith('.html')),
     start: read('index.html'),
+    old: existsSync(path.join(folder, 'edit.html')) ? read('edit.html') : null,
+    version: existsSync(path.join(folder, 'version.json')) ? read('version.json') : null,
     manifest: JSON.parse(read('edit.webmanifest')),
     offline: read('offline.js'),
     code: readdirSync(path.join(folder, 'assets'))
@@ -40,8 +44,6 @@ function checkOffline(offline: string) {
   assert.match(offline, /heic:\s*.assets\/web-heic_bg-/);
   // Browsers without modules in service workers could not start it.
   assert.doesNotMatch(offline, /^import|\bimport\(/m);
-  // The library always comes from the server.
-  assert.doesNotMatch(offline, /assets\/(index|library|importer)-|images\.worker|scan\.worker/);
 }
 
 test('GitHub Pages gets the edit page as its start page, without a way to the library', async () => {
@@ -50,19 +52,28 @@ test('GitHub Pages gets the edit page as its start page, without a way to the li
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
   assert.match(code, /選一張照片開始/);
-  assert.doesNotMatch(code, /回到圖庫/);
   assert.doesNotMatch(code, /\/api\//);
   checkOffline(offline);
-  assert.deepEqual([manifest.start_url, manifest.scope], ['./', './']);
+  assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ['./', './', undefined]);
 });
 
-test('the Worker gets the library as its start page', async () => {
-  const { pages, start, code, manifest, offline } = await build();
-  assert.deepEqual(pages.toSorted(), ['edit.html', 'folder-test.html', 'index.html']);
+test('the Worker gets the library as its start page, which can be installed', async () => {
+  const { pages, start, old, code, manifest, offline, version } = await build();
+  assert.deepEqual(pages.toSorted(), [
+    ...['edit-page.html', 'edit.html', 'folder-test.html', 'index.html'],
+  ]);
   assert.match(start, /\/api\/photos/);
-  assert.match(code, /回到圖庫/);
   checkOffline(offline);
-  assert.deepEqual([manifest.start_url, manifest.scope], ['./edit', './']);
-  // The library is not the page that gets installed or stored.
-  assert.doesNotMatch(start, /manifest/);
+  for (const part of ['LibraryMenu', 'importer', 'LoginAgain', 'Versions']) {
+    assert.ok(offline.includes(`assets/${part}-`), `${part} is missing`);
+  }
+  for (const worker of ['images.worker', 'scan.worker']) assert.ok(offline.includes(worker));
+  assert.match(start, /rel="manifest"/);
+  // Those who have installed the edit page start at `/edit`, and it is the same app.
+  assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ['./', './', '/edit']);
+  assert.equal(old, start);
+  // Every deployment is another version, even if nothing else has changed.
+  const { stdout } = await promisify(execFile)('git', ['rev-parse', 'HEAD'], { cwd: root });
+  assert.deepEqual(JSON.parse(version ?? ''), { commit: stdout.slice(0, 7) });
+  assert.ok(code.includes(stdout.slice(0, 7)));
 });

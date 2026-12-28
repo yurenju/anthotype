@@ -1,11 +1,10 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { editor, offline } from './app.ts';
+import { editor } from './app.ts';
 import { recordBug, startDiagnostics } from './diagnostics/diagnostics.ts';
 import { browser as offlineBrowser } from './offline/surroundings.ts';
-import { browser as libraryBrowser } from './offline/to-library-surroundings.ts';
-import { ToLibrary } from './offline/to-library.ts';
+import { offline } from './offline/this-page.ts';
 import { connectEditor, startEngine, startPhotos } from './start-editor.ts';
 import { App } from './ui/App.tsx';
 import { CrashGuard } from './ui/CrashGuard.tsx';
@@ -15,17 +14,11 @@ offline.connect(offlineBrowser);
 // in a page that is about to be loaded again.
 if (await offline.switchToNewVersion()) await new Promise(() => {});
 
-if (__HAS_LIBRARY__) {
-  const toLibrary = new ToLibrary(libraryBrowser);
-  if (await toLibrary.tryGo()) await new Promise(() => {});
-  toLibrary.watch();
-}
-
 startDiagnostics('edit');
 connectEditor();
 
 const root = document.getElementById('root');
-if (!root) throw new Error('#root is missing in edit.html');
+if (!root) throw new Error('#root is missing in edit-page.html');
 createRoot(root).render(
   <StrictMode>
     {/* The photo and the edits are not part of the components. */}

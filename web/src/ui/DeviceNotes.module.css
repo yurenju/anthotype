@@ -12,6 +12,11 @@
   box-shadow: 0 8px 32px var(--color-shadow);
 }
 
+/* Without a button, which would give it the height. */
+.note[data-plain] {
+  padding: 12px 16px;
+}
+
 .note button {
   flex: none;
   font-weight: 600;

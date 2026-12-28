@@ -311,7 +311,7 @@ test('a double tap brings all pixels of the photo to the screen', async ({ page 
   // tiny one, which is less than half as rough.
   let expected = 0;
   for (const options of ['webgl2', 'webgl2&preview=48', 'webgpu&preview=48']) {
-    await page.goto(`./edit?backend=${options}`);
+    await page.goto(`./edit-page?backend=${options}`);
     await waitUntilIdle(page);
     await choose(page, 'noisy.dng');
     const fitted = await placeOf(page);
@@ -355,14 +355,14 @@ test('uses WebGL2 by itself when WebGPU is missing, but not when WebGPU was aske
   await page.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined }),
   );
-  await page.goto('./edit');
+  await page.goto('./edit-page');
   await waitUntilIdle(page);
   const { gpu, error, recentErrors } = await getState(page);
   expect(gpu?.backend).toBe('webgl2');
   expect(error).toBeNull();
   expect(recentErrors[0]?.code).toBe('GPU_UNAVAILABLE');
 
-  await page.goto('./edit?backend=webgpu');
+  await page.goto('./edit-page?backend=webgpu');
   await waitUntilIdle(page);
   await expect(page.getByRole('alert')).toContainText('不能用這個後端');
 });

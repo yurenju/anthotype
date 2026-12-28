@@ -26,10 +26,8 @@ const originalsOf = (page: Page) =>
     return names.length;
   });
 
-test.use({ serviceWorkers: 'allow' });
-
 // What happens when something goes wrong is in the unit tests. This is about
-// the storage, the locks, the history and the service worker of a real browser.
+// the storage, the locks and the history of a real browser.
 test('a photo and its steps are still there after a reload, in one tab at a time', async ({
   page,
   context,
@@ -90,52 +88,6 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   expect((await historyOf(page)).current).toBe(2);
 
   await page.getByRole('button', { name: '完成', exact: true }).click();
-
-  // Only the build has a list of its files, which is stored in the background.
-  if (process.env.ANTHOTYPE_TEST_BUILD) {
-    await page.waitForFunction(() => window.__anthotype.isOfflineReady());
-    const decoders = () =>
-      page.evaluate(async () => {
-        const names = await caches.keys();
-        const stored = await Promise.all(
-          names.map(async (name) => (await caches.open(name)).keys()),
-        );
-        return stored.flat().filter(({ url }) => url.includes('web-heic_bg')).length;
-      });
-    // Nobody has opened a HEIC so far. It stays here from the first one on.
-    expect(await decoders()).toBe(0);
-    expect((await choose(page, 'photo.heic')).photo?.kind).toBe('image');
-    expect(await decoders()).toBe(1);
-    await waitUntilStored(page);
-    await page.goto('about:blank');
-    await context.setOffline(true);
-    await open(page, 'webgl2');
-    await photo.click();
-    await waitUntilIdle(page);
-    expect((await historyOf(page)).current).toBe(2);
-    await page.goBack();
-    await page.getByRole('button', { name: 'photo.heic' }).click();
-    await waitUntilIdle(page);
-    expect((await getState(page)).photo?.kind).toBe('image');
-    await page.goBack();
-    // Its hash and the export have not been used on this page yet.
-    await choose(page, 'neutral.dng');
-    await (await slider(page, '曝光')).focus();
-    await page.keyboard.press('Shift+ArrowRight');
-    await waitUntilStored(page);
-    await page.getByRole('button', { name: '匯出' }).click();
-    const downloading = page.waitForEvent('download');
-    await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
-    await downloading;
-    await page.getByRole('dialog').getByRole('button', { name: '完成' }).click();
-    await context.setOffline(false);
-    await page.getByRole('button', { name: '完成', exact: true }).click();
-    await page.getByRole('button', { name: '選取' }).click();
-    await page.getByRole('button', { name: 'neutral.dng' }).click();
-    await page.getByRole('button', { name: 'photo.heic' }).click();
-    await page.getByRole('button', { name: '刪除' }).click();
-    await expect(page.getByRole('button', { name: 'neutral.dng' })).toBeHidden();
-  }
 
   // Deleted photos come back with everything, until the page is closed.
   await page.getByRole('button', { name: '選取' }).click();

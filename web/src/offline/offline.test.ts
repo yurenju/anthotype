@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { loadHeicDecoder } from '../heic.ts';
+import { isProgramCache } from './files.ts';
 import {
   cacheOf,
   FakeBrowser,
@@ -26,7 +27,7 @@ test('after the first visit, the page opens and loads its files without a networ
   assert.equal(await first.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
 
   await browser.close(first);
-  for (const address of ['edit', 'edit?backend=webgl2', 'edit.html']) {
+  for (const address of ['', '?backend=webgl2', 'index.html', 'edit', 'edit.html']) {
     const page = await browser.open(address);
     assert.match(page.text, /^page 1/);
     assert.equal(await page.load('assets/engine.wasm'), 'content of assets/engine.wasm');
@@ -188,7 +189,7 @@ test('a reload also brings the new version, but not while another tab has the ol
 test('a page of another version is not stored', async () => {
   const browser = new FakeBrowser();
   // In the middle of a deployment, the server still has the old page.
-  browser.host.files.set('edit', 'page 0: assets/edit-0.js');
+  browser.host.files.set('', 'page 0: assets/edit-0.js');
   const page = await browser.open();
   assert.equal(filesOf(page), 'unavailable');
   assert.equal(browser.active, null);
@@ -209,26 +210,57 @@ test('someone who needs the new version gets it, or at least a reload', async ()
   assert.equal(last.reloads, 1);
 });
 
-test('the library, the API and caches of other pages are left alone', async () => {
+test('the API and caches of other pages are left alone', async () => {
   const browser = new FakeBrowser();
   // The last one is a copy of this page in another folder.
-  const others = ['something-else', 'anthotype-edit https://photos.test/copy/edit 1'];
+  const others = ['something-else', 'anthotype-edit https://photos.test/copy/ 1'];
   for (const name of others) browser.caches.set(name, new FakeCache());
   const page = await browser.open();
   const files = browser.active?.files;
   const ask = (url: string, method = 'GET', mode: RequestMode = 'cors') =>
     files?.answer({ url, method, mode });
   assert.equal(ask('https://photos.test/api/photos'), null);
-  assert.equal(ask('https://photos.test/', 'GET', 'navigate'), null);
+  assert.equal(ask('https://photos.test/api/photos/1/thumbnail/2'), null);
+  assert.equal(ask('https://photos.test/api/photos', 'GET', 'navigate'), null);
+  assert.equal(ask('https://photos.test/version.json'), null);
   assert.equal(ask('https://photos.test/licenses.txt', 'GET', 'navigate'), null);
-  assert.equal(ask('https://photos.test/edit', 'HEAD'), null);
+  assert.equal(ask('https://photos.test/', 'HEAD'), null);
   assert.equal(ask('https://elsewhere.test/assets/engine.wasm'), null);
 
   browser.host.deploy('2');
   await browser.close(await browser.reload(page));
   assert.deepEqual(browser.cacheNames, [...others, cacheOf('2')]);
-  // The library is new at once, and does not keep the edit page on the old version.
-  assert.equal((await browser.open('')).text, 'library');
+});
+
+test('a device with the old edit page gets the library at its address', async () => {
+  // Its worker gets this program, and an installed app opens this address.
+  const browser = new FakeBrowser('edit');
+  await browser.close(await browser.open());
+  browser.host.isOffline = true;
+  const page = await browser.open('edit');
+  assert.match(page.text, /^page 1/);
+  assert.equal(await page.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
+});
+
+test('the old edit page only goes when the library opens without a network', async () => {
+  const browser = new FakeBrowser();
+  const old = cacheOf('0', 'edit');
+  browser.hasOld = true;
+  browser.caches.set(old, new FakeCache());
+  browser.host.files.delete('assets/engine.wasm');
+  const page = await browser.open('edit');
+  assert.ok(browser.hasOld);
+  assert.ok(browser.cacheNames.includes(old));
+
+  browser.host.deploy('1');
+  page.online();
+  await settle();
+  assert.ok(!browser.hasOld);
+  // This page may still need them.
+  assert.ok(browser.cacheNames.includes(old));
+  await browser.close(page);
+  await browser.open();
+  assert.deepEqual(browser.cacheNames, [cacheOf('1')]);
 });
 
 test('it can be installed once the browser offers it, and until it is', async () => {
@@ -276,6 +308,29 @@ test('a worker does not switch for a page that has stopped waiting', async () =>
   assert.equal(await browser.next?.ask({ switchBefore: 4999 }), false);
   assert.ok(browser.cacheNames.includes(cacheOf('1')));
   assert.equal(await browser.next?.ask({ switchBefore: 5000 }), true);
+});
+
+test('a reset removes the program of this folder and nothing else', async () => {
+  const browser = new FakeBrowser();
+  await browser.open();
+  await openHeic(browser, '1');
+  const program = [...browser.cacheNames, cacheOf('0', 'edit')];
+  assert.equal(program.length, 3);
+  const others = ['something-else', `anthotype-edit ${HOST}copy/ 1`, `anthotype-heic ${HOST}copy/`];
+  const removed = [...program, ...others].filter((name) => isProgramCache(name, HOST));
+  assert.deepEqual(removed, program);
+});
+
+test('a worker switches early only when every open page has agreed', async () => {
+  const browser = new FakeBrowser();
+  await browser.open();
+  await browser.open();
+  browser.host.deploy('2');
+  const third = await browser.open();
+  assert.equal(await browser.next?.ask({ switchWith: 2 }), false);
+  assert.ok(browser.cacheNames.includes(cacheOf('1')));
+  await browser.close(third);
+  assert.equal(await browser.next?.ask({ switchWith: 2 }), true);
 });
 
 test('someone who does something else in the meantime is not interrupted by the update', async () => {

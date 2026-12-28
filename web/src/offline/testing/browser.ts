@@ -2,7 +2,9 @@
 // workers by the same rules as a real one, and they run the real code.
 import { FakeClock } from '../../testing/clock.ts';
 import { OfflineFiles, type Version } from '../files.ts';
+import type { Holding } from '../holding.ts';
 import { Offline, type OfflineSurroundings, type OfflineWorker } from '../offline.ts';
+import { type TabMessage, Updater } from '../updater.ts';
 
 export const HOST = 'https://photos.test/';
 
@@ -11,12 +13,13 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-export const cacheOf = (id: string) => `anthotype-edit ${HOST}edit ${id}`;
+/** `scope`: `edit` for the worker that only took care of the edit page. */
+export const cacheOf = (id: string, scope = '') => `anthotype-edit ${HOST}${scope} ${id}`;
 
 /** The engine is the same in all versions. */
 export const versionOf = (id: string): Version => ({
   id,
-  pages: ['edit', 'edit.html'],
+  pages: ['./', 'index.html', 'edit', 'edit.html'],
   named: [`assets/edit-${id}.js`],
   files: [`assets/edit-${id}.js`, `assets/decoder-${id}.js`, 'assets/engine.wasm'],
   heic: `assets/heic-${id}.wasm`,
@@ -40,8 +43,8 @@ export class FakeHost {
   deploy(id: string): void {
     this.version = versionOf(id);
     this.files.clear();
-    this.files.set('', 'library').set('api/photos', 'photos');
-    this.files.set('edit', `page ${id}: assets/edit-${id}.js`);
+    this.files.set('api/photos', 'photos');
+    this.files.set('', `page ${id}: assets/edit-${id}.js`);
     this.files.set(this.version.heic, PROGRAM);
     for (const file of this.version.files) this.files.set(file, `content of ${file}`);
   }
@@ -86,6 +89,17 @@ export class Page {
   makeInstallable = (_ask: () => Promise<void>) => {};
   installed = () => {};
   online = () => {};
+  updater!: Updater;
+  /** What a reload would interrupt. */
+  holding: Holding | null = null;
+  /** How often someone wanted to know that. */
+  looks = 0;
+  /** The browser runs nothing of it. */
+  isFrozen = false;
+  onReturn = () => {};
+  onMessage = (_message: TabMessage) => {};
+  /** Another version takes care of it. */
+  onOther = () => {};
   readonly address: string;
   readonly #browser: FakeBrowser;
 
@@ -111,19 +125,29 @@ export class FakeBrowser {
   readonly pages = new Set<Page>();
   active: Worker | null = null;
   next: Worker | null = null;
+  /** Whether the worker from before the library is still there. */
+  hasOld = false;
+  /** What a page has left for the next one. All tabs here share it. */
+  note: string | null = null;
   /** Without service workers. */
   isOld = false;
   /** Files cannot be stored. */
   isFull = false;
   /** The worker never answers. */
   isStuck = false;
+  /** Only of the edit page, on devices that had it before. */
+  readonly #scope: string;
+
+  constructor(scope = '') {
+    this.#scope = scope;
+  }
 
   get cacheNames(): string[] {
     return [...this.caches.keys()];
   }
 
   /** Opens an address in a new tab, and runs what main.tsx does with `Offline`. */
-  async open(address = 'edit'): Promise<Page> {
+  async open(address = this.#scope): Promise<Page> {
     const page = new Page(this, address);
     await this.#navigate(page);
     return page;
@@ -146,8 +170,7 @@ export class FakeBrowser {
   }
 
   async #navigate(page: Page): Promise<void> {
-    const { pathname } = new URL(page.address);
-    const isMine = pathname.startsWith('/edit');
+    const isMine = page.address.startsWith(HOST + this.#scope);
     page.worker = isMine ? this.active : null;
     const request = { url: page.address, method: 'GET', mode: 'navigate' as const };
     const response = await (page.worker?.files.answer(request) ?? this.host.fetch(page.address));
@@ -158,15 +181,60 @@ export class FakeBrowser {
     if (this.active) setImmediate(() => void this.#look().catch(() => {}));
     page.offline.connect(this.#surroundings(page));
     if (await page.offline.switchToNewVersion()) return;
+    this.#connectUpdater(page);
+    page.updater.listen();
     void page.offline.prepare();
     await settle();
+    page.updater.start();
+    await settle();
   }
+
+  #connectUpdater(page: Page): void {
+    const [, commit = ''] = /^page (\w+)/.exec(page.text) ?? [];
+    page.updater = new Updater({
+      commit,
+      readLatest: async () => {
+        await Promise.resolve();
+        return this.host.isOffline ? null : this.host.version.id;
+      },
+      workers: this.#surroundings(page).workers,
+      look: () => {
+        page.looks++;
+        return page.holding;
+      },
+      tabs: {
+        post: (message) => {
+          for (const other of this.pages) {
+            if (other !== page && !other.isFrozen) setImmediate(() => other.onMessage(message));
+          }
+        },
+        onMessage: (work) => (page.onMessage = work),
+      },
+      onReturn: (work) => (page.onReturn = work),
+      onSwitched: (work) => (page.onOther = work),
+      clearProgram: async () => {
+        this.active = null;
+        this.next = null;
+        this.caches.clear();
+      },
+      leaveNote: (commit) => (this.note = commit),
+      takeNote: () => {
+        const { note } = this;
+        this.note = null;
+        return note;
+      },
+      reload: () => page.reloads++,
+      newId: () => String(this.#ids++),
+      clock: this.clock,
+    });
+  }
+  #ids = 0;
 
   /** Asks the host for another version of the worker. */
   async #look(): Promise<void> {
     await this.host.fetch(`${HOST}offline.js`);
     const { version } = this.host;
-    const cache = cacheOf(version.id);
+    const cache = cacheOf(version.id, this.#scope);
     const newest = this.next ?? this.active;
     if (newest && this.#cacheOf.get(newest) === cache) return;
     if (this.next) this.next.state = 'redundant';
@@ -180,7 +248,7 @@ export class FakeBrowser {
   #createWorker(version: Version): Worker {
     const files = new OfflineFiles(version, {
       address: `${HOST}offline.js`,
-      scope: `${HOST}edit`,
+      scope: HOST + this.#scope,
       caches: {
         open: async (name) => {
           const cache = this.caches.get(name) ?? new FakeCache();
@@ -202,7 +270,7 @@ export class FakeBrowser {
       listPages: async () => [...this.pages].map(({ address }) => address),
       claimPages: async () => {
         for (const page of this.pages) {
-          if (page.address.startsWith(`${HOST}edit`)) page.worker = this.active;
+          if (page.address.startsWith(HOST + this.#scope)) page.worker = this.active;
         }
       },
       skipWaiting: async () => this.#activate(),
@@ -250,6 +318,7 @@ export class FakeBrowser {
       if (page.worker !== old) continue;
       page.worker = next;
       page.onSwitch();
+      page.onOther();
     }
   }
 
@@ -268,6 +337,7 @@ export class FakeBrowser {
               await this.#look();
               return workers();
             },
+            dropOld: async () => void (this.hasOld = false),
             whenSwitched: () => new Promise((resolve) => (page.onSwitch = resolve)),
           },
       onOnline: (work) => (page.online = work),

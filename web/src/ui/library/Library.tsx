@@ -8,6 +8,7 @@ import { useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import { CloudButton } from '../import/CloudButton.tsx';
@@ -15,8 +16,10 @@ import { ImportButton } from '../import/ImportButton.tsx';
 import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
+import { versions } from '../VersionRow.tsx';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
+import { UpdateHint } from './UpdateHint.tsx';
 import importStyles from '../import/import.module.css';
 import barStyles from '../TopBar.module.css';
 import styles from './library.module.css';
@@ -24,6 +27,8 @@ import styles from './library.module.css';
 // The popups need as much code as everything else here, so it comes after the
 // first thumbnails.
 const LibraryMenu = laterPart(async () => (await import('./LibraryMenu.tsx')).LibraryMenu);
+
+const Versions = laterPart(async () => (await import('./Versions.tsx')).Versions);
 
 const EarlierPhotos = laterPart(async () => (await import('./EarlierPhotos.tsx')).EarlierPhotos);
 
@@ -49,6 +54,7 @@ export function Library() {
   // Photos may wait on this device. Until that is known, it only looks empty.
   const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
   const hasUnknown = useSyncing(({ problems }) => [...problems.values()].includes('FILE_UNKNOWN'));
+  const asksForVersion = useStore(versions, (state) => state.open !== null);
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
@@ -99,9 +105,17 @@ export function Library() {
       ) : (
         <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
-      {hasUnknown && !isCovered && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
+      {!isCovered && (
+        <div className={styles.notes}>
+          {hasUnknown && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
+          <UpdateHint />
+        </div>
+      )}
       {open !== null && <OnePhoto id={open} />}
       {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
+      {asksForVersion && (
+        <Later part={Versions} props={{}} onClose={() => versions.set({ open: null })} />
+      )}
       <Message />
     </div>
   );

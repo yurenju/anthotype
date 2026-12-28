@@ -10,6 +10,7 @@ import { Store } from '../store.ts';
 import { nameOf } from '../sync/look.ts';
 import type { address } from './address.ts';
 import { mergeFiles, type ShownFile } from './files.ts';
+import type { KnownPhotos } from './known-photos.ts';
 import type { Library } from './library.ts';
 import { newIdOf, type Queued, queuedFilesOf, queuedPreviewOf } from './queued.ts';
 
@@ -38,6 +39,8 @@ export interface PreviewSurroundings {
   address: Pick<typeof address, 'get'>;
   switchPhoto(id: string): void;
   tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>>;
+  /** What the cloud has said about the photos that were edited on this device. */
+  known: Pick<KnownPhotos, 'find' | 'note'>;
   /** Loaded and decoded, or null when that did not work. */
   loadImage(url: string, signal: AbortSignal): Promise<HTMLImageElement | null>;
   /** The network is back. */
@@ -213,10 +216,12 @@ export class Previews {
       if (signal.aborted) return 'done';
       if (!photo.ok) {
         if (photo.error.code === 'NOT_FOUND') return this.#searchDevice(entry, signal);
+        await this.#remember(entry, signal);
         entry.error = photo.error;
         return 'failed';
       }
       entry.photo = photo.value;
+      this.#around.known.note(photo.value);
       this.#publish();
       const { preview } = photo.value;
       if (!preview) return 'done';
@@ -238,6 +243,19 @@ export class Previews {
         return 'failed';
       }
     }
+  }
+
+  /** Without the cloud, an edited photo can still be edited here, if its original is. */
+  async #remember(entry: Entry, signal: AbortSignal): Promise<void> {
+    if (entry.photo) return;
+    const photo = await this.#around.known.find(entry.id);
+    if (signal.aborted || !photo) return;
+    entry.photo = photo;
+    this.#publish();
+    if (entry.image || !photo.preview) return;
+    // The browser may still have it.
+    const image = await this.#around.loadImage(previewPath(entry.id, photo.preview), signal);
+    if (!signal.aborted && image) Object.assign(entry, { image, source: photo.preview });
   }
 
   async #showBlob(entry: Entry, blob: Blob, source: string, signal: AbortSignal): Promise<void> {

@@ -247,9 +247,7 @@ test('a RAW looks like on the edit page before any edit, and comes from there wi
   const looks = async (page: Page, name: string, capturedAt: string, isEarlier = false) => {
     const raw = makeDng({ capturedAt, orientation: 6 });
     const file = path.join(writeFiles(info, { [name]: raw }), name);
-    // Otherwise it leads to the library.
-    await page.route('**/api/login', (route) => route.abort());
-    await page.goto('./edit?backend=webgpu');
+    await page.goto('./edit-page?backend=webgpu');
     await page.waitForFunction(() => window.__anthotype?.getState().busy === false);
     await page.locator('#file').setInputFiles(file);
     await page.waitForFunction(() => window.__anthotype.getState().photo !== null);
@@ -268,7 +266,6 @@ test('a RAW looks like on the edit page before any edit, and comes from there wi
 
     await page.evaluate(() => window.__anthotype.setParams({ exposure: 1 }));
     await page.waitForFunction(() => window.__anthotype.isStored());
-    await page.unroute('**/api/login');
     await open(page);
     const offer = page.getByText(/^有 1 張以前在這台裝置修過的照片/);
     await expect(offer).toBeVisible();

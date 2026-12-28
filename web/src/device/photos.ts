@@ -122,6 +122,12 @@ export type Question = 'full' | 'leave' | 'drop';
 /** `delete` is only for `full`. */
 export type Answer = 'yes' | 'no' | 'delete';
 
+/**
+ * What a reload would do now. `storing`: soon nothing is lost. `stuck`: it
+ * would be, until someone does something about it.
+ */
+export type Settled = 'settled' | 'storing' | 'stuck';
+
 /** What came of the last time that someone deleted something. */
 export type DeletionNote =
   | {
@@ -566,6 +572,33 @@ export class DevicePhotos {
     const current = this.#current;
     return current !== null && current.photo !== null && current.saved === current.latest;
   }
+  /** The steps whose pictures were made for a reload, or are being made. */
+  #settling: { history: History; isDone: boolean } | null = null;
+  /**
+   * Before a reload that someone has asked for elsewhere: finishes and stores
+   * what it can. Ask again until it is `settled`.
+   */
+  settle(): Settled {
+    const current = this.#current;
+    if (current) this.#around.page.finishEdits();
+    if (this.state.question || this.#hasWaitingSteps) return 'stuck';
+    if (this.#running > 0) return 'storing';
+    if (!current) return 'settled';
+    const { unsaved = null, keeping = null } = this.state.open ?? {};
+    if (this.#isAtRisk && (unsaved || keeping === 'temporary')) return 'stuck';
+    if (this.#isAtRisk || current.saving) return 'storing';
+    if (this.#settling?.history !== current.latest) {
+      const settling = { history: current.latest, isDone: false };
+      this.#settling = settling;
+      // When it cannot be drawn, only the picture is missing.
+      void this.#picture(current)
+        .then(() => this.#looks)
+        .catch((thrown) => this.#around.page.recordBug(thrown))
+        .finally(() => (settling.isDone = true));
+    }
+    return this.#settling?.isDone ? 'settled' : 'storing';
+  }
+
   #isHeld = false;
   #holdPage(): void {
     const isAtRisk = this.#isAtRisk || this.#hasWaitingSteps;

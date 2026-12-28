@@ -153,6 +153,21 @@
   flex: none;
 }
 
+/* Above what stands at the bottom of the photo: why it is not sharp, and how large it is. */
+.update {
+  position: absolute;
+  right: 0;
+  bottom: 76px;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.update > * {
+  pointer-events: auto;
+}
+
 /* The way of the original to the editor. It hides what is said about the preview. */
 .wait {
   flex-wrap: wrap;

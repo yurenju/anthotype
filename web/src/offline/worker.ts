@@ -1,4 +1,4 @@
-// The service worker of the edit page. offline-build.ts builds it as one file
+// The service worker. offline-build.ts builds it as one file
 // that starts with the list of the files.
 import { OfflineFiles, type Message, type Version } from './files.ts';
 

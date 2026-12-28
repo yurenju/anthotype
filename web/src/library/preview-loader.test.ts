@@ -33,6 +33,8 @@ function setUp() {
   const images: string[] = [];
   /** Of the image that a photo has asked for last. */
   const signals = new Map<string, AbortSignal>();
+  /** What this device has kept about photos. */
+  const known = new Map<string, Photo>();
   let open: string | null = null;
   let online = () => {};
   /** Photos whose image takes until then. */
@@ -63,6 +65,10 @@ function setUp() {
     address: { get: () => ({ photo: open, panel: null }) },
     switchPhoto: (id) => (open = id),
     tryApi,
+    known: {
+      find: async (id) => known.get(id) ?? null,
+      note: (photo) => void known.set(photo.id, photo),
+    },
     loadImage: async (url, signal) => {
       device.noteActivity();
       images.push(url.startsWith('blob:') ? 'blob' : url);
@@ -88,6 +94,7 @@ function setUp() {
       slow,
       broken,
       loader,
+      known,
     },
     get open() {
       return open;
@@ -124,6 +131,20 @@ beforeEach(() => {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout'] });
   all = setUp();
+});
+
+test('without a network, the files of a photo that was edited here are still known', async () => {
+  const kept = { id: A, preview: 'v1', files: [], takenByCamera: true, edits: null };
+  all.known.set(A, kept as unknown as Photo);
+  all.cloud.isOnline = false;
+  await all.look(A, B);
+  assert.equal(all.show(A).photo?.id, A);
+  assert.deepEqual(all.show(A).files, []);
+  // The rest still waits for the cloud.
+  assert.deepEqual([all.show(A).state, all.show(A).error?.code], ['failed', 'OFFLINE']);
+  assert.equal(all.show(B).files, null);
+  await all.goOnline();
+  assert.deepEqual([all.show(A).state, all.show(A).src], ['done', `/api/photos/${A}/preview/v1`]);
 });
 
 test('the open photo comes first, and those that are far away are let go', async () => {

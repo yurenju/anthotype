@@ -1,16 +1,17 @@
 import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
-import { device, editor, isReady, offline, soak, useEditor, useOffline } from '../app.ts';
+import { device, editor, isReady, soak, useEditor } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
 import { collectRecent } from '../diagnostics/diagnostics.ts';
 import type { Backend } from '../engine.ts';
-import type { OfflineState } from '../offline/offline.ts';
 import type { SoakResult } from '../soak.ts';
 import { useStore } from '../store.ts';
 import { CopyDiagnostics } from './CopyDiagnostics.tsx';
 import { ICON } from './icon.ts';
+import { InstallRow, OfflineRow } from './InstallRows.tsx';
 import type { FileSource } from './PhotoView.tsx';
 import { Popup } from './Popup.tsx';
+import { VersionRow } from './VersionRow.tsx';
 import styles from './Menu.module.css';
 
 const BACKENDS: { id: Backend; name: string }[] = [
@@ -40,11 +41,6 @@ export function Menu({ className, choose }: Props) {
       open={open}
       onOpenChange={setOpen}
     >
-      {__HAS_LIBRARY__ && !device.isLibrary && (
-        <a className={`${styles.row} ${styles.link}`} href="./">
-          回到圖庫
-        </a>
-      )}
       {choose && (
         <button
           type="button"
@@ -58,12 +54,8 @@ export function Menu({ className, choose }: Props) {
           選擇另一張照片
         </button>
       )}
-      {!device.isLibrary && (
-        <>
-          <OfflineRow />
-          <InstallRow onDone={() => setOpen(false)} />
-        </>
-      )}
+      <OfflineRow />
+      <InstallRow onDone={() => setOpen(false)} />
       <BackendRow />
       <div className={styles.section}>
         <SoakRow />
@@ -72,6 +64,7 @@ export function Menu({ className, choose }: Props) {
             createDiagnostics(editor.state, soak.store.get().result, await collectRecent())
           }
         />
+        {device.isLibrary && <VersionRow onOpen={() => setOpen(false)} />}
         <Facts />
       </div>
       <nav className={`${styles.section} ${styles.links}`}>
@@ -79,41 +72,6 @@ export function Menu({ className, choose }: Props) {
         <a href="https://github.com/yurenju/anthotype">原始碼</a>
       </nav>
     </Popup>
-  );
-}
-
-const OFFLINE_TEXTS: Record<OfflineState['files'], string> = {
-  preparing: '準備中',
-  ready: '可以打開和修圖',
-  unavailable: '還不能用',
-};
-
-function OfflineRow() {
-  const files = useOffline((state) => state.files);
-  return (
-    <div className={styles.row}>
-      沒有網路時
-      <span className={styles.note} role="status">
-        {OFFLINE_TEXTS[files]}
-      </span>
-    </div>
-  );
-}
-
-function InstallRow({ onDone }: { onDone: () => void }) {
-  const canInstall = useOffline((state) => state.canInstall);
-  if (!canInstall) return null;
-  return (
-    <button
-      type="button"
-      className={styles.row}
-      onClick={() => {
-        void offline.install();
-        onDone();
-      }}
-    >
-      安裝成 app
-    </button>
   );
 }
 
@@ -204,7 +162,7 @@ function Facts() {
     ['最長停頓', updateRate && `${updateRate.longestGapMs} ms`],
     ['顯示卡中斷', deviceLosses > 0 ? `${deviceLosses} 次` : null],
     ['提醒', photo?.warnings.join('；')],
-    ['版本', __COMMIT__],
+    ['版本', device.isLibrary ? null : __COMMIT__],
   ];
   return (
     <dl className={styles.facts}>

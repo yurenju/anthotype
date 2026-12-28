@@ -1,7 +1,10 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 // From a photo of the library to one that is edited, and back. What can go
 // wrong is in the unit tests, see web/src/library/edit-session.test.ts. This is
 // about the network, the storage and the screen of a real browser.
 import type { Page } from '@playwright/test';
+import { root } from '../../../../scripts/tools.ts';
 import { logIn, test } from '../../cloud.ts';
 import { expect, getState, openMenu, slider } from '../../fixtures.ts';
 import { drawJpeg, importFiles, makeDng, openEmpty, waitUntilSafe } from '../../photos.ts';
@@ -47,6 +50,17 @@ const keptOn = (page: Page) =>
     opening.result.close();
     return { files, records: counting.result };
   });
+
+/** Publishes a new version. Returns how to take it back. */
+function deployAgain(commit: string): () => void {
+  const fileOf = (name: string) => path.join(root, 'web/dist', name);
+  const files = ['offline.js', 'version.json'].map(fileOf);
+  const before = files.map((file) => readFileSync(file, 'utf8'));
+  const write = (texts: string[]) =>
+    files.forEach((file, i) => writeFileSync(file, texts[i] ?? ''));
+  write([`${before[0]}\n// ${commit}`, JSON.stringify({ commit })]);
+  return () => write(before);
+}
 
 const thumbnail = (page: Page) => page.locator('main [data-photo] img').first();
 async function backToLibrary(page: Page) {
@@ -153,7 +167,7 @@ test(
     await addStep(page);
     await expect(await syncLine(page)).toHaveText('已同步');
     const context = await browser.newContext({
-      ...{ baseURL, viewport, hasTouch, isMobile, serviceWorkers: 'block' },
+      ...{ baseURL, viewport, hasTouch, isMobile, serviceWorkers: 'allow' },
       // Not what the page has stored, because this is another device.
       storageState: { cookies: await page.context().cookies(), origins: [] },
     });
@@ -166,8 +180,24 @@ test(
     await waitUntilEditing(other);
     expect((await getState(other)).history.steps).toHaveLength(2);
 
-    // Without a network, it is only stored there. Then both have edited it.
+    // Without a network, the library still opens there, and so does the photo.
+    await other.waitForFunction(() => window.__library.isOfflineReady());
+    await other.goto('about:blank');
     await context.setOffline(true);
+    await other.goto('./');
+    await other.locator('main [data-photo]').first().click();
+    await button(other, '修圖').click();
+    await waitUntilEditing(other);
+    expect((await getState(other)).history.steps).toHaveLength(2);
+    // What was never needed on this page is here as well.
+    if (!hasTouch) {
+      await button(other, '匯出').click();
+      const downloading = other.waitForEvent('download');
+      await other.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
+      await downloading;
+      await other.getByRole('dialog').getByRole('button', { name: '完成' }).click();
+    }
+    // The step is only stored there. Then both have edited it.
     await addStep(other);
     await expect(await syncLine(other)).toHaveText('等網路，先存在這裡');
     await addStep(page);
@@ -198,6 +228,28 @@ test(
     await page.getByRole('button', { name: hasTouch ? '重設成沒有修圖' : '重設' }).click();
     await backToLibrary(page);
     await expect(thumbnail(page)).toHaveAttribute('src', original);
+
+    // A new version comes when someone asks for it, and goes on with the same photo.
+    await other.locator('main [data-photo]').nth(1).click();
+    await button(other, '修圖').click();
+    await waitUntilEditing(other);
+    await addStep(other);
+    const undeploy = deployAgain('b84e07d');
+    try {
+      await button(other, '選單').click();
+      await other.getByRole('button', { name: /^版本/ }).click();
+      const update = other
+        .getByRole('dialog', { name: '版本' })
+        .getByRole('button', { name: '更新' });
+      const again = other.waitForEvent('load');
+      await update.click();
+      await again;
+      await waitUntilEditing(other);
+      expect((await getState(other)).history.steps).toHaveLength(3);
+      expect(await keptOn(other)).toEqual({ files: 2, records: 2 });
+    } finally {
+      undeploy();
+    }
     await context.close();
 
     // The originals of the two RAWs and the JPG can go, and come back with all steps.
