@@ -15,7 +15,7 @@ const MAX_DELTA_E: f64 = 1.0;
 fn load(sample: &Sample) -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
     let frame = anthotype_raw::decode(sample.to_dng()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine
 }
 
@@ -209,7 +209,7 @@ fn wide_edits() -> Params {
 fn a_crop_changes_no_color_in_it() {
     let (info, samples) = scene(480, 320, landscape);
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info, &samples, None)).unwrap();
+    block_on(engine.load(info, &samples, None)).unwrap();
     let whole = render(&mut engine, wide_edits());
 
     // Without an angle, these are the same pixels.
@@ -490,7 +490,7 @@ fn a_frame_has_to_be_inside_of_the_photo() {
     let mut engine = block_on(Engine::headless()).unwrap();
     engine.set_params(cropped(crop(10.0, 0.5, 1.0))).unwrap();
     let frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     let error = block_on(engine.read_pixels()).err().unwrap();
     assert!(error.message.contains("crop.frame"), "{}", error.message);
 }

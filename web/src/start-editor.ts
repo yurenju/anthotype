@@ -2,7 +2,7 @@
 import { closeOverlay } from './actions.ts';
 import { device, editor, offline, showToast, soak } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
-import { tryDecodeRaw } from './decoder.ts';
+import { tryDecodePhoto } from './decoder.ts';
 import type { DeviceSurroundings } from './device/photos.ts';
 import { browser } from './device/surroundings.ts';
 import { createDiagnostics } from './diagnostics.ts';
@@ -44,7 +44,7 @@ declare global {
 export function connectEditor(): void {
   editor.connect({
     openScreen: (backend) => Screen.open(backend),
-    tryDecodeRaw: (file) => tryDecodeRaw(file),
+    tryDecodePhoto: (file) => tryDecodePhoto(file),
     curveOutputs,
   });
   editor.author = me;

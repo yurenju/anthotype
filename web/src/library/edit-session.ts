@@ -17,14 +17,17 @@ import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
-import { areAllKnown, type EditStatus, findRaw } from './edit-status.ts';
+import { areAllKnown, type EditStatus, findEditable, hasRaw } from './edit-status.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
 
 /** Everything around it that a test replaces. The real one is in edit.ts. */
 export interface EditSurroundings {
   status: Store<EditStatus>;
-  device: Pick<DevicePhotos, 'close' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'>;
+  device: Pick<
+    DevicePhotos,
+    'close' | 'findEdited' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'
+  >;
   /** The steps of other devices. */
   sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
   address: Pick<typeof address, 'get' | 'subscribe'>;
@@ -36,6 +39,8 @@ export interface EditSurroundings {
   previews: {
     store: Store<{ opened: ReadonlyMap<string, Opened> }>;
     retry: () => void;
+    /** Asks the cloud again. It is `loading` until then. */
+    reload: (photo: string) => void;
     whenQueueIsKnown: () => Promise<ErrorCode | null>;
   };
   /** What the server calls a photo now that this device has announced. */
@@ -200,15 +205,14 @@ export class EditSession {
     const { signal } = wanted.controller;
     if (signal.aborted) return;
     const recorded: Recorded = { operation: this.#around.begin('open'), amounts: {} };
-    let result: Result<'open' | 'not-raw'>;
+    let result: Result<'open' | 'nothing'>;
     try {
       result = await this.#tryOpen(wanted, recorded);
     } catch (thrown) {
       result = failed(toAppError(thrown, 'library-edit'));
     }
     const { operation, amounts } = recorded;
-    // Without a RAW, there is nothing to open.
-    if (signal.aborted || (result.ok && result.value === 'not-raw')) operation.end('cancelled');
+    if (signal.aborted || (result.ok && result.value === 'nothing')) operation.end('cancelled');
     else if (!result.ok) operation.fail(result.error, amounts);
     else {
       // The page of the photo is there, but may only say what is wrong.
@@ -233,10 +237,16 @@ export class EditSession {
     if (this.#isEditing) this.#around.closeNext();
   }
 
+  /**
+   * `refused`: the first try has found out that another file of the photo was
+   * edited, which this device did not know.
+   */
   async #tryOpen(
     wanted: Wanted,
-    { operation, amounts }: Recorded,
-  ): Promise<Result<'open' | 'not-raw'>> {
+    recorded: Recorded,
+    refused: { hash: string; error: AppError } | null = null,
+  ): Promise<Result<'open' | 'nothing'>> {
+    const { operation, amounts } = recorded;
     const { device, sync, status, previews, tryStartEngine, readCopy } = this.#around;
     const { signal } = wanted.controller;
     const before = this.#opened;
@@ -255,29 +265,33 @@ export class EditSession {
     // Both take a while, and need nothing from each other.
     const starting = tryStartEngine();
     operation.step('files');
-    let files = await this.#tryFindFiles(wanted);
+    if (refused) previews.reload(wanted.photo);
+    let files = await this.#tryFindFiles(wanted, refused !== null);
     if (!files.ok) return files;
     const edits = previews.store.get().opened.get(wanted.photo)?.photo?.edits;
-    let raw = findRaw(files.value, edits?.file);
-    if (!raw) return ok('not-raw');
-    const { hash } = raw;
+    // The cloud may not know yet what was edited here.
+    const edited = edits?.file ?? (await device.findEdited(files.value.map(({ hash }) => hash)));
+    let original = findEditable(files.value, edited);
+    if (!original) return ok('nothing');
+    const { hash } = original;
     operation.name(hash);
+    if (hash === refused?.hash) return failed(refused.error);
     const isHere = await device.isHere(hash);
     const wasEdited = device.has(hash);
     const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
     const preparing = wasEdited ? prepare() : null;
     let queueProblem: ErrorCode | null = null;
-    if (!isHere && raw.state !== 'stored' && !raw.copy) {
+    if (!isHere && original.state !== 'stored' && !original.copy) {
       // After a reload, the import may not have said yet that it is here.
       queueProblem = await this.#whenQueueIsKnown(signal);
       files = await this.#tryFindFiles(wanted);
-      raw = (files.ok && files.value.find((file) => file.hash === hash)) || raw;
+      original = (files.ok && files.value.find((file) => file.hash === hash)) || original;
     }
-    let file = !isHere && raw.copy ? await readCopy(raw.copy, raw.name) : null;
+    let file = !isHere && original.copy ? await readCopy(original.copy, original.name) : null;
     if (!isHere && !file && !signal.aborted) {
       operation.step('download');
       const startedAt = this.#around.clock.now();
-      const fetched = await this.#tryDownload(wanted, raw, starting, operation);
+      const fetched = await this.#tryDownload(wanted, original, starting, operation);
       amounts.downloadMs = this.#around.clock.now() - startedAt;
       if (!fetched.ok) {
         const isElsewhere = fetched.error.code === 'ORIGINAL_ELSEWHERE';
@@ -295,8 +309,12 @@ export class EditSession {
     operation.step('pull');
     // Not before the download, or the steps would be as old as that is long.
     const prepared = await (preparing ?? prepare());
-    if (!prepared.ok) return prepared;
     if (signal.aborted) return ok('open');
+    if (!prepared.ok) {
+      const { error } = prepared;
+      if (error.code !== 'EDITS_OF_OTHER_FILE' || refused) return prepared;
+      return this.#tryOpen(wanted, recorded, { hash, error });
+    }
     const { cloud, mayBeOld } = prepared.value;
     this.#opened = { photo: wanted.photo, hash };
     this.#photos.set(hash, wanted.photo);
@@ -315,12 +333,12 @@ export class EditSession {
   /** Ends early when the engine does not start, because nobody could see the photo. */
   async #tryDownload(
     { photo, controller: { signal } }: Wanted,
-    raw: ShownFile,
+    original: ShownFile,
     starting: Promise<Result<null>>,
     operation: Operation,
   ): Promise<Result<File>> {
     const { status, tryFetch } = this.#around;
-    status.set({ step: 'downloading', done: 0, all: raw.size });
+    status.set({ step: 'downloading', done: 0, all: original.size });
     const download = new AbortController();
     const stop = () => download.abort();
     signal.addEventListener('abort', stop);
@@ -329,7 +347,7 @@ export class EditSession {
       operation.touch();
       if (!download.signal.aborted) status.set({ done });
     };
-    const fetched = await tryFetch(photo, raw, onBytes, download.signal, operation.id);
+    const fetched = await tryFetch(photo, original, onBytes, download.signal, operation.id);
     signal.removeEventListener('abort', stop);
     if (signal.aborted) return fetched;
     status.set({ step: 'preparing' });
@@ -347,15 +365,19 @@ export class EditSession {
     });
   }
 
-  /** Waits until a RAW is known, or that there is none. */
-  #tryFindFiles(wanted: Wanted): Promise<Result<ShownFile[]>> {
+  /**
+   * Waits for the cloud, which knows all files and which one was edited. Without
+   * it, a RAW on this device is enough. `isFresh`: what it said before does not count.
+   */
+  #tryFindFiles(wanted: Wanted, isFresh = false): Promise<Result<ShownFile[]>> {
     const { signal } = wanted.controller;
     const { store, retry } = this.#around.previews;
     const find = (): Result<ShownFile[]> | null => {
       const opened = store.get().opened.get(wanted.photo);
-      const { files, error } = opened ?? {};
-      if (files && opened && (findRaw(files) || areAllKnown(opened))) return ok(files);
-      return error ? failed(error) : null;
+      const { files, error = null, state } = opened ?? {};
+      if (isFresh && (state === 'loading' || error)) return error && failed(error);
+      if (files && opened && (areAllKnown(opened) || (error && hasRaw(files)))) return ok(files);
+      return error && failed(error);
     };
     // It may have failed long ago.
     if (find()?.ok === false) retry();

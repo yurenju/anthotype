@@ -53,9 +53,15 @@ const NOTHING: ExportState = {
   saved: false,
 };
 
-/** The name of the original with another ending. */
+/**
+ * The name of the original with another ending. Never the same name, so that
+ * nobody replaces the original with the export.
+ */
 export function exportName(original: string): string {
-  return `${original.replace(/(?<=.)\.[^.]*$/, '') || 'photo'}.jpg`;
+  const stem = original.replace(/(?<=.)\.[^.]*$/, '') || 'photo';
+  const name = `${stem}.jpg`;
+  // Windows and macOS do not tell apart `a.jpg` and `a.JPG`.
+  return name.toLowerCase() === original.toLowerCase() ? `${stem}-edited.jpg` : name;
 }
 
 /** What went wrong and what to do now, below "nothing was exported". */

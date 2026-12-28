@@ -1,8 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs';
 import { Aperture, CircleDashed, Crop, Droplet, Focus, Spline, Sun } from 'lucide-react';
 import { useState } from 'react';
-import { type Adjustment, COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
-import { editor, useEditor } from '../app.ts';
+import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
+import { editor, useEditor, usePhotoKind } from '../app.ts';
 import { selectAmount, useMixEditing } from '../color-mix-editing.ts';
 import { changedColors, MIX_AMOUNTS, mixAdjustment } from '../color-mix.ts';
 import { useDetailOpen } from '../zoom.ts';
@@ -78,8 +78,10 @@ export function PhonePanel() {
 
 /** Like the other colors, and one more item that has a row of colors below it. */
 function ColorPanel({ isOpen }: { isOpen: boolean }) {
-  // Null is the mix.
-  const [picked, setPicked] = useState<Adjustment | null>(COLOR[0] ?? null);
+  const adjustments = COLOR[usePhotoKind()];
+  // Null is the mix. An id, because every kind of photo has its own sliders.
+  const [pickedId, setPicked] = useState<string | null>('temperature');
+  const picked = adjustments.find(({ id }) => id === pickedId);
   const color = useMixEditing((state) => state.color);
   const amount = useMixEditing((state) => state.amount);
   const changed = useEditor((state) => changedColors(state.params.colorMix).length);
@@ -87,12 +89,12 @@ function ColorPanel({ isOpen }: { isOpen: boolean }) {
   return (
     <div className={picked ? items.content : styles.mixing}>
       <div className={items.items} role="group" aria-label="調整項目">
-        {COLOR.map((adjustment) => (
+        {adjustments.map((adjustment) => (
           <Item
             key={adjustment.id}
             adjustment={adjustment}
             isPicked={adjustment === picked}
-            onPick={() => setPicked(adjustment)}
+            onPick={() => setPicked(adjustment.id)}
           />
         ))}
         <ItemButton

@@ -12,7 +12,7 @@ import { root, runOrExit } from './tools.ts';
 
 const usage = `pnpm debug:browser [options]
   --backend <webgpu|webgl2>  default webgpu, or the one in the diagnostics
-  --file <photo>             RAW to load. Without one, the test chart is shown
+  --file <photo>             RAW or JPG to load. Without one, the test chart is shown
   --params <json>            parameters, as JSON or the path of a JSON file
   --diagnostics <json>       use the backend and parameters of copied
                              diagnostics, as JSON or the path of a file

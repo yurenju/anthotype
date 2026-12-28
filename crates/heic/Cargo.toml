@@ -1,0 +1,21 @@
+[package]
+name = "anthotype-heic"
+description = "Opens HEIC files, apart from the other formats because of its size and the patents on HEVC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anthotype-frame.workspace = true
+anthotype-photo.workspace = true
+bytemuck.workspace = true
+heic-rs = { version = "=0.2.0", default-features = false }
+
+[dev-dependencies]
+anthotype-engine.workspace = true
+anthotype-samples.workspace = true
+pollster.workspace = true
+
+[lints]
+workspace = true

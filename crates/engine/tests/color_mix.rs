@@ -8,7 +8,7 @@ use pollster::block_on;
 fn engine(sample: &Sample) -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
     let frame = anthotype_raw::decode(sample.to_dng()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine
 }
 

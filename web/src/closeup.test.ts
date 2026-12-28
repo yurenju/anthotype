@@ -183,3 +183,12 @@ test('an export has the memory for itself, and the closeup comes back', async ()
   wait();
   assert.equal(pieces(), CLOSEUP);
 });
+
+test('a pixel of an image has three samples', async () => {
+  mock.timers.reset();
+  await openPhoto('photo.jpg', 10, 'image');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  look(section(0));
+  wait();
+  assert.equal(gpus.closeupSamples.length, 3 * 96 * 3);
+});

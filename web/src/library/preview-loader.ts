@@ -133,6 +133,12 @@ export class Previews {
     }
   };
 
+  /** Someone knows that the cloud has more to say about it than it did. */
+  reload = (id: string): void => {
+    const entry = this.#entries.get(id);
+    if (entry) void this.#load(entry);
+  };
+
   /** The open photo does not share the network with the others. */
   readonly #advance = (): void => {
     for (const id of this.#wanted) {

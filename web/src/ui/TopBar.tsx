@@ -2,7 +2,8 @@ import { History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-
 import { useEffect } from 'react';
 import { redo, reset, undo } from '../actions.ts';
 import { canEdit, device, editor, showToast, useCanEdit, useEditor } from '../app.ts';
-import { defaultParams, sameParams } from '../params.ts';
+import { kindOf } from '../editor.ts';
+import { initialParams, sameParams } from '../params.ts';
 import { useStore } from '../store.ts';
 import { ExportPanel } from './ExportPanel.tsx';
 import { ICON } from './icon.ts';
@@ -96,7 +97,7 @@ function StepsButton() {
 
 function ResetButton({ className, children }: { className: string | undefined; children: string }) {
   const ready = useCanEdit();
-  const isEdited = useEditor((state) => !sameParams(state.params, defaultParams()));
+  const isEdited = useEditor((state) => !sameParams(state.params, initialParams(kindOf(state))));
   return (
     <button type="button" className={className} disabled={!ready || !isEdited} onClick={reset}>
       <RotateCcw {...ICON} />

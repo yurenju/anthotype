@@ -16,6 +16,7 @@ mod full_size;
 mod gpu;
 mod haze;
 mod histogram;
+mod image;
 mod masks;
 mod noise;
 mod params;

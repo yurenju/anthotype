@@ -118,16 +118,18 @@ test(
       await button(page, '完成').click();
       await page.keyboard.press('ArrowLeft');
     } else {
-      // The next photo only has a JPG, and the one after it is edited at once.
+      // The next photo is edited at once.
       await button(page, '上一張').click();
     }
-    await expect(button(page, '回到圖庫')).toBeVisible();
-    await expect(edit).toHaveAttribute('aria-disabled', 'true');
-    // It explains itself, so it can be pressed.
-    await edit.click({ force: true });
-    await expect(page.getByText('只有 JPG 的照片還不能修')).toBeVisible();
+    // It only has a JPG.
+    if (hasTouch) await edit.click();
+    await page.waitForFunction(() => window.__anthotype.getState().photo?.kind === 'image');
+    await waitUntilEditing(page);
+    await addStep(page);
+    await expect(await syncLine(page)).toHaveText('已同步');
+    await closeSteps(page);
+    await button(page, '完成').click();
     await page.keyboard.press('ArrowLeft');
-    await expect(edit).toHaveAttribute('aria-disabled', 'false');
     await edit.click();
     await waitUntilEditing(page);
     expect((await getState(page)).history.steps).toHaveLength(1);

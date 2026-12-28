@@ -40,7 +40,7 @@ const describePage = () => ({
  * What the decoder and the engine say is about the camera and the GPU. Other
  * messages come from anywhere, and may have an address or a file name in them.
  */
-const OWN_MESSAGES = /^(RAW|GPU)_/;
+const OWN_MESSAGES = /^(RAW|GPU)_|^IMAGE_(UNSUPPORTED|COLORS_UNSUPPORTED|CORRUPT)$/;
 
 /**
  * Text to paste into a bug report. Lists every field on purpose: file names,
@@ -58,12 +58,17 @@ export function createDiagnostics(
     gpu: state.gpu,
     params: state.params,
     photo: photo && {
+      kind: photo.kind,
       make: photo.make,
       model: photo.model,
       width: photo.width,
       height: photo.height,
-      baselineExposure: photo.baselineExposure,
-      whiteBalanceSource: photo.asShot.source,
+      ...(photo.kind === 'raw'
+        ? {
+            baselineExposure: photo.baselineExposure,
+            whiteBalanceSource: photo.asShot.source,
+          }
+        : { colorProfile: photo.color.profile }),
       warnings: photo.warnings,
     },
     timings: state.timings,

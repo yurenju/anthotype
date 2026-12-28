@@ -4,7 +4,9 @@
 use anthotype_engine::{
     Crop, Engine, Frame, FullSize, Mask, MaskAmounts, MaskOp, MaskShape, Params, Rgba8Image, View,
 };
-use anthotype_frame::{ErrorCode, RawInfo, Rect};
+use anthotype_frame::{
+    ErrorCode, ImageColor, ImageInfo, PhotoInfo, RawInfo, Rect, SampleData, Samples,
+};
 use anthotype_samples::Sample;
 use pollster::block_on;
 
@@ -119,7 +121,7 @@ fn cropped(flip: bool, turns: u8, angle: f64, [x, y, width, height]: [f64; 4]) -
 
 fn load(info: &RawInfo, samples: &[u16], long_edge: Option<u32>) -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info.clone(), samples, long_edge)).unwrap();
+    block_on(engine.load(info.clone(), samples, long_edge)).unwrap();
     engine
 }
 
@@ -386,7 +388,7 @@ fn wrong_requests_are_errors() {
     };
     let options = FullSize::default();
     let mut engine = block_on(Engine::headless()).unwrap();
-    let error = block_on(engine.read_full_size(&[], options, area(0, 10)));
+    let error = block_on(engine.read_full_size([0_u16; 0].as_slice(), options, area(0, 10)));
     assert_eq!(error.err().unwrap().code, ErrorCode::NoImage);
     engine.load_chart().unwrap();
     assert_eq!(
@@ -554,4 +556,111 @@ fn a_closeup_that_was_left_early_shows_the_preview_elsewhere() {
         largest_difference(&block_on(engine.read_view(view)).unwrap(), &expected),
         0
     );
+}
+
+/// More than one tile in both directions, where every pixel differs from its
+/// neighbors.
+fn large_image(orientation: u8) -> (PhotoInfo, Vec<u8>) {
+    let (width, height) = (2300, 1200);
+    let info = ImageInfo {
+        make: String::new(),
+        model: String::new(),
+        width,
+        height,
+        orientation,
+        color: ImageColor::srgb(),
+        warnings: Vec::new(),
+    };
+    let samples = (0..width * height)
+        .flat_map(|i| {
+            let light = landscape(f64::from(i % width), f64::from(i / width));
+            light.map(|v| (v.min(1.0).powf(0.45) * 200.0) as u8 + (i % 7) as u8)
+        })
+        .collect();
+    (info.into(), samples)
+}
+
+fn close_up(engine: &mut Engine, info: &PhotoInfo, samples: Samples, area: Rect) -> Rgba8Image {
+    let view = View {
+        area: [area.x, area.y, area.width, area.height].map(f64::from),
+        size: (area.width, area.height),
+    };
+    engine.start_closeup(view).unwrap();
+    while let Some(rows) = engine.next_closeup().unwrap() {
+        // The GPU is still busy with the last piece.
+        if rows.is_empty() {
+            continue;
+        }
+        let [from, to] = [rows.start, rows.end].map(|y| y as usize * info.row());
+        engine.compute_closeup(samples.part(from..to)).unwrap();
+    }
+    block_on(engine.read_view(view)).unwrap()
+}
+
+fn part_of(image: &Rgba8Image, area: Rect) -> Rgba8Image {
+    let row = |y: u32| {
+        let from = ((y * image.width + area.x) * 4) as usize;
+        &image.pixels[from..from + area.width as usize * 4]
+    };
+    Rgba8Image {
+        width: area.width,
+        height: area.height,
+        pixels: (area.y..area.y + area.height)
+            .flat_map(row)
+            .copied()
+            .collect(),
+    }
+}
+
+#[test]
+fn a_large_image_has_no_seams() {
+    let (info, bytes) = large_image(6);
+    let twice = bytes
+        .iter()
+        .map(|v| u16::from(*v) * 257)
+        .collect::<Vec<_>>();
+    let mut params = wide_edits(cropped(false, 0, 20.0, [0.5, 0.5, 0.6, 0.6]));
+    (params.sharpen, params.denoise) = (60.0, 50.0);
+    for samples in [SampleData::from(bytes), SampleData::from(twice)] {
+        let mut engine = block_on(Engine::headless()).unwrap();
+        block_on(engine.load(info.clone(), &samples, None)).unwrap();
+        engine.set_params(params.clone()).unwrap();
+        let whole = block_on(engine.read_pixels()).unwrap();
+        let options = FullSize {
+            long_edge: None,
+            margin: 64,
+        };
+        assert!(engine.full_size_tiles(options).unwrap().len() > 1);
+        let all = block_on(engine.read_whole_full_size(&samples, options)).unwrap();
+        assert!(largest_difference(&whole, &all) <= ROUNDING);
+        // Across the borders of tiles, away from the first row.
+        let area = Rect {
+            x: 100,
+            y: 300,
+            width: 500,
+            height: 700,
+        };
+        let close = close_up(&mut engine, &info, (&samples).into(), area);
+        assert!(largest_difference(&part_of(&whole, area), &close) <= ROUNDING);
+    }
+}
+
+/// Every pixel at its place, and with its value.
+#[test]
+fn a_large_image_comes_out_as_it_went_in() {
+    let (info, samples) = large_image(1);
+    let mut engine = block_on(Engine::headless()).unwrap();
+    block_on(engine.load(info, &samples[..], None)).unwrap();
+    let out = block_on(engine.read_whole_full_size(&samples[..], FullSize::default())).unwrap();
+    let pixels = samples
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|v| [v[0], v[1], v[2], 255]);
+    let expected = Rgba8Image {
+        width: out.width,
+        height: out.height,
+        pixels: pixels.collect(),
+    };
+    assert!(largest_difference(&expected, &out) <= ROUNDING);
 }

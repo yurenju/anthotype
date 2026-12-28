@@ -8,7 +8,7 @@ use pollster::block_on;
 fn engine() -> Engine {
     let mut engine = block_on(Engine::headless()).unwrap();
     let frame = anthotype_raw::decode(Sample::default().to_dng()).unwrap();
-    block_on(engine.load_raw(frame.info, &frame.samples, None)).unwrap();
+    block_on(engine.load(frame.info, &frame.samples, None)).unwrap();
     engine
 }
 
@@ -171,7 +171,7 @@ fn edits_that_look_around_are_the_same_as_in_the_picture() {
         })
         .collect();
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info, &samples, None)).unwrap();
+    block_on(engine.load(info, &samples, None)).unwrap();
     let render = |engine: &mut Engine| block_on(engine.read_pixels()).unwrap().pixels;
     let before = render(&mut engine);
     let params = Params {

@@ -1,7 +1,8 @@
 import { canEdit, canExport, device, editor, exporter, showToast, soak } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { selectPoint } from './curve-editing.ts';
-import { defaultParams } from './params.ts';
+import { kindOf } from './editor.ts';
+import { initialParams } from './params.ts';
 
 const DONE_MS = 1200;
 
@@ -29,7 +30,7 @@ export const redo = () => go(1);
 export function reset(): void {
   if (!canEdit()) return;
   finishWheel();
-  editor.setParams(defaultParams());
+  editor.setParams(initialParams(kindOf(editor.state)));
   selectPoint(null);
   editor.commit('重設');
   showToast('已重設，可以按復原', DONE_MS);

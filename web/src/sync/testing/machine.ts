@@ -17,12 +17,13 @@ import { type SyncMessage, Syncer } from '../syncer.ts';
 const contentOf = (name: string) => new TextEncoder().encode(name);
 export const hashOf = (name: string): string => sha256(contentOf(name));
 
-export function addToLibrary(cloud: FakeCloud, name: string): void {
+/** `photo`: another file of the same photo. */
+export function addToLibrary(cloud: FakeCloud, name: string, photo = name): void {
   const [hash, { length: size }] = [hashOf(name), contentOf(name)];
   cloud.announce({
-    ...{ hash, name, size, kind: 'raw', photoId: hash, displayable: false },
+    ...{ hash, name, size, photoId: hashOf(photo), displayable: false },
     ...{ capturedAt: null, utcOffset: null, modifiedAt: 0, modifiedOffset: 0 },
-    ...{ ratio: null, details: {} },
+    ...{ kind: name.endsWith('.jpg') ? 'jpeg' : 'raw', ratio: null, details: {} },
   });
 }
 

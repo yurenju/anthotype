@@ -4,10 +4,11 @@ import './testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { AppError } from '../../shared/errors.ts';
+import { reset } from './actions.ts';
 import { canEdit, editor, soak } from './app.ts';
 import { wholeCrop } from './crop.ts';
 import { createDiagnostics } from './diagnostics.ts';
-import { defaultParams, type Params } from './params.ts';
+import { defaultParams, initialParams, type Params } from './params.ts';
 import { file, gpus, openPage, openPhoto, params, settle, steps } from './testing/edit-page.ts';
 
 let now = 0;
@@ -196,6 +197,28 @@ test('comparing shows the unedited photo in its crop, and changes nothing', asyn
   assert.equal(editor.state.history, history);
 });
 
+test('an image starts as it is, and goes back there', async () => {
+  await openPhoto('photo.jpg', 1, 'image');
+  const start = initialParams('image');
+  assert.equal(start.sharpen, 0);
+  assert.deepEqual(params(), start);
+  const whiteBalance = { mode: 'relative', temperature: 20, tint: 0 } as const;
+  edit({ whiteBalance, sharpen: 40 });
+  editor.compare(true);
+  await settle();
+  assert.deepEqual(gpus.screen.shown?.params, start);
+  editor.compare(false);
+  await settle();
+  assert.deepEqual(gpus.screen.shown?.params.whiteBalance, whiteBalance);
+  assert.equal(error(), null);
+  reset();
+  assert.deepEqual(params(), start);
+  // The next RAW starts like every RAW.
+  file.kind = 'raw';
+  await editor.loadFile(new Blob());
+  assert.deepEqual(params(), defaultParams());
+});
+
 test('diagnostics have no private data', async () => {
   await openPhoto();
   Object.assign(globalThis, { __COMMIT__: 'test', screen: {}, devicePixelRatio: 1 });
@@ -207,12 +230,18 @@ test('diagnostics have no private data', async () => {
   assert.deepEqual(Object.keys(photo ?? {}).toSorted(), [
     'baselineExposure',
     'height',
+    'kind',
     'make',
     'model',
     'warnings',
     'whiteBalanceSource',
     'width',
   ]);
+  await openPhoto('photo.jpg', 1, 'image');
+  assert.deepEqual(createDiagnostics(editor.state, null, { records: [], sync: null }).photo, {
+    ...{ kind: 'image', make: 'Test', model: 'Synthetic', width: 96, height: 64 },
+    ...{ colorProfile: 'Display P3', warnings: [] },
+  });
   assert.deepEqual(Object.keys(others).toSorted(), [
     'browser',
     'commit',

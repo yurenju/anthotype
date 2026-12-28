@@ -55,7 +55,7 @@ export function Menu({ className, choose }: Props) {
             setOpen(false);
           }}
         >
-          選擇另一張 RAW
+          選擇另一張照片
         </button>
       )}
       {!device.isLibrary && (
@@ -196,7 +196,7 @@ function Facts() {
   const { gpu, photo, timings, updateRate, deviceLosses } = useEditor((state) => state);
   const facts: [string, string | null | undefined][] = [
     ['顯示卡', gpu?.name],
-    ['相機', photo && `${photo.make} ${photo.model}`],
+    ['相機', photo && `${photo.make} ${photo.model}`.trim()],
     ['尺寸', photo && `${photo.width} × ${photo.height}`],
     ['解碼', timings && `${timings.decodeMs} ms`],
     ['算圖準備', timings && `${timings.prepareMs} ms`],

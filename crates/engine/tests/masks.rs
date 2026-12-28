@@ -37,7 +37,7 @@ fn load(
         })
         .collect();
     let mut engine = block_on(Engine::headless()).unwrap();
-    block_on(engine.load_raw(info, &samples, None)).unwrap();
+    block_on(engine.load(info, &samples, None)).unwrap();
     engine
 }
 

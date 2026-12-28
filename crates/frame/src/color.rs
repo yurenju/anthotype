@@ -7,10 +7,15 @@ pub type Mat3 = [[f64; 3]; 3];
 pub const D65: [f64; 2] = [0.3127, 0.3290];
 pub const D50: [f64; 2] = [0.3457, 0.3585];
 
-const SRGB_PRIMARIES: [[f64; 2]; 3] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]];
+/// Red, green and blue as CIE 1931 xy.
+pub type Primaries = [[f64; 2]; 3];
+
+pub const SRGB_PRIMARIES: Primaries = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]];
 /// ProPhoto RGB, the space that DNG looks are defined in. White is D50.
-const PROPHOTO_PRIMARIES: [[f64; 2]; 3] = [[0.7347, 0.2653], [0.1596, 0.8404], [0.0366, 0.0001]];
-const REC2020_PRIMARIES: [[f64; 2]; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
+const PROPHOTO_PRIMARIES: Primaries = [[0.7347, 0.2653], [0.1596, 0.8404], [0.0366, 0.0001]];
+/// With the white of D65.
+pub const DISPLAY_P3_PRIMARIES: Primaries = [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]];
+pub const REC2020_PRIMARIES: Primaries = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
 
 pub fn apply(m: &Mat3, v: Vec3) -> Vec3 {
     m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
@@ -76,7 +81,8 @@ pub fn adapt(from: [f64; 2], to: [f64; 2]) -> Mat3 {
     multiply(&inverse, &multiply(&scale, &BRADFORD))
 }
 
-fn rgb_to_xyz(primaries: &[[f64; 2]; 3], white: [f64; 2]) -> Mat3 {
+/// `None` when the primaries do not span a space, which a damaged file can cause.
+fn try_rgb_to_xyz(primaries: &Primaries, white: [f64; 2]) -> Option<Mat3> {
     let columns = primaries.map(xy_to_xyz);
     let mut m = [[0.0; 3]; 3];
     for row in 0..3 {
@@ -84,8 +90,21 @@ fn rgb_to_xyz(primaries: &[[f64; 2]; 3], white: [f64; 2]) -> Mat3 {
             m[row][col] = columns[col][row];
         }
     }
-    let inverse = invert(&m).expect("primaries are independent");
-    multiply(&m, &diagonal(apply(&inverse, xy_to_xyz(white))))
+    let inverse = invert(&m)?;
+    Some(multiply(&m, &diagonal(apply(&inverse, xy_to_xyz(white)))))
+}
+
+fn rgb_to_xyz(primaries: &Primaries, white: [f64; 2]) -> Mat3 {
+    try_rgb_to_xyz(primaries, white).expect("primaries are independent")
+}
+
+/// From linear light with any primaries and white. White stays white. `None` like
+/// in `invert`.
+pub fn to_rec2020(primaries: &Primaries, white: [f64; 2]) -> Option<Mat3> {
+    let to_xyz = try_rgb_to_xyz(primaries, white)?;
+    let matrix = multiply(&xyz_to_rec2020(), &multiply(&adapt(white, D65), &to_xyz));
+    invert(&matrix)?;
+    Some(matrix)
 }
 
 pub fn srgb_to_xyz() -> Mat3 {

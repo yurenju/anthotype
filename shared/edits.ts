@@ -28,6 +28,10 @@
 // The Worker does not know what is in a step. A newer version of the page may
 // put more into it, and gets that back as it was.
 
+// All files of a photo share its steps, but a RAW and an image never do, because
+// the numbers in them mean something else. Whichever was edited first keeps the
+// photo. For the other one, all requests about steps get EDITS_OF_OTHER_FILE.
+
 /** The step that opens the photo. The same on all devices, so that their steps fit together. */
 export const FIRST_STEP = 'open';
 /** Of a step, as the Worker accepts it. */

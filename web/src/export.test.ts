@@ -68,6 +68,10 @@ test('a file gets the name of the original', () => {
   assert.equal(exportName('no ending'), 'no ending.jpg');
   assert.equal(exportName('.hidden'), '.hidden.jpg');
   assert.equal(exportName(''), 'photo.jpg');
+  // The original must not be replaced.
+  assert.equal(exportName('000012.jpg'), '000012-edited.jpg');
+  assert.equal(exportName('P4050032.JPG'), 'P4050032-edited.jpg');
+  assert.equal(exportName('scan.jpeg'), 'scan.jpg');
 });
 
 test('the sizes are those of the finished picture', () => {

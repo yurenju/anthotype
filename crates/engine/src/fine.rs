@@ -12,7 +12,6 @@
 //!
 //! Works with all pixels, one tile at a time, after removing the color noise.
 
-use crate::color_noise;
 use crate::gpu::Gpu;
 use crate::pass::Pass;
 use anthotype_frame::Result;
@@ -38,6 +37,16 @@ struct Uniforms {
     read: f32,
     stride: i32,
     different: f32,
+}
+
+/// How noisy the brightness of the photo is.
+#[derive(Clone, Copy)]
+pub(crate) struct Grain {
+    /// Shares of the channels in the brightness.
+    pub luminance: [f32; 4],
+    /// The variance is shot * brightness + read.
+    pub shot: f32,
+    pub read: f32,
 }
 
 pub(crate) struct Fine {
@@ -87,21 +96,20 @@ impl Fine {
         }
     }
 
-    /// Fills `tile.fine`. `photo` and `cells` are the result of removing the
-    /// color noise. Pixels closer to the border than `BORDER` are not right.
+    /// Fills `tile.fine`. Alpha of `cells` is the lens shading factor of each cell
+    /// of `photo`. Pixels closer to the border than `BORDER` are not right.
     pub fn draw(
         &mut self,
         gpu: &Gpu,
-        noise: &color_noise::Uniforms,
+        grain: Grain,
         photo: &Texture,
         cells: &Texture,
         tile: &FineTile,
     ) {
-        let (shot, read) = noise.of_brightness();
         let mut uniforms = Uniforms {
-            luminance: noise.luminance,
-            shot,
-            read,
+            luminance: grain.luminance,
+            shot: grain.shot,
+            read: grain.read,
             stride: 0,
             different: 0.0,
         };

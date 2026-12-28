@@ -32,6 +32,12 @@ function checkOffline(offline: string) {
   );
   parts.push(...['web-engine', 'web-decoder', 'web-hash'].map((name) => `assets/${name}_bg`));
   for (const part of parts) assert.ok(offline.includes(part), `${part} is missing`);
+  // Only for those who open a HEIC, so it is named, but not in the list for everyone.
+  // A list, or one text that is split, whichever is shorter.
+  const [files = ''] = /files:\s*(\[[^\]]*\]|`[^`]*`)/.exec(offline) ?? [];
+  assert.ok(files.includes('web-engine_bg'));
+  assert.ok(!files.includes('web-heic'));
+  assert.match(offline, /heic:\s*.assets\/web-heic_bg-/);
   // Browsers without modules in service workers could not start it.
   assert.doesNotMatch(offline, /^import|\bimport\(/m);
   // The library always comes from the server.
@@ -43,7 +49,7 @@ test('GitHub Pages gets the edit page as its start page, without a way to the li
   assert.deepEqual(pages.toSorted(), ['folder-test.html', 'index.html']);
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
-  assert.match(code, /選擇 RAW/);
+  assert.match(code, /選一張照片開始/);
   assert.doesNotMatch(code, /回到圖庫/);
   assert.doesNotMatch(code, /\/api\//);
   checkOffline(offline);

@@ -1,4 +1,11 @@
-import { customLight, defaultParams, type Light, type Params } from './params.ts';
+import {
+  type AsShot,
+  customLight,
+  initialParams,
+  type Light,
+  type Params,
+  type PhotoKind,
+} from './params.ts';
 
 /** One slider. */
 export interface Adjustment {
@@ -13,10 +20,10 @@ export interface Adjustment {
   step: number;
   /** Background of the track in CSS, for sliders that stand for colors. */
   gradient?: string;
-  /** `asShot` is the light of the photo. */
-  initial: (asShot: Light) => number;
-  get: (params: Params, asShot: Light) => number;
-  set: (params: Params, value: number, asShot: Light) => Params;
+  /** `asShot` is the light and the kind of the photo. */
+  initial: (asShot: AsShot) => number;
+  get: (params: Params, asShot: AsShot) => number;
+  set: (params: Params, value: number, asShot: AsShot) => Params;
   format: (value: number) => string;
 }
 
@@ -32,11 +39,12 @@ const light = (id: keyof Light): Pick<Adjustment, 'id' | 'initial' | 'get' | 'se
   id,
   initial: (asShot) => asShot[id],
   get: (params, asShot) =>
-    params.whiteBalance.mode === 'custom' ? params.whiteBalance[id] : asShot[id],
+    params.whiteBalance.mode === 'asShot' ? asShot[id] : params.whiteBalance[id],
   set: (params, value, asShot) => {
     const next = { ...customLight(params, asShot), [id]: value };
     const isAsShot = next.temperature === asShot.temperature && next.tint === asShot.tint;
-    return { ...params, whiteBalance: isAsShot ? { mode: 'asShot' } : { mode: 'custom', ...next } };
+    const mode = asShot.kind === 'raw' ? 'custom' : 'relative';
+    return { ...params, whiteBalance: isAsShot ? { mode: 'asShot' } : { mode, ...next } };
   },
 });
 
@@ -85,28 +93,29 @@ export const LIGHT: Adjustment[] = [
   amount('blacks', '黑色'),
 ];
 
-export const COLOR: Adjustment[] = [
-  {
-    ...light('temperature'),
-    label: '色溫',
-    min: 2000,
-    max: 12_000,
-    step: 50,
-    gradient: 'var(--gradient-temperature)',
-    format: (value) => `${Math.round(value)} K`,
-  },
-  {
-    ...light('tint'),
-    label: '色調',
-    min: -150,
-    max: 150,
-    step: 1,
-    gradient: 'var(--gradient-tint)',
-    format: signed(0),
-  },
-  amount('vibrance', '鮮豔度'),
-  amount('saturation', '飽和度'),
-];
+const temperature = {
+  ...light('temperature'),
+  label: '色溫',
+  gradient: 'var(--gradient-temperature)',
+};
+const tint = { ...light('tint'), label: '色調', gradient: 'var(--gradient-tint)' };
+const STRENGTHS = [amount('vibrance', '鮮豔度'), amount('saturation', '飽和度')];
+
+/** Nobody knows the light of an image, so its sliders count from what it has. */
+const fromZero = { min: -100, max: 100, step: 1, format: signed(0) };
+
+export const COLOR: Record<PhotoKind, Adjustment[]> = {
+  raw: [
+    {
+      ...temperature,
+      ...{ min: 2000, max: 12_000, step: 50 },
+      format: (value) => `${Math.round(value)} K`,
+    },
+    { ...tint, min: -150, max: 150, step: 1, format: signed(0) },
+    ...STRENGTHS,
+  ],
+  image: [{ ...temperature, ...fromZero }, { ...tint, ...fromZero }, ...STRENGTHS],
+};
 
 /** An amount that cannot be negative, so it needs no sign. */
 const strength = (id: Strength, label: string): Adjustment => ({
@@ -115,7 +124,7 @@ const strength = (id: Strength, label: string): Adjustment => ({
   min: 0,
   max: 100,
   step: 1,
-  initial: () => defaultParams()[id],
+  initial: ({ kind }) => initialParams(kind)[id],
   get: (params) => params[id],
   set: (params, value) => ({ ...params, [id]: value }),
   format: (value) => value.toFixed(0),

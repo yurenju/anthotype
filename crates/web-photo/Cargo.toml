@@ -1,0 +1,16 @@
+[package]
+name = "anthotype-web-photo"
+description = "A decoded photo for JavaScript, shared by the WebAssembly files of the decoders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anthotype-frame.workspace = true
+js-sys.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

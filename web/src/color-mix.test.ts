@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { changedColors, mixAdjustment, pulledColors } from './color-mix.ts';
 import { defaultParams } from './params.ts';
 
-const asShot = { temperature: 5500, tint: 0 };
+const asShot = { kind: 'raw' as const, temperature: 5500, tint: 0 };
 
 test('one amount of one color changes, and nothing else', () => {
   const luminance = mixAdjustment('blue', 'luminance');

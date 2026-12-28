@@ -35,9 +35,9 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   context,
 }) => {
   await open(page);
-  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  await expect(page.getByText('選一張照片開始')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: '選擇 RAW' }).click();
+  await page.getByRole('button', { name: '選擇照片' }).click();
   await (await chooser).setFiles(samplePath('white-xy.dng'));
   await waitUntilStored(page);
   await (await slider(page, '曝光')).focus();
@@ -94,12 +94,29 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   // Only the build has a list of its files, which is stored in the background.
   if (process.env.ANTHOTYPE_TEST_BUILD) {
     await page.waitForFunction(() => window.__anthotype.isOfflineReady());
+    const decoders = () =>
+      page.evaluate(async () => {
+        const names = await caches.keys();
+        const stored = await Promise.all(
+          names.map(async (name) => (await caches.open(name)).keys()),
+        );
+        return stored.flat().filter(({ url }) => url.includes('web-heic_bg')).length;
+      });
+    // Nobody has opened a HEIC so far. It stays here from the first one on.
+    expect(await decoders()).toBe(0);
+    expect((await choose(page, 'photo.heic')).photo?.kind).toBe('image');
+    expect(await decoders()).toBe(1);
+    await waitUntilStored(page);
     await page.goto('about:blank');
     await context.setOffline(true);
     await open(page, 'webgl2');
     await photo.click();
     await waitUntilIdle(page);
     expect((await historyOf(page)).current).toBe(2);
+    await page.goBack();
+    await page.getByRole('button', { name: 'photo.heic' }).click();
+    await waitUntilIdle(page);
+    expect((await getState(page)).photo?.kind).toBe('image');
     await page.goBack();
     // Its hash and the export have not been used on this page yet.
     await choose(page, 'neutral.dng');
@@ -115,6 +132,7 @@ test('a photo and its steps are still there after a reload, in one tab at a time
     await page.getByRole('button', { name: '完成', exact: true }).click();
     await page.getByRole('button', { name: '選取' }).click();
     await page.getByRole('button', { name: 'neutral.dng' }).click();
+    await page.getByRole('button', { name: 'photo.heic' }).click();
     await page.getByRole('button', { name: '刪除' }).click();
     await expect(page.getByRole('button', { name: 'neutral.dng' })).toBeHidden();
   }
@@ -140,6 +158,6 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await page.goBack();
   await remove();
   await page.reload();
-  await expect(page.getByText('選一張 RAW 開始')).toBeVisible();
+  await expect(page.getByText('選一張照片開始')).toBeVisible();
   await expect.poll(() => originalsOf(page)).toBe(0);
 });

@@ -1,16 +1,15 @@
 use anthotype_frame::{Fraction, Place, Shot};
-use rawler::RawImage;
 use rawler::exif::{Exif, ExifGPS};
 use rawler::formats::tiff::Rational;
 
 /// Longer than any name, so that a damaged file cannot fill the exported one.
 const MAX_TEXT: usize = 200;
 
-pub fn read_shot(image: &RawImage, exif: &Exif) -> Shot {
+pub fn read_shot(make: Option<&String>, model: Option<&String>, exif: &Exif) -> Shot {
     let (time, subseconds, offset) = read_time(exif);
     Shot {
-        make: text(Some(&image.make)),
-        model: text(Some(&image.model)),
+        make: text(make),
+        model: text(model),
         lens_make: text(exif.lens_make.as_ref()),
         lens_model: text(exif.lens_model.as_ref()),
         time,

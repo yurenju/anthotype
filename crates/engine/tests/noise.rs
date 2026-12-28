@@ -329,7 +329,7 @@ fn an_export_has_as_little_noise() {
     let samples = samples(&info, 1.0, |x, y| COLORS[((x / 37 + y / 53) % 6) as usize]);
     let mut engine = block_on(Engine::headless()).unwrap();
     engine.set_params(both()).unwrap();
-    block_on(engine.load_raw(info, &samples, None)).unwrap();
+    block_on(engine.load(info, &samples, None)).unwrap();
     let whole = block_on(engine.read_pixels()).unwrap();
     let parts = block_on(engine.read_whole_full_size(&samples, FullSize::default())).unwrap();
     assert_eq!((parts.width, parts.height), (whole.width, whole.height));
