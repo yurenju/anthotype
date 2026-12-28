@@ -3,16 +3,19 @@
 import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
+import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
 import type { Photo, PhotoRow } from '../../../shared/library.ts';
 import { tryApi } from '../cloud/api.ts';
 import { lookOf } from '../device/testing/device.ts';
+import { createBegin } from '../diagnostics/operation.ts';
 import { type ImportStatus, imports } from '../import/status.ts';
 import { refusal } from '../import/testing/cloud.ts';
 import { Device, EVENING } from '../import/testing/device.ts';
 import { Store } from '../store.ts';
-import { type Look, nameOf } from '../sync/look.ts';
+import { nameOf, type ShownLook } from '../sync/look.ts';
+import { FakeClock } from '../testing/clock.ts';
 import { PhotoList } from './photo-list.ts';
-import { Previews } from './preview-loader.ts';
+import { Previews, SLOW_MS } from './preview-loader.ts';
 
 const ids = [1, 2, 3, 4].map((digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`);
 const [A, B, C, D] = ids as [string, string, string, string];
@@ -26,8 +29,10 @@ function setUp() {
   const library = new Store({
     list: PhotoList.empty.with(ids.map(row)),
     local: new Map(),
-    looks: new Map(),
+    looks: new Map<string, ShownLook>(),
   });
+  const clock = new FakeClock(0);
+  const records: DiagnosticEvent[] = [];
   const status = new Store<ImportStatus>({ ...imports.get() });
   const listeners = new Set<() => void>();
   const images: string[] = [];
@@ -39,13 +44,18 @@ function setUp() {
   let online = () => {};
   /** Photos whose image takes until then. */
   const slow = new Map<string, Promise<void>>();
+  /** Photos whose image is there, but takes until then to be decoded. */
+  const slowToDecode = new Map<string, Promise<void>>();
+  /** Photos that the cloud shows with their edits. */
+  const edited = new Set<string>();
   /** The addresses of images that cannot be loaded. */
   const broken = new Set<RegExp>();
   cloud.override(/GET \/api\/photos/, () => {
     const id = cloud.requests.at(-1)?.split('/').at(-1) ?? '';
     const preview = previews.get(id);
     if (preview === undefined) return refusal('NOT_FOUND', 404);
-    const photo = { id, preview, files: [], takenByCamera: true };
+    const edits = edited.has(id) ? { file: HASH, isShown: true } : null;
+    const photo = { id, preview, files: [], takenByCamera: true, edits };
     return Response.json(photo as unknown as Photo);
   });
   const loader = new Previews({
@@ -69,17 +79,24 @@ function setUp() {
       find: async (id) => known.get(id) ?? null,
       note: (photo) => void known.set(photo.id, photo),
     },
-    loadImage: async (url, signal) => {
+    loadImage: async (url, signal, onDownload) => {
       device.noteActivity();
       images.push(url.startsWith('blob:') ? 'blob' : url);
-      if (url.startsWith('blob:')) return image(url);
+      if (url.startsWith('blob:')) {
+        await slow.get('blob');
+        return image(url);
+      }
       const isBroken = [...broken].some((pattern) => pattern.test(url));
       const id = url.split('/')[3] ?? '';
       signals.set(id, signal);
       await slow.get(id);
+      if (!isBroken) onDownload?.();
+      await slowToDecode.get(id);
       return isBroken || signal.aborted || !cloud.isOnline ? null : image(url);
     },
     onOnline: (work) => (online = work),
+    begin: createBegin((event) => records.push(event), clock),
+    clock,
   });
   return {
     ...{
@@ -92,6 +109,10 @@ function setUp() {
       images,
       signals,
       slow,
+      slowToDecode,
+      edited,
+      records,
+      clock,
       broken,
       loader,
       known,
@@ -123,6 +144,7 @@ function setUp() {
     },
   };
 }
+const HASH = 'ab12cd34ef';
 const image = (src: string) => ({ src }) as HTMLImageElement;
 const pictures = { thumbnail: new Blob(['small']), preview: new Blob(['large']) };
 
@@ -276,8 +298,8 @@ test('a photo that is still uploading is shown from this device, also when it ar
 
 test('an edited photo is shown at once, and not loaded again when the cloud has it', async () => {
   await all.look(A);
-  const look = lookOf(1);
-  const show = (looks: Map<string, Look>, thumbnail: string) => {
+  const look = { ...lookOf(1), isOriginal: false };
+  const show = (looks: Map<string, ShownLook>, thumbnail: string) => {
     const row: PhotoRow = [A, EVENING, 1500, 0, thumbnail, 5];
     const list = (all.library.get().list ?? PhotoList.empty).with([row]);
     all.library.set({ list, looks });
@@ -350,4 +372,108 @@ test('the cloud can be asked again about a photo that is known', async () => {
   await all.device.settle();
   assert.equal(asked(), before + 1);
   assert.equal(all.loader.store.get().opened.get(A)?.state, 'done');
+});
+
+/** The library shows it differently from now on. */
+function changeRow(looks = new Map<string, ShownLook>()): Promise<void> {
+  all.revisions.set(A, (all.revisions.get(A) ?? 0) + 1);
+  all.library.set({ looks });
+  return all.device.settle();
+}
+/** The next images of a photo, or those of this device, wait for the answer. */
+function hold(images: Map<string, Promise<void>>, id: string): () => Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  images.set(id, promise);
+  return () => {
+    images.delete(id);
+    resolve();
+    return all.device.settle();
+  };
+}
+
+test('an image that is outdated does not cover the thumbnail until the next one is there', async () => {
+  all.edited.add(A);
+  await all.look(A);
+  assert.match(all.show(A).src ?? '', /v1$/);
+  // Another device has reset it.
+  all.edited.delete(A);
+  all.previews.set(A, 'v2');
+  const arrive = hold(all.slow, A);
+  await changeRow();
+  assert.deepEqual([all.show(A).src, all.show(A).state], [undefined, 'loading']);
+  await arrive();
+  assert.match(all.show(A).src ?? '', /v2$/);
+});
+
+test('an image that arrives after a reset is not shown anymore', async () => {
+  all.edited.add(A);
+  const arrive = hold(all.slow, A);
+  await all.look(A);
+  all.edited.delete(A);
+  all.previews.set(A, 'v2');
+  await changeRow();
+  const seen = new Set<string>();
+  all.loader.store.subscribe(() => {
+    const { src, state } = all.show(A);
+    seen.add(`${state} ${src?.split('/').at(-1)}`);
+  });
+  await arrive();
+  assert.deepEqual([...seen], ['loading undefined', 'done v2']);
+});
+
+test('the image of another step goes before the new one of this device is ready', async () => {
+  await all.look(A);
+  const arrive = hold(all.slow, 'blob');
+  await changeRow(new Map([[A, { ...lookOf(1), isOriginal: false }]]));
+  assert.equal(all.show(A).src, undefined);
+  await arrive();
+  assert.equal(all.show(A).src, 'blob');
+});
+
+test('after a reset, the image of this device stays until the same one of the cloud is there', async () => {
+  all.edited.add(A);
+  await all.look(A);
+  await changeRow(new Map([[A, { ...lookOf(0), isOriginal: true }]]));
+  assert.equal(all.show(A).src, 'blob');
+  all.edited.delete(A);
+  all.previews.set(A, 'v0');
+  const arrive = hold(all.slow, A);
+  await changeRow();
+  assert.equal(all.show(A).src, 'blob');
+  await arrive();
+  assert.match(all.show(A).src ?? '', /v0$/);
+});
+
+test('a preview that takes long leaves a record of where the time went', async () => {
+  await all.look(B);
+  assert.deepEqual(all.records, []);
+  all.edited.add(A);
+  const arrive = hold(all.slow, A);
+  const decode = hold(all.slowToDecode, A);
+  await all.look(A);
+  all.clock.goTo(SLOW_MS);
+  await arrive();
+  all.clock.goTo(SLOW_MS + 500);
+  await decode();
+  const [end, ...more] = all.records;
+  assert.ok(end?.is === 'end');
+  assert.deepEqual(more, []);
+  assert.deepEqual([end.work, end.photo, end.result], ['preview', 'ab12cd34', 'done']);
+  assert.deepEqual([end.downloadMs, end.decodeMs, end.slowest], [SLOW_MS, 500, 'download']);
+});
+
+test('a preview that does not load leaves a record, and one that nobody waits for only when it was slow', async () => {
+  all.broken.add(/preview/);
+  await all.look(A);
+  const [end] = all.records;
+  assert.ok(end?.is === 'end');
+  assert.deepEqual([end.result, end.code], ['failed', 'STORAGE_FAILED']);
+  all.records.length = 0;
+  void hold(all.slow, B);
+  await all.look(B);
+  await all.look(C);
+  assert.deepEqual(
+    all.records.filter((record) => 'result' in record && record.result === 'cancelled'),
+    [],
+  );
 });

@@ -74,6 +74,8 @@ const isWork = isOneOf([
   'upload',
   /** A photo of the library, until someone can edit it. */
   'open',
+  /** The large image of an open photo, or of one next to it. Only when it was slow or has failed. */
+  'preview',
 ]);
 const isStep = isOneOf([
   'begin',
@@ -93,6 +95,8 @@ const isStep = isOneOf([
   'engine',
   /** Decodes it and draws it for the first time. */
   'load',
+  // Of `preview`, after `download`.
+  'decode',
 ]);
 /** What an error is called. Everything else could come from anywhere. */
 const isErrorName = isOneOf([
@@ -115,7 +119,7 @@ const AMOUNTS = { files: isNumber, photos: isNumber, bytes: isNumber };
 const RESULTS = {
   /** Of `import`: files that are not on this device. */
   missed: isNumber,
-  // Of `open`.
+  // Of `open` and `preview`.
   downloadMs: isNumber,
   decodeMs: isNumber,
   /** From the decoded photo to the first picture on the screen. */

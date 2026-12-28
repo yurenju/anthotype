@@ -1,11 +1,14 @@
+import type { Amounts } from '../../../shared/diagnostics.ts';
 // The large images of the open photo and of the ones next to it, and what else
 // is only needed once a photo is open. Everything else is let go at once: a
 // phone cannot keep many images of this size.
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import { type Photo, previewPath } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
+import type { Begin } from '../diagnostics/operation.ts';
 import type { QueuedFile } from '../import/queue.ts';
 import type { ImportStatus } from '../import/status.ts';
+import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import { nameOf } from '../sync/look.ts';
 import type { address } from './address.ts';
@@ -41,10 +44,17 @@ export interface PreviewSurroundings {
   tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>>;
   /** What the cloud has said about the photos that were edited on this device. */
   known: Pick<KnownPhotos, 'find' | 'note'>;
-  /** Loaded and decoded, or null when that did not work. */
-  loadImage(url: string, signal: AbortSignal): Promise<HTMLImageElement | null>;
+  /** Loaded and decoded, or null when that did not work. `onDownload`: only decoding is left. */
+  loadImage(
+    url: string,
+    signal: AbortSignal,
+    onDownload?: () => void,
+  ): Promise<HTMLImageElement | null>;
   /** The network is back. */
   onOnline(work: () => void): void;
+  /** For the diagnostic records. */
+  begin: Begin;
+  clock: Pick<Clock, 'now'>;
 }
 
 interface Entry extends Opened {
@@ -53,6 +63,8 @@ interface Entry extends Opened {
   source: string | null;
   /** `image` comes from the edit page, and the cloud may not have it. */
   isLook: boolean;
+  /** `image` was made here, and shows the photo without any edits. */
+  isReset: boolean;
   queued: QueuedFile[];
   /** How the library shows it. When that changes, there may be more to know. */
   seen: string;
@@ -64,6 +76,15 @@ interface Entry extends Opened {
 
 /** Someone who holds a key passes many photos. Nothing is asked for them. */
 const QUICK_MS = 150;
+/** Someone notices that. Quicker ones leave no record, because there are so many. */
+export const SLOW_MS = 2000;
+
+const notLoaded = (preview: string) =>
+  new AppError({
+    code: 'STORAGE_FAILED',
+    stage: 'preview',
+    message: `the preview ${preview} did not load`,
+  });
 
 export class Previews {
   readonly store = new Store<{ opened: ReadonlyMap<string, Opened> }>({ opened: new Map() });
@@ -153,6 +174,7 @@ export class Previews {
           ...{
             source: null,
             isLook: false,
+            isReset: false,
             queued: [],
             seen: '',
             isLoading: false,
@@ -179,6 +201,8 @@ export class Previews {
     this.#publish();
     do {
       entry.isStale = false;
+      // The last time may have ended with something else.
+      entry.state = 'loading';
       entry.seen = this.#describeRow(entry.id);
       entry.error = null;
       entry.state = await this.#loadOnce(entry, signal);
@@ -195,7 +219,8 @@ export class Previews {
     // Someone has just edited it here, and comes back from that.
     const look = this.#around.library.state.looks.get(id);
     if (look && entry.source !== nameOf(look.preview)) {
-      await this.#showBlob(entry, look.preview.blob, nameOf(look.preview), signal);
+      const { preview, isOriginal } = look;
+      await this.#showBlob(entry, preview.blob, nameOf(preview), signal, isOriginal);
       if (signal.aborted) return 'done';
     }
     // The edits may be gone again, and then only the file has the photo.
@@ -222,27 +247,54 @@ export class Previews {
       }
       entry.photo = photo.value;
       this.#around.known.note(photo.value);
+      const { preview, edits } = photo.value;
+      // The one of this device shows the same, unless someone has edited the photo.
+      const isSame = entry.source === 'device' && !edits?.isShown;
+      const isCurrent = entry.image && (look || isSame || entry.source === preview);
+      // The list has the new thumbnail already, which may have another shape.
+      if (!isCurrent && !(entry.isReset && !edits?.isShown)) this.#dropImage(entry);
       this.#publish();
-      const { preview } = photo.value;
-      if (!preview) return 'done';
-      if (entry.image) {
-        // The one of this device shows the same, unless someone has edited the photo.
-        const isSame = entry.source === 'device' && !photo.value.edits?.isShown;
-        if (look || isSame || entry.source === preview) return 'done';
-      }
-      const image = await this.#around.loadImage(previewPath(id, preview), signal);
-      if (signal.aborted) return 'done';
+      if (!preview || isCurrent) return 'done';
+      const image = await this.#download(photo.value, preview, signal);
+      // What has changed in the meantime may be how the photo looks.
+      if (signal.aborted || entry.isStale) return 'done';
       if (image) {
-        entry.image = image;
-        entry.source = preview;
+        Object.assign(entry, { image, source: preview, isReset: false });
         return 'done';
       }
       if (isSecond) {
-        const message = `the preview ${preview} did not load`;
-        entry.error = new AppError({ code: 'STORAGE_FAILED', stage: 'preview', message });
+        entry.error = notLoaded(preview);
         return 'failed';
       }
     }
+  }
+
+  #dropImage(entry: Entry): void {
+    Object.assign(entry, { image: null, source: null, isReset: false });
+  }
+
+  /** From the cloud, or from what the browser still has of it. Null when that did not work. */
+  async #download(
+    { id, files, edits }: Photo,
+    preview: string,
+    signal: AbortSignal,
+  ): Promise<HTMLImageElement | null> {
+    const { begin, clock } = this.#around;
+    const hash = edits?.file ?? files[0]?.hash;
+    const operation = begin('preview', { ...(hash && { hash }), slowMs: SLOW_MS });
+    operation.step('download');
+    const startedAt = clock.now();
+    const amounts: Amounts = {};
+    const image = await this.#around.loadImage(previewPath(id, preview), signal, () => {
+      amounts.downloadMs = clock.now() - startedAt;
+      operation.step('decode');
+    });
+    const { downloadMs } = amounts;
+    if (downloadMs !== undefined) amounts.decodeMs = clock.now() - startedAt - downloadMs;
+    if (signal.aborted) operation.end('cancelled', amounts);
+    else if (image) operation.end('done', amounts);
+    else operation.fail(notLoaded(preview), amounts);
+    return image;
   }
 
   /** Without the cloud, an edited photo can still be edited here, if its original is. */
@@ -258,12 +310,20 @@ export class Previews {
     if (!signal.aborted && image) Object.assign(entry, { image, source: photo.preview });
   }
 
-  async #showBlob(entry: Entry, blob: Blob, source: string, signal: AbortSignal): Promise<void> {
+  async #showBlob(
+    entry: Entry,
+    blob: Blob,
+    source: string,
+    signal: AbortSignal,
+    isReset = false,
+  ): Promise<void> {
+    this.#dropImage(entry);
+    this.#publish();
     const url = URL.createObjectURL(blob);
     const image = await this.#around.loadImage(url, signal);
     URL.revokeObjectURL(url);
     if (signal.aborted || !image) return;
-    Object.assign(entry, { image, source });
+    Object.assign(entry, { image, source, isReset });
     this.#publish();
   }
 

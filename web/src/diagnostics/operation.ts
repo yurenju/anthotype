@@ -48,6 +48,8 @@ interface Details extends Pick<Amounts, 'files' | 'photos' | 'bytes'> {
   hash?: string;
   /** In a row, from 1. */
   attempt?: number;
+  /** Quicker than that, it leaves no record, unless it fails. For what happens very often. */
+  slowMs?: number;
 }
 export const finish = (operation: Operation, result: Result<unknown>): void =>
   result.ok ? operation.end('done') : operation.fail(result.error);
@@ -55,7 +57,7 @@ export const finish = (operation: Operation, result: Result<unknown>): void =>
 export type Begin = (work: Work, details?: Details) => Operation;
 
 export function createBegin(record: (event: DiagnosticEvent) => void, clock: Clock): Begin {
-  return (work, { hash, attempt, ...amounts } = {}) => {
+  return (work, { hash, attempt, slowMs = 0, ...amounts } = {}) => {
     const id = newShortId();
     const describe = (hash?: string) => {
       const photo = hash && shorten<PhotoCode>(hash);
@@ -111,6 +113,7 @@ export function createBegin(record: (event: DiagnosticEvent) => void, clock: Clo
       stop();
       isOver = true;
       if (isQuiet && result !== 'done') return;
+      if (result !== 'failed' && clock.now() - startedAt < slowMs) return;
       record({
         ...{ is: 'end', ...common, ...tries, result },
         ...(error && { code: error.code, step }),
@@ -119,7 +122,7 @@ export function createBegin(record: (event: DiagnosticEvent) => void, clock: Clo
       });
     };
 
-    if (!isQuiet) record({ is: 'start', ...common, ...tries, ...amounts });
+    if (!isQuiet && !slowMs) record({ is: 'start', ...common, ...tries, ...amounts });
     watch();
     return {
       id,

@@ -18,7 +18,7 @@ import {
 import { ok, type Result } from '../../../shared/result.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
 import { Store, useStore } from '../store.ts';
-import { type Look, nameOf, type ShownLook } from '../sync/look.ts';
+import { nameOf, type ShownLook } from '../sync/look.ts';
 import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
 import { type Months, monthsMissing } from './layout.ts';
 import { isListKept, LIST_KEPT, setListKept } from './list-kept.ts';
@@ -54,7 +54,7 @@ interface State {
   confirmed: boolean;
   local: ReadonlyMap<string, LocalPhoto>;
   /** How photos look that were edited in this tab, until the server shows it too. */
-  looks: ReadonlyMap<string, Look>;
+  looks: ReadonlyMap<string, ShownLook>;
   /** Photos that are not backed up, and this device can do nothing for them. */
   waitingElsewhere: number;
 }
@@ -70,7 +70,7 @@ interface Shown {
   edited: boolean;
 }
 interface OwnLook {
-  look: Look;
+  look: ShownLook;
   url: string;
   /** Null while the list does not have the photo. */
   before: Shown | null;
