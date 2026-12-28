@@ -22,11 +22,12 @@ export interface SyncStatus {
 export const syncing = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
 export const useSyncing = <S>(select: (status: SyncStatus) => S): S => useStore(syncing, select);
 
-/** Photos of the library whose steps are only on this device. */
+/** For these, it makes no difference whether someone logs in again. */
+const NEVER_SENT = new Set<ErrorCode | undefined>(['FILE_UNKNOWN', 'EDITS_OF_OTHER_FILE']);
+/** Photos of the library whose steps are still to be sent. */
 export const countUnsynced = ({ photos, problems }: SyncStatus): number =>
-  [...(photos ?? [])].filter(
-    ([id, { isSynced }]) => !isSynced && problems.get(id) !== 'FILE_UNKNOWN',
-  ).length;
+  [...(photos ?? [])].filter(([id, { isSynced }]) => !isSynced && !NEVER_SENT.has(problems.get(id)))
+    .length;
 
 export interface SyncText {
   icon: 'done' | 'sending' | 'waiting';

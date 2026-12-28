@@ -102,6 +102,35 @@ test('steps from the edit page are sent, but those of a RAW and an image never m
   }
 });
 
+test('photos whose other file was edited hold up no other', async () => {
+  const page = await phone.visit();
+  cloud.isOnline = false;
+  const names = ['1', '2', '3', '4'].map((name) => `${name}.dng`);
+  for (const name of ['a.dng', ...names]) {
+    await page.open(name);
+    await page.edit(1);
+    await phone.wait(1000);
+  }
+  cloud.isOnline = true;
+  const other = await computer.visit();
+  file.kind = 'image';
+  for (const name of names) {
+    const jpg = name.replace('dng', 'jpg');
+    addToLibrary(cloud, name);
+    addToLibrary(cloud, jpg, name);
+    await other.open(jpg);
+    await other.edit(1);
+  }
+  // The newest are sent first, and `a.dng` is the oldest.
+  await page.return();
+  assert.equal(page.problem('4.dng'), 'EDITS_OF_OTHER_FILE');
+  assert.equal(page.isSynced('a.dng'), true);
+  // They are not tried again and again.
+  const sent = cloud.requests.length;
+  await phone.wait(20 * 60_000);
+  assert.equal(cloud.requests.length, sent);
+});
+
 test('a photo that was only opened sends nothing', async () => {
   const page = await edited(phone);
   await phone.wait(60_000);

@@ -58,6 +58,8 @@ let cloud: Awaited<ReturnType<Syncer['tryPrepare']>>;
 let pulled: string[];
 /** The cloud has steps for another file than this one. */
 let otherFile: string | null;
+/** Photos that the cloud was asked about once more. */
+let reloaded: string[];
 const OTHER_FILE = { code: 'EDITS_OF_OTHER_FILE', stage: 'test', message: '' } as const;
 let stop: () => void;
 
@@ -94,6 +96,7 @@ beforeEach(async () => {
   prepared = [];
   pulled = [];
   otherFile = null;
+  reloaded = [];
   cloud = ok({ cloud: null, mayBeOld: false });
   engine = Promise.resolve(ok(null));
   device = new Device();
@@ -119,7 +122,14 @@ beforeEach(async () => {
         pull: async (id) => void pulled.push(id),
       },
       ...{ openPanel, openPhoto, switchPhoto, closeNext },
-      previews: { store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
+      previews: {
+        ...{ store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
+        reload: (id) => {
+          reloaded.push(id);
+          const photo = previews.get().opened.get(id);
+          if (photo) setPhoto(id, { ...photo, state: 'loading' });
+        },
+      },
       newIdOf: (id) => renamed.get(id) ?? null,
       tryStartEngine: () => engine,
       readCopy: async (copy, name) => {
@@ -252,7 +262,7 @@ test('a file that the import has just removed is downloaded', async () => {
   assert.deepEqual(fetched, ['a.dng']);
 });
 
-test('the next photo is edited too, and one without a RAW is only looked at', async () => {
+test('the next photo is edited too, and one that nothing opens is only looked at', async () => {
   await start(A);
   await tab.edit(0.5);
   switchPhoto(B);
@@ -440,9 +450,8 @@ test('a JPG that was edited stays the one, also when there is a RAW', async () =
   assert.deepEqual(fetched, ['a.jpg']);
 });
 
-test('when the RAW was here first, it waits until it knows which file was edited', async () => {
+test('a RAW that was just imported waits until it is known which file was edited', async () => {
   decoder.kind = 'image';
-  otherFile = hashOf('a.dng');
   copies.set('queued', 'a.dng');
   const raw = shown('a.dng', { state: 'waiting', copy: 'queued' });
   setPhoto(A, opened([raw], { state: 'loading' }));
@@ -454,11 +463,47 @@ test('when the RAW was here first, it waits until it knows which file was edited
   assert.deepEqual(fetched, ['a.jpg']);
 });
 
-test('when the library does not know that yet, it says why the photo does not open', async () => {
+test('without a network, a RAW on this device is enough', async () => {
+  copies.set('queued', 'a.dng');
+  const raw = shown('a.dng', { state: 'waiting', copy: 'queued' });
+  const error = new AppError({ code: 'OFFLINE', stage: 'test', message: '' });
+  setPhoto(A, opened([raw], { state: 'failed', error }));
+  await start(A);
+  isEditing(A);
+});
+
+test('what the library knew about the photo was old, so it asks again', async () => {
   otherFile = hashOf('a.dng');
   await start(A);
+  assert.deepEqual([status().step, reloaded], ['preparing', [A]]);
+  decoder.kind = 'image';
+  setPhoto(A, editedJpg());
+  await rest();
+  isEditing(A);
+  assert.deepEqual(fetched, ['a.dng', 'a.jpg']);
+});
+
+test('when the cloud does not say which file was edited, someone hears why it does not open', async () => {
+  otherFile = hashOf('a.dng');
+  await start(A);
+  setPhoto(A, opened([shown('a.jpg'), shown('a.dng')]));
+  await rest();
   isLooking(A, 'EDITS_OF_OTHER_FILE');
   assert.deepEqual(fetched, ['a.dng']);
+});
+
+test('a JPG that was only edited here stays the one when a RAW comes', async () => {
+  decoder.kind = 'image';
+  setPhoto(A, opened([shown('a.jpg')]));
+  await start(A);
+  await tab.edit(0.5);
+  closeNext();
+  await rest();
+  setPhoto(A, opened([shown('a.jpg'), shown('a.dng')]));
+  await start(A);
+  isEditing(A);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.deepEqual(fetched, ['a.jpg']);
 });
 
 test('a photo that another tab edits says so, and can be taken over', async () => {

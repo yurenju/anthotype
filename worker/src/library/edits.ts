@@ -121,12 +121,22 @@ function tryReadRequest(body: unknown): Result<SendEdits> {
   return ok(request as SendEdits);
 }
 
-/** A row with revision 0 holds steps that have arrived early. */
-const prepareRow = (DB: D1Database, photo: string, file: string) =>
+/**
+ * A row with revision 0 holds steps that have arrived early. Those of a RAW go
+ * away when an image comes first, and the other way round: both begin with a
+ * step of the same id. Whoever sent them is told that steps are missing.
+ */
+const prepareRow = (DB: D1Database, photo: string, file: string) => [
+  DB.prepare(
+    `DELETE FROM edits WHERE photo_id = ?1 AND revision = 0
+       AND (SELECT kind = 'raw' FROM files WHERE hash = edits.file)
+         <> (SELECT kind = 'raw' FROM files WHERE hash = ?2)`,
+  ).bind(photo, file),
   DB.prepare(
     `INSERT INTO edits (photo_id, file, revision, steps, current, edited_at)
      VALUES (?, ?, 0, 0, 0, 0) ON CONFLICT DO NOTHING`,
-  ).bind(photo, file);
+  ).bind(photo, file),
+];
 /** What is there stays: the content of a step never changes. */
 const addSteps = (DB: D1Database, photo: string, steps: SendSteps['steps']) =>
   DB.prepare(
@@ -145,7 +155,7 @@ export async function tryStageSteps(
   const row = await find(DB, hash);
   if (!row) return unknownFile();
   if (row.is_apart) return otherFile();
-  await DB.batch([prepareRow(DB, row.photo, hash), addSteps(DB, row.photo, steps)]);
+  await DB.batch([...prepareRow(DB, row.photo, hash), addSteps(DB, row.photo, steps)]);
   return ok({});
 }
 
@@ -175,7 +185,7 @@ export async function tryStoreEdits(
   const { photo } = row;
   try {
     const results = await DB.batch<EditsRow>([
-      prepareRow(DB, photo, hash),
+      ...prepareRow(DB, photo, hash),
       // NULL stops the transaction when another write was faster.
       DB.prepare(
         `UPDATE edits SET revision = CASE WHEN write IS ?2 THEN revision + 1 END, write = ?3,

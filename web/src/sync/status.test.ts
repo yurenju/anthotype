@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { ErrorCode } from '../../../shared/errors.ts';
 import { showsLogin } from '../cloud/api.ts';
 import { countUnsynced, describeEdits, describeSync } from './status.ts';
 
@@ -36,8 +37,12 @@ test('a logout only has to wait for photos of the library', () => {
     ['a', here(1, 1, true)],
     ['b', here(1, 1, false)],
     ['c', here(1, 0, false)],
+    ['d', here(1, 0, false)],
   ]);
-  const problems = new Map([['c', 'FILE_UNKNOWN'] as const]);
+  const problems = new Map<string, ErrorCode>([
+    ['c', 'FILE_UNKNOWN'],
+    ['d', 'EDITS_OF_OTHER_FILE'],
+  ]);
   assert.equal(countUnsynced({ photos, trouble: null, problems }), 1);
 });
 

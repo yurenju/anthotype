@@ -231,9 +231,12 @@ test('the steps of a RAW and of an image never mix, whichever was first', async 
 
 test('steps that only came early do not keep the other file away', async () => {
   const image = await addFile('a.jpg', 'jpeg');
-  await stage([step('x')]);
-  await read<StoredEdits>(await put(edits('oa'), image));
+  await stage([step('o', { sharpen: 40 }), step('a')]);
+  await read<StoredEdits>(await put(edits('ob'), image));
   expect((await device.photo(photo)).edits?.file).toBe(image);
+  // Both begin with a step of the same id, but not with the same one.
+  const { steps } = await read<EditsBatch>(await device.request(editsPath(image)));
+  expect(steps).toEqual([step('o'), step('b')]);
 });
 
 test('a file that is not in the library has no steps', async () => {

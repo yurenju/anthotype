@@ -123,7 +123,7 @@ test(
     }
     // It only has a JPG.
     if (hasTouch) await edit.click();
-    await page.waitForFunction(() => window.__anthotype.getState().photo?.model !== 'Synthetic');
+    await page.waitForFunction(() => window.__anthotype.getState().photo?.kind === 'image');
     await waitUntilEditing(page);
     await addStep(page);
     await expect(await syncLine(page)).toHaveText('已同步');

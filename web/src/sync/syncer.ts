@@ -295,8 +295,10 @@ export class Syncer {
         await this.#refreshOne(id);
       } else {
         this.#failed(id, sent.error);
+        // The other file of that photo was edited, which says nothing about the rest.
+        if (sent.error.code !== 'EDITS_OF_OTHER_FILE') failures++;
         // Probably not because of these photos.
-        if (++failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
+        if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
       }
       this.#publish();
     }
@@ -351,6 +353,10 @@ export class Syncer {
         2 * SECOND,
         code === 'OFFLINE' ? MINUTE : LONGEST_WAIT,
       );
+    } else if (code === 'EDITS_OF_OTHER_FILE') {
+      this.#problems.set(id, code);
+      // It stays like that, unless someone deletes the other file.
+      this.#waits.set(id, { tries: 0, until: this.#around.clock.now() + LONGEST_WAIT });
     } else {
       this.#problems.set(id, code);
       this.#waits.set(id, this.#after(this.#waits.get(id) ?? { tries: 0, until: 0 }, 2 * SECOND));

@@ -21,7 +21,10 @@ import type { Opened } from './preview-loader.ts';
 /** Everything around it that a test replaces. The real one is in edit.ts. */
 export interface EditSurroundings {
   status: Store<EditStatus>;
-  device: Pick<DevicePhotos, 'close' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'>;
+  device: Pick<
+    DevicePhotos,
+    'close' | 'findEdited' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'
+  >;
   /** The steps of other devices. */
   sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
   address: Pick<typeof address, 'get' | 'subscribe'>;
@@ -33,6 +36,8 @@ export interface EditSurroundings {
   previews: {
     store: Store<{ opened: ReadonlyMap<string, Opened> }>;
     retry: () => void;
+    /** Asks the cloud again. It is `loading` until then. */
+    reload: (photo: string) => void;
     whenQueueIsKnown: () => Promise<ErrorCode | null>;
   };
   /** What the server calls a photo now that this device has announced. */
@@ -227,10 +232,13 @@ export class EditSession {
     }
     // Both take a while, and need nothing from each other.
     const starting = tryStartEngine();
+    if (refused) previews.reload(wanted.photo);
     let files = await this.#tryFindFiles(wanted, refused !== null);
     if (!files.ok) return files;
     const edits = previews.store.get().opened.get(wanted.photo)?.photo?.edits;
-    let original = findEditable(files.value, edits?.file);
+    // The cloud may not know yet what was edited here.
+    const edited = edits?.file ?? (await device.findEdited(files.value.map(({ hash }) => hash)));
+    let original = findEditable(files.value, edited);
     if (!original) return ok('nothing');
     const { hash } = original;
     if (hash === refused?.hash) return failed(refused.error);
@@ -313,15 +321,19 @@ export class EditSession {
     });
   }
 
-  /** Waits until a RAW is known, or that there is none. With `all`, for all files and their edits. */
-  #tryFindFiles(wanted: Wanted, all = false): Promise<Result<ShownFile[]>> {
+  /**
+   * Waits for the cloud, which knows all files and which one was edited. Without
+   * it, a RAW on this device is enough. `isFresh`: what it said before does not count.
+   */
+  #tryFindFiles(wanted: Wanted, isFresh = false): Promise<Result<ShownFile[]>> {
     const { signal } = wanted.controller;
     const { store, retry } = this.#around.previews;
     const find = (): Result<ShownFile[]> | null => {
       const opened = store.get().opened.get(wanted.photo);
-      const { files, error } = opened ?? {};
-      if (files && opened && ((!all && hasRaw(files)) || areAllKnown(opened))) return ok(files);
-      return error ? failed(error) : null;
+      const { files, error = null, state } = opened ?? {};
+      if (isFresh && (state === 'loading' || error)) return error && failed(error);
+      if (files && opened && (areAllKnown(opened) || (error && hasRaw(files)))) return ok(files);
+      return error && failed(error);
     };
     // It may have failed long ago.
     if (find()?.ok === false) retry();

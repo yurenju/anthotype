@@ -10,11 +10,11 @@ import {
   describeFormat,
   mergeDetails,
 } from '../../library/details.ts';
-import { findEditable } from '../../library/edit-status.ts';
+import { describeSteps } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { previews } from '../../library/previews.ts';
-import { describeEdits, useSyncing } from '../../sync/status.ts';
+import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';
 
@@ -37,16 +37,6 @@ function Waiting({ opened }: { opened: Opened | undefined }) {
   );
 }
 
-/** How many steps it has, and whether all devices have them. */
-function useEdits(opened: Opened | undefined): string | null {
-  const edits = opened?.photo?.edits;
-  const file = findEditable(opened?.files ?? [], edits?.file)?.hash ?? '';
-  const local = useSyncing(({ photos }) => photos?.get(file));
-  const problem = useSyncing(({ problems, trouble }) => problems.get(file) ?? trouble);
-  // Nothing opens the others.
-  return file ? describeEdits(local, edits, problem) : null;
-}
-
 interface InfoProps {
   takenAt: number | null;
   opened: Opened | undefined;
@@ -55,6 +45,7 @@ interface InfoProps {
 /** What is known about the photo. What is not known is left out. */
 export function InfoPanel({ takenAt, opened }: InfoProps) {
   const files = opened?.files;
+  const steps = useSyncing((status) => describeSteps(files ?? [], opened?.photo?.edits, status));
   const details = mergeDetails(files?.map(({ details }) => details) ?? []);
   const facts: [name: string, value: ReactNode][] = [
     [
@@ -64,7 +55,7 @@ export function InfoPanel({ takenAt, opened }: InfoProps) {
     ['相機', describeCamera(details)],
     ['鏡頭', details.lens],
     ['拍攝', describeExposure(details)],
-    ['修圖', useEdits(opened)],
+    ['修圖', steps],
   ];
   return (
     <section className={styles.panel} id="photo-panel" aria-label="資訊">
