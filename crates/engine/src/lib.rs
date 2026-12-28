@@ -3,6 +3,7 @@
 
 pub mod chart;
 mod closeup;
+mod color_mix;
 mod color_noise;
 mod compare;
 mod crop;
@@ -24,6 +25,7 @@ mod stages;
 mod surroundings;
 
 pub use closeup::View;
+pub use color_mix::{ColorEdit, ColorMix};
 pub use compare::{Comparison, color_cast, compare_rgba8};
 pub use crop::{Crop, Frame, Framing, Ratio};
 pub use curve::{Curve, CurvePoint, Curves};

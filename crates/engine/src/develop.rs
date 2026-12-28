@@ -204,8 +204,12 @@ struct Uniforms {
     rebalance: [f32; 4],
     to_rec2020: [[f32; 4]; 3],
     to_srgb: [[f32; 4]; 3],
+    to_cones: [[f32; 4]; 3],
+    from_cones: [[f32; 4]; 3],
     to_prophoto: [[f32; 4]; 3],
     from_prophoto: [[f32; 4]; 3],
+    /// See `ColorMix::for_gpu`.
+    color_mix: [[f32; 4]; 8],
     /// The last number is 1 when value is sRGB encoded.
     table_size: [u32; 4],
     local_gain_size: [u32; 4],
@@ -250,6 +254,8 @@ struct Uniforms {
     sharpen: f32,
     /// Whether to leave the target as it is where the part does not reach.
     is_layer: u32,
+    has_color_mix: u32,
+    unused: [u32; 3],
 }
 
 pub(crate) struct Develop {
@@ -302,8 +308,11 @@ impl Develop {
             rebalance: [r, g, b, 1.0],
             to_rec2020: gpu_rows(&settings.to_rec2020),
             to_srgb: gpu_rows(&color::rec2020_to_srgb()),
+            to_cones: gpu_rows(&color::rec2020_to_cones()),
+            from_cones: gpu_rows(&color::cones_to_rec2020()),
             to_prophoto: gpu_rows(&color::rec2020_to_prophoto()),
             from_prophoto: gpu_rows(&color::prophoto_to_rec2020()),
+            color_mix: params.color_mix.for_gpu(),
             table_size: [hues, saturations, values, look.table_srgb_value.into()],
             local_gain_size: [columns, rows, steps, 0],
             local_gain_weights: [red, green, blue, smallest],
@@ -323,8 +332,9 @@ impl Develop {
                 Stage::ToneCurve => 7,
                 Stage::Contrast => 8,
                 Stage::Saturation => 9,
-                Stage::Display => 10,
-                _ => 11,
+                Stage::ColorMix => 10,
+                Stage::Display => 11,
+                _ => 12,
             },
             baseline_gain: settings.baseline_exposure.exp2() as f32,
             exposure_gain: exposure_stops.exp2() as f32,
@@ -374,6 +384,8 @@ impl Develop {
                 _ => amount(params.sharpen),
             },
             is_layer: is_layer.into(),
+            has_color_mix: (!params.color_mix.is_neutral()).into(),
+            unused: [0; 3],
         };
         let inputs = [
             preview,

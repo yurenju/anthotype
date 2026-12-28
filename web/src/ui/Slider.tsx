@@ -13,7 +13,7 @@ export function Slider({ adjustment }: { adjustment: Adjustment }) {
   return (
     <div className={`${styles.slider} ${slider.isChanged ? styles.changed : ''}`} {...slider.props}>
       <span>{label}</span>
-      <span ref={track} className={`${styles.track} ${gradient ? styles[gradient] : ''}`}>
+      <span ref={track} className={styles.track} style={{ background: gradient }}>
         {!gradient && (
           <span
             className={styles.fill}

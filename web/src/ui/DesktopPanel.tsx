@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, exporter, useEditor } from '../app.ts';
 import { useDetailOpen } from '../zoom.ts';
+import { ColorMixPanel } from './ColorMix.tsx';
 import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
@@ -71,6 +72,7 @@ function Adjustments({ cropping }: { cropping: boolean }) {
         {COLOR.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
+        <ColorMixPanel />
       </Group>
       <Group title="效果">
         {EFFECTS.map((adjustment) => (

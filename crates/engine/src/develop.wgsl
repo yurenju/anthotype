@@ -1,6 +1,6 @@
 // Balanced camera color to the screen: denoise, sharpen, color matrix, local gain, dehaze,
 // exposure, highlights and shadows, texture and clarity, look table, tone curve,
-// contrast, saturation, sRGB, curves. Runs on every slider change, so it reads
+// contrast, saturation, color mix, sRGB, curves. Runs on every slider change, so it reads
 // only the prepared preview. The look follows chapter 6 of the DNG
 // specification.
 
@@ -11,9 +11,16 @@ struct Uniforms {
     to_rec2020: array<vec4f, 3>,
     // Rows of the linear Rec.2020 to linear sRGB matrix.
     to_srgb: array<vec4f, 3>,
+    // Between linear Rec.2020 and the light that the cones of the eye see, for
+    // Oklab.
+    to_cones: array<vec4f, 3>,
+    from_cones: array<vec4f, 3>,
     // Between linear Rec.2020 and linear ProPhoto RGB, where the look works.
     to_prophoto: array<vec4f, 3>,
     from_prophoto: array<vec4f, 3>,
+    // For each color: how far its hue turns, what to add to the factor for its
+    // saturation, stops, and its hue. Hues go up and are in radians.
+    color_mix: array<vec4f, 8>,
     // Hues, saturations, values, and 1 when value is sRGB encoded. 0: no table.
     table_size: vec4u,
     // Columns, rows and steps. 0: no map.
@@ -31,7 +38,8 @@ struct Uniforms {
     // 0: denoise, sharpen and Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
     // 4: + highlights and shadows, 5: + texture and clarity, 6: + look table,
     // 7: + tone curve, 8: + contrast, whites and blacks,
-    // 9: + vibrance and saturation, 10: + sRGB display, 11: + curves.
+    // 9: + vibrance and saturation, 10: + color mix,
+    // 11: + sRGB display, 12: + curves.
     last_stage: u32,
     // Exposure factor of an unedited photo, and with the edit.
     baseline_gain: f32,
@@ -77,6 +85,8 @@ struct Uniforms {
     sharpen: f32,
     // 1 when places outside of the part stay as they are.
     is_layer: u32,
+    // 0 when no color is changed.
+    has_color_mix: u32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -354,6 +364,78 @@ fn saturate_colors(color: vec3f) -> vec3f {
     return mix(vec3f(dot(u.luminance.rgb, color)), color, factor);
 }
 
+// How colorful a place has to be, as chroma of Oklab, for its color to be
+// changed at all, and for all of the change. Gray has no hue, and close to it,
+// the hue is mostly noise.
+const GRAY: f32 = 0.004;
+const COLORED: f32 = 0.03;
+const TURN: f32 = 6.283185307;
+
+// Oklab (Bjorn Ottosson, 2020) keeps the brightness when the hue changes.
+fn mix_colors(color: vec3f) -> vec3f {
+    let cones = transform(u.to_cones, color);
+    let root = sign(cones) * pow(abs(cones), vec3f(1.0 / 3.0));
+    let lightness = dot(root, vec3f(0.2104542553, 0.7936177850, -0.0040720468));
+    let a = dot(root, vec3f(1.9779984951, -2.4285922050, 0.4505937099));
+    let b = dot(root, vec3f(0.0259040371, 0.7827717662, -0.8086757660));
+    let chroma = length(vec2f(a, b));
+    let strength = smoothstep(GRAY, COLORED, chroma);
+    if strength <= 0.0 {
+        return color;
+    }
+    let change = color_change(atan2(b, a)) * strength;
+    if all(change == vec3f(0.0)) {
+        return color;
+    }
+    let turn = vec2f(cos(change.x), sin(change.x));
+    let ab = vec2f(a * turn.x - b * turn.y, a * turn.y + b * turn.x) * (1.0 + change.y);
+    let new_root = lightness + vec3f(
+        dot(ab, vec2f(0.3963377774, 0.2158037573)),
+        dot(ab, vec2f(-0.1055613458, -0.0638541728)),
+        dot(ab, vec2f(-0.0894841775, -1.2914855480)),
+    );
+    let mixed = transform(u.from_cones, new_root * new_root * new_root) * exp2(change.z);
+    return keep_on_screen(mixed, color);
+}
+
+// The edit for a hue, between those of the two closest colors.
+fn color_change(hue: f32) -> vec3f {
+    let first = u.color_mix[0].w;
+    let at = first + fract((hue - first) / TURN) * TURN;
+    // Magenta, until a color further on is found. Red comes after it again.
+    var low = u.color_mix[7];
+    var high = u.color_mix[0];
+    high.w += TURN;
+    for (var i = 0u; i < 7u; i++) {
+        if at < u.color_mix[i + 1u].w {
+            low = u.color_mix[i];
+            high = u.color_mix[i + 1u];
+            break;
+        }
+    }
+    return mix(low.xyz, high.xyz, smoothstep(low.w, high.w, at));
+}
+
+// Another hue or more light can need more of a channel than the screen has.
+// Cutting it off would change hue and brightness, so this makes the color
+// paler. What the photo itself had outside of the screen stays possible, so
+// that a small edit is a small change.
+fn keep_on_screen(color: vec3f, before: vec3f) -> vec3f {
+    let original = transform(u.to_srgb, before);
+    let after = transform(u.to_srgb, color);
+    let low = min(smallest(original), 0.0);
+    let high = max(largest(original), 1.0);
+    let gray = clamp(dot(u.luminance.rgb, color), low, high);
+    var share = 1.0;
+    if smallest(after) < low {
+        share = (gray - low) / (gray - smallest(after));
+    }
+    if largest(after) > high {
+        share = min(share, (high - gray) / (largest(after) - gray));
+    }
+    return mix(vec3f(gray), color, share);
+}
+
 fn tone_at(v: f32) -> f32 {
     let at = v * f32(u.tone_samples - 1u);
     let low = min(u32(at), u.tone_samples - 2u);
@@ -518,10 +600,13 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     if u.last_stage >= 9u && (u.vibrance != 0.0 || u.saturation != 0.0) {
         color = saturate_colors(color);
     }
-    if u.last_stage >= 10u {
+    if u.last_stage >= 10u && u.has_color_mix == 1u {
+        color = mix_colors(color);
+    }
+    if u.last_stage >= 11u {
         color = srgb_encode(transform(u.to_srgb, color));
     }
-    if u.last_stage >= 11u && u.curve_samples > 0u {
+    if u.last_stage >= 12u && u.curve_samples > 0u {
         color = apply_curves(color);
     }
     return vec4f(color, 1.0);

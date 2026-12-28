@@ -31,6 +31,7 @@ pub enum Stage {
     Contrast,
     /// Vibrance and saturation.
     Saturation,
+    ColorMix,
     Display,
     /// The curves. This is the finished picture.
     Curve,
@@ -59,8 +60,9 @@ impl Stage {
             Self::ToneCurve => "17-tone-curve",
             Self::Contrast => "18-contrast",
             Self::Saturation => "19-saturation",
-            Self::Display => "20-display",
-            Self::Curve => "21-curve",
+            Self::ColorMix => "20-color-mix",
+            Self::Display => "21-display",
+            Self::Curve => "22-curve",
         }
     }
 }

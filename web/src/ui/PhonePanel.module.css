@@ -14,6 +14,12 @@
   padding-top: 4px;
 }
 
+/* Two more rows, for the colors and what to change of them. */
+.mixing {
+  grid-template-rows: auto auto auto 1fr;
+  height: 244px;
+}
+
 .items {
   display: flex;
   gap: 4px;

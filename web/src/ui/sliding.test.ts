@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { redo, reset, showStep, undo } from '../actions.ts';
 import { type Adjustment, COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, soak } from '../app.ts';
+import { mixAdjustment } from '../color-mix.ts';
 import { defaultParams } from '../params.ts';
 import { AS_SHOT, Hand, keyEvent, openPhoto, params, steps } from '../testing/edit-page.ts';
 import { newSliding, slidingEvents } from './sliding.ts';
@@ -15,7 +16,8 @@ afterEach(() => {
 });
 
 function slider(id: string, width = 200) {
-  const adjustment = [...LIGHT, ...COLOR, ...EFFECTS].find((one) => one.id === id) as Adjustment;
+  const all = [...LIGHT, ...COLOR, ...EFFECTS, mixAdjustment('blue', 'luminance')];
+  const adjustment = all.find((one) => one.id === id) as Adjustment;
   const state = newSliding();
   // New ones for every event, like after every render.
   const get = () =>
@@ -166,6 +168,20 @@ test('reset is a step that can be undone', () => {
   assert.equal(steps().at(-1), '重設');
   undo();
   assert.equal(params().exposure, 1);
+});
+
+test('a step of the mix says which color it was, and reset undoes the mix too', () => {
+  const { hand } = slider('blue-luminance');
+  // One pixel is one step here, and the first 3 only tell that it is a drag.
+  hand.drag([43, 0], [20, 0]);
+  assert.equal(params().colorMix.blue.luminance, -20);
+  assert.deepEqual(steps(), ['打開照片', '混色 藍 明度 -20']);
+  reset();
+  assert.deepEqual(params(), defaultParams());
+  undo();
+  assert.equal(params().colorMix.blue.luminance, -20);
+  undo();
+  assert.deepEqual(params(), defaultParams());
 });
 
 test('a slider that is touched during the soak test makes no step', () => {

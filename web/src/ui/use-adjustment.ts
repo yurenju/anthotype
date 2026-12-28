@@ -28,7 +28,7 @@ export function useAdjustment(adjustment: Adjustment, perPixel: () => number) {
     props: {
       role: 'slider',
       tabIndex: disabled ? -1 : 0,
-      'aria-label': adjustment.label,
+      'aria-label': adjustment.of ? `${adjustment.of} ${adjustment.label}` : adjustment.label,
       'aria-valuemin': min,
       'aria-valuemax': max,
       'aria-valuenow': value,

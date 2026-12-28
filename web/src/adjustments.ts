@@ -4,11 +4,15 @@ import { customLight, defaultParams, type Light, type Params } from './params.ts
 export interface Adjustment {
   id: string;
   label: string;
+  /** What it belongs to, when the label alone does not say it, such as a color. */
+  of?: string;
+  /** What steps call it, if not by its label. */
+  name?: string;
   min: number;
   max: number;
   step: number;
-  /** Colors of the track, for sliders that stand for colors. */
-  gradient?: 'temperature' | 'tint';
+  /** Background of the track in CSS, for sliders that stand for colors. */
+  gradient?: string;
   /** `asShot` is the light of the photo. */
   initial: (asShot: Light) => number;
   get: (params: Params, asShot: Light) => number;
@@ -88,7 +92,7 @@ export const COLOR: Adjustment[] = [
     min: 2000,
     max: 12_000,
     step: 50,
-    gradient: 'temperature',
+    gradient: 'var(--gradient-temperature)',
     format: (value) => `${Math.round(value)} K`,
   },
   {
@@ -97,7 +101,7 @@ export const COLOR: Adjustment[] = [
     min: -150,
     max: 150,
     step: 1,
-    gradient: 'tint',
+    gradient: 'var(--gradient-tint)',
     format: signed(0),
   },
   amount('vibrance', '鮮豔度'),

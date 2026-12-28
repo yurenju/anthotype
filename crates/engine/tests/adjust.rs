@@ -745,6 +745,7 @@ fn every_edit_shows_in_its_own_stage_first() {
         (set(|p| p.blacks = 50.0), Stage::Contrast),
         (set(|p| p.vibrance = 50.0), Stage::Saturation),
         (set(|p| p.saturation = 50.0), Stage::Saturation),
+        (set(|p| p.color_mix.blue.luminance = -50.0), Stage::ColorMix),
         (set(|p| p.curve.all[0][1] = 0.2), Stage::Curve),
     ] {
         let after = dump(params);
