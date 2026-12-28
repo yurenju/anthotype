@@ -133,6 +133,17 @@ test('only those who have opened a HEIC get its decoder, also with a new version
   await assert.rejects(openHeic(browser, '2'));
 });
 
+test('a page instead of the decoder is not taken for it', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  await openHeic(browser, '1');
+  browser.host.deploy('2');
+  browser.host.files.set('assets/heic-2.wasm', '<!doctype html>');
+  assert.match((await browser.open()).text, /^page 1/);
+  assert.equal(browser.active?.state, 'active');
+  assert.equal(browser.next, null);
+});
+
 test('the first HEIC may come while a new version waits, and that needs its decoder', async () => {
   const browser = new FakeBrowser();
   await browser.close(await browser.open());

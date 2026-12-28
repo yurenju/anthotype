@@ -77,10 +77,25 @@ test('a device that keeps nothing can still use it', async () => {
   assert.ok(await loadHeicDecoder(DECODER, { ...around, caches }));
 });
 
+test('what is kept but cannot be used is downloaded again', async () => {
+  await cache.put(DECODER, new Response('<!doctype html>'));
+  assert.ok(await loadHeicDecoder(DECODER, around));
+  assert.ok(await loadHeicDecoder(DECODER, around));
+  assert.deepEqual(requests, [DECODER]);
+  cache.match = () => Promise.reject(new Error('broken'));
+  assert.ok(await loadHeicDecoder(DECODER, around));
+});
+
 test('only the last two versions stay', async () => {
   const versions = [1, 2, 3].map((id) => DECODER.replace('-1', `-${id}`));
   for (const version of versions) await loadHeicDecoder(version, around);
   const kept = await Promise.all(versions.map((version) => cache.match(version)));
   assert.deepEqual(kept.map(Boolean), [false, true, true]);
+  // Two tabs download the same one at the same time.
+  const [, second = '', third = ''] = versions;
+  cache = new FakeCache();
+  await loadHeicDecoder(second, around);
+  await Promise.all([loadHeicDecoder(third, around), loadHeicDecoder(third, around)]);
+  assert.ok(await cache.match(second));
   assert.notEqual(heicCacheName(DECODER), heicCacheName('https://photos.test/copy/assets/a'));
 });

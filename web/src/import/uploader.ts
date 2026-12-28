@@ -115,6 +115,8 @@ export class Uploader {
   #isMaking = false;
   /** Until then, no images are made. */
   #imagesFrom = 0;
+  /** The same for a file whose format has a decoder of its own, which is not here. */
+  readonly #decoderFrom = new Map<string, number>();
   /** The decoder or the engine could not be loaded. The originals do not wait for that. */
   cannotDraw = false;
   #isAnnouncing = false;
@@ -164,6 +166,7 @@ export class Uploader {
   wake(): void {
     this.#waitUntil = 0;
     this.#imagesFrom = 0;
+    this.#decoderFrom.clear();
     this.#checkFrom = 0;
     this.#failedChecks = 0;
     this.cannotDraw = false;
@@ -220,7 +223,7 @@ export class Uploader {
     let next = Number.POSITIVE_INFINITY;
     // Needs no network, so it also goes on during a pause.
     if (this.#imagesFrom > now) next = this.#imagesFrom;
-    else if (!this.#isMaking) void this.#makeNext();
+    else if (!this.#isMaking) next = this.#startMaking(now);
     next = Math.min(next, this.#checkNext(now), this.#sendNext(now));
     if (next < Number.POSITIVE_INFINITY) {
       const { clock } = this.#around;
@@ -322,14 +325,23 @@ export class Uploader {
 
   // -- 1. Images --
 
-  async #makeNext(): Promise<void> {
+  /** Like `#sendNext`. */
+  #startMaking(now: number): number {
     const files = [...this.#around.queue.files.values()].filter(
       ({ id, needsImages }) => needsImages && !this.#busy.has(id),
     );
-    const file = files.find(({ kind }) => kind !== 'raw') ?? files[0];
-    if (!file) return;
+    const from = ({ id }: QueuedFile) => this.#decoderFrom.get(id) ?? 0;
+    const ready = files.filter((file) => from(file) <= now);
+    const file = ready.find(({ kind }) => kind !== 'raw') ?? ready[0];
+    if (!file) return Math.min(...files.map(from));
+    void this.#makeOne(file);
+    return Number.POSITIVE_INFINITY;
+  }
+
+  async #makeOne(file: QueuedFile): Promise<void> {
     this.#isMaking = true;
     this.#busy.add(file.id);
+    this.#decoderFrom.delete(file.id);
     const made = await this.#tryMake(file);
     if (!made.ok) {
       console.warn(made.error);
@@ -383,7 +395,10 @@ export class Uploader {
       console.warn(made.error);
       if (code === 'PROGRAM_NOT_LOADED' || code === 'DECODER_NOT_LOADED') {
         this.cannotDraw = true;
-        this.#imagesFrom = this.#around.clock.now() + MINUTE;
+        const from = this.#around.clock.now() + MINUTE;
+        // The other formats do not need this decoder.
+        if (code === 'DECODER_NOT_LOADED') this.#decoderFrom.set(file.id, from);
+        else this.#imagesFrom = from;
         return this.#tryUpdate(file.id, { imageTries: file.imageTries });
       }
       // Something is wrong with the graphics or the worker, so another try may
@@ -400,7 +415,7 @@ export class Uploader {
         ...(!canDraw && photoId && { photoId: null, joins: photoId }),
       });
     }
-    this.cannotDraw = false;
+    this.cannotDraw = this.#decoderFrom.size > 0;
     const { thumbnail, preview, color, width, height } = made.value;
     const ratio = ratioOf(width, height);
     const imagesToSend: QueuedFile['imagesToSend'] = [];

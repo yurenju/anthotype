@@ -6,6 +6,7 @@
 
 mod color;
 mod orientation;
+mod sequence;
 
 use anthotype_frame::{Error, ErrorCode, PhotoFrame, Result, SampleData};
 use anthotype_photo::container::{exif, part};
@@ -47,13 +48,13 @@ pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
     let is_deep = coded.bits > 8;
     let bytes = 1 + usize::from(is_deep);
     check_size(width, height, bytes)?;
-    // Tiles can reach beyond the picture, and each says itself how large it is.
-    if coded.pixels > (MAX_BYTES / bytes / 3) as u64 {
-        let pixels = coded.pixels;
-        return Err(too_large(format!("the tiles have {pixels} pixels")));
-    }
     let channels = 3 + usize::from(alpha.is_some());
-    coded.check_memory(alpha.is_some(), channels * bytes)?;
+    let mut parts = vec![&coded];
+    parts.extend(alpha.as_ref().map(|(_, coded)| coded));
+    for part in &parts {
+        part.check_size(MAX_BYTES / bytes / 3)?;
+    }
+    check_memory(&parts, width as usize * height as usize * channels * bytes)?;
 
     let options = DecodeOptions {
         layout: match (is_deep, alpha.is_some()) {
@@ -70,7 +71,7 @@ pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
     let image = heic_rs::decode(file, &options).map_err(map_error)?;
     let (image, orientation) = arrange(image, &properties.transforms)?;
     let (width, height) = (image.width, image.height);
-    let place = alpha.map(|alpha| (3, alpha));
+    let place = alpha.map(|(alpha, _)| (3, alpha));
     let samples: SampleData = if is_deep {
         let mut samples = zeros::<u16>(image.data.len() / 2)?;
         bytemuck::cast_slice_mut(&mut samples).copy_from_slice(&image.data);
@@ -81,7 +82,8 @@ pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
     };
 
     let mut warnings = Vec::new();
-    let color = color::image_color(&context, id, &mut warnings).map_err(map_error)?;
+    let color =
+        color::image_color(&context, id, coded.is_gray(), &mut warnings).map_err(map_error)?;
     // The orientation in there is for programs that do not know the one of the file.
     let shot = exif(file).map(|exif| read_exif(exif).0);
     Ok(Picture {
@@ -96,7 +98,11 @@ pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
 }
 
 /// How the transparent parts are stored, if there are any.
-fn alpha_of(context: &Context, id: u32, size: (u32, u32)) -> heic_rs::Result<Option<Alpha>> {
+fn alpha_of(
+    context: &Context,
+    id: u32,
+    size: (u32, u32),
+) -> heic_rs::Result<Option<(Alpha, Coded)>> {
     let Some(alpha) = context.alpha_item(id)? else {
         return Ok(None);
     };
@@ -109,20 +115,23 @@ fn alpha_of(context: &Context, id: u32, size: (u32, u32)) -> heic_rs::Result<Opt
     let is_multiplied = context.meta.refs.iter().any(|reference| {
         reference.from == id && reference.kind == heic_rs::meta::iref::RefKind::Other(*b"prem")
     });
-    Ok(Some(if is_multiplied {
+    let kind = if is_multiplied {
         Alpha::Premultiplied
     } else {
         Alpha::Straight
-    }))
+    };
+    Ok(Some((kind, Coded::of(context, alpha)?)))
 }
 
 /// What the coded pictures say about themselves, which is one or many tiles.
 #[derive(Debug)]
 struct Coded {
     bits: u8,
+    /// Of all tiles, and of the largest one. With the parts that are not shown.
     pixels: u64,
-    /// Of brightness and colors, per pixel and at most.
-    samples: usize,
+    largest: u64,
+    /// Bytes per pixel, at most. The decoder has 16 bits for each sample.
+    bytes: usize,
 }
 
 impl Coded {
@@ -133,7 +142,8 @@ impl Coded {
         let mut all = Self {
             bits: 8,
             pixels: 0,
-            samples: 1,
+            largest: 0,
+            bytes: 2,
         };
         for tile in tiles {
             let properties = context.props(tile)?;
@@ -148,25 +158,52 @@ impl Coded {
             // The picture decides which of them it uses.
             for set in config.parameter_sets().into_iter().filter(is_sequence) {
                 let info = hevc::probe(&[set])?;
-                pixels = pixels.max(u64::from(info.width) * u64::from(info.height));
+                let (width, height) = sequence::full_size(set)
+                    .ok_or(heic_rs::Error::Malformed("a sequence without a size"))?;
+                pixels = pixels.max(u64::from(width) * u64::from(height));
                 all.bits = all.bits.max(info.bit_depth);
-                all.samples = all.samples.max(match info.chroma {
-                    ChromaFormat::Monochrome => 1,
-                    ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => 2,
-                    ChromaFormat::Yuv444 => 3,
+                all.bytes = all.bytes.max(match info.chroma {
+                    ChromaFormat::Monochrome => 2,
+                    ChromaFormat::Yuv420 => 3,
+                    ChromaFormat::Yuv422 => 4,
+                    ChromaFormat::Yuv444 => 6,
                 });
             }
             all.pixels = all.pixels.saturating_add(pixels);
+            all.largest = all.largest.max(pixels);
         }
         Ok(all)
     }
 
-    /// The decoder cannot say that it has run out of memory. It keeps all tiles, with
-    /// 16 bits for each sample, until the colors are there.
-    fn check_memory(&self, has_alpha: bool, bytes_per_pixel: usize) -> Result<()> {
-        let planes = 2 * (self.samples + usize::from(has_alpha));
-        reserve::<u8>(self.pixels as usize * (planes + bytes_per_pixel)).map(drop)
+    fn is_gray(&self) -> bool {
+        self.bytes == 2
     }
+
+    /// Tiles can reach beyond the picture, and each says itself how large it is.
+    fn check_size(&self, limit: usize) -> Result<()> {
+        if self.pixels <= limit as u64 {
+            return Ok(());
+        }
+        Err(too_large(format!(
+            "the coded pictures have {} pixels",
+            self.pixels
+        )))
+    }
+}
+
+/// The decoder cannot say that it has run out of memory. It keeps all tiles until the
+/// colors are there, and some room between them is lost. A filter needs a copy of the
+/// tile that it is at, and there are tables next to it with less than two bytes per
+/// pixel.
+fn check_memory(parts: &[&Coded], output: usize) -> Result<()> {
+    let kept: usize = parts
+        .iter()
+        .map(|part| part.pixels as usize * (part.bytes + 1))
+        .sum();
+    let work = parts
+        .iter()
+        .map(|part| part.largest as usize * (part.bytes + 2));
+    reserve::<u8>(kept + work.fold(output, usize::max)).map(drop)
 }
 
 /// Whether this describes a sequence of pictures: the size and the kind of samples.

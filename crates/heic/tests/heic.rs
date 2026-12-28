@@ -5,7 +5,7 @@ mod common;
 
 use anthotype_frame::{ErrorCode, PhotoFrame, SampleData};
 use anthotype_heic::decode;
-use anthotype_samples::heic::{self, TILES_TIMES};
+use anthotype_samples::heic::{self, CUT, TILES_TIMES};
 use anthotype_samples::{HEIGHT, Picture, Profile, Random, WIDTH};
 use common::{assert_columns, assert_patches, info, render};
 
@@ -65,10 +65,41 @@ fn a_mirrored_picture_with_a_color_code() {
 
 #[test]
 fn transparent_parts_are_white() {
-    let photo = decode(heic::TRANSPARENT).unwrap();
+    for (name, file) in [
+        ("straight", heic::TRANSPARENT),
+        ("premultiplied", heic::PREMULTIPLIED),
+    ] {
+        let picture = render(&decode(file).unwrap());
+        assert_columns(&picture, name, Picture::on_white, |x, y| (x, y));
+    }
+}
+
+#[test]
+fn a_gray_profile() {
+    let photo = decode(heic::GRAY).unwrap();
+    assert!(info(&photo).warnings.is_empty());
     let picture = render(&photo);
-    let expected = |rgb, column| Picture::on_white(rgb, column);
-    assert_columns(&picture, "transparent", expected, |x, y| (x, y));
+    assert_patches(
+        &picture,
+        "gray",
+        |rgb| [Picture::gray(rgb); 3],
+        |x, y| (x, y),
+    );
+}
+
+/// As cameras save it, apart from the losses.
+#[test]
+fn ten_bits_with_fewer_colors_are_cut_and_turned() {
+    let photo = decode(heic::CUT_DEEP).unwrap();
+    let [left, top, width, height] = CUT;
+    let file = info(&photo);
+    assert_eq!(
+        (file.width, file.height, file.orientation),
+        (width, height, 6)
+    );
+    assert!(matches!(photo.samples, SampleData::Sixteen(_)));
+    let place = |x, y| (height - 1 - (y - top), x - left);
+    assert_patches(&render(&photo), "cut", |rgb| rgb, place);
 }
 
 #[test]
@@ -145,6 +176,28 @@ fn what_cannot_be_opened_says_why() {
             "huge",
             with(heic::DEEP, b"ispe", 4, &huge),
             ErrorCode::ImageTooLarge,
+        ),
+        (
+            "huge inside",
+            heic::HUGE_INSIDE.to_vec(),
+            ErrorCode::ImageTooLarge,
+        ),
+        (
+            "huge transparency",
+            heic::HUGE_ALPHA.to_vec(),
+            ErrorCode::ImageTooLarge,
+        ),
+        // The two last properties the other way around, and half a turn, after which
+        // the cut would still fit.
+        (
+            "turned before it is cut",
+            with(
+                &with(heic::CUT_DEEP, b"irot", 0, &[2]),
+                b"ipma",
+                15,
+                &[0x86, 0x85],
+            ),
+            ErrorCode::ImageUnsupported,
         ),
         ("video", video, ErrorCode::ImageUnsupported),
         (

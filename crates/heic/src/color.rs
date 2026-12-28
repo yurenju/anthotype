@@ -9,9 +9,14 @@ use heic_rs::hevc;
 
 /// The profile counts first, as on iPhones, then the code in the container, and then
 /// the one in the picture itself.
-pub fn image_color(context: &Context, id: u32, warnings: &mut Vec<String>) -> Result<ImageColor> {
+pub fn image_color(
+    context: &Context,
+    id: u32,
+    is_gray: bool,
+    warnings: &mut Vec<String>,
+) -> Result<ImageColor> {
     if let Some(icc) = context.declared_icc(id)? {
-        return Ok(profile::image_color(Some(icc), false, warnings));
+        return Ok(profile::image_color(Some(icc), is_gray, warnings));
     }
     let own = context.declared_nclx(id)?;
     let coded = match own {

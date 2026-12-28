@@ -34,24 +34,44 @@ export async function isHeic(file: Blob): Promise<boolean> {
   return true;
 }
 
+/** The answer of the server for the cache, and what is in it. */
+export async function downloadHeicDecoder(
+  address: string,
+  fetch: HeicSurroundings['fetch'],
+): Promise<{ decoder: WebAssembly.Module; answer: Response }> {
+  const response = await fetch(address);
+  if (!response.ok) throw new Error(`${address} answered with ${response.status}`);
+  const answer = response.clone();
+  // Some servers answer with a page when a file is gone, which must not stay.
+  return { decoder: await WebAssembly.compile(await response.arrayBuffer()), answer };
+}
+
+/** Null when it is not there, or cannot be used. */
+async function readKept(cache: Cache, address: string): Promise<WebAssembly.Module | null> {
+  try {
+    const kept = await cache.match(address, ANY_HEADERS);
+    return kept ? await WebAssembly.compile(await kept.arrayBuffer()) : null;
+  } catch (thrown) {
+    console.warn(thrown);
+    return null;
+  }
+}
+
 /** Throws when it is not on this device and cannot be downloaded. */
 export async function loadHeicDecoder(
   address: string,
   { caches, fetch }: HeicSurroundings,
 ): Promise<WebAssembly.Module> {
   const cache = await caches.open(heicCacheName(address)).catch(() => null);
-  const kept = await cache?.match(address, ANY_HEADERS);
-  if (kept) return WebAssembly.compile(await kept.arrayBuffer());
-  const response = await fetch(address);
-  if (!response.ok) throw new Error(`${address} answered with ${response.status}`);
-  const copy = response.clone();
-  // Some servers answer with a page when a file is gone, which must not stay.
-  const decoder = await WebAssembly.compile(await response.arrayBuffer());
+  const kept = cache && (await readKept(cache, address));
+  if (kept) return kept;
+  const { decoder, answer } = await downloadHeicDecoder(address, fetch);
   if (!cache) return decoder;
   try {
-    const old = (await cache.keys()).slice(0, 1 - VERSIONS);
-    await Promise.all(old.map((request) => cache.delete(request)));
-    await cache.put(address, copy);
+    // Another tab may have stored the same one in the meantime.
+    const others = (await cache.keys()).filter(({ url }) => url !== address);
+    await Promise.all(others.slice(0, 1 - VERSIONS).map((request) => cache.delete(request)));
+    await cache.put(address, answer);
   } catch (thrown) {
     // This photo opens anyway.
     console.warn(thrown);

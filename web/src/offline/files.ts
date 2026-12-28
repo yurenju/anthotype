@@ -9,7 +9,7 @@
 //   version brings its own, see ../heic.ts.
 // - Everything else, such as the library and the API, is not touched.
 
-import { heicCacheName } from '../heic.ts';
+import { downloadHeicDecoder, heicCacheName } from '../heic.ts';
 
 /** One build of the edit page. Addresses are relative to the folder of the worker. */
 export interface Version {
@@ -104,7 +104,8 @@ export class OfflineFiles {
 
   async #storeHeic(): Promise<void> {
     const cache = await this.#heicCache();
-    await cache?.put(this.#heic, this.#check(this.#heic, await this.#around.fetch(this.#heic)));
+    const { answer } = await downloadHeicDecoder(this.#heic, this.#around.fetch);
+    await cache?.put(this.#heic, this.#check(this.#heic, answer));
   }
 
   async #load(address: string): Promise<Response> {

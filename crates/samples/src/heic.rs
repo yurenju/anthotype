@@ -31,6 +31,29 @@ pub fn deep_color(x: u32, y: u32) -> [u32; 3] {
     [200 + 5 * x, 300 + 7 * y, 400 + x + y]
 }
 
+/// `PATCHES` in 10 bits, with half as many colors in each direction and the narrow
+/// range of numbers that cameras use. Only `CUT` is left of it, and that is turned to
+/// the right. Saved with `quality=100`, `chroma=420`, `color_primaries=1`,
+/// `transfer_characteristics=13`, `matrix_coefficients=9` and `full_range_flag=0`. The
+/// parts `clap` and `irot` were added afterwards.
+pub const CUT_DEEP: &[u8] = include_bytes!("heic/cut.heic");
+/// Left, top, width and height.
+pub const CUT: [u32; 4] = [4, 2, 90, 58];
+
+/// The mean of each color of `PATCHES`, without the planes for colors, and with a gray
+/// profile that has a plain gamma of 1.8.
+pub const GRAY: &[u8] = include_bytes!("heic/gray.heic");
+
+/// Like `TRANSPARENT`, but the colors are already multiplied with the opacity, which
+/// an added reference `prem` says.
+pub const PREMULTIPLIED: &[u8] = include_bytes!("heic/premultiplied.heic");
+
+/// `DEEP`, whose picture says that it has 32,000 x 32,000 pixels, of which only the
+/// usual part is shown.
+pub const HUGE_INSIDE: &[u8] = include_bytes!("heic/huge-inside.heic");
+/// `TRANSPARENT`, whose opacity says that it has 32,000 x 32,000 pixels.
+pub const HUGE_ALPHA: &[u8] = include_bytes!("heic/huge-alpha.heic");
+
 /// Waves, edges and noise, saved with `quality=60`: more than flat patches ask of a
 /// decoder. And what libheif 1.23.7 decodes from it, as a PNG.
 pub const TEXTURED: &[u8] = include_bytes!("heic/textured.heic");
