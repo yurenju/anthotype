@@ -136,7 +136,7 @@
 | 重設 | `RotateCcw` |
 | 匯出 | `ImageDown` |
 | 選單 | `Menu` |
-| 亮度、顏色、效果、曲線 | `Sun`、`Droplet`、`Aperture`、`Spline` |
+| 亮度、顏色、效果、細節、曲線 | `Sun`、`Droplet`、`Aperture`、`Focus`、`Spline` |
 | 裁切、調整 | `Crop`、`SlidersVertical` |
 | 直橫互換 | `ArrowLeftRight` |
 | 拉平 | `Ruler` |

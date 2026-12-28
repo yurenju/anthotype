@@ -39,6 +39,8 @@ pub(crate) struct Sources<'a> {
     pub preview: &'a Texture,
     /// Where the preview is in the photo.
     pub part: Part,
+    /// See grain.rs.
+    pub grain: &'a Texture,
     pub look: &'a LookTextures,
     pub surroundings: &'a Surroundings,
     pub details: &'a Details,
@@ -240,7 +242,7 @@ struct Uniforms {
     haze_light: f32,
     /// Whether the picture has to be read between the pixels of the preview.
     is_between: u32,
-    padding: u32,
+    denoise: f32,
     part_origin: [f32; 2],
     photo_size: [f32; 2],
     part_size: [f32; 2],
@@ -276,6 +278,7 @@ impl Develop {
         let Sources {
             preview,
             part,
+            grain,
             look,
             surroundings,
             details,
@@ -306,7 +309,7 @@ impl Develop {
             step_x: to_gpu(picture.step_x),
             step_y: to_gpu(picture.step_y),
             last_stage: match stage {
-                Stage::Rec2020 => 0,
+                Stage::Rec2020 | Stage::Denoise => 0,
                 Stage::LocalGain => 1,
                 Stage::Dehaze => 2,
                 Stage::Exposure => 3,
@@ -354,7 +357,10 @@ impl Develop {
             dehaze: amount(params.dehaze),
             haze_light: haze.light,
             is_between: picture.is_between.into(),
-            padding: 0,
+            denoise: match stage {
+                Stage::Rec2020 => 0.0,
+                _ => amount(params.denoise),
+            },
             part_origin: [part.area.x as f32, part.area.y as f32],
             photo_size: [part.photo.0 as f32, part.photo.1 as f32],
             part_size: [part.area.width as f32, part.area.height as f32],
@@ -370,6 +376,7 @@ impl Develop {
             &curves.texture,
             &details.texture,
             &haze.texture,
+            grain,
         ];
         self.pass.draw(gpu, &uniforms, &inputs, target, region);
         gpu.check()

@@ -8,7 +8,7 @@ use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
 use crate::params::{Params, WhiteBalance};
-use crate::prepare::{Prepare, check_samples, scaled_size};
+use crate::prepare::{Prepare, Prepared, check_samples, scaled_size};
 use crate::stages::{Stage, StageImage, StageSink};
 use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
@@ -33,6 +33,7 @@ pub struct Rgba8Image {
 
 struct Photo {
     preview: wgpu::Texture,
+    grain: wgpu::Texture,
     /// `None` for the chart, which is linear Rec.2020 already.
     raw: Option<RawInfo>,
     look: LookTextures,
@@ -47,11 +48,13 @@ impl Photo {
     fn sources<'a>(
         &'a self,
         preview: &'a wgpu::Texture,
+        grain: &'a wgpu::Texture,
         part: Part,
         curves: &'a CurveTexture,
     ) -> Sources<'a> {
         Sources {
             preview,
+            grain,
             part,
             look: &self.look,
             surroundings: &self.surroundings,
@@ -90,7 +93,11 @@ impl Photo {
                 to_rec2020: color::diagonal([1.0; 3]),
                 picture,
                 baseline_exposure: 0.0,
-                params: params.clone(),
+                // The chart has no noise.
+                params: Params {
+                    denoise: 0.0,
+                    ..params.clone()
+                },
                 has_tone_curve: false,
             });
         };
@@ -206,8 +213,12 @@ impl Engine {
         self.gpu
             .upload(&preview, chart.size(), &chart.linear_rec2020());
         let look = LookTextures::none(&self.gpu)?;
+        let usage = TextureUsages::TEXTURE_BINDING;
         self.photo = Some(Photo {
             preview,
+            grain: self
+                .gpu
+                .texture("no-grain", (1, 1), TextureFormat::R16Float, usage)?,
             raw: None,
             look,
             surroundings: Surroundings::none(&self.gpu)?,
@@ -241,6 +252,7 @@ impl Engine {
         self.load(info, samples, long_edge, Some(&mut sink)).await?;
         for stage in [
             Stage::Rec2020,
+            Stage::Denoise,
             Stage::LocalGain,
             Stage::Dehaze,
             Stage::Exposure,
@@ -271,13 +283,14 @@ impl Engine {
         self.photo = None;
         self.histogram = None;
         self.pick = None;
-        let preview = self
+        let Prepared { preview, grain } = self
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
             .await?;
         let look = LookTextures::new(&self.gpu, &info)?;
         let mut photo = Photo {
             preview,
+            grain,
             raw: Some(info),
             look,
             surroundings: Surroundings::none(&self.gpu)?,
@@ -305,13 +318,17 @@ impl Engine {
         let baseline_gain = as_shot.baseline_exposure.exp2();
         photo.haze = Haze::new(&self.gpu, &pixels, size, baseline_gain)?;
         let small = self.draw_unedited(photo, &as_shot, details::LONG_EDGE)?;
-        photo.details = self
-            .detail_passes
-            .run(&self.gpu, &small, &photo.surroundings)?;
+        let mut without_grain = as_shot;
+        without_grain.params.denoise = 100.0;
+        let denoised = self.draw_unedited(photo, &without_grain, details::LONG_EDGE)?;
+        photo.details =
+            self.detail_passes
+                .run(&self.gpu, &small, &denoised, &photo.surroundings)?;
         Ok(())
     }
 
-    /// A small picture of the photo before the exposure, not turned.
+    /// A small picture of the photo before the exposure, not turned. Of the
+    /// edits, only denoising is in it.
     fn draw_unedited(
         &mut self,
         photo: &Photo,
@@ -321,6 +338,7 @@ impl Engine {
         let preview = &photo.preview;
         let size = scaled_size((preview.width(), preview.height()), Some(long_edge));
         let small = self.prepare.shrink(&self.gpu, preview, size)?;
+        let small_grain = self.prepare.shrink(&self.gpu, &photo.grain, size)?;
         let usage = TextureUsages::RENDER_ATTACHMENT
             | TextureUsages::COPY_SRC
             | TextureUsages::TEXTURE_BINDING;
@@ -331,7 +349,8 @@ impl Engine {
             picture: Picture::stored(size),
             ..as_shot.clone()
         };
-        let sources = photo.sources(&small, Part::whole(&small), &self.curves);
+        let part = Part::whole(&small);
+        let sources = photo.sources(&small, &small_grain, part, &self.curves);
         let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
         self.develop.draw(
             &self.gpu,
@@ -471,7 +490,12 @@ impl Engine {
         let (width, height) = (developed.width() as f32, developed.height() as f32);
         self.develop.draw(
             &self.gpu,
-            photo.sources(&textures.tiles.clean, part, &self.curves),
+            photo.sources(
+                &textures.tiles.clean,
+                &textures.tiles.grain.grain,
+                part,
+                &self.curves,
+            ),
             &settings,
             Stage::Curve,
             // One pixel of the target for each one of the picture.
@@ -607,7 +631,12 @@ impl Engine {
         let settings = photo.settings(&self.params, framing)?;
         self.develop.draw(
             &self.gpu,
-            photo.sources(&photo.preview, Part::whole(&photo.preview), &self.curves),
+            photo.sources(
+                &photo.preview,
+                &photo.grain,
+                Part::whole(&photo.preview),
+                &self.curves,
+            ),
             &settings,
             stage,
             area,

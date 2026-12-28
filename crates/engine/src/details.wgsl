@@ -1,6 +1,6 @@
 // Second half of the guided filter: how much brighter each pixel is than the
 // lines around it say (red). Then how much brighter that is than what is in a
-// large neighborhood (green).
+// large neighborhood (green). Blue and alpha are the same without the grain.
 
 struct Uniforms {
     luminance: vec4f,
@@ -12,9 +12,10 @@ struct Uniforms {
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var lines: texture_2d<f32>;
+@group(0) @binding(1) var photo_lines: texture_2d<f32>;
 // Brightness of a small copy of the photo, in stops.
 @group(0) @binding(2) var small: texture_2d<f32>;
+@group(0) @binding(3) var denoised_lines: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -50,10 +51,9 @@ fn larger_detail(at: vec2f, own: f32) -> f32 {
     return sum / max(total, 1e-6);
 }
 
-@fragment
-fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+fn details_of(lines: texture_2d<f32>, position: vec2f) -> vec2f {
     let size = vec2i(textureDimensions(lines));
-    let center = vec2i(position.xy);
+    let center = vec2i(position);
     let radius = min(vec2i(u.radius), min(center, size - 1 - center));
     let first = center - radius;
     let last = center + radius;
@@ -67,6 +67,11 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let line = sum / f32(count.x * count.y);
     let own = textureLoad(lines, center, 0).b;
     let around = line.x * own + line.y;
-    let larger = larger_detail(position.xy / vec2f(size), around);
-    return vec4f(own - around, larger, 0.0, 1.0);
+    let larger = larger_detail(position / vec2f(size), around);
+    return vec2f(own - around, larger);
+}
+
+@fragment
+fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    return vec4f(details_of(photo_lines, position.xy), details_of(denoised_lines, position.xy));
 }

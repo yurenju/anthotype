@@ -11,6 +11,7 @@ mod develop;
 mod engine;
 mod full_size;
 mod gpu;
+mod grain;
 mod haze;
 mod histogram;
 mod noise;

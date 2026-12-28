@@ -1,4 +1,4 @@
-// Balanced camera color to the screen: color matrix, local gain, dehaze,
+// Balanced camera color to the screen: denoise, color matrix, local gain, dehaze,
 // exposure, highlights and shadows, texture and clarity, look table, tone curve,
 // contrast, saturation, sRGB, curves. Runs on every slider change, so it reads
 // only the prepared preview. The look follows chapter 6 of the DNG
@@ -28,7 +28,7 @@ struct Uniforms {
     origin: vec2f,
     step_x: vec2f,
     step_y: vec2f,
-    // 0: Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
+    // 0: denoise and Rec.2020, 1: + local gain, 2: + dehaze, 3: + exposure,
     // 4: + highlights and shadows, 5: + texture and clarity, 6: + look table,
     // 7: + tone curve, 8: + contrast, whites and blacks,
     // 9: + vibrance and saturation, 10: + sRGB display, 11: + curves.
@@ -64,6 +64,8 @@ struct Uniforms {
     haze_light: f32,
     // 1 when the picture is turned, so that its pixels are between others.
     is_between: u32,
+    // From 0 to 1.
+    denoise: f32,
     // The preview can be a part of the photo. This is where its corner is, and
     // the size of the whole photo, both in pixels of the preview.
     part_origin: vec2f,
@@ -87,6 +89,8 @@ struct Uniforms {
 @group(0) @binding(7) var details: texture_2d<f32>;
 // See haze.rs.
 @group(0) @binding(8) var haze: texture_2d<f32>;
+// See grain.rs. As large as the preview.
+@group(0) @binding(9) var grain: texture_2d<f32>;
 
 @vertex
 fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -218,22 +222,22 @@ fn apply_table(color: vec3f) -> vec3f {
     return from_hsv(vec3f(hue, clamp(hsv.y * change.y, 0.0, 1.0), value));
 }
 
-// The first two channels of a map that covers the photo, between its texels.
+// A map that covers the photo, between its texels.
 // `at` is the position in the photo, from 0 to 1.
-fn map_at(map: texture_2d<f32>, at: vec2f) -> vec2f {
+fn map_at(map: texture_2d<f32>, at: vec2f) -> vec4f {
     let size = vec2f(textureDimensions(map));
     let grid = clamp(at * size - 0.5, vec2f(0.0), size - 1.0);
     let low = vec2u(grid);
     let high = min(low + 1u, vec2u(size) - 1u);
     let f = grid - vec2f(low);
     let top = mix(
-        textureLoad(map, low, 0).rg,
-        textureLoad(map, vec2u(high.x, low.y), 0).rg,
+        textureLoad(map, low, 0),
+        textureLoad(map, vec2u(high.x, low.y), 0),
         f.x,
     );
     let bottom = mix(
-        textureLoad(map, vec2u(low.x, high.y), 0).rg,
-        textureLoad(map, high, 0).rg,
+        textureLoad(map, vec2u(low.x, high.y), 0),
+        textureLoad(map, high, 0),
         f.x,
     );
     return mix(top, bottom, f.y);
@@ -241,7 +245,7 @@ fn map_at(map: texture_2d<f32>, at: vec2f) -> vec2f {
 
 // Brightness around a pixel in stops below white, before the exposure.
 fn brightness_around(color: vec3f, at: vec2f) -> f32 {
-    let line = map_at(surroundings, at);
+    let line = map_at(surroundings, at).xy;
     return line.x * log2(max(dot(u.luminance.rgb, color), DARKEST)) + line.y;
 }
 
@@ -264,7 +268,7 @@ fn dehaze_line(color: vec3f, at: vec2f) -> vec2f {
         let veil = -u.dehaze * HAZE_MOST;
         return vec2f(1.0 - veil, veil * u.haze_light);
     }
-    let line = map_at(haze, at);
+    let line = map_at(haze, at).xy;
     let brightness = dot(u.luminance.rgb, color);
     // There cannot be more haze than light in any channel.
     let most = clamp(smallest(color) / u.haze_light, 0.0, 1.0);
@@ -308,7 +312,8 @@ const CLARITY_FINE: f32 = 0.4;
 
 // In stops, for a place with this brightness around it.
 fn texture_and_clarity(around: f32, at: vec2f) -> f32 {
-    let detail = map_at(details, at);
+    let both = map_at(details, at);
+    let detail = mix(both.xy, both.zw, u.denoise);
     // Details close to black are mostly noise.
     let visible = smoothstep(-10.0, -6.0, around);
     // Clarity is for the middle. It keeps out of black and white.
@@ -402,9 +407,16 @@ fn rebalance(camera: vec4f) -> vec3f {
     return camera.rgb * mix(u.rebalance.rgb, vec3f(1.0), camera.a);
 }
 
-// A pixel of the preview, counted from the start of the part.
+// A pixel of the preview, counted from the start of the part, with less noise.
 fn preview_at(at: vec2i) -> vec3f {
-    return rebalance(textureLoad(preview, at + u.part_start, 0));
+    let texel = at + u.part_start;
+    var camera = textureLoad(preview, texel, 0);
+    if u.denoise > 0.0 {
+        // The same for all channels, which changes the brightness by as much and
+        // leaves the color.
+        camera -= vec4f(vec3f(u.denoise * textureLoad(grain, texel, 0).r), 0.0);
+    }
+    return rebalance(camera);
 }
 
 // The balanced preview at any position, which counts pixels from the corner.

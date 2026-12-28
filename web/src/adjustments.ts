@@ -1,4 +1,4 @@
-import { customLight, type Light, type Params } from './params.ts';
+import { customLight, defaultParams, type Light, type Params } from './params.ts';
 
 /** One slider. */
 export interface Adjustment {
@@ -47,6 +47,8 @@ type Amount =
   | 'dehaze'
   | 'vibrance'
   | 'saturation';
+
+type Strength = 'denoise';
 
 const amount = (id: Amount, label: string): Adjustment => ({
   id,
@@ -102,12 +104,27 @@ export const COLOR: Adjustment[] = [
   amount('saturation', '飽和度'),
 ];
 
+/** An amount that starts from nothing, so it needs no sign. */
+const strength = (id: Strength, label: string): Adjustment => ({
+  id,
+  label,
+  min: 0,
+  max: 100,
+  step: 1,
+  initial: () => defaultParams()[id],
+  get: (params) => params[id],
+  set: (params, value) => ({ ...params, [id]: value }),
+  format: (value) => value.toFixed(0),
+});
+
 /** From the smallest details to the largest. */
 export const EFFECTS: Adjustment[] = [
   amount('texture', '紋理'),
   amount('clarity', '清晰度'),
   amount('dehaze', '去朦朧'),
 ];
+
+export const DETAIL: Adjustment[] = [strength('denoise', '降噪')];
 
 /** The closest value that the slider can have. */
 export function snap({ min, max, step }: Adjustment, value: number): number {
