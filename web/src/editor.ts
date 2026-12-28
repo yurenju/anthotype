@@ -5,7 +5,15 @@ import type { Raw, RawInfo } from './decoder.ts';
 import type { Backend, GpuInfo, Screen } from './engine.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
-import { type Channel, type CurvePoint, defaultParams, type Params, sameParams } from './params.ts';
+import {
+  type Channel,
+  type CurvePoint,
+  defaultParams,
+  MIX_COLORS,
+  type MixColor,
+  type Params,
+  sameParams,
+} from './params.ts';
 import { Store } from './store.ts';
 import { sameSection, type Section, type Size } from './view.ts';
 
@@ -87,8 +95,10 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
     | 'startCloseup'
     | 'startExport'
     | 'startHistogram'
+    | 'startColorPick'
     | 'startPick'
     | 'takeHistogram'
+    | 'takeColorPick'
     | 'takePick'
   >;
 };
@@ -395,18 +405,44 @@ export class Editor {
    * something else, such as a new photo, came first.
    */
   async pickTones(x: number, y: number): Promise<Record<Channel, number> | null> {
+    const tones = await this.#pick(
+      (engine) => engine.startPick(x, y),
+      (engine) => engine.takePick(),
+    );
+    if (!tones) return null;
+    const [all = 0, red = 0, green = 0, blue = 0] = tones;
+    return { all, red, green, blue };
+  }
+
+  /**
+   * How much of the edit of each color the surroundings of a place get. The sum
+   * is 1, or less when a part is gray. `width` is the side of the square to look
+   * at. All are shares of the picture. Null like `pickTones`.
+   */
+  async pickColors(x: number, y: number, width: number): Promise<Record<MixColor, number> | null> {
+    const shares = await this.#pick(
+      (engine) => engine.startColorPick(x, y, width),
+      (engine) => engine.takeColorPick(),
+    );
+    if (!shares) return null;
+    const entries = MIX_COLORS.map((color, i) => [color, shares[i] ?? 0]);
+    return Object.fromEntries(entries) as Record<MixColor, number>;
+  }
+
+  /** Waits for what the GPU finds at a place. */
+  async #pick<T>(
+    start: (engine: EngineScreen['engine']) => void,
+    take: (engine: EngineScreen['engine']) => T | undefined,
+  ): Promise<T | null> {
     const screen = this.#screen;
     const isUsable = () => !this.state.busy && this.#loaded && this.#screen === screen;
     if (!screen || !isUsable()) return null;
     const pick = ++this.#picks;
     try {
-      screen.engine.startPick(x, y);
+      start(screen.engine);
       while (isUsable() && pick === this.#picks) {
-        const tones = screen.engine.takePick();
-        if (tones) {
-          const [all = 0, red = 0, green = 0, blue = 0] = tones;
-          return { all, red, green, blue };
-        }
+        const found = take(screen.engine);
+        if (found) return found;
         await new Promise((resolve) => setTimeout(resolve, 4));
       }
     } catch (thrown) {

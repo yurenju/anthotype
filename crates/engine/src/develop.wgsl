@@ -87,6 +87,10 @@ struct Uniforms {
     is_layer: u32,
     // 0 when no color is changed.
     has_color_mix: u32,
+    // How colorful a place has to be, as chroma of Oklab, for its color to be
+    // changed at all, and for all of the change.
+    gray: f32,
+    colored: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -364,11 +368,6 @@ fn saturate_colors(color: vec3f) -> vec3f {
     return mix(vec3f(dot(u.luminance.rgb, color)), color, factor);
 }
 
-// How colorful a place has to be, as chroma of Oklab, for its color to be
-// changed at all, and for all of the change. Gray has no hue, and close to it,
-// the hue is mostly noise.
-const GRAY: f32 = 0.004;
-const COLORED: f32 = 0.03;
 const TURN: f32 = 6.283185307;
 
 // Oklab (Bjorn Ottosson, 2020) keeps the brightness when the hue changes.
@@ -379,7 +378,7 @@ fn mix_colors(color: vec3f) -> vec3f {
     let a = dot(root, vec3f(1.9779984951, -2.4285922050, 0.4505937099));
     let b = dot(root, vec3f(0.0259040371, 0.7827717662, -0.8086757660));
     let chroma = length(vec2f(a, b));
-    let strength = smoothstep(GRAY, COLORED, chroma);
+    let strength = smoothstep(u.gray, u.colored, chroma);
     if strength <= 0.0 {
         return color;
     }

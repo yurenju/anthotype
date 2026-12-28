@@ -1,5 +1,6 @@
 use crate::chart::Chart;
 use crate::closeup::{Closeup, Next, View};
+use crate::color_mix;
 use crate::crop::{Crop, Framing, Picture};
 use crate::curve::Curves;
 use crate::details::{self, DetailPasses, Details};
@@ -26,6 +27,10 @@ const HISTOGRAM_LONG_EDGE: u32 = 192;
 /// Side of the square that a tone is picked from, in pixels of the preview.
 /// Evens out noise.
 const PICK_SIZE: u32 = 8;
+
+/// Side of the square that the colors of a place are counted in, in samples.
+/// Unlike for a tone, the place is as large as a finger on the screen.
+const COLOR_PICK_SIZE: u32 = 32;
 
 pub struct Rgba8Image {
     pub width: u32,
@@ -154,6 +159,7 @@ pub struct Engine {
     histogram: Option<Readback>,
     /// The same for the place whose tones someone wants to know.
     pick: Option<Readback>,
+    color_pick: Option<Readback>,
     /// Those of `params`.
     curves: CurveTexture,
 }
@@ -193,6 +199,7 @@ impl Engine {
             params: Params::default(),
             histogram: None,
             pick: None,
+            color_pick: None,
         })
     }
 
@@ -294,6 +301,7 @@ impl Engine {
         self.photo = None;
         self.histogram = None;
         self.pick = None;
+        self.color_pick = None;
         let Prepared {
             preview,
             fine,
@@ -762,6 +770,44 @@ impl Engine {
                 sum / pixels.len() as f32
             });
             Tones::new(mean, self.curves.table.as_ref())
+        }))
+    }
+
+    /// Starts to look up which colors are around a place. `width` is the side of
+    /// the square to look at. All are shares of the picture, from 0 to 1.
+    /// `take_color_pick` has the result, like a histogram.
+    pub fn start_color_pick(&mut self, x: f64, y: f64, width: f64) -> Result<()> {
+        let (columns, rows) = self.output_size(Framing::Crop)?;
+        let [columns, rows] = [columns, rows].map(f64::from);
+        let side = (width * columns).clamp(1.0, columns.min(rows));
+        let start = |at: f64, length: f64| (at * length - side / 2.0).clamp(0.0, length - side);
+        let area = [start(x, columns), start(y, rows), side, side].map(|v| v as f32);
+        let size = (COLOR_PICK_SIZE, COLOR_PICK_SIZE);
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let target = self
+            .gpu
+            .texture("color pick", size, TextureFormat::Rgba16Float, usage)?;
+        // Before the mix, so that an edit does not change which color it is.
+        self.draw_area(Stage::Saturation, Framing::Crop, area, &target)?;
+        self.color_pick = Some(self.gpu.start_read(&target, size));
+        Ok(())
+    }
+
+    /// How much of the edit of each color the place gets, in the order of
+    /// `ColorMix`. The sum is 1, or less when a part is gray. `None` like
+    /// `take_histogram`.
+    pub fn take_color_pick(&mut self) -> Result<Option<[f64; 8]>> {
+        let pixels = take(&self.gpu, &mut self.color_pick)?;
+        let to_cones = color::rec2020_to_cones();
+        Ok(pixels.map(|pixels| {
+            let mut sum = [0.0; 8];
+            for [r, g, b, _] in &pixels {
+                let color = [r, g, b].map(|v| v.to_f64());
+                for (sum, share) in sum.iter_mut().zip(color_mix::shares(&to_cones, color)) {
+                    *sum += share / pixels.len() as f64;
+                }
+            }
+            sum
         }))
     }
 

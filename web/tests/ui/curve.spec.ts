@@ -88,7 +88,8 @@ test('a new point has the keyboard, and the next one after it is removed', async
   expect(await curve(page, 'red')).toHaveLength(3);
 
   // Closing the curve also ends pulling, which would have asked the GPU by then.
-  await page.getByRole('button', { name: '在照片上拉' }).click();
+  // The mix, further up, has such a button too.
+  await page.getByRole('button', { name: '在照片上拉' }).last().click();
   await page.getByRole('button', { name: '曲線', exact: true }).click();
   const photo = await page.locator('#view canvas').boundingBox();
   if (!photo) throw new Error('no photo');

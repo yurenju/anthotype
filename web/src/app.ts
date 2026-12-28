@@ -31,6 +31,7 @@ editor.store.subscribe(() => {
   if (!error) showToast('顯示卡中斷過，已經恢復', 2600);
 });
 
+export const toastText = (): string | null => toast.get().text;
 export const useToast = () => useStore(toast, (state) => state.text);
 
 export const useEditor = <S>(select: (state: State) => S): S => useStore(editor.store, select);

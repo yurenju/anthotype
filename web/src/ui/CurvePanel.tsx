@@ -6,8 +6,6 @@ import {
   removeSelected,
   selectChannel,
   selectPoint,
-  setCurveOpen,
-  togglePulling,
   useCurveEditing,
 } from '../curve-editing.ts';
 import { canRemove } from '../curve.ts';
@@ -15,20 +13,16 @@ import { curveOutputs } from '../engine.ts';
 import { histogramPath } from '../histogram.ts';
 import type { Channel, CurvePoint } from '../params.ts';
 import { chartEvents, newChartMemory } from './curve-chart.ts';
+import { PullButton } from './PullButton.tsx';
 import styles from './CurvePanel.module.css';
 
 /** The curves with everything that belongs to them. The same on every screen. */
 export function CurvePanel() {
   const disabled = !useCanEdit();
   const channel = useCurveEditing((state) => state.channel);
-  const pulling = useCurveEditing((state) => state.pulling);
   const point = useCurveEditing((state) => state.point);
   const points = useEditor((state) => state.params.curve[channel]);
   const opened = useEditor((state) => state.opened);
-  useEffect(() => {
-    setCurveOpen(true);
-    return () => setCurveOpen(false);
-  }, []);
   useEffect(() => selectPoint(null), [opened]);
   return (
     <div className={styles.panel}>
@@ -48,24 +42,16 @@ export function CurvePanel() {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className={styles.button}
-          disabled={disabled || !canRemove(points, point)}
-          onClick={removeSelected}
-        >
-          刪除點
-        </button>
+        <PullButton target="curve" />
       </div>
       <Chart channel={channel} points={points} selected={point} disabled={disabled} />
       <button
         type="button"
         className={styles.button}
-        aria-pressed={pulling}
-        disabled={disabled}
-        onClick={togglePulling}
+        disabled={disabled || !canRemove(points, point)}
+        onClick={removeSelected}
       >
-        在照片上拉
+        刪除點
       </button>
     </div>
   );

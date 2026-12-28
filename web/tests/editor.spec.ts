@@ -5,6 +5,7 @@ import type { Backend } from '../src/engine.ts';
 import { type Crop, defaultParams, type Params } from '../src/params.ts';
 import {
   choose,
+  drag,
   expect,
   getState,
   open,
@@ -102,7 +103,7 @@ test('the histogram follows the picture', async ({ page, backend }) => {
   await expect.poll(bins).toEqual([30]);
 });
 
-test('pulling on a cropped, turned photo finds the brightness there', async ({ page, backend }) => {
+test('pulling on a cropped, turned photo finds what is there', async ({ page, backend }) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
   // The patches with the grays 160, 122 and 85 are left, after a turn from top to bottom.
@@ -138,6 +139,25 @@ test('pulling on a cropped, turned photo finds the brightness there', async ({ p
   await page.mouse.up();
   await expect.poll(points).toHaveLength(4);
   expect(await input(1)).toBe(122);
+
+  // Now the whole photo. The blue patch is the second one of the top row.
+  await setParams(page, { crop: { ...UNTURNED, turns: 1 } });
+  await waitUntilIdle(page);
+  await page.getByRole('tab', { name: '顏色' }).click();
+  await page.getByRole('button', { name: /^混色/ }).click();
+  await page.getByRole('button', { name: '在照片上拉' }).click();
+  const all = await zoomed();
+  const blue = { x: all.x + (all.width * 1.5) / 4, y: all.y + all.height / 12 };
+  await drag(page, blue, 0, -40);
+  const saturation = async () => (await getState(page)).params.colorMix.blue.saturation;
+  await expect.poll(saturation).toBe(20);
+  await expect(page.getByRole('button', { name: '藍，已調整' })).toBeVisible();
+
+  // Another tab ends it, which would have asked the GPU by then.
+  await page.getByRole('tab', { name: '亮度' }).click();
+  await drag(page, blue, 0, -40);
+  await readColors(page, [[0, 0]]);
+  expect(await saturation()).toBe(20);
 });
 
 const CROPS: Record<string, Partial<Crop>> = {

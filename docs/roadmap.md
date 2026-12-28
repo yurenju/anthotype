@@ -29,7 +29,7 @@
 4. **匯出 JPEG**（[#59](https://github.com/yurenju/anthotype/issues/59)，完成）：全尺寸或長邊 2048，寫入拍攝資料，可以決定要不要放地點，手機可以分享。
 5. **銳利化、降噪和放大到 100%**（[#63](https://github.com/yurenju/anthotype/issues/63)，完成）：彩色雜訊自動去除，降噪和銳利化各一條滑桿，不用 AI。點兩下放大到 100%，看得到的範圍會補算成完整畫素。
 6. **儲存和離線**（[#78](https://github.com/yurenju/anthotype/issues/78)，進行中）：照片、調整和每一步都留在裝置上，關掉再打開能接著修，沒有網路也能用。
-7. **混色**（[#82](https://github.com/yurenju/anthotype/issues/82)，進行中）：分開調整八個顏色的色相、飽和度和明度。
+7. **混色**（[#82](https://github.com/yurenju/anthotype/issues/82)，完成）：分開調整八個顏色的色相、飽和度和明度，也可以在照片上按住顏色上下拉。
 8. **後面的批次**：輪到時再排順序。
    - 黑白：轉成黑白，並調整八個顏色在黑白裡的亮度。
    - 透視校正（把拍歪的建築拉正）。

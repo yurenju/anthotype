@@ -1,3 +1,4 @@
+use crate::color_mix::{COLORED, GRAY};
 use crate::crop::Picture;
 use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::details::Details;
@@ -255,7 +256,9 @@ struct Uniforms {
     /// Whether to leave the target as it is where the part does not reach.
     is_layer: u32,
     has_color_mix: u32,
-    unused: [u32; 3],
+    gray: f32,
+    colored: f32,
+    unused: u32,
 }
 
 pub(crate) struct Develop {
@@ -385,7 +388,9 @@ impl Develop {
             },
             is_layer: is_layer.into(),
             has_color_mix: (!params.color_mix.is_neutral()).into(),
-            unused: [0; 3],
+            gray: GRAY as f32,
+            colored: COLORED as f32,
+            unused: 0,
         };
         let inputs = [
             preview,
