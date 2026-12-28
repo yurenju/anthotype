@@ -24,6 +24,7 @@ test(
       '效果',
       '細節',
       '曲線',
+      '遮罩',
       '裁切',
     ]);
     for (const name of ['曝光', '色溫', '色調']) {
@@ -55,6 +56,15 @@ test(
       await expect(dot).toBeInViewport({ ratio: 1 });
     }
     expect(await width()).toBeLessThanOrEqual(360);
+    await expectLargeControls();
+    await page.getByRole('tab', { name: '遮罩' }).click();
+    await page.getByRole('button', { name: '新增線性' }).click();
+    await expect(page.getByRole('button', { name: '看範圍' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: '刪除' })).toBeInViewport({ ratio: 1 });
+    expect(await width()).toBeLessThanOrEqual(360);
+    await expectLargeControls();
+    await page.getByRole('button', { name: '回到遮罩清單' }).click();
+    await expect(page.getByRole('button', { name: '線性 1' })).toBeInViewport({ ratio: 1 });
     await expectLargeControls();
     await page.getByRole('tab', { name: '裁切' }).click();
     await expect(page.getByRole('button', { name: '原始' })).toBeInViewport({ ratio: 1 });

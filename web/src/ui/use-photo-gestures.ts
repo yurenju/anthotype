@@ -2,6 +2,14 @@ import { type RefObject, useEffect } from 'react';
 import { editor } from '../app.ts';
 import { startMixPull } from '../color-mix-editing.ts';
 import { startCurvePull } from '../curve-editing.ts';
+import {
+  isMasking,
+  maskCursor,
+  type MaskDrag,
+  maskPlacing,
+  pressMask,
+  reachOf,
+} from '../mask-editing.ts';
 import { type Pull, pullTarget } from '../pulling.ts';
 import {
   detailScale,
@@ -39,11 +47,12 @@ const ENLARGED = 1.25;
 type Gesture =
   | { kind: 'pan'; from: Point; view: View; moved: boolean }
   | { kind: 'pull'; from: Point; pull: Pull }
+  | { kind: 'mask'; drag: MaskDrag }
   | { kind: 'pinch'; from: Spread; view: View };
 
 /**
- * Zooms and moves the photo, or pulls the curve or the colors on it, until the returned
- * function is called. Works on the elements directly, so that the photo follows a
+ * Zooms and moves the photo, pulls the curve or the colors on it, or changes its
+ * masks, until the returned function is called. Works on the elements directly, so that the photo follows a
  * finger without waiting for React.
  */
 export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: number): () => void {
@@ -104,7 +113,8 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     }
     editor.setSection(wanted);
     place();
-    setZoom({ view, ratio: view.scale / full(), hasMore: size !== null && hasMoreDetail(full()) });
+    const hasMore = size !== null && hasMoreDetail(full());
+    setZoom({ view, fitted, ratio: view.scale / full(), hasMore });
   };
   const placeOf = (event: MouseEvent) => placeOn(stage, event);
   const fingers = () => pinchOf(pointers);
@@ -126,6 +136,16 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     return startMixPull(at.x, at.y, FINGER / (fitted.width * view.scale));
   };
 
+  const maskPlaces = () => maskPlacing(editor.state, { view, fitted: fittedSize() });
+  const maskAt = (event: PointerEvent, point: Point): MaskDrag | null =>
+    size && isMasking(editor.state) ? pressMask(point, maskPlaces(), reachOf(event)) : null;
+  /** Says what a press would do. */
+  const hover = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') return;
+    const isOver = size && isMasking(editor.state);
+    stage.style.cursor = isOver ? maskCursor(placeOf(event), maskPlaces(), reachOf(event)) : '';
+  };
+
   const onDown = (event: PointerEvent) => {
     // Buttons of a message are inside of the stage too.
     if (event.button !== 0 || (event.target as Element).closest('button, [role=alert]')) return;
@@ -133,17 +153,23 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     const point = placeOf(event);
     pointers.set(event.pointerId, point);
     if (pointers.size === 1) {
-      const pull = pullAt(point);
-      if (pull) gesture = { kind: 'pull', from: point, pull };
+      const drag = maskAt(event, point);
+      const pull = drag ? null : pullAt(point);
+      if (drag) gesture = { kind: 'mask', drag };
+      else if (pull) gesture = { kind: 'pull', from: point, pull };
       else startPan(point, false);
     }
     const from = pointers.size === 2 && fingers();
     // A second finger means zooming, also when the first one pulled already.
     if (from && gesture?.kind === 'pull') gesture.pull.cancel();
+    if (from && gesture?.kind === 'mask') gesture.drag.cancel();
     if (from) gesture = { kind: 'pinch', view, from };
   };
   const onMove = (event: PointerEvent) => {
-    if (!pointers.has(event.pointerId)) return;
+    if (!pointers.has(event.pointerId)) {
+      hover(event);
+      return;
+    }
     const point = placeOf(event);
     pointers.set(event.pointerId, point);
     if (gesture?.kind === 'pinch') {
@@ -151,6 +177,8 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
       if (to) show(pinch(gesture.view, gesture.from, to, maxScale(full())));
     } else if (gesture?.kind === 'pull') {
       gesture.pull.move(gesture.from.y - point.y);
+    } else if (gesture?.kind === 'mask') {
+      gesture.drag.move(point);
     } else if (gesture?.kind === 'pan') {
       const [dx, dy] = [point.x - gesture.from.x, point.y - gesture.from.y];
       if (Math.hypot(dx, dy) > TAP_DISTANCE) gesture.moved = true;
@@ -175,7 +203,11 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
       if (event.type === 'pointerup') gesture.pull.end();
       else gesture.pull.cancel();
     }
-    const isTap = gesture?.kind === 'pan' && !gesture.moved && event.type === 'pointerup';
+    let isTap = gesture?.kind === 'pan' && !gesture.moved && event.type === 'pointerup';
+    if (gesture?.kind === 'mask') {
+      if (event.type === 'pointerup') isTap = !gesture.drag.end();
+      else gesture.drag.cancel();
+    }
     gesture = null;
     if (!isTap || !size) return;
     const point = placeOf(event);
@@ -189,6 +221,8 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   };
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
+    // A handle would jump away from the pointer.
+    if (gesture?.kind === 'mask') return;
     show(zoom(view, view.scale * wheelScale(event), placeOf(event), maxScale(full())));
   };
 
@@ -221,6 +255,10 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   const leaveZoom = onZoomIn(() => zoomIn({ x: 0, y: 0 }));
   show(view);
   return () => {
+    // Such as the crop in the middle of a drag, which must not leave a change
+    // without a step.
+    if (gesture?.kind === 'mask') gesture.drag.end();
+    stage.style.cursor = '';
     leaveZoom();
     // Whoever shows the photo next starts with all of it.
     editor.setSection(null);

@@ -1,13 +1,13 @@
 # 介面樣式
 
-介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前七批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)、[#63](https://github.com/yurenju/anthotype/issues/63)、[#78](https://github.com/yurenju/anthotype/issues/78)、[#82](https://github.com/yurenju/anthotype/issues/82)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
+介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前八批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)、[#63](https://github.com/yurenju/anthotype/issues/63)、[#78](https://github.com/yurenju/anthotype/issues/78)、[#82](https://github.com/yurenju/anthotype/issues/82)、[#85](https://github.com/yurenju/anthotype/issues/85)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
 
 樣子可以看[樣式比較頁](https://claude.ai/artifact/NWMyzGQuow8arrNo3HmKm7)（只有擁有者的帳號打得開），選「B 深灰、A 圓點、B 一行、B 加圖示」。頁面和這份文件不同時，以文件為準。
 
 ## 原則
 
 - **照片是主角**：介面只用中性灰，紅綠藍三個值要相同。照片旁邊的顏色會影響判斷。
-- **彩色只用來表示顏色**：色溫和色調的軌道、混色的圓點和軌道、紅綠藍曲線、色階分布圖。不選品牌色，選取、連結和錯誤也不用彩色。
+- **彩色只用來表示顏色**：色溫和色調的軌道、混色的圓點和軌道、紅綠藍曲線、色階分布圖。不選品牌色，選取、連結和錯誤也不用彩色。例外是遮罩的「看範圍」用紅色，因為要和照片分得開，而且只在使用者打開時出現。
 - **只有深色介面**：不跟著系統切換淺色。
 - **狀態不只靠亮度**：錯誤要有圖示和文字，選到的項目要有 `aria-pressed` 或 `aria-selected`。
 
@@ -35,6 +35,7 @@
   --color-shadow: rgb(0 0 0 / 60%); /* 選單的陰影 */
   --color-crop-shade: rgb(27 27 27 / 68%); /* 裁切框外面，半透明的 canvas */
   --color-crop-grid: rgb(255 255 255 / 38%); /* 裁切框裡的格線 */
+  --color-handle-shadow: rgb(0 0 0 / 50%); /* 遮罩把手和線的外圍，亮的照片上才看得到 */
   --color-text: #ececec;
   --color-text-muted: #aaaaaa; /* 次要文字、沒改過的數值 */
   --color-on-primary: #111111; /* 主要按鈕上的字，底色是 --color-text */
@@ -106,10 +107,13 @@
 - **「在照片上拉」**：混色和曲線都有，只用圖示，手機 44 px 寬，電腦 36 px，打開時和其他選到的按鈕一樣。`aria-label` 是「在照片上拉」，`title` 再加上用法。手機看不到 `title`，所以打開時用提示訊息顯示用法。混色的在電腦上和標題同一列，在手機上和色相、飽和度、明度同一列。電腦打開混色的時，圓點下面多一列「上下拉時改：色相、飽和度、明度」，用文字按鈕選一個。
 - **曲線**：底色 `well`，線寬 2.5 px，點的直徑 12 px，選到時 16 px 並填滿。「全部」用 `text`，其他用自己的顏色。背景的分布圖和格線用很淡的白色。「在照片上拉」的圖示在右上角，和顏色同一列；「刪除點」在曲線下面。
 - **面板分組（電腦）**：標題一行，右邊是箭頭圖示，往上表示可以收合，往下表示可以展開。組和組之間用分隔線，不用卡片或陰影。
-- **面板切換（電腦）**：右側面板最上面兩個並排的按鈕，圖示在左、文字在右，選到的用 `selected`。
+- **面板切換（電腦）**：右側面板最上面三個並排的按鈕，由左到右是調整、遮罩、裁切，圖示在左、文字在右，選到的用 `selected`。
 - **裁切框**：1 px 的白色細線，裡面用很淡的三等分線，四角和四邊中間有加粗的把手。框外用半透明的 `canvas` 色（`--color-crop-shade`）蓋住。轉角度時格線改成九等分。拉平時畫的線是 2 px 的白線。游標在框外是雙向弧形箭頭，在正上方時弧形朝上，跟著位置轉向，白色加黑邊；Lucide 的圖示不能當游標，所以這個自己畫。
-- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字，裁切的工具要加圖示，「在照片上拉」只用圖示。修圖時手機的上方列有七個按鈕，由左到右是回到照片清單、復原、重做、步驟、比較、匯出、選單。360 px 寬也要放得下，所以按鈕之間沒有間隔，「重設」放在步驟面板最下面，用分隔線隔開，寫「重設成沒有修圖」。電腦的「重設」在上方列，「步驟」在左邊。一個畫面最多一個主要按鈕，用 `text` 當底色。
-- **分頁（手機）**：圖示在上、文字在下，平均分配寬度。
+- **遮罩的把手**：線性是兩條和漸變垂直的線，完全套用的一端是實線，完全不套用的一端是虛線，中間用一條線連起來。線寬 1.6 px，用 `thumb`。兩端的點直徑 14 px，中間的 18 px，都是白色。沒選到的遮罩只有一個空心的點，直徑 16 px。線和白色的點外面加 `--color-handle-shadow`。可以按的範圍比看起來大，手機至少 44 px。
+- **遮罩清單**：每個遮罩有縮圖和名稱，縮圖用黑到白畫出套用的範圍，越白套用越多。手機是可以左右捲動的卡片，92 × 108 px，第一張是「新增」；關掉的寫「已關掉」。電腦一個一列，右邊是開關的圖示。關掉的遮罩變淡。還沒有遮罩時，只有一句說明和「新增線性」。
+- **選到的遮罩**：手機最上面一列是「遮罩」（回到清單）、縮圖、名稱和「看範圍」，分頁換成範圍、亮度、顏色、效果，外面的分頁先收起來。電腦的清單下面是「看範圍」和「刪除」，再來是亮度、顏色、效果三組滑桿。工具的按鈕圖示在上、文字在下。
+- **按鈕**：上方列的按鈕是圖示在上、文字在下。復原和重做只有圖示，要加 `aria-label` 和 `title`。面板裡的按鈕只用文字，裁切和遮罩的工具要加圖示，「在照片上拉」只用圖示。修圖時手機的上方列有七個按鈕，由左到右是回到照片清單、復原、重做、步驟、比較、匯出、選單。360 px 寬也要放得下，所以按鈕之間沒有間隔，「重設」放在步驟面板最下面，用分隔線隔開，寫「重設成沒有修圖」。電腦的「重設」在上方列，「步驟」在左邊。一個畫面最多一個主要按鈕，用 `text` 當底色。
+- **分頁（手機）**：圖示在上、文字在下，平均分配寬度。修圖頁有七個，360 px 寬時也放得下，每個至少 44 px。
 - **選單**：底色 `panel`，加 1 px 的 `line` 外框和陰影。每列至少 44 px，次要說明放右邊，用 `text-muted`。
   修圖頁的「沒有網路時」只是說明，不能按，右邊寫「可以打開和修圖」、「準備中」或「還不能用」。下面的「安裝成 app」只在瀏覽器可以安裝時出現。
 - **單選**：20 px 的圓圈，選到時是粗框，整列底色用 `selected`，右邊用 `text-muted` 寫說明。不能選時整列變淡，說明改成原因。
@@ -158,6 +162,11 @@
 | 亮度、顏色、效果、細節、曲線 | `Sun`、`Droplet`、`Aperture`、`Focus`、`Spline` |
 | 在照片上拉 | `Pointer` |
 | 裁切、調整 | `Crop`、`SlidersVertical` |
+| 遮罩、遮罩的範圍 | `CircleDashed` |
+| 線性遮罩 | `PanelTopDashed` |
+| 看範圍 | `Highlighter` |
+| 打開的遮罩、關掉的遮罩 | `Eye`、`EyeOff` |
+| 新增 | `Plus` |
 | 直橫互換 | `ArrowLeftRight` |
 | 拉平 | `Ruler` |
 | 左轉、右轉、翻轉 | `RotateCcwSquare`、`RotateCwSquare`、`SquareAxisDashedVertical`（舊名 `FlipHorizontal`） |
@@ -167,7 +176,7 @@
 | 關閉對話框 | `X` |
 | 還沒備份、沒有傳上去 | `CloudUpload`、`CloudAlert` |
 | 沒有連線 | `CloudOff` |
-| 選取照片、刪除照片 | `CircleCheck`、`Trash2` |
+| 選取照片、刪除照片或遮罩 | `CircleCheck`、`Trash2` |
 | 還沒有縮圖、不能顯示的檔案 | `Image`、`ImageOff` |
 | 回到圖庫、回到照片清單 | `ArrowLeft` |
 | 匯入 | `Import` |
@@ -176,6 +185,7 @@
 | 完成 | `CircleCheck` |
 | 選到的照片 | `Check` |
 | 上一張、下一張 | `ChevronLeft`、`ChevronRight` |
+| 回到遮罩清單 | `ChevronLeft` |
 | 照片的資訊 | `Info` |
 | 分享 | `Share2` |
 | 下載原檔、存檔 | `Download` |

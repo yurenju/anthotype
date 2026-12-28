@@ -13,12 +13,14 @@ import {
 } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
+import { isMasking } from '../mask-editing.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
 import { CropFrame } from './CropFrame.tsx';
 import { UnsavedNote } from './DeviceNotes.tsx';
 import { ICON } from './icon.ts';
+import { MaskHandles } from './MaskHandles.tsx';
 import { usePhotoGestures } from './use-photo-gestures.ts';
 import styles from './PhotoView.module.css';
 
@@ -33,6 +35,7 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
   const stage = useRef<HTMLElement>(null);
   const photo = useRef<HTMLDivElement>(null);
   const cropping = useEditor(isCropping);
+  const masking = useEditor(isMasking);
   usePhotoGestures(stage, photo, padding, !cropping);
   useEffect(() => {
     if (photo.current) editor.attach(photo.current);
@@ -44,6 +47,7 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
       <div ref={photo} className={styles.photo} />
       {cropping && <CropFrame stageRef={stage} photoRef={photo} padding={cropPadding} />}
+      {masking && <MaskHandles />}
       {!cropping && <Zoom />}
       <Message onChoose={onChoose} />
       <UnsavedNote />

@@ -181,6 +181,11 @@ impl Picture {
         }
     }
 
+    /// A stored photo of this size as the camera was held.
+    pub fn upright(size: (u32, u32), orientation: u8) -> Self {
+        Self::stored(size).orient(orientation)
+    }
+
     /// `photo` is the size of the stored photo with all its pixels, and
     /// `orientation` the EXIF one, 1 to 8.
     pub fn new(
@@ -190,7 +195,7 @@ impl Picture {
         crop: Option<&Crop>,
         framing: Framing,
     ) -> Result<Self> {
-        let oriented = Self::stored(preview).orient(orientation);
+        let oriented = Self::upright(preview, orientation);
         let Some(crop) = crop else {
             return Ok(oriented);
         };

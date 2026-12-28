@@ -56,7 +56,6 @@ test('what a newer version has added is noticed at any depth', () => {
   assert.ok(knowsParams({ ...params, crop: null }));
   for (const newer of [
     { ...params, version: 2 },
-    { ...params, masks: [] },
     { ...params, curve: { ...params.curve, luma: [] } },
     { ...params, crop: { ...DEFAULT_CROP, frame: { ...DEFAULT_CROP.frame, skew: 1 } } },
     { ...params, colorMix: { ...params.colorMix, teal: { hue: 1 } } },
@@ -66,6 +65,59 @@ test('what a newer version has added is noticed at any depth', () => {
   ]) {
     assert.ok(!knowsParams(newer), JSON.stringify(newer));
   }
+});
+
+const mask = {
+  id: 'a',
+  number: 2,
+  enabled: true,
+  shapes: [{ kind: 'linear' as const, from: [0.5, 0.2] as const, to: [0.5, 0.6] as const }],
+  amounts: { exposure: -1 },
+};
+
+test('a mask from outside gets its missing fields, in the usual order', () => {
+  const [completed] = completeParams({ version: 1, masks: [mask] }).masks;
+  assert.deepEqual(Object.entries(completed ?? {}).slice(0, 3), [
+    ['id', 'a'],
+    ['number', 2],
+    ['enabled', true],
+  ]);
+  const [shape] = completed?.shapes ?? [];
+  assert.deepEqual(Object.keys(shape ?? {}), ['op', 'invert', 'kind', 'from', 'to']);
+  assert.equal(shape?.op, 'add');
+  assert.equal(completed?.amounts.exposure, -1);
+  assert.equal(completed?.amounts.dehaze, 0);
+  assert.equal(Object.keys(completed?.amounts ?? {}).length, 12);
+  // Another order would look like an edit.
+  const { id, ...rest } = mask;
+  const other = completeParams({ version: 1, masks: [{ ...rest, id }] });
+  assert.ok(sameParams(other, completeParams({ version: 1, masks: [mask] })));
+  // What was stored before there were masks has none, and is no edit.
+  const { masks, ...old } = defaultParams();
+  assert.deepEqual(masks, []);
+  assert.ok(sameParams(completeParams(old), defaultParams()));
+});
+
+test('masks that only a newer version understands are noticed', () => {
+  const [shape] = mask.shapes;
+  const knows = (...masks: unknown[]) => knowsParams({ version: 1, masks });
+  assert.ok(knows());
+  assert.ok(knows(...completeParams({ masks: [mask] }).masks));
+  assert.ok(knows(...Array.from({ length: 16 }, () => mask)));
+  for (const newer of [
+    { ...mask, name: 'sky' },
+    { ...mask, amounts: { ...mask.amounts, vibrance: 1 } },
+    { ...mask, shapes: [] },
+    { ...mask, shapes: [shape, shape] },
+    { ...mask, shapes: [{ ...shape, kind: 'radial' }] },
+    { ...mask, shapes: [{ ...shape, invert: true }] },
+    { ...mask, shapes: [{ ...shape, op: 'subtract' }] },
+    { ...mask, shapes: [{ ...shape, softness: 50 }] },
+    null,
+  ]) {
+    assert.ok(!knows(newer), JSON.stringify(newer));
+  }
+  assert.ok(!knows(...Array.from({ length: 17 }, () => mask)));
 });
 
 test('a mix from outside gets its missing colors and values, in the usual order', () => {

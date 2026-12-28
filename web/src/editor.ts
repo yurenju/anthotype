@@ -60,6 +60,8 @@ export interface State {
   comparing: boolean;
   /** Whether the canvas has the whole photo, to choose a crop on it. */
   cropping: boolean;
+  /** Whether the page changes masks. Never together with `cropping`. */
+  masking: boolean;
   /** Only kept up to date while someone calls `watchHistogram`. */
   histogram: Histogram | null;
   timings: Timings | null;
@@ -94,6 +96,7 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
     | 'setParams'
     | 'startCloseup'
     | 'startExport'
+    | 'showMask'
     | 'startHistogram'
     | 'startColorPick'
     | 'startPick'
@@ -155,6 +158,7 @@ export class Editor {
     history: newHistory(defaultParams()),
     comparing: false,
     cropping: false,
+    masking: false,
     histogram: null,
     timings: null,
     updateRate: null,
@@ -174,6 +178,8 @@ export class Editor {
   #drawn: string | null = null;
   /** The part of the picture that the page wants on the canvas. */
   #section: Section | null = null;
+  /** The mask that the page wants to see on the canvas. */
+  #shownMask: string | null = null;
   #previewLongEdge = PREVIEW_LONG_EDGE;
   readonly #closeup = new Closeup(
     () => this.#requestDraw(),
@@ -287,6 +293,7 @@ export class Editor {
         history: newHistory(params),
         comparing: false,
         cropping: false,
+        masking: false,
         timings: null,
         updateRate: null,
       });
@@ -303,6 +310,7 @@ export class Editor {
     if (!screen || !this.#loaded || !this.state.photo) return null;
     try {
       screen.engine.setParams(JSON.stringify(currentParams(this.state.history)));
+      screen.engine.showMask(undefined);
       screen.engine.present(false);
       const result = read(screen.canvas);
       this.#drawn = null;
@@ -361,7 +369,21 @@ export class Editor {
    */
   setCropping(cropping: boolean): void {
     if (cropping === this.state.cropping) return;
-    this.store.set({ cropping });
+    this.store.set({ cropping, masking: this.state.masking && !cropping });
+    this.#requestDraw();
+  }
+
+  /** Shows the picture as usual. What is on top of it is for the page to show. */
+  setMasking(masking: boolean): void {
+    if (masking === this.state.masking) return;
+    if (masking) this.setCropping(false);
+    this.store.set({ masking });
+  }
+
+  /** Paints where a mask applies over the canvas, and nowhere else. */
+  showMask(id: string | null): void {
+    if (id === this.#shownMask) return;
+    this.#shownMask = id;
     this.#requestDraw();
   }
 
@@ -705,6 +727,8 @@ export class Editor {
     const { crop } = this.state.params;
     const params = comparing ? { ...defaultParams(), crop } : this.state.params;
     engine.setParams(JSON.stringify(params));
+    const shown = params.masks.findIndex(({ id }) => id === this.#shownMask);
+    engine.showMask(shown < 0 ? undefined : shown);
     const whole = cropping && photo !== null;
     // Of a crop, the whole photo only has what is left here. So it stays while
     // the user drags the frame or turns the photo.

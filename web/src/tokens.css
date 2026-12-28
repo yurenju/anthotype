@@ -17,6 +17,7 @@
   --color-shadow: rgb(0 0 0 / 60%); /* 選單的陰影 */
   --color-crop-shade: rgb(27 27 27 / 68%); /* 裁切框外面，半透明的 canvas */
   --color-crop-grid: rgb(255 255 255 / 38%); /* 裁切框裡的格線 */
+  --color-handle-shadow: rgb(0 0 0 / 50%); /* 遮罩把手和線的外圍，亮的照片上才看得到 */
   --color-text: #ececec;
   --color-text-muted: #aaaaaa; /* 次要文字、沒改過的數值 */
   --color-on-primary: #111111; /* 主要按鈕上的字，底色是 --color-text */

@@ -1,0 +1,35 @@
+/* Drawn from the center of the stage. */
+.handles {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.line,
+.shadow {
+  fill: none;
+  stroke: var(--color-thumb);
+  stroke-width: 1.6;
+}
+
+.shadow {
+  stroke: var(--color-handle-shadow);
+  stroke-width: 4;
+}
+
+.end,
+.middle {
+  fill: var(--color-thumb);
+  stroke: var(--color-handle-shadow);
+  stroke-width: 1.5;
+}
+
+.pin {
+  fill: var(--color-panel);
+  stroke: var(--color-thumb);
+  stroke-width: 2;
+}

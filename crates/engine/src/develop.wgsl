@@ -91,7 +91,50 @@ struct Uniforms {
     // changed at all, and for all of the change.
     gray: f32,
     colored: f32,
+    // How many of the masks are there.
+    mask_count: u32,
+    // Without the one that the photo asks for.
+    edit_stops: f32,
+    // The mask that is painted over the picture, or -1.
+    shown_mask: i32,
+    // Exponents of 2 for red, green and blue at 100.
+    warmer: vec4f,
+    more_magenta: vec4f,
+    masks: array<Mask, 16>,
 }
+
+// Edits of a part of the photo, on the same scales as those of the whole.
+struct Mask {
+    // Turns a place in the photo, from 0 to 1, into how far it is along the
+    // gradient: 0 where it starts to fade, and 1 where nothing is left.
+    along: vec3f,
+    // Exposure in stops, contrast, highlights, shadows.
+    light: vec4f,
+    // Whites, blacks, temperature, tint.
+    color: vec4f,
+    // Saturation, texture, clarity, dehaze.
+    effects: vec4f,
+}
+
+// The edits at the place that is drawn. Without masks, those of `Uniforms`.
+struct Edits {
+    exposure_stops: f32,
+    exposure_gain: f32,
+    contrast: f32,
+    highlights: f32,
+    shadows: f32,
+    whites: f32,
+    blacks: f32,
+    saturation: f32,
+    texture: f32,
+    clarity: f32,
+    dehaze: f32,
+    // Factors for red, green and blue.
+    balance: vec3f,
+}
+var<private> e: Edits;
+// How much of the mask that is painted over the picture there is here.
+var<private> painted: f32 = 0.0;
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var preview: texture_2d<f32>;
@@ -282,8 +325,8 @@ const DEHAZE_COLOR: f32 = 0.5;
 // Factor for all channels, and what to add to them. The haze is gray, so gray
 // stays gray.
 fn dehaze_line(color: vec3f, at: vec2f) -> vec2f {
-    if u.dehaze < 0.0 {
-        let veil = -u.dehaze * HAZE_MOST;
+    if e.dehaze < 0.0 {
+        let veil = -e.dehaze * HAZE_MOST;
         return vec2f(1.0 - veil, veil * u.haze_light);
     }
     let line = map_at(haze, at).xy;
@@ -292,7 +335,7 @@ fn dehaze_line(color: vec3f, at: vec2f) -> vec2f {
     let most = clamp(smallest(color) / u.haze_light, 0.0, 1.0);
     let root = line.x * sqrt(clamp(brightness / u.haze_light, 0.0, 1.0)) + line.y;
     let seen = min(root * max(root, 0.0), most);
-    let veil = u.dehaze * DEHAZE_MOST * seen;
+    let veil = e.dehaze * DEHAZE_MOST * seen;
     if veil <= 0.0 {
         // Also where noise or a strong color makes the brightness negative.
         return vec2f(1.0, 0.0);
@@ -312,7 +355,7 @@ const SHADOW_STOPS: f32 = 2.0;
 fn highlights_and_shadows(around: f32) -> f32 {
     let bright = smoothstep(-4.0, 0.5, around);
     let dark = 1.0 - smoothstep(-7.0, -2.0, around);
-    return u.highlights * HIGHLIGHT_STOPS * bright + u.shadows * SHADOW_STOPS * dark;
+    return e.highlights * HIGHLIGHT_STOPS * bright + e.shadows * SHADOW_STOPS * dark;
 }
 
 // How many times the details of the photo are added at 100, and taken away at
@@ -336,9 +379,9 @@ fn texture_and_clarity(around: f32, at: vec2f) -> f32 {
     let visible = smoothstep(-10.0, -6.0, around);
     // Clarity is for the middle. It keeps out of black and white.
     let middle = smoothstep(-9.0, -4.0, around) * (1.0 - smoothstep(-1.0, 1.0, around));
-    let fine = u.texture * select(TEXTURE_LESS, TEXTURE_MORE, u.texture > 0.0) * visible;
-    let bent = u.clarity * mix(CLARITY_START, 1.0, abs(u.clarity)) * middle;
-    let larger = bent * select(CLARITY_LESS, CLARITY_MORE, u.clarity > 0.0);
+    let fine = e.texture * select(TEXTURE_LESS, TEXTURE_MORE, e.texture > 0.0) * visible;
+    let bent = e.clarity * mix(CLARITY_START, 1.0, abs(e.clarity)) * middle;
+    let larger = bent * select(CLARITY_LESS, CLARITY_MORE, e.clarity > 0.0);
     // Both together must not take more away than there is.
     let all_fine = max(fine + CLARITY_FINE * larger, -TEXTURE_LESS);
     return dot(detail, vec2f(all_fine, larger));
@@ -353,10 +396,10 @@ const CONTRAST_BEND: f32 = 1.6;
 fn contrast_at(linear: f32) -> f32 {
     var v = srgb_encode(vec3f(linear)).r;
     let d = 1.0 - v;
-    v += u.blacks * BLACKS_REACH * d * d * d;
-    v += u.whites * WHITES_REACH * v * v * v;
+    v += e.blacks * BLACKS_REACH * d * d * d;
+    v += e.whites * WHITES_REACH * v * v * v;
     v = clamp(v, 0.0, 1.0);
-    v += u.contrast * CONTRAST_BEND * v * (1.0 - v) * (v - 0.5);
+    v += e.contrast * CONTRAST_BEND * v * (1.0 - v) * (v - 0.5);
     return srgb_decode(v);
 }
 
@@ -364,7 +407,7 @@ fn contrast_at(linear: f32) -> f32 {
 fn saturate_colors(color: vec3f) -> vec3f {
     let high = largest(color);
     let strength = clamp((high - smallest(color)) / max(high, 1e-6), 0.0, 1.0);
-    let factor = (1.0 + u.saturation) * (1.0 + u.vibrance * (1.0 - strength));
+    let factor = (1.0 + e.saturation) * (1.0 + u.vibrance * (1.0 - strength));
     return mix(vec3f(dot(u.luminance.rgb, color)), color, factor);
 }
 
@@ -529,6 +572,53 @@ fn preview_between(position: vec2f) -> vec3f {
     return clamp(sum, low, high);
 }
 
+fn collect_edits(at: vec2f) {
+    e = Edits(
+        u.exposure_stops, u.exposure_gain, u.contrast, u.highlights, u.shadows, u.whites,
+        u.blacks, u.saturation, u.texture, u.clarity, u.dehaze, vec3f(1.0),
+    );
+    if u.mask_count == 0u {
+        return;
+    }
+    var light = vec4f(u.edit_stops, u.contrast, u.highlights, u.shadows);
+    var color = vec4f(u.whites, u.blacks, 0.0, 0.0);
+    var effects = vec4f(u.saturation, u.texture, u.clarity, u.dehaze);
+    let place = vec3f(at, 1.0);
+    for (var i = 0u; i < u.mask_count; i++) {
+        let share = 1.0 - smoothstep(0.0, 1.0, dot(u.masks[i].along, place));
+        if i32(i) == u.shown_mask {
+            painted = share;
+        }
+        light += share * u.masks[i].light;
+        color += share * u.masks[i].color;
+        effects += share * u.masks[i].effects;
+    }
+    light = clamp(light, vec4f(-5.0, -1.0, -1.0, -1.0), vec4f(5.0, 1.0, 1.0, 1.0));
+    color = clamp(color, vec4f(-1.0), vec4f(1.0));
+    effects = clamp(effects, vec4f(-1.0), vec4f(1.0));
+    let stops = light.x - u.edit_stops;
+    e.exposure_stops += stops;
+    e.exposure_gain *= exp2(stops);
+    e.contrast = light.y;
+    e.highlights = light.z;
+    e.shadows = light.w;
+    e.whites = color.x;
+    e.blacks = color.y;
+    if color.z != 0.0 || color.w != 0.0 {
+        let balance = exp2(color.z * u.warmer.rgb + color.w * u.more_magenta.rgb);
+        // Gray keeps its brightness.
+        e.balance = balance / dot(u.luminance.rgb, balance);
+    }
+    e.saturation = effects.x;
+    e.texture = effects.y;
+    e.clarity = effects.z;
+    e.dehaze = effects.w;
+}
+
+// What a mask is painted with, and how much of it at most, to still see the photo.
+const PAINT: vec3f = vec3f(0.93, 0.16, 0.16);
+const PAINT_MOST: f32 = 0.55;
+
 @fragment
 fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     var p = u.area_origin + position.xy * u.area_scale;
@@ -548,23 +638,24 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     }
     var color = transform(u.to_rec2020, balanced);
     let at = (source + u.part_origin) / u.photo_size;
+    collect_edits(at);
     if u.last_stage >= 1u && u.local_gain_size.z > 0u {
         color *= local_gain(color, at);
     }
     // Every edit that is at 0 is left out, so that it changes no bit.
     var dehazed = vec2f(1.0, 0.0);
-    if u.last_stage >= 2u && u.dehaze != 0.0 {
+    if u.last_stage >= 2u && e.dehaze != 0.0 {
         dehazed = dehaze_line(color, at);
     }
-    let has_light = u.last_stage >= 4u && (u.highlights != 0.0 || u.shadows != 0.0);
-    let has_details = u.last_stage >= 5u && (u.texture != 0.0 || u.clarity != 0.0);
+    let has_light = u.last_stage >= 4u && (e.highlights != 0.0 || e.shadows != 0.0);
+    let has_details = u.last_stage >= 5u && (e.texture != 0.0 || e.clarity != 0.0);
     if has_light || has_details {
         // Before the exposure, because the surroundings are measured there.
         var around = brightness_around(color, at);
-        if u.dehaze != 0.0 {
+        if e.dehaze != 0.0 {
             around = log2(max(exp2(around) * dehazed.x + dehazed.y, DARKEST));
         }
-        around += u.exposure_stops;
+        around += e.exposure_stops;
         var stops = 0.0;
         if has_light {
             stops = highlights_and_shadows(around);
@@ -578,7 +669,10 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         color = color * dehazed.x + dehazed.y;
     }
     if u.last_stage >= 3u {
-        color *= u.exposure_gain;
+        color *= e.exposure_gain;
+        if u.mask_count > 0u {
+            color *= e.balance;
+        }
     }
     let has_table = u.last_stage >= 6u && u.table_size.x > 0u;
     let has_tone = u.last_stage >= 7u && u.tone_samples > 0u;
@@ -592,11 +686,11 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         color = transform(u.from_prophoto, color);
     }
-    if u.last_stage >= 8u && (u.contrast != 0.0 || u.whites != 0.0 || u.blacks != 0.0) {
+    if u.last_stage >= 8u && (e.contrast != 0.0 || e.whites != 0.0 || e.blacks != 0.0) {
         color = clamp(transform(u.to_prophoto, color), vec3f(0.0), vec3f(1.0));
         color = transform(u.from_prophoto, apply_contrast(color));
     }
-    if u.last_stage >= 9u && (u.vibrance != 0.0 || u.saturation != 0.0) {
+    if u.last_stage >= 9u && (u.vibrance != 0.0 || e.saturation != 0.0) {
         color = saturate_colors(color);
     }
     if u.last_stage >= 10u && u.has_color_mix == 1u {
@@ -607,6 +701,9 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     }
     if u.last_stage >= 12u && u.curve_samples > 0u {
         color = apply_curves(color);
+    }
+    if u.shown_mask >= 0 {
+        color = mix(color, PAINT, painted * PAINT_MOST);
     }
     return vec4f(color, 1.0);
 }

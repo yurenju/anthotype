@@ -60,6 +60,55 @@ export interface ColorEdit {
 }
 export type ColorMix = Record<MixColor, ColorEdit>;
 
+/** What a mask can change: stops of exposure, and the others from -100 to 100. */
+export const MASK_AMOUNTS = [
+  'exposure',
+  'contrast',
+  'highlights',
+  'shadows',
+  'whites',
+  'blacks',
+  'temperature',
+  'tint',
+  'saturation',
+  'texture',
+  'clarity',
+  'dehaze',
+] as const;
+export type MaskAmount = (typeof MASK_AMOUNTS)[number];
+export type MaskAmounts = Record<MaskAmount, number>;
+
+/**
+ * A share of the width and height of the upright photo before its crop. It can
+ * be outside of the photo.
+ */
+export type Place = readonly [x: number, y: number];
+
+/** Applies fully before `from`, not at all behind `to`, and fades in between. */
+export interface MaskShape {
+  /** For more than one shape, which is not possible yet, like `invert`. */
+  op: 'add';
+  invert: boolean;
+  kind: 'linear';
+  from: Place;
+  to: Place;
+}
+
+/** Edits of a part of the photo. */
+export interface Mask {
+  id: string;
+  /** Part of the name. */
+  number: number;
+  enabled: boolean;
+  /** Exactly one, for now. */
+  shapes: readonly MaskShape[];
+  /** On top of the edits of the whole photo. */
+  amounts: MaskAmounts;
+}
+
+/** The engine has room for as many. Fewer would break photos that were stored. */
+export const MOST_MASKS = 16;
+
 /** Same format as `Params` in crates/engine/src/params.rs, which checks it. */
 export interface Params {
   version: 1;
@@ -84,6 +133,8 @@ export interface Params {
   colorMix: ColorMix;
   /** Points from left to right. A curve is flat outside of them. */
   curve: Curves;
+  /** Edits of parts of the photo. */
+  masks: readonly Mask[];
   /** Null shows the whole photo. */
   crop: Crop | null;
 }
@@ -118,6 +169,29 @@ export const completeMix = (mix: { [color in MixColor]?: Partial<ColorEdit> } = 
   return Object.fromEntries(entries) as ColorMix;
 };
 
+type PartialMask = Partial<Omit<Mask, 'shapes' | 'amounts'>> & {
+  shapes?: readonly Partial<MaskShape>[];
+  amounts?: Partial<MaskAmounts>;
+};
+
+export const completeAmounts = (amounts: Partial<MaskAmounts> = {}): MaskAmounts =>
+  Object.fromEntries(MASK_AMOUNTS.map((id) => [id, amounts[id] ?? 0])) as MaskAmounts;
+
+/** With every field, always in the same order. */
+const completeMask = (mask: PartialMask): Mask => ({
+  id: mask.id ?? '',
+  number: mask.number ?? 1,
+  enabled: mask.enabled ?? true,
+  shapes: (mask.shapes ?? []).map((shape) => ({
+    op: shape.op ?? 'add',
+    invert: shape.invert ?? false,
+    kind: shape.kind ?? 'linear',
+    from: shape.from ?? [0.5, 0],
+    to: shape.to ?? [0.5, 1],
+  })),
+  amounts: completeAmounts(mask.amounts),
+});
+
 const STRAIGHT: readonly CurvePoint[] = [
   [0, 0],
   [1, 1],
@@ -142,6 +216,7 @@ export const defaultParams = (): Params => ({
   saturation: 0,
   colorMix: completeMix(),
   curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },
+  masks: [],
   crop: null,
 });
 
@@ -157,9 +232,10 @@ export const DEFAULT_CROP: Crop = {
   chosen: WHOLE,
 };
 
-type PartialParams = Partial<Omit<Params, 'colorMix' | 'curve' | 'crop'>> & {
+type PartialParams = Partial<Omit<Params, 'colorMix' | 'curve' | 'masks' | 'crop'>> & {
   colorMix?: Parameters<typeof completeMix>[0];
   curve?: Partial<Curves>;
+  masks?: readonly PartialMask[];
   crop?: Partial<Crop> | null;
 };
 
@@ -185,6 +261,7 @@ export const completeParams = (params: PartialParams): Params => {
         : { mode: 'asShot' },
     colorMix: completeMix(params.colorMix),
     curve: { ...defaults.curve, ...params.curve },
+    masks: (params.masks ?? []).map(completeMask),
     crop: crop
       ? {
           ...DEFAULT_CROP,
@@ -222,15 +299,36 @@ export function hasOnly(known: object, value: object): boolean {
   });
 }
 
+const EXAMPLE_MASK = completeMask({});
+const EXAMPLE_SHAPE = { op: 'add', invert: false, kind: 'linear', from: [], to: [] };
+
+function knowsMask(mask: unknown): boolean {
+  if (!isObject(mask) || !hasOnly(EXAMPLE_MASK, mask)) return false;
+  const { shapes = [] } = mask as PartialMask;
+  return (
+    shapes.length === 1 &&
+    shapes.every(
+      (shape) =>
+        isObject(shape) &&
+        hasOnly(EXAMPLE_SHAPE, shape) &&
+        shape.kind === 'linear' &&
+        (shape.op ?? 'add') === 'add' &&
+        !shape.invert,
+    )
+  );
+}
+
 /**
  * Whether this version understands everything in stored parameters. A newer one
  * may have written more, which must neither be ignored nor dropped.
  */
 export function knowsParams(params: unknown): params is PartialParams {
   if (!isObject(params) || params.version !== 1 || !hasOnly(example(), params)) return false;
-  const { whiteBalance, crop } = params as PartialParams;
+  const { whiteBalance, masks = [], crop } = params as PartialParams;
   return (
     (whiteBalance === undefined || Object.hasOwn(MODES, whiteBalance.mode)) &&
+    masks.length <= MOST_MASKS &&
+    masks.every(knowsMask) &&
     (crop?.ratio === undefined || Object.hasOwn(RATIOS, crop.ratio))
   );
 }

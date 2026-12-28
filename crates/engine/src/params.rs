@@ -1,6 +1,7 @@
 use crate::color_mix::ColorMix;
 use crate::crop::Crop;
 use crate::curve::Curves;
+use crate::masks::{self, Mask};
 use anthotype_frame::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,9 @@ pub struct Params {
     pub color_mix: ColorMix,
     #[serde(default)]
     pub curve: Curves,
+    /// Edits of parts of the photo.
+    #[serde(default)]
+    pub masks: Vec<Mask>,
     /// `None` shows the whole photo.
     #[serde(default)]
     pub crop: Option<Crop>,
@@ -85,6 +89,7 @@ impl Default for Params {
             saturation: 0.0,
             color_mix: ColorMix::default(),
             curve: Curves::default(),
+            masks: Vec::new(),
             crop: None,
         }
     }
@@ -137,6 +142,7 @@ impl Params {
         }
         params.color_mix.check()?;
         params.curve.check()?;
+        masks::check(&params.masks)?;
         if let Some(crop) = &params.crop {
             crop.check()?;
         }
@@ -148,6 +154,7 @@ impl Params {
 mod tests {
     use super::*;
     use crate::crop::{Frame, Ratio};
+    use crate::masks::{MaskAmounts, MaskOp, MaskShape};
 
     #[test]
     fn reads_both_white_balance_modes() {
@@ -256,6 +263,75 @@ mod tests {
             (r#"{"version":1,"exposure":0}"#, "whiteBalance"),
         ] {
             let error = Params::from_json(json).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ParamsInvalid);
+            assert!(error.message.contains(field), "{field}: {}", error.message);
+        }
+    }
+
+    fn with_masks(masks: &str) -> Result<Params> {
+        Params::from_json(&format!(
+            r#"{{"version":1,"exposure":0,"whiteBalance":{{"mode":"asShot"}},"masks":{masks}}}"#
+        ))
+    }
+
+    #[test]
+    fn reads_masks() {
+        let params = with_masks(
+            r#"[{"id":"a","number":3,"shapes":[{"kind":"linear","from":[0.5,0.2],"to":[0.5,0.6]}],
+                "amounts":{"exposure":-1.5,"dehaze":20}}]"#,
+        );
+        let expected = Mask {
+            id: "a".to_owned(),
+            number: 3,
+            enabled: true,
+            shapes: vec![MaskShape::Linear {
+                op: MaskOp::Add,
+                invert: false,
+                from: [0.5, 0.2],
+                to: [0.5, 0.6],
+            }],
+            amounts: MaskAmounts {
+                exposure: -1.5,
+                dehaze: 20.0,
+                ..Default::default()
+            },
+        };
+        assert_eq!(params.unwrap().masks, [expected]);
+    }
+
+    #[test]
+    fn rejects_bad_masks_and_names_the_field() {
+        let line = r#"{"kind":"linear","from":[0.5,0.2],"to":[0.5,0.6]}"#;
+        let mask = |shapes: &str, amounts: &str| {
+            format!(r#"{{"id":"a","number":1,"shapes":[{shapes}],"amounts":{amounts}}}"#)
+        };
+        let good = mask(line, "{}");
+        assert!(with_masks(&format!("[{}]", vec![good.as_str(); 16].join(","))).is_ok());
+        for (masks, field) in [
+            (vec![good.as_str(); 17].join(","), "masks has 17"),
+            (
+                format!("{good},{}", mask(line, r#"{"exposure":5.5}"#)),
+                "masks[1].amounts.exposure",
+            ),
+            (mask(line, r#"{"tint":-101}"#), "masks[0].amounts.tint"),
+            (mask(line, r#"{"vibrance":1}"#), "vibrance"),
+            (mask("", "{}"), "masks[0].shapes"),
+            (mask(&format!("{line},{line}"), "{}"), "masks[0].shapes"),
+            (
+                mask(&line.replace("0.6", "11"), "{}"),
+                "masks[0].shapes[0].to[1]",
+            ),
+            (
+                mask(&line.replace("0.6", "0.2"), "{}"),
+                "masks[0].shapes[0].to",
+            ),
+            (
+                mask(&line.replace(r#""from""#, r#""invert":true,"from""#), "{}"),
+                "masks[0].shapes[0].invert",
+            ),
+            (mask(&line.replace("linear", "star"), "{}"), "star"),
+        ] {
+            let error = with_masks(&format!("[{masks}]")).unwrap_err();
             assert_eq!(error.code, ErrorCode::ParamsInvalid);
             assert!(error.message.contains(field), "{field}: {}", error.message);
         }

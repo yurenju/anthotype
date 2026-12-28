@@ -38,6 +38,8 @@ export class FakeScreen {
   fault: ErrorCode | null = null;
   /** What is on the canvas. */
   shown: { params: Params; whole: boolean; section?: number[] } | null = null;
+  /** The mask that is painted over it. */
+  mask: number | undefined;
   /** Pieces of the closeup that are computed, or null without one. */
   pieces: number | null = null;
   #params: Params | null = null;
@@ -86,6 +88,9 @@ export class FakeScreen {
         refuse('PARAMS_INVALID');
       }
       this.#params = params;
+    },
+    showMask: (index?: number) => {
+      this.mask = index;
     },
     present: (whole: boolean) => {
       this.#check();

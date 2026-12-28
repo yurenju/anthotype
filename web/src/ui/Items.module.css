@@ -1,0 +1,34 @@
+.content {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 144px;
+  padding-top: 4px;
+}
+
+.items {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  scrollbar-width: none;
+}
+
+.item {
+  display: grid;
+  flex: none;
+  align-content: center;
+  min-width: 60px;
+  min-height: 52px;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+}
+
+.item small {
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.item[aria-pressed='true'],
+.changed small {
+  color: var(--color-text);
+}

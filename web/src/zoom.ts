@@ -1,17 +1,19 @@
 import { useEffect } from 'react';
 import { Store, useStore } from './store.ts';
-import { FITTED, type View } from './view.ts';
+import { FITTED, type Size, type View } from './view.ts';
 
 /** How the photo is looked at. */
 const zoom = new Store<{
   view: View;
+  /** Size of the picture at scale 1, in CSS pixels. */
+  fitted: Size;
   /** Pixels of the screen per pixel of the photo. */
   ratio: number;
   /** Whether zooming to 100% would show more. */
   hasMore: boolean;
   /** Whether the sliders of the detail group can be seen. */
   detailOpen: boolean;
-}>({ view: FITTED, ratio: 1, hasMore: false, detailOpen: false });
+}>({ view: FITTED, fitted: { width: 0, height: 0 }, ratio: 1, hasMore: false, detailOpen: false });
 
 export type ZoomState = ReturnType<typeof zoom.get>;
 

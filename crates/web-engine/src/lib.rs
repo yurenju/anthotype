@@ -180,6 +180,12 @@ impl WebEngine {
         self.engine.load_chart().map_err(throw)
     }
 
+    /// Paints this mask of the parameters over what the canvas shows, or none.
+    #[wasm_bindgen(js_name = showMask)]
+    pub fn show_mask(&mut self, index: Option<usize>) {
+        self.engine.show_mask(index);
+    }
+
     /// `[width, height]` of what `present` draws.
     #[wasm_bindgen(js_name = outputSize)]
     pub fn output_size(&self, whole: bool) -> Result<Vec<u32>, JsValue> {
