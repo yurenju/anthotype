@@ -4,6 +4,7 @@ use crate::curve::{CURVE_SAMPLES, CurveTable, Curves};
 use crate::details::Details;
 use crate::gpu::Gpu;
 use crate::haze::Haze;
+use crate::masks::{self, GpuMask, GpuMasks, MASKS};
 use crate::params::Params;
 use crate::pass::Pass;
 use crate::stages::Stage;
@@ -31,6 +32,7 @@ pub(crate) struct DevelopSettings {
     /// Stops that the photo asks for, on top of the exposure in `params`.
     pub baseline_exposure: f64,
     pub params: Params,
+    pub masks: GpuMasks,
     pub has_tone_curve: bool,
 }
 
@@ -258,7 +260,13 @@ struct Uniforms {
     has_color_mix: u32,
     gray: f32,
     colored: f32,
-    unused: u32,
+    mask_count: u32,
+    edit_stops: f32,
+    shown_mask: i32,
+    unused: [u32; 2],
+    warmer: [f32; 4],
+    more_magenta: [f32; 4],
+    masks: [GpuMask; MASKS],
 }
 
 pub(crate) struct Develop {
@@ -307,6 +315,7 @@ impl Develop {
         let [hues, saturations, values] = look.table_size;
         let [columns, rows, steps] = look.local_gain_size;
         let [red, green, blue, smallest, largest] = look.local_gain_weights;
+        let [warmer, more_magenta] = masks::balance_for_gpu();
         let uniforms = Uniforms {
             rebalance: [r, g, b, 1.0],
             to_rec2020: gpu_rows(&settings.to_rec2020),
@@ -390,7 +399,13 @@ impl Develop {
             has_color_mix: (!params.color_mix.is_neutral()).into(),
             gray: GRAY as f32,
             colored: COLORED as f32,
-            unused: 0,
+            mask_count: settings.masks.count,
+            edit_stops: params.exposure as f32,
+            shown_mask: settings.masks.shown,
+            unused: [0; 2],
+            warmer,
+            more_magenta,
+            masks: settings.masks.masks,
         };
         let inputs = [
             preview,

@@ -1,7 +1,9 @@
 //! Pictures that are put together from parts, computed from all pixels of the
 //! photo. They have to be the same as one that is computed at once.
 
-use anthotype_engine::{Crop, Engine, Frame, FullSize, Params, Rgba8Image, View};
+use anthotype_engine::{
+    Crop, Engine, Frame, FullSize, Mask, MaskAmounts, MaskOp, MaskShape, Params, Rgba8Image, View,
+};
 use anthotype_frame::{ErrorCode, RawInfo, Rect};
 use anthotype_samples::Sample;
 use pollster::block_on;
@@ -64,6 +66,24 @@ fn wide_edits(crop: Option<Crop>) -> Params {
         dehaze: 80.0,
         contrast: 20.0,
         saturation: 10.0,
+        // With most of its line outside of many parts.
+        masks: vec![Mask {
+            id: "a".to_owned(),
+            number: 1,
+            enabled: true,
+            shapes: vec![MaskShape::Linear {
+                op: MaskOp::Add,
+                invert: false,
+                from: [0.3, 0.2],
+                to: [0.7, 0.8],
+            }],
+            amounts: MaskAmounts {
+                exposure: -1.0,
+                temperature: 40.0,
+                clarity: -60.0,
+                ..Default::default()
+            },
+        }],
         crop,
         ..Default::default()
     }

@@ -9,6 +9,7 @@ use crate::full_size::{FullSize, FullSizeTextures, Plan};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
+use crate::masks::GpuMasks;
 use crate::noise::Noise;
 use crate::params::{Params, WhiteBalance};
 use crate::prepare::{Prepare, Prepared, SensorRows, check_samples, scale, scaled_size};
@@ -75,12 +76,17 @@ impl Photo {
         }
     }
 
+    /// Size of the stored photo with all its pixels, and its EXIF orientation.
+    fn stored(&self) -> ((u32, u32), u8) {
+        match &self.raw {
+            Some(raw) => ((raw.crop.width, raw.crop.height), raw.orientation),
+            None => ((self.preview.width(), self.preview.height()), 1),
+        }
+    }
+
     fn picture(&self, crop: Option<&Crop>, framing: Framing) -> Result<Picture> {
         let preview = (self.preview.width(), self.preview.height());
-        let (photo, orientation) = match &self.raw {
-            Some(raw) => ((raw.crop.width, raw.crop.height), raw.orientation),
-            None => (preview, 1),
-        };
+        let (photo, orientation) = self.stored();
         Picture::new(preview, photo, orientation, crop, framing)
     }
 
@@ -98,6 +104,8 @@ impl Photo {
     }
 
     fn settings_for(&self, params: &Params, picture: Picture) -> Result<DevelopSettings> {
+        let (size, orientation) = self.stored();
+        let masks = GpuMasks::new(&params.masks, size, orientation);
         let Some(raw) = &self.raw else {
             return Ok(DevelopSettings {
                 rebalance: [1.0; 3],
@@ -110,6 +118,7 @@ impl Photo {
                     sharpen: 0.0,
                     ..params.clone()
                 },
+                masks,
                 has_tone_curve: false,
             });
         };
@@ -128,6 +137,7 @@ impl Photo {
                 picture,
                 baseline_exposure: raw.baseline_exposure,
                 params: params.clone(),
+                masks,
                 has_tone_curve: true,
             })
         });
@@ -155,6 +165,8 @@ pub struct Engine {
     screen: Option<Screen>,
     photo: Option<Photo>,
     params: Params,
+    /// Index of the mask that is painted over what the screen shows.
+    shown_mask: Option<usize>,
     /// The histogram that is on its way back from the GPU.
     histogram: Option<Readback>,
     /// The same for the place whose tones someone wants to know.
@@ -197,6 +209,7 @@ impl Engine {
             screen,
             photo: None,
             params: Params::default(),
+            shown_mask: None,
             histogram: None,
             pick: None,
             color_pick: None,
@@ -408,6 +421,12 @@ impl Engine {
         Ok(())
     }
 
+    /// Paints a mask of the parameters over what the screen shows, more where it
+    /// applies more. Nothing else that is drawn has it.
+    pub fn show_mask(&mut self, index: Option<usize>) {
+        self.shown_mask = index;
+    }
+
     /// Size of the drawn picture.
     pub fn output_size(&self, framing: Framing) -> Result<(u32, u32)> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
@@ -419,8 +438,9 @@ impl Engine {
     pub fn present(&mut self, framing: Framing) -> Result<()> {
         self.gpu.check()?;
         let size = self.output_size(framing)?;
+        let area = [0.0, 0.0, size.0 as f32, size.1 as f32];
         self.present_with(size, |engine, target| {
-            engine.draw(Stage::Curve, framing, target)
+            engine.draw_area(Stage::Curve, framing, area, engine.shown_mask, target)
         })
     }
 
@@ -471,7 +491,8 @@ impl Engine {
                 .on_smaller(scale(size, part.photo))
                 .moved(corner)
                 .aligned();
-            let settings = photo.settings_for(&self.params, picture)?;
+            let mut settings = photo.settings_for(&self.params, picture)?;
+            settings.masks.show(&self.params.masks, self.shown_mask);
             let sources = photo.sources(preview, fine, part, &self.curves);
             let region = if is_layer {
                 let Some(region) = picture.shows((part.area.width, part.area.height)) else {
@@ -558,7 +579,7 @@ impl Engine {
         }
     }
 
-    /// Draws a view and returns its pixels.
+    /// Draws a view like the screen shows it, and returns its pixels.
     pub async fn read_view(&mut self, view: View) -> Result<Rgba8Image> {
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         let format = TextureFormat::Rgba8Unorm;
@@ -756,7 +777,7 @@ impl Engine {
         let target = self
             .gpu
             .texture("pick", size, TextureFormat::Rgba16Float, usage)?;
-        self.draw_area(Stage::Display, Framing::Crop, area, &target)?;
+        self.draw_area(Stage::Display, Framing::Crop, area, None, &target)?;
         self.pick = Some(self.gpu.start_read(&target, size));
         Ok(())
     }
@@ -788,7 +809,7 @@ impl Engine {
             .gpu
             .texture("color pick", size, TextureFormat::Rgba16Float, usage)?;
         // Before the mix, so that an edit does not change which color it is.
-        self.draw_area(Stage::Saturation, Framing::Crop, area, &target)?;
+        self.draw_area(Stage::Saturation, Framing::Crop, area, None, &target)?;
         self.color_pick = Some(self.gpu.start_read(&target, size));
         Ok(())
     }
@@ -814,7 +835,7 @@ impl Engine {
     fn draw(&mut self, stage: Stage, framing: Framing, target: &wgpu::Texture) -> Result<()> {
         let (width, height) = self.output_size(framing)?;
         let area = [0.0, 0.0, width as f32, height as f32];
-        self.draw_area(stage, framing, area, target)
+        self.draw_area(stage, framing, area, None, target)
     }
 
     /// Fills the target with a part of the picture (x, y, width, height).
@@ -823,10 +844,12 @@ impl Engine {
         stage: Stage,
         framing: Framing,
         area: [f32; 4],
+        shown_mask: Option<usize>,
         target: &wgpu::Texture,
     ) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
-        let settings = photo.settings(&self.params, framing)?;
+        let mut settings = photo.settings(&self.params, framing)?;
+        settings.masks.show(&self.params.masks, shown_mask);
         self.develop.draw(
             &self.gpu,
             photo.sources(

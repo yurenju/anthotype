@@ -1,0 +1,319 @@
+//! Edits that only change a part of the photo. The parts are described by a few
+//! numbers and computed for every pixel, so that they look the same at every
+//! size.
+
+use crate::crop::Picture;
+use crate::params::{AMOUNT_RANGE, EXPOSURE_RANGE};
+use anthotype_frame::color::{self, Vec3};
+use anthotype_frame::{Error, ErrorCode, Result, temperature};
+use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
+
+/// Limits of the shader, which has room for as many. Never lower them: photos
+/// that were stored with more would not open anymore.
+pub const MASKS: usize = 16;
+
+/// A photo is 1 wide and high. Masks may reach out of it, but not without end.
+const PLACE_RANGE: RangeInclusive<f64> = -10.0..=10.0;
+/// Closer together, both ends of a gradient are the same place.
+const SMALLEST: f64 = 1e-4;
+
+/// What a temperature of 100 does: the photo becomes as much warmer as when the
+/// light is said to be bluer by this many mired. Compared with Lightroom.
+const TEMPERATURE_MIRED: f64 = 120.0;
+/// The same for the tint, in its unit for the whole photo.
+const TINT: f64 = 60.0;
+/// The light that both start from.
+const LIGHT: f64 = 5500.0;
+
+/// One set of edits, and where it applies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mask {
+    /// Only for the page, like the number, which is a part of its name.
+    pub id: String,
+    pub number: u32,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Exactly one, for now.
+    pub shapes: Vec<MaskShape>,
+    #[serde(default)]
+    pub amounts: MaskAmounts,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Places are on the photo after the orientation from the camera and before the
+/// crop, from 0 to 1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum MaskShape {
+    /// Applies fully before `from`, not at all behind `to`, and fades in between.
+    Linear {
+        #[serde(default)]
+        op: MaskOp,
+        /// Not possible yet.
+        #[serde(default)]
+        invert: bool,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MaskOp {
+    #[default]
+    Add,
+}
+
+/// On top of the edits of the whole photo. Overlapping masks add up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MaskAmounts {
+    /// Stops. All others are from -100 to 100.
+    pub exposure: f64,
+    pub contrast: f64,
+    pub highlights: f64,
+    pub shadows: f64,
+    pub whites: f64,
+    pub blacks: f64,
+    /// Positive is warmer than the rest of the photo.
+    pub temperature: f64,
+    /// Positive is more magenta.
+    pub tint: f64,
+    pub saturation: f64,
+    pub texture: f64,
+    pub clarity: f64,
+    pub dehaze: f64,
+}
+
+fn invalid(message: String) -> Error {
+    Error::new(ErrorCode::ParamsInvalid, "params", message)
+}
+
+/// Checks everything, and says which field is wrong.
+pub(crate) fn check(masks: &[Mask]) -> Result<()> {
+    if masks.len() > MASKS {
+        let count = masks.len();
+        return Err(invalid(format!(
+            "masks has {count}, expected up to {MASKS}"
+        )));
+    }
+    for (i, mask) in masks.iter().enumerate() {
+        let name = format!("masks[{i}]");
+        mask.amounts.check(&format!("{name}.amounts"))?;
+        let [shape] = mask.shapes.as_slice() else {
+            let count = mask.shapes.len();
+            return Err(invalid(format!("{name}.shapes has {count}, expected 1")));
+        };
+        shape.check(&format!("{name}.shapes[0]"))?;
+    }
+    Ok(())
+}
+
+fn check_range(name: &str, value: f64, range: &RangeInclusive<f64>) -> Result<()> {
+    if range.contains(&value) {
+        return Ok(());
+    }
+    let (min, max) = (range.start(), range.end());
+    Err(invalid(format!(
+        "{name} is {value}, expected {min} to {max}"
+    )))
+}
+
+impl MaskAmounts {
+    fn check(&self, name: &str) -> Result<()> {
+        check_range(&format!("{name}.exposure"), self.exposure, &EXPOSURE_RANGE)?;
+        for (field, amount) in [
+            ("contrast", self.contrast),
+            ("highlights", self.highlights),
+            ("shadows", self.shadows),
+            ("whites", self.whites),
+            ("blacks", self.blacks),
+            ("temperature", self.temperature),
+            ("tint", self.tint),
+            ("saturation", self.saturation),
+            ("texture", self.texture),
+            ("clarity", self.clarity),
+            ("dehaze", self.dehaze),
+        ] {
+            check_range(&format!("{name}.{field}"), amount, &AMOUNT_RANGE)?;
+        }
+        Ok(())
+    }
+}
+
+impl MaskShape {
+    fn check(&self, name: &str) -> Result<()> {
+        let check_place = |field: &str, place: &[f64; 2]| {
+            for (i, value) in place.iter().enumerate() {
+                check_range(&format!("{name}.{field}[{i}]"), *value, &PLACE_RANGE)?;
+            }
+            Ok(())
+        };
+        let Self::Linear {
+            invert, from, to, ..
+        } = self;
+        if *invert {
+            return Err(invalid(format!("{name}.invert is true, expected false")));
+        }
+        check_place("from", from)?;
+        check_place("to", to)?;
+        if (to[0] - from[0]).hypot(to[1] - from[1]) < SMALLEST {
+            return Err(invalid(format!("{name}.to is the same place as from")));
+        }
+        Ok(())
+    }
+}
+
+/// Same as in develop.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuMask {
+    along: [f32; 3],
+    unused: u32,
+    light: [f32; 4],
+    color: [f32; 4],
+    effects: [f32; 4],
+}
+
+/// The masks that are turned on. Those that are off are behind them, without edits,
+/// because the page can still ask where they are.
+#[derive(Clone)]
+pub(crate) struct GpuMasks {
+    pub count: u32,
+    /// The one that is painted over the picture, or -1.
+    pub shown: i32,
+    pub masks: [GpuMask; MASKS],
+}
+
+impl GpuMasks {
+    /// `photo` is the size of the stored photo and `orientation` the EXIF one.
+    pub fn new(masks: &[Mask], photo: (u32, u32), orientation: u8) -> Self {
+        let mut out = Self {
+            count: 0,
+            shown: -1,
+            masks: bytemuck::Zeroable::zeroed(),
+        };
+        let upright = Upright::new(photo, orientation);
+        let (on, off): (Vec<_>, Vec<_>) = masks.iter().partition(|mask| mask.enabled);
+        out.count = on.len() as u32;
+        for (place, mask) in out.masks.iter_mut().zip(on.into_iter().chain(off)) {
+            let amounts = if mask.enabled {
+                mask.amounts
+            } else {
+                MaskAmounts::default()
+            };
+            // `check` made sure that there is one.
+            let [shape] = mask.shapes.as_slice() else {
+                continue;
+            };
+            *place = amounts.for_gpu(shape.along(&upright));
+        }
+        out
+    }
+
+    /// Paints one of the masks that this was made from. Only call it once.
+    pub fn show(&mut self, masks: &[Mask], index: Option<usize>) {
+        let Some((i, mask)) = index.and_then(|i| Some((i, masks.get(i)?))) else {
+            return;
+        };
+        let same = |other: &&Mask| other.enabled == mask.enabled;
+        let place = masks[..i].iter().filter(same).count();
+        if mask.enabled {
+            self.shown = place as i32;
+        } else {
+            let end = self.count as usize;
+            self.masks[end] = self.masks[end + place];
+            self.shown = end as i32;
+            self.count += 1;
+        }
+    }
+}
+
+impl MaskAmounts {
+    fn for_gpu(&self, along: [f32; 3]) -> GpuMask {
+        let amounts = |v: [f64; 4]| v.map(|v| (v / 100.0) as f32);
+        let light = [self.contrast, self.highlights, self.shadows];
+        let [contrast, highlights, shadows] = light.map(|v| (v / 100.0) as f32);
+        GpuMask {
+            along,
+            unused: 0,
+            light: [self.exposure as f32, contrast, highlights, shadows],
+            color: amounts([self.whites, self.blacks, self.temperature, self.tint]),
+            effects: amounts([self.saturation, self.texture, self.clarity, self.dehaze]),
+        }
+    }
+}
+
+/// The photo as the user sees it before the crop. Lengths are shares of its long
+/// side, so that they are the same in both directions.
+struct Upright {
+    size: [f64; 2],
+    /// Rows of the matrix from a place in the stored photo, from 0 to 1.
+    from_stored: [Vec3; 2],
+}
+
+impl Upright {
+    fn new(photo: (u32, u32), orientation: u8) -> Self {
+        let long = f64::from(photo.0.max(photo.1));
+        let picture = Picture::upright(photo, orientation);
+        let row = |step: [f64; 2]| {
+            // The steps are at right angles, so their transpose is the way back.
+            let origin = picture.origin[0] * step[0] + picture.origin[1] * step[1];
+            [
+                step[0] * f64::from(photo.0) / long,
+                step[1] * f64::from(photo.1) / long,
+                -origin / long,
+            ]
+        };
+        Self {
+            size: [picture.size.0, picture.size.1].map(|v| f64::from(v) / long),
+            from_stored: [row(picture.step_x), row(picture.step_y)],
+        }
+    }
+
+    fn at(&self, place: [f64; 2]) -> [f64; 2] {
+        [place[0] * self.size[0], place[1] * self.size[1]]
+    }
+
+    /// Row for how far a place is from `start` in a direction.
+    fn row(&self, start: [f64; 2], direction: [f64; 2]) -> [f32; 3] {
+        let [x, y] = self.from_stored;
+        let mut row = [0, 1, 2].map(|i| x[i] * direction[0] + y[i] * direction[1]);
+        row[2] -= start[0] * direction[0] + start[1] * direction[1];
+        row.map(|v| v as f32)
+    }
+}
+
+impl MaskShape {
+    /// See `Mask` in develop.wgsl.
+    fn along(&self, photo: &Upright) -> [f32; 3] {
+        let Self::Linear { from, to, .. } = self;
+        let (from, to) = (photo.at(*from), photo.at(*to));
+        let (x, y) = (to[0] - from[0], to[1] - from[1]);
+        let length = x * x + y * y;
+        photo.row(from, [x / length, y / length])
+    }
+}
+
+/// Exponents of 2 for linear Rec.2020 that make a photo warmer and more magenta.
+/// Gray gets as much brighter or darker, which the shader takes back.
+pub(crate) fn balance_for_gpu() -> [[f32; 4]; 2] {
+    let white = |mired: f64, tint: f64| {
+        let xyz = color::xy_to_xyz(temperature::to_xy(1e6 / mired, tint));
+        color::apply(&color::xyz_to_rec2020(), xyz)
+    };
+    let from = white(1e6 / LIGHT, 0.0);
+    [
+        white(1e6 / LIGHT - TEMPERATURE_MIRED, 0.0),
+        white(1e6 / LIGHT, TINT),
+    ]
+    .map(|light| {
+        let [r, g, b] = [0, 1, 2].map(|i| (from[i] / light[i]).log2() as f32);
+        [r, g, b, 0.0]
+    })
+}

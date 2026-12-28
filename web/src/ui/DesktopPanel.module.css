@@ -6,7 +6,7 @@
 
 .modes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   margin-bottom: 12px;
 }
@@ -21,28 +21,4 @@
 
 .modes button[aria-pressed='true'] {
   color: var(--color-text);
-}
-
-.group {
-  border-top: 1px solid var(--color-line);
-  padding: 4px 0 8px;
-}
-
-.heading {
-  margin: 0;
-  font-size: var(--text-body);
-  font-weight: 600;
-}
-
-.trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0;
-  font-weight: 600;
-}
-
-.trigger svg {
-  color: var(--color-text-muted);
 }

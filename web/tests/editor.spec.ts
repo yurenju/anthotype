@@ -12,6 +12,8 @@ import {
   openMenu,
   readColors,
   samplePath,
+  screenColor,
+  slider,
   test,
   waitUntilIdle,
 } from './fixtures.ts';
@@ -221,6 +223,14 @@ test('photos look the same as on the command line', async ({ page, backend }, te
           [1, 0.95],
         ],
       },
+      masks: [
+        {
+          id: 'a',
+          number: 1,
+          shapes: [{ kind: 'linear', from: [0.2, 0.3], to: [0.9, 0.7] }],
+          amounts: { exposure: 0.8, temperature: -50, tint: 30, clarity: -40 },
+        },
+      ],
       crop: cropName ? CROPS[cropName] : null,
     } as const;
     const png = await page.evaluate(async (params) => {
@@ -340,11 +350,29 @@ test('losing the device in the middle of an action keeps the photo', async ({ pa
   });
 });
 
-test('an exported photo can be opened again', async ({ page, backend }) => {
+test('a mask that is dragged on the photo is also in the exported file', async ({
+  page,
+  backend,
+}) => {
   await open(page, backend);
   await choose(page, 'white-xy.dng');
-  await setParams(page, { exposure: 1 });
+  await page.getByRole('tab', { name: '遮罩' }).click();
+  await page.getByRole('button', { name: '新增線性' }).click();
+  const box = await page.locator('#view canvas').boundingBox();
+  if (!box) throw new Error('no photo');
+  const at = (x: number, y: number) => ({ x: box.x + x * box.width, y: box.y + y * box.height });
+  // It fades from 0.2 to 0.56 of the height. The lower end goes to the top, so
+  // that the mask applies to everything below 0.2 instead.
+  await drag(page, at(0.5, 0.56), 0, -0.53 * box.height);
+  // Red covers up to 0.55 of the gray 160 there, and nothing at the top.
+  const covered = at((GRAY[0] + 0.5) / 96, (GRAY[1] + 0.5) / 64);
+  await expect.poll(() => screenColor(page, covered)).toBeGreaterThan(195);
+  await (await slider(page, '曝光')).focus();
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight');
+  // One stop more is 218, and the red is gone.
+  await expect.poll(async () => Math.abs((await screenColor(page, covered)) - 218)).toBeLessThan(2);
   const expected = await gray(page);
+  for (const value of expected) expect(Math.abs(value - 218)).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: '匯出' }).click();
   await expect(page.getByRole('radio', { name: '長邊 2048' })).toBeDisabled();
   const downloading = page.waitForEvent('download');

@@ -43,7 +43,7 @@ test('steps that this version does not fully know are not read', () => {
   const { params } = three.steps[1] as (typeof three.steps)[number];
   assert.equal(readHistory({ ...three, branches: [] }), null);
   assert.equal(readHistory({ ...three, steps: [{ ...first, at: 1 }, ...rest] }), null);
-  const newer = { name: 'new', params: { ...params, masks: [] } };
+  const newer = { name: 'new', params: { ...params, grain: 5 } };
   // Also when it was undone.
   assert.equal(readHistory({ steps: [first, newer], current: 0 }), null);
 });

@@ -1,0 +1,175 @@
+.thumbnail {
+  flex: none;
+  border-radius: 3px;
+}
+
+.off {
+  opacity: 0.5;
+}
+
+.add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  background: var(--color-selected);
+}
+
+.hint {
+  margin: 0 0 12px;
+  color: var(--color-text-muted);
+}
+
+/* One below the other, on a wide screen. */
+.list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  gap: 4px;
+}
+
+.row button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  color: var(--color-text-muted);
+}
+
+.row button:first-child {
+  flex: 1;
+  justify-content: start;
+}
+
+.row button[aria-pressed='true'],
+.tool[aria-pressed='true'],
+.show[aria-pressed='true'] {
+  color: var(--color-text);
+}
+
+.tools {
+  display: flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+/* An icon with its name below. */
+.tool {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  place-items: center;
+  align-content: center;
+  min-height: 52px;
+  padding: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: 1;
+}
+
+/* Everything below is for a phone. */
+.empty {
+  display: grid;
+  gap: 12px;
+  padding: 16px 16px 20px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.empty p {
+  margin: 0;
+}
+
+.empty .add {
+  color: var(--color-text);
+}
+
+.head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 48px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+}
+
+.head h2 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.head small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.head button {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-left: -8px;
+  padding: 0 8px;
+  color: var(--color-text-muted);
+}
+
+.head .show {
+  margin-left: auto;
+}
+
+.head .show[aria-pressed='true'] {
+  color: var(--color-text);
+}
+
+.cards {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 0;
+  padding: 4px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left));
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.cards button {
+  display: grid;
+  gap: 4px;
+  place-items: center;
+  align-content: center;
+  width: 92px;
+  height: 108px;
+  padding: 4px;
+  background: var(--color-selected);
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.cards small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+/* As high as the sliders in the other tabs, or the photo would move. */
+.range {
+  height: 144px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+}
+
+.range p {
+  margin: 20px 0 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* Base UI keeps the last tab for one more frame, which would move the photo. */
+.mask [data-ending-style] {
+  display: none;
+}

@@ -1,7 +1,7 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { UpdateMeter } from './meter.ts';
-import { completeMix, type CurvePoint } from './params.ts';
+import { completeAmounts, completeMix, type CurvePoint, type Mask, MOST_MASKS } from './params.ts';
 import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
@@ -42,6 +42,24 @@ const bent = (by: number): CurvePoint[] => [
   [0.5, 0.5 + by],
   [1, 1],
 ];
+
+/** As many masks as there can be, side by side, with something in every slider. */
+const manyMasks = (wave: (speed: number) => number): Mask[] =>
+  Array.from({ length: MOST_MASKS }, (_, i) => {
+    const amount = Math.round(40 * wave(0.4 + i / 20));
+    const x = i / MOST_MASKS;
+    return {
+      id: `${i}`,
+      number: i + 1,
+      enabled: true,
+      shapes: [{ op: 'add', invert: false, kind: 'linear', from: [x, 0.2], to: [x + 0.1, 0.8] }],
+      amounts: completeAmounts({
+        ...{ exposure: amount / 100, contrast: amount, highlights: amount, shadows: -amount },
+        ...{ whites: amount, blacks: -amount, temperature: amount, tint: -amount },
+        ...{ saturation: amount, texture: -amount, clarity: amount, dehaze: -amount },
+      }),
+    };
+  });
 
 /** Changes the parameters on every frame and saves the progress. */
 async function runSoak(
@@ -142,6 +160,7 @@ async function runSoak(
         green: bent(0.05 * wave(0.35)),
         blue: bent(0.05 * wave(0.45)),
       },
+      masks: manyMasks(wave),
       crop: before.params.crop,
     });
     if (now - partStart >= WINDOW_MS) {

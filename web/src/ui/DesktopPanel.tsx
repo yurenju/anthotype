@@ -1,66 +1,82 @@
-import { Collapsible } from '@base-ui/react/collapsible';
-import { ChevronDown, ChevronUp, Crop, SlidersVertical } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { CircleDashed, Crop, SlidersVertical } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, exporter, useEditor } from '../app.ts';
 import { useDetailOpen } from '../zoom.ts';
 import { ColorMixPanel } from './ColorMix.tsx';
 import { DesktopCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
+import { Group } from './Group.tsx';
 import { HistogramChart } from './HistogramChart.tsx';
 import { ICON } from './icon.ts';
+import { DesktopMaskPanel } from './MaskPanel.tsx';
 import { Slider } from './Slider.tsx';
 import styles from './DesktopPanel.module.css';
 
+type Mode = 'adjust' | 'mask' | 'crop';
+
+function open(mode: Mode): void {
+  editor.setCropping(mode === 'crop');
+  editor.setMasking(mode === 'mask');
+}
+
 export function DesktopPanel() {
   const cropping = useEditor((state) => state.cropping);
+  const masking = useEditor((state) => state.masking);
+  const isOpen = !cropping && !masking;
   return (
     <aside className={styles.panel} aria-label="調整">
-      <ModeSwitch cropping={cropping} />
+      <ModeSwitch mode={cropping ? 'crop' : masking ? 'mask' : 'adjust'} />
       <HistogramChart />
       {cropping && <DesktopCropPanel />}
+      {masking && <DesktopMaskPanel />}
       {/* Only hidden, so that closed groups stay closed. */}
-      <div hidden={cropping}>
-        <Adjustments cropping={cropping} />
+      <div hidden={!isOpen}>
+        <Adjustments isOpen={isOpen} />
       </div>
     </aside>
   );
 }
 
-function ModeSwitch({ cropping }: { cropping: boolean }) {
+const MODES = [
+  { id: 'adjust', label: '調整', key: null, Icon: SlidersVertical },
+  { id: 'mask', label: '遮罩', key: 'm', Icon: CircleDashed },
+  { id: 'crop', label: '裁切', key: 'r', Icon: Crop },
+] as const;
+
+function ModeSwitch({ mode }: { mode: Mode }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'r' || event.repeat) return;
-      if (exporter.isOpen) return;
+      const pressed = MODES.find(({ key }) => key === event.key.toLowerCase());
+      if (!pressed || event.repeat || exporter.isOpen) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if ((event.target as Element).closest('input, textarea')) return;
-      editor.setCropping(!editor.state.cropping);
+      open(pressed.id === mode ? 'adjust' : pressed.id);
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [mode]);
   return (
     <div className={styles.modes} role="group" aria-label="面板">
-      <button type="button" aria-pressed={!cropping} onClick={() => editor.setCropping(false)}>
-        <SlidersVertical {...ICON} />
-        調整
-      </button>
-      <button
-        type="button"
-        title="裁切（R）"
-        aria-pressed={cropping}
-        onClick={() => editor.setCropping(true)}
-      >
-        <Crop {...ICON} />
-        裁切
-      </button>
+      {MODES.map(({ id, label, key, Icon }) => (
+        <button
+          key={id}
+          type="button"
+          title={key ? `${label}（${key.toUpperCase()}）` : undefined}
+          aria-pressed={id === mode}
+          onClick={() => open(id)}
+        >
+          <Icon {...ICON} />
+          {label}
+        </button>
+      ))}
     </div>
   );
 }
 
-function Adjustments({ cropping }: { cropping: boolean }) {
+function Adjustments({ isOpen }: { isOpen: boolean }) {
   const [isDetailOpen, setDetailOpen] = useState(true);
-  useDetailOpen(isDetailOpen && !cropping);
+  useDetailOpen(isDetailOpen && isOpen);
   return (
     <>
       <Group title="亮度">
@@ -73,7 +89,7 @@ function Adjustments({ cropping }: { cropping: boolean }) {
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
         {/* Not kept either, like the curve. */}
-        {!cropping && <ColorMixPanel />}
+        {isOpen && <ColorMixPanel />}
       </Group>
       <Group title="效果">
         {EFFECTS.map((adjustment) => (
@@ -87,37 +103,8 @@ function Adjustments({ cropping }: { cropping: boolean }) {
       </Group>
       <Group title="曲線">
         {/* Not kept, because dragging on the photo depends on it being open. */}
-        {!cropping && <CurvePanel />}
+        {isOpen && <CurvePanel />}
       </Group>
     </>
-  );
-}
-
-interface GroupProps {
-  title: string;
-  onOpenChange?: (open: boolean) => void;
-  children: ReactNode;
-}
-
-function Group({ title, onOpenChange, children }: GroupProps) {
-  const [open, setOpen] = useState(true);
-  const Chevron = open ? ChevronUp : ChevronDown;
-  return (
-    <Collapsible.Root
-      render={<section aria-label={title} />}
-      className={styles.group}
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        onOpenChange?.(next);
-      }}
-    >
-      <h2 className={styles.heading}>
-        <Collapsible.Trigger className={styles.trigger} title={open ? '收合' : '展開'}>
-          {title} <Chevron {...ICON} />
-        </Collapsible.Trigger>
-      </h2>
-      <Collapsible.Panel>{children}</Collapsible.Panel>
-    </Collapsible.Root>
   );
 }
