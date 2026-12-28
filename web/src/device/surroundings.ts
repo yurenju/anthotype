@@ -2,7 +2,7 @@
 // because unit tests replace all of it.
 import { edited } from '../copies.ts';
 import { measureSpace } from '../import/space.ts';
-import { clock, createHold } from '../page.ts';
+import { clock, createHold, onHide } from '../page.ts';
 import { averageOf, digest, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
 import type { Look } from '../sync/look.ts';
 import { openPictures } from '../sync/pictures.ts';
@@ -106,10 +106,7 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
     await navigator.storage.persist?.().catch(() => false);
   },
   holdPage: createHold(),
-  onHide: (work) =>
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') work();
-    }),
+  onHide,
   address: {
     history,
     location,

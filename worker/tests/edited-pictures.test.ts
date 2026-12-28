@@ -40,7 +40,7 @@ beforeEach(async () => {
 });
 
 /** These are all steps now. */
-async function store(ids: string, current = ids.length - 1): Promise<void> {
+async function store(ids: string, current = ids.length - 1): Promise<StoredEdits> {
   const write = crypto.randomUUID();
   const body: SendEdits = {
     ...{ write, after: last, keep: 0, ids: ids.split(''), current, editedAt: EVENING },
@@ -51,8 +51,8 @@ async function store(ids: string, current = ids.length - 1): Promise<void> {
     body: JSON.stringify(body),
     headers: { 'content-type': 'application/json' },
   });
-  await read<StoredEdits>(response);
   last = write;
+  return read<StoredEdits>(response);
 }
 const sendPreview = async (image: Uint8Array) =>
   read<StoredImage>(await put(`${editsPath(hash)}/preview?hash=${await sha256(image)}`, image));
@@ -74,6 +74,12 @@ const nameOf = async (size: number, seed: number) =>
 const inList = async () => (await device.list()).find(([id]) => id === photo);
 const originalRow = () => [photo, EVENING, 1500, 1, before.thumbnail, 1];
 const statusOf = async (path: string) => (await device.request(path)).status;
+
+test('a device that sends steps hears which one the library shows', async () => {
+  expect(await store('oa')).toMatchObject({ revision: 1, pictured: null });
+  await read(await show('a', 2));
+  expect(await store('oab')).toMatchObject({ revision: 2, pictured: 'a' });
+});
 
 test('the library shows the edits, and the images of the original stay', async () => {
   await store('oa');

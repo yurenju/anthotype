@@ -63,7 +63,9 @@ export class SyncedTab {
       },
       onReturn: (work) => (this.comeBack = work),
       pictures: machine.picturesFor(tab),
-      onPicture: () => void this.arrived++,
+      onPicture: () => {
+        this.arrived++;
+      },
       isHidden: () => this.isHidden,
       onHide: (work) => (this.#onHide = work),
     });

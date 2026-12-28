@@ -59,7 +59,7 @@ const REST_MS = 5 * SECOND;
 const MAX_CONFLICTS = 5;
 
 /** These say that a picture is not worth another try. */
-const REFUSED = new Set<ErrorCode>(['REQUEST_INVALID', 'REQUEST_TOO_LARGE']);
+const REFUSED = new Set<ErrorCode>(['REQUEST_INVALID', 'REQUEST_TOO_LARGE', 'FILE_UNKNOWN']);
 /** These say that nothing gets through, whichever photo it is. */
 const TROUBLE = new Set<ErrorCode>(['OFFLINE', 'CLOUD_UNAVAILABLE', 'LOGIN_REQUIRED', 'NOT_FOUND']);
 
@@ -99,6 +99,8 @@ export interface SyncSurroundings {
 /** The page with the photo that someone edits, see `DevicePhotos`. */
 export interface OpenEdits {
   openId(): string | null;
+  /** Another device has gone on with it, so the library should not show the picture of this one. */
+  dropLook(id: string): void;
   /** Someone is done with a photo for now. */
   onLeave(listener: (id: string) => void): void;
   /** Waits until nobody is in the middle of something. */
@@ -134,7 +136,10 @@ export class Syncer {
   #cancelTimer: () => void = () => {};
   #isSending = false;
   #hasNewPicture = false;
+  /** With 0 tries, it waits until someone rests, and otherwise after a failure. */
   readonly #pictureWaits = new Map<string, Wait>();
+  /** After a failure that concerns all pictures. The steps do not wait for it. */
+  #allPicturesWait: Wait = { tries: 0, until: 0 };
   #cancelPictureTimer: () => void = () => {};
   #lastLook = 0;
 
@@ -158,6 +163,7 @@ export class Syncer {
     pictures.onWrite(() => void this.#sendPictures());
     onHide(() => {
       this.#pictureWaits.clear();
+      this.#allPicturesWait = { tries: 0, until: 0 };
       void this.#sendPictures();
     });
     channel.listen((message) => this.#hear(message));
@@ -185,6 +191,7 @@ export class Syncer {
   #wake(): void {
     this.#waits.clear();
     this.#pictureWaits.clear();
+    this.#allPicturesWait = { tries: 0, until: 0 };
     this.#allWait = { tries: 0, until: 0 };
     this.#checkWait = { tries: 0, until: 0 };
     void this.#run();
@@ -386,8 +393,9 @@ export class Syncer {
     const { clock } = this.#around;
     const now = clock.now();
     const times = [...this.#pictureWaits.values()].map(({ until }) => until);
-    const next = Math.max(this.#allWait.until, Math.min(...times));
-    if (next === Number.POSITIVE_INFINITY) return;
+    // Without such times, all of them wait for the same.
+    const first = times.length ? Math.min(...times) : now;
+    const next = Math.max(this.#allWait.until, this.#allPicturesWait.until, first);
     this.#cancelPictureTimer = clock.after(
       Math.max(0, next - now),
       () => void this.#sendPictures(),
@@ -406,7 +414,7 @@ export class Syncer {
     for (const id of listed.value) {
       const now = clock.now();
       if (!this.#isLeader) return false;
-      if (this.#allWait.until > now) return true;
+      if (Math.max(this.#allWait.until, this.#allPicturesWait.until) > now) return true;
       const wait = this.#pictureWaits.get(id);
       if (wait && wait.until > now) {
         isWaiting = true;
@@ -425,18 +433,19 @@ export class Syncer {
       // For another step, there may never be one. It can still become the current one again.
       if (!isSynced(photo.value) || !sync?.write || sync.ids[sync.current] !== step) {
         this.#pictureWaits.delete(id);
+        if (isSynced(photo.value)) this.#edits?.dropLook(id);
         continue;
       }
       const rested = madeAt + REST_MS;
       const isOpen = this.#edits?.openId() === id;
-      if (!wait && !isOriginal && isOpen && !isHidden() && rested > now) {
+      if (!wait?.tries && !isOriginal && isOpen && !isHidden() && rested > now) {
         this.#pictureWaits.set(id, { tries: 0, until: rested });
         isWaiting = true;
         continue;
       }
       const sent = await trySendPicture(this.#around.send, id, picture.value);
       if (sent.ok) {
-        this.#succeeded();
+        this.#allPicturesWait = { tries: 0, until: 0 };
         const known = await records.tryChange(id, 'photo', ({ photo }) =>
           photo?.sync
             ? {
@@ -458,7 +467,8 @@ export class Syncer {
       }
       isWaiting = true;
       if (TROUBLE.has(code)) {
-        this.#failed(null, sent.error);
+        console.warn(sent.error);
+        this.#allPicturesWait = this.#after(this.#allPicturesWait, 2 * SECOND);
         return true;
       }
       console.warn(sent.error);
@@ -547,12 +557,16 @@ export class Syncer {
   }
 
   /** The cloud has it. In the meantime, there may be more steps. */
-  #tryFinish(id: string, write: string, { revision, library }: StoredEdits): Promise<Result<null>> {
+  #tryFinish(
+    id: string,
+    write: string,
+    { revision, library, pictured }: StoredEdits,
+  ): Promise<Result<null>> {
     return this.#around.records.tryChange(id, 'photo', ({ photo }) => {
       const { sync } = photo ?? {};
       if (!photo || !sync?.sending || sync.sending.write !== write) return { result: null };
       const { sending } = sync;
-      const next: SyncState = { ...sync, ...sending, revision, library, sending: null };
+      const next: SyncState = { ...sync, ...sending, revision, library, pictured, sending: null };
       return { result: null, change: { photo: { ...photo, sync: next } } };
     });
   }

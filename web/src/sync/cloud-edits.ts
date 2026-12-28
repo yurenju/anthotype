@@ -44,7 +44,7 @@ export async function tryFetchEdits(
       if (batch.value.write !== first.write) break;
       steps.push(...batch.value.steps);
       if (batch.value.more) continue;
-      const { library, revision, write, current, editedAt, pictured = null } = first;
+      const { library, revision, write, current, editedAt, pictured } = first;
       if (!write || steps.length === 0) {
         return ok({ library, revision, write, history: null, editedAt, pictured });
       }

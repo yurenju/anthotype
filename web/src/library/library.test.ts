@@ -243,6 +243,20 @@ test('a picture that arrives late does not replace a newer one of this tab', asy
   assert.equal(thumbnailOf(library, 2), pathOf(2, nameOf(lookOf(3).thumbnail)));
 });
 
+test('an edited photo that the list does not have yet stays the way it is here', async () => {
+  const library = visit();
+  library.showLook(idOf(2), { ...lookOf(2), isOriginal: false });
+  photos = photos.map((photo) => (photo[0] === idOf(2) ? editedRow(2, 1) : photo));
+  await library.start();
+  await settle();
+  assert.match(thumbnailOf(library, 2) ?? '', /^blob:/);
+  await change(editedRow(2, 2));
+  assert.equal(library.state.looks.size, 0);
+  library.showLook(idOf(2), { ...lookOf(3), isOriginal: false });
+  library.showLook(idOf(2), null);
+  assert.equal(thumbnailOf(library, 2), pathOf(2, nameOf(lookOf(2).thumbnail)));
+});
+
 test('without its edits, a photo has its first thumbnail again', async () => {
   const library = visit();
   await library.start();

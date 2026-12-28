@@ -75,6 +75,8 @@ export interface StoredEdits {
   revision: number;
   /** Another one when someone has put back an older copy of the database. */
   library: string;
+  /** As in `EditsBatch`. Another device may have sent a picture in the meantime. */
+  pictured: string | null;
 }
 
 /**

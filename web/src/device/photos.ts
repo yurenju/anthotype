@@ -65,9 +65,9 @@ export interface DeviceSurroundings {
   /** For the library. */
   pictures: Pictures;
   /** Has to read the canvas before it returns. */
-  drawLook(canvas: HTMLCanvasElement): Promise<Look>;
-  /** The library shows it from now on, without waiting for the cloud. */
-  showLook(id: string, look: ShownLook): void;
+  drawLook: (canvas: HTMLCanvasElement) => Promise<Look>;
+  /** The library shows it from now on, without waiting for the cloud. Null: what the cloud says. */
+  showLook: (id: string, look: ShownLook | null) => void;
   /** Asks the browser not to clean up what is stored here. */
   persist: () => Promise<void>;
   /** Whether the browser has to ask before it closes the page. */
@@ -1180,6 +1180,7 @@ export class DevicePhotos {
 
   /** The photo that only this tab may change now. */
   openId = (): string | null => this.#current?.photo?.id ?? null;
+  dropLook = (id: string): void => this.#around.showLook(id, null);
   onLeave = (listener: (id: string) => void): void => void (this.#onLeave = listener);
 
   /** Someone knows that another device has edited it too. */
@@ -1318,7 +1319,10 @@ export class DevicePhotos {
       // Files from elsewhere have no place in the library.
       if (!isLibrary && !sync?.write) return;
       const made = waiting.ok ? waiting.value : null;
-      if (made?.step === step.id || sync?.pictured === step.id) {
+      // Before the cloud has this step, it may still get the picture of another one.
+      const isInCloud =
+        sync?.pictured === step.id && !sync.sending && sync.ids[sync.current] === step.id;
+      if (made?.step === step.id || isInCloud) {
         if (current.latest === latest) current.pictured = step.id;
         if (made?.step === step.id) showLook(id, made);
         return;

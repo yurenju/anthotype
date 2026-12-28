@@ -117,6 +117,76 @@ test('a picture that cannot be sent holds up no step, and comes later', async ()
   assert.deepEqual(look(), shows(1));
 });
 
+test('a cloud that takes no pictures holds up no step, and gets them later', async () => {
+  const page = await edited(phone, 0.5);
+  let tries = 0;
+  const stop = cloud.override(SENT, () => {
+    tries++;
+    return refusal('CLOUD_UNAVAILABLE', 503);
+  });
+  await page.leave();
+  await settled();
+  assert.equal(tries, 1);
+  await page.open('a.dng', true);
+  await page.edit(1);
+  assert.equal(page.isSynced('a.dng'), true);
+  assert.equal(page.status.get().trouble, null);
+  await page.leave();
+  await phone.wait(60 * 60_000);
+  assert.ok(tries > 3 && tries < 20, `${tries} tries in an hour`);
+  stop();
+  await phone.wait(31 * 60_000);
+  assert.deepEqual(look(), shows(1));
+});
+
+test('while someone goes on, only the picture after the last step is sent', async () => {
+  const page = await edited(phone);
+  for (let step = 1; step <= 10; step++) {
+    await page.edit(step / 10);
+    await phone.wait(4000);
+  }
+  assert.equal(cloud.count(SENT), 0);
+  await phone.wait(5000);
+  assert.deepEqual(look(), shows(1));
+  assert.equal(cloud.count(SENT), 2);
+});
+
+test('back at an earlier step, the picture of the later one does not stay', async () => {
+  const page = await edited(phone, 0.5);
+  await phone.wait(10_000);
+  await page.edit(1);
+  // The answer gets lost, so the phone does not know that it has arrived.
+  const id = hashOf('a.dng');
+  const step = cloud.edits.get(id)?.ids[2];
+  const stop = cloud.override(/edits\/thumbnail/, () => {
+    Object.assign(cloud.edits.get(id) ?? {}, { pictured: step, look: shows(1) });
+    throw new TypeError('no answer');
+  });
+  await page.hide();
+  await settled();
+  stop();
+  assert.deepEqual(look(), shows(1));
+  await page.return();
+  page.tab.editor.goToStep(1);
+  await settled();
+  await phone.wait(20_000);
+  assert.deepEqual(look(), shows(0.5));
+});
+
+test('a picture that never arrived goes away when another device has reset the photo', async () => {
+  const page = await edited(phone, 0.5);
+  const stop = cloud.override(SENT, () => refusal('CLOUD_UNAVAILABLE', 503));
+  await page.leave();
+  await settled();
+  const other = await edited(computer);
+  other.tab.editor.goToStep(0);
+  await settled();
+  stop();
+  await phone.wait(60_000);
+  assert.deepEqual(page.tab.dropped, [hashOf('a.dng')]);
+  assert.equal(look(), null);
+});
+
 test('a picture that the cloud never takes is not sent again and again', async () => {
   let tries = 0;
   cloud.override(SENT, () => {

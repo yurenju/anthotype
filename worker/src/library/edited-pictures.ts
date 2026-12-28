@@ -5,8 +5,9 @@ import { isStepId } from '../../../shared/edits.ts';
 import type { StoredImage } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import type { AppContext } from '../app.ts';
+import type { Env } from '../env.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
-import { failure, invalid } from './failure.ts';
+import { failure, invalid, unknownFile } from './failure.ts';
 import { LIMITS, tryPutImage, tryReadNewImage, tryReadShape } from './images.ts';
 import { imageKey, tryStorage } from './storage.ts';
 import { isHash, toThousandths } from './validate.ts';
@@ -32,7 +33,6 @@ async function find(DB: D1Database, hash: string): Promise<Names | null> {
     .bind(hash)
     .first<Names>();
 }
-const unknown = () => failure('FILE_UNKNOWN', 'The library does not have this file.');
 
 /**
  * Previews are large, and someone may make many of them, so those that nobody
@@ -58,7 +58,7 @@ export async function tryStoreEditedPreview(
   const received = tryReadNewImage(c, LIMITS.preview);
   if (!received.ok) return received;
   const names = await find(c.env.DB, file);
-  if (!names) return unknown();
+  if (!names) return unknownFile();
   const stored = await tryPutImage(c.env.FILES, 'preview', names.photo, received.value);
   return stored.ok ? ok({ image: stored.value }) : stored;
 }
@@ -113,7 +113,7 @@ export async function tryShowEdits(c: AppContext, file: string): Promise<Result<
   const shape = tryReadShape(c);
   if (!shape.ok) return shape;
   const names = await find(c.env.DB, file);
-  if (!names) return unknown();
+  if (!names) return unknownFile();
   const stored = await tryPutImage(c.env.FILES, 'thumbnail', names.photo, received.value);
   if (!stored.ok) return stored;
   const { ratio, color } = shape.value;
@@ -126,5 +126,5 @@ export async function tryShowOriginal(c: AppContext, file: string): Promise<Resu
   const { step } = c.req.query();
   if (!isStepId(step)) return invalid('There is no step.');
   const names = await find(c.env.DB, file);
-  return names ? tryShow(c, file, names, step, NONE) : unknown();
+  return names ? tryShow(c, file, names, step, NONE) : unknownFile();
 }

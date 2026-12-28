@@ -184,10 +184,10 @@ D1 的 Time Travel 可以把資料庫還原到過去某個時間，免費方案�
 
 ```bash
 worker/node_modules/.bin/wrangler d1 time-travel restore anthotype --timestamp=2026-12-24T10:00:00Z
-worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000"
+worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000; UPDATE edits SET pictured = NULL, edited_thumbnail = NULL, edited_preview = NULL, edited_ratio = NULL, edited_color = NULL"
 ```
 
-第二行一定要做。它給圖庫新的編號，讓每台裝置重新下載清單。少了它，裝置可能漏掉新的照片，或留著已經不存在的照片。
+第二行一定要做。它給圖庫新的編號，讓每台裝置重新下載清單。少了它，裝置可能漏掉新的照片，或留著已經不存在的照片。它也讓修過的照片先顯示沒修過的樣子，因為當時的預覽圖可能已經換掉了。在有原檔的裝置再打開來修時，會重新做。
 
 R2 的檔案不會跟著還原。在那個時間之後匯入的照片，要重新匯入才會出現。
 

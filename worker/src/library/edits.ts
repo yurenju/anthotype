@@ -10,7 +10,7 @@ import {
 import { isTime } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
-import { failure, invalid } from './failure.ts';
+import { failure, invalid, unknownFile } from './failure.ts';
 import { isHash, isId, isInteger, isObject, type Unknown } from './validate.ts';
 
 /**
@@ -41,7 +41,6 @@ async function find(DB: D1Database, hash: string): Promise<EditsRow | null> {
     .bind(hash)
     .first<EditsRow>();
 }
-const unknown = () => failure('FILE_UNKNOWN', 'The library does not have this file.');
 const conflict = () => failure('EDITS_CONFLICT', 'Another device has written in the meantime.');
 
 /** JSON, because the Worker does not have the time to read all steps. */
@@ -53,7 +52,7 @@ export async function tryReadEdits(
 ): Promise<Result<string>> {
   if (!/^\d{1,6}$/.test(from)) return invalid('This is not a position.');
   const row = await find(DB, hash);
-  if (!row) return unknown();
+  if (!row) return unknownFile();
   const { library } = row;
   const answer = (batch: Omit<EditsBatch, 'steps' | 'library'>, steps: string) =>
     ok(`{"steps":${steps},${JSON.stringify({ library, ...batch }).slice(1)}`);
@@ -82,7 +81,7 @@ export async function tryReadEdits(
     ).bind(row.photo, Number(from), MAX_BATCH),
   ]);
   const now = edits?.results[0] as EditsRow | undefined;
-  if (!now) return unknown();
+  if (!now) return unknownFile();
   const [found] = (batch?.results ?? []) as { steps: string; amount: number }[];
   const { steps, amount } = found ?? { steps: '[]', amount: 0 };
   const { revision, write, current, edited_at: editedAt, pictured } = now;
@@ -130,7 +129,7 @@ export async function tryStageSteps(
   const { steps } = (body ?? {}) as Unknown<SendSteps>;
   if (!isSteps(steps)) return invalid('A step needs an id.');
   const row = await find(DB, hash);
-  if (!row) return unknown();
+  if (!row) return unknownFile();
   await DB.batch([prepareRow(DB, row.photo, hash), addSteps(DB, row.photo, steps)]);
   return ok({});
 }
@@ -150,14 +149,16 @@ export async function tryStoreEdits(
   if (!request.ok) return request;
   const { write, after, keep, ids, steps, current, editedAt } = request.value;
   const row = await find(DB, hash);
-  if (!row) return unknown();
+  if (!row) return unknownFile();
   // The answer to the first try got lost.
   const { library } = row;
-  if (row.write === write) return ok({ revision: row.revision ?? 0, library });
+  const answer = ({ revision, pictured }: Pick<EditsRow, 'revision' | 'pictured'>) =>
+    ok({ revision: revision ?? 0, library, pictured });
+  if (row.write === write) return answer(row);
   if (row.write !== after) return conflict();
   const { photo } = row;
   try {
-    await DB.batch([
+    const results = await DB.batch<EditsRow>([
       prepareRow(DB, photo, hash),
       // NULL stops the transaction when another write was faster.
       DB.prepare(
@@ -184,14 +185,16 @@ export async function tryStoreEdits(
       ).bind(photo, keep + ids.length),
       DB.prepare(nextChange('true')),
       DB.prepare(`UPDATE photos SET change = ${LAST_CHANGE} WHERE id = ?`).bind(photo),
+      DB.prepare('SELECT revision, pictured FROM edits WHERE photo_id = ?').bind(photo),
     ]);
+    const now = results.at(-1)?.results[0];
+    return now ? answer(now) : unknownFile();
   } catch (error) {
     const reason = stoppedAt(error);
     if (reason === 'steps') return failure('EDITS_INCOMPLETE', 'Some steps are missing.');
     if (reason !== 'revision') throw error;
     // It may have been the same request, sent twice.
     const now = await find(DB, hash);
-    return now?.write === write ? ok({ revision: now.revision ?? 0, library }) : conflict();
+    return now?.write === write ? answer(now) : conflict();
   }
-  return ok({ revision: (row.revision ?? 0) + 1, library });
 }

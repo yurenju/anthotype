@@ -71,7 +71,8 @@ interface Shown {
 interface OwnLook {
   look: Look;
   url: string;
-  before: Shown;
+  /** Null while the list does not have the photo. */
+  before: Shown | null;
   /** Thumbnails of this tab that came before it. The server may still get to them. */
   earlier: ReadonlySet<string>;
 }
@@ -126,11 +127,10 @@ const copyOf = (first: FirstBatch): SavedLibrary => ({
   list: PhotoList.empty.with(first.photos).save(),
 });
 
-const NOT_SHOWN: Shown = { thumbnail: null, edited: false };
-function shownIn(saved: SavedList, id: string): Shown {
+function shownIn(saved: SavedList, id: string): Shown | null {
   const list = PhotoList.restore(saved);
   const index = list.indexOf(id);
-  return index < 0 ? NOT_SHOWN : list.at(index);
+  return index < 0 ? null : list.at(index);
 }
 
 const toRow = (photo: LocalPhoto): PhotoRow => [
@@ -177,7 +177,8 @@ export class Library {
   /** Call it once. */
   async start(): Promise<void> {
     this.#around.onReturn(() => this.#returned());
-    this.#around.onOnline(() => void this.#reconnected());
+    // A request that still runs may be one that the old network has lost.
+    this.#around.onOnline(() => void this.refreshAgain());
     cloud.subscribe(() => {
       if (cloud.get().state === 'logged-in' && !this.state.list) void this.refresh();
     });
@@ -196,6 +197,12 @@ export class Library {
    */
   revisionOf = (id: string): number => this.#revisions.get(id) ?? 0;
 
+  /** Unlike `refresh`, it does not join a request that may be too old already. */
+  refreshAgain = async (): Promise<void> => {
+    await this.#refreshing;
+    await this.refresh();
+  };
+
   #returned(): void {
     // It may have been hours.
     this.store.set({ confirmed: false });
@@ -208,12 +215,6 @@ export class Library {
     } else {
       void this.refresh();
     }
-  }
-
-  async #reconnected(): Promise<void> {
-    // A request that still runs may be one that the old network has lost.
-    await this.#refreshing;
-    await this.refresh();
   }
 
   /** Fetches what is new. Only one at a time; a second call joins the first. */
@@ -344,20 +345,21 @@ export class Library {
 
   /**
    * Someone has just edited the photo here. The library shows it at once, and
-   * everyone else when it has arrived in the cloud.
+   * everyone else when it has arrived in the cloud. Null: what the server says.
    */
-  showLook(id: string, look: ShownLook): void {
+  showLook(id: string, look: ShownLook | null): void {
     const last = this.#looks.get(id);
-    if (look.isOriginal && this.#saved && !shownIn(this.#saved.list, id).edited) {
+    const now = this.#saved && shownIn(this.#saved.list, id);
+    if (!look || (look.isOriginal && now && !now.edited)) {
       this.#dropLook(id);
       this.#merge();
       return;
     }
     const earlier = new Set(last && [...last.earlier, nameOf(last.look.thumbnail)]);
-    const before = last?.before ?? (this.#saved && shownIn(this.#saved.list, id));
+    const before = last?.before ?? now;
     this.#dropLook(id);
     const url = URL.createObjectURL(look.thumbnail.blob);
-    this.#looks.set(id, { look, url, before: before ?? NOT_SHOWN, earlier });
+    this.#looks.set(id, { look, url, before, earlier });
     this.#merge();
   }
 
@@ -371,11 +373,13 @@ export class Library {
   #dropOldLooks(theirs: PhotoList): void {
     for (const [id, own] of this.#looks) {
       const now = shownIn(theirs.save(), id);
-      const { thumbnail, edited } = own.before;
-      if (!now.edited && !edited) continue;
-      if (now.edited === edited && now.thumbnail === thumbnail) continue;
+      if (!now) continue;
+      const hasArrived = now.edited && now.thumbnail === nameOf(own.look.thumbnail);
+      const { thumbnail, edited } = own.before ?? now;
+      const isAsBefore = now.edited === edited && (!edited || now.thumbnail === thumbnail);
       // Not the last one that this tab has sent.
-      if (now.edited && own.earlier.has(now.thumbnail ?? '')) own.before = now;
+      const isEarlier = now.edited && own.earlier.has(now.thumbnail ?? '');
+      if (!hasArrived && (isAsBefore || isEarlier)) own.before = now;
       else this.#dropLook(id);
     }
   }

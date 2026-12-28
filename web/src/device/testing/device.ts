@@ -96,6 +96,8 @@ export class Tab {
   bugs: unknown[] = [];
   /** What this tab has shown in the library, by the hash of the original. */
   looks: [id: string, look: ShownLook][] = [];
+  /** Then the library shows what the cloud says again. */
+  dropped: string[] = [];
   hide: () => void = () => {};
   /** What is not a step yet. */
   finishEdits: () => void = () => {};
@@ -264,7 +266,10 @@ export class Device {
         await this.beforeLook;
         return lookOf(screen?.shown?.params.exposure ?? 0);
       },
-      showLook: (id, look) => tab.looks.push([id, look]),
+      showLook: (id, look) => {
+        if (look) tab.looks.push([id, look]);
+        else tab.dropped.push(id);
+      },
       persist: async () => void (this.isPersistent = true),
       holdPage: (isHeld) => (tab.isHeld = isHeld),
       onHide: (work) => (tab.hide = work),

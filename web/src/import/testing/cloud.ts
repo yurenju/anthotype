@@ -204,9 +204,9 @@ export class FakeCloud {
   }
   #storeEdits(hash: string, { write, after, keep, ids, steps, ...to }: SendEdits): Response {
     const edits = this.#editsOf(hash);
-    const { revision, contents } = edits;
+    const { revision, contents, pictured } = edits;
     const library = this.libraryId;
-    if (edits.write === write) return Response.json({ revision, library });
+    if (edits.write === write) return Response.json({ revision, library, pictured });
     if (edits.write !== after) return refusal('EDITS_CONFLICT', 409);
     const all = new Map([...steps.map((step) => [step.id, step] as const), ...contents]);
     const next = [...edits.ids.slice(0, keep), ...ids];
@@ -220,7 +220,7 @@ export class FakeCloud {
       ids: next,
       contents: all,
     });
-    return Response.json({ revision: revision + 1, library });
+    return Response.json({ revision: revision + 1, library, pictured });
   }
 
   #setPicture(hash: string, kind: string, query: URLSearchParams, content: Uint8Array): Response {
