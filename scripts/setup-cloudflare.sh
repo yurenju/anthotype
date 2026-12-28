@@ -84,7 +84,7 @@ ask() { # variable, default or '', question, hint...
 }
 ask_secret() { # variable, question, hint...
   local _to="$1"; shift
-  question "$@" "貼上後畫面不會有變化，直接按 Enter。"; echo
+  question "$@" "貼上時畫面不會有變化，這是正常的，直接按 Enter。"; echo
   _read "$_to" "${BOLD}>${RESET} " -s
   ok "收到 $(printf %s "${!_to}" | wc -m | tr -d ' ') 個字"
 }
@@ -126,7 +126,7 @@ choose() { # variable, label or '', question, hint or '', 'value|text'...
 }
 
 # ── Shared functions ───────────────────────────────────────
-TITLES=() GUIDES=() CHECKS=() RESULTS=()
+TITLES=() GUIDES=() CHECKS=() INTROS=() RESULTS=()
 
 # Names everything that is missing at once.
 need() {
@@ -196,7 +196,10 @@ gh_has_var()    { gh_exists "actions/variables/$1" || { bad "GitHub 沒有 varia
 gh_secret()     { printf %s "$2" | gh secret set "$1" -R "$REPO" >/dev/null && ok "已存到 GitHub：$1"; }
 gh_var()        { gh variable set "$1" -R "$REPO" --body "$2" >/dev/null && ok "已存到 GitHub：$1"; }
 
-stage() { TITLES+=("$1"); GUIDES+=("$2"); CHECKS+=("$3"); RESULTS+=(''); } # title, function that guides, function that checks
+# The introduction says what the stage is for, to someone who does not know the words.
+stage() { # title, function that guides, function that checks, introduction
+  TITLES+=("$1"); GUIDES+=("$2"); CHECKS+=("$3"); INTROS+=("$4"); RESULTS+=('')
+}
 
 results() { # [number of stages]; one line for each stage that was done or left out
   local i
@@ -218,6 +221,7 @@ run_stages() { # [number of a stage to do again]
       clear_page
       [[ -z "$TTY" ]] || results "$i"
       heading "▸ $((i + 1))/$n · ${TITLES[i]}"
+      echo; say "${INTROS[i]//$'\n'/$'\n'  }"
       if "${GUIDES[i]}" && "${CHECKS[i]}"; then RESULTS[i]='done'; break; fi
       # Also keeps the error on the page until there is an answer.
       choose a '' "這一關還沒完成，要怎麼做？" '' 'r|重做這一關' 's|先略過' 'q|離開'
@@ -292,17 +296,17 @@ settings_guide() {
     'apac|亞太' 'oc|大洋洲' 'weur|西歐' 'eeur|東歐' 'wnam|北美西部' 'enam|北美東部'
 
   while :; do
-    ask name anthotype "要叫什麼名稱？" "Worker、資料庫和儲存空間都用這個名稱。"
+    ask name anthotype "取一個名稱" "Cloudflare 上的網站、資料庫和儲存空間都用它。"
     if [[ "$name" =~ $pattern ]]; then ok "名稱：${name}"; break; fi
     bad "這個名稱不能用" "3 到 50 個小寫英文、數字或 -，頭尾不能是 -。"
   done
 
   choose kind '' "網址要用哪一種？" "之後換網址，就要重新設定 passkey。" \
-    'w|Cloudflare 的 workers.dev' 'd|自己的網域'
+    'w|Cloudflare 送的 workers.dev 網址' 'd|自己的網域'
   DOMAIN=''
   if [[ "$kind" == d ]]; then
-    ask_domain "輸入你的網域" "選沒有用過的子網域，例如 photos.example.com。" \
-      "網域要先加進同一個 Cloudflare 帳號。"
+    ask_domain "輸入要給圖庫用的網址" "選還沒有用過的，例如 photos.example.com。" \
+      "example.com 要先加進同一個 Cloudflare 帳號。"
     echo
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
   else
@@ -365,7 +369,7 @@ choose_account() {
     step "在「Account Details」找到「Account ID」。"
     step "按旁邊的複製。"
     while :; do
-      ask ACCOUNT '' "把 Account ID 貼到這裡"
+      ask ACCOUNT '' "貼上 Account ID"
       [[ "$ACCOUNT" =~ ^[0-9a-f]{32}$ ]] && break
       bad "這不是 Account ID" "它有 32 個字，只有 0-9 和 a-f。"
     done
@@ -378,22 +382,22 @@ check_permissions() {
   local failed=0
   # 10007: allowed to ask, but there is no address below workers.dev yet.
   if cf GET "/accounts/$ACCOUNT/workers/subdomain" || [[ "$(field errors.0.code)" == 10007 ]]; then
-    ok "Workers 可以讀取"
+    ok "可以讀取網站程式（Workers）"
   else explain 'Workers Scripts'; failed=1; fi
-  if cf GET "/accounts/$ACCOUNT/d1/database"; then ok "D1 可以讀取"
+  if cf GET "/accounts/$ACCOUNT/d1/database"; then ok "可以讀取資料庫（D1）"
   else explain D1; failed=1; fi
   while ! cf GET "/accounts/$ACCOUNT/r2/buckets"; do
     if [[ "$(field errors.0.code)" == 10042 || "$(field errors.0.message)" == *'enable R2'* ]]; then
-      warn "還沒啟用 R2，照片會放在那裡" \
-        "每個月 10 GB 以內免費，超過會自動收費。" \
+      warn "還沒啟用 R2，它是 Cloudflare 存檔案的服務" \
+        "照片會放在那裡。每個月 10 GB 以內免費，超過會自動收費。" \
         "價格：https://developers.cloudflare.com/r2/pricing/"
       open_url 'https://dash.cloudflare.com/?to=/:account/r2/overview'
-      step "加上付款方式。"
-      step "完成 R2 的訂閱，不用建立 bucket。"
+      step "照畫面加上付款方式。"
+      step "完成 R2 的訂閱，之後的東西 script 會建立。"
       pause "訂閱完成後按 Enter"
     else explain 'Workers R2 Storage'; failed=1; break; fi
   done
-  (( failed )) || { ok "R2 可以讀取"; return 0; }
+  (( failed )) || { ok "可以讀取照片的儲存空間（R2）"; return 0; }
   echo
   hint "可以在網頁上修改這個 token 的權限，再貼一次，不用重建。"
   return 1
@@ -403,31 +407,38 @@ read_token() { # sets CF_TOKEN and ACCOUNT when the token can be used
   local token answer kind=plain
   CF_TOKEN=''
   has_domain && kind=domain
-  choose answer '' "GitHub 部署時要用 Cloudflare 的 token" \
-    "它也能刪掉照片，不要貼到對話或其他地方。" \
-    'n|打開網頁建立' 's|已經有了，直接貼上'
+  choose answer '' "已經有 token 了嗎？" "它也能刪掉照片，不要貼到對話或其他地方。" \
+    'n|還沒有，打開網頁建立' 's|有了，直接貼上'
   if [[ "$answer" == n ]]; then
     open_url "$(token_page "$kind")"
-    say '' "在打開的網頁上建立一個 token，它是讓 GitHub 部署用的密碼："
+    # The buttons are from developers.cloudflare.com/fundamentals/api/get-started/create-token/
     step "登入 Cloudflare，會看到建立 token 的表單。" "還沒有帳號就先註冊、驗證 email，再打開一次網址。"
-    step "看「Permissions」有沒有這幾列，沒有的就自己加：" ''
+    step "看「Policies」裡的權限，應該已經選好了。" "跟這張表一樣就不用動。「Edit」也可能寫成「Write」。" ''
     say '     Account   Workers Scripts      Edit' '     Account   D1                   Edit' \
       '     Account   Workers R2 Storage   Edit'
     [[ "$kind" == plain ]] || say '     Zone      Workers Routes       Edit' \
       '     Zone      Zone                 Read' '     Zone      DNS                  Read'
-    step "在「Account Resources」選你的帳號。"
-    [[ "$kind" == plain ]] || step "在「Zone Resources」選「Specific zone」，再選你的網域。"
-    step "按「Continue to summary」，再按「Create Token」。"
-    step "複製出現的 token，先存進密碼管理員。" "它只會顯示一次，之後可能還要用。"
+    # The link has to name accounts and zones, and only "all" is possible without their ids.
+    step "把帳號的範圍從「All accounts」改成你的帳號。" "一定要改，不然這把鑰匙能打開你所有的帳號。"
+    [[ "$kind" == plain ]] || step "把網域的範圍從「All zones」改成你的網域。" "例如 example.com，不是 photos.example.com。"
+    step "到期日維持「No expiration」，IP 不用限制。"
+    if [[ "$kind" == plain ]]; then
+      step "按「Continue to summary」，看「Permission policies」。" "還有「All accounts」的話，按「Back」回去改。"
+    else
+      step "按「Continue to summary」，看「Permission policies」。" "還有「All accounts」或「All zones」的話，按「Back」回去改。"
+    fi
+    step "沒問題就按「Create token」。"
+    step "複製 token，存進密碼管理員。" "它只會顯示一次，之後的關卡可能還要用。"
+    step "回到這裡貼上。"
   fi
   while :; do
-    ask_secret token "把 token 貼到這裡"
+    ask_secret token "貼上剛才建立的 token"
     if ! [[ "$token" =~ ^[A-Za-z0-9_-]{20,}$ ]]; then bad "這不像 token" "請再複製一次。"; continue; fi
     CF_TOKEN="$token"
     cf GET /user/tokens/verify && [[ "$(field result.status)" == active ]] && break
     CF_TOKEN=''
     if unreachable; then explain; return 1; fi
-    bad "Cloudflare 不接受這個 token" "請確認複製完整，而且是在「My Profile」建立的。"
+    bad "Cloudflare 不接受這個 token" "請確認複製完整，也要是 user token，不是 Account token。"
   done
   ok "token 有效"
   choose_account && check_permissions && return 0
@@ -452,7 +463,7 @@ token_ready() {
 check_domain() {
   local zone='' part name service types i
   if [[ -z "$DOMAIN" ]]; then
-    ask_domain "輸入你的網域" "要檢查它，但存在 GitHub 的讀不回來。"
+    ask_domain "再輸入一次圖庫的網址，例如 photos.example.com" "要檢查它，但存在 GitHub 的讀不回來。"
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
   fi
   part="$DOMAIN"
@@ -473,7 +484,7 @@ check_domain() {
   fi
   ok "網域在這個帳號裡"
   cf GET "/zones/$zone/workers/routes" || { explain 'Workers Routes'; return 1; }
-  ok "Workers Routes 可以讀取"
+  ok "可以讀取網址設定（Workers Routes）"
 
   name=$(worker_name)
   cf GET "/accounts/$ACCOUNT/workers/domains?hostname=$DOMAIN" || { explain 'Workers Scripts'; return 1; }
@@ -572,7 +583,7 @@ active_run() { # prints the id of a run that uses the settings and has not ended
 watch_run() { # id
   local state tries=0 errors=0 jobs shown=''
   echo
-  say "部署中，通常要十幾分鐘。進度也可以在這裡看："
+  say "部署中，通常要十幾分鐘。也可以在網頁看進度："
   say "https://github.com/$REPO/actions/runs/$1"
   hint "可以按 Ctrl-C 離開，再執行一次會接著等。"
   echo
@@ -581,7 +592,7 @@ watch_run() { # id
       errors=0
       jobs=$(gh api "repos/$REPO/actions/runs/$1/jobs?per_page=100" --jq \
         '"\([.jobs[] | select(.status == "completed")] | length)/\(.jobs | length)"') || jobs="$shown"
-      if [[ "$jobs" != "$shown" ]]; then say "完成的 job：${jobs}"; shown="$jobs"; fi
+      if [[ "$jobs" != "$shown" ]]; then say "完成的工作：${jobs}"; shown="$jobs"; fi
       [[ "$state" != completed* ]] || break
     else
       errors=$((errors + 1))
@@ -621,8 +632,7 @@ deploy_guide() {
     watch_run "$id"; return
   fi
   echo
-  say "會先在 GitHub 跑測試，通過後把 main 部署到 Cloudflare。"
-  hint "第一次會建立資料庫和 bucket。之後推到 main 都會自動部署。"
+  hint "會部署 ${REPO} 的 main 分支，第一次也會建立資料庫。"
   confirm "現在部署嗎？" || return 1
   before=$(runs 'branch=main&event=workflow_dispatch&per_page=1') || return 1
   gh api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" -f ref=main --silent || { bad "沒辦法開始執行"; return 1; }
@@ -728,7 +738,7 @@ passkey_guide() {
     step "用密碼管理員產生 32 個以上的英文和數字。"
     step "存起來，等一下在網站還要貼一次。"
     while :; do
-      ask_secret code "把設定碼貼到這裡"
+      ask_secret code "貼上剛才產生的設定碼"
       is_strong "$code" && break
       bad "這組設定碼不能用" "太容易猜，或有英文、數字、- 和 _ 以外的字。"
     done
@@ -740,7 +750,7 @@ passkey_guide() {
     explain 'Workers Scripts（Edit）'; return 1
   fi
   code=''
-  ok "已存到 Worker：SETUP_CODE"
+  ok "設定碼已經存到網站"
   hint "等網站換成新的設定碼。"
   # An older code that nobody used looks the same from outside.
   sleep 5
@@ -754,8 +764,9 @@ passkey_guide() {
   fi
 
   open_url "$ADDRESS"
-  step "貼上設定碼。"
-  step "按「建立 passkey」。"
+  step "在「設定碼」貼上（Ctrl+V 或 ⌘V）。"
+  step "按「建立 passkey」，照瀏覽器的指示做。"
+  step "看到圖庫之後，回到這裡。"
   while :; do
     choose answer '' "passkey 建立好了嗎？" "網站說設定碼不對的話，等一下再貼一次。" \
       'y|建立好了' 'n|還是不行，產生新的設定碼'
@@ -770,11 +781,21 @@ passkey_check() {
 }
 
 # ── Start ──────────────────────────────────────────────────
-stage '位置、名稱和網址' settings_guide settings_check
-stage 'Cloudflare 的 API token' token_guide token_check
-stage '部署' deploy_guide deploy_check
-stage '確認網站正常' site_guide site_check
-stage '設定碼和第一把 passkey' passkey_guide passkey_check
+stage '位置、名稱和網址' settings_guide settings_check \
+  '先決定照片放在哪裡、網站叫什麼。
+之後很難改，但不確定的話，用預設值就好。'
+stage 'Cloudflare 的 API token' token_guide token_check \
+  'token 像一把鑰匙，讓 GitHub 能替你部署到 Cloudflare。
+在網頁上建立它，再貼回這裡。'
+stage '部署' deploy_guide deploy_check \
+  '把 anthotype 裝到你的 Cloudflare 帳號。
+GitHub 會先跑測試，通過後自動安裝，你只要等。'
+stage '確認網站正常' site_guide site_check \
+  '看看網站打不打得開、能不能存資料。
+這一關不用你動手。'
+stage '設定碼和第一把 passkey' passkey_guide passkey_check \
+  'passkey 讓你用指紋、臉或裝置的密碼登入網站。
+設定碼用來證明網站是你的，建立第一把 passkey 時要貼上。'
 
 # A function is read completely before it runs, so that someone can replace this
 # file in the meantime.

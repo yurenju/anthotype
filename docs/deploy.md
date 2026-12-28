@@ -65,8 +65,8 @@ passkey 只能在建立時的網址使用。之後換網址就要重新註冊，
 
 GitHub Actions 用它代表你部署。
 
-1. 打開右上角的個人選單 →「My Profile」→「API Tokens」→「Create Token」。
-2. 選「Create Custom Token」的「Get started」。不要用現成的「Edit Cloudflare Workers」範本，它沒有 D1 的權限。
+1. 打開右上角的個人選單 →「Settings」→「User settings」→「API credentials」→「API tokens」→「Create token」。
+2. 在「Policies」選「Start from scratch」。不要用現成的「Edit Cloudflare Workers」範本，它沒有 D1 的權限。
 3. 名稱填 `anthotype deploy`，再加上這些權限：
 
    | 範圍 | 項目 | 權限 | 用途 |
@@ -77,8 +77,9 @@ GitHub Actions 用它代表你部署。
    | Zone | Workers Routes | Edit | 只有用自己的網域時才需要 |
 
    有些畫面把「Edit」寫成「Write」，意思相同。用 script 又有自己的網域時，還要「Zone」和「DNS」的 Read，用來檢查同名的 DNS 紀錄。
-4. 「Account Resources」只選這個帳號。用自己的網域時，「Zone Resources」選「Specific zone」和那個網域。
-5. 建立之後複製 token。它只會顯示一次。
+4. 帳號的範圍只選這個帳號，不要留在「All accounts」。用自己的網域時，網域的範圍也只選那一個，不要留在「All zones」。到期日維持「No expiration」，IP 不用限制。
+5. 按「Continue to summary」，在「Permission policies」確認沒有「All accounts」和「All zones」，有的話按「Back」回去改。
+6. 按「Create token」，然後複製 token。它只會顯示一次。
 
 這個 token 可以刪掉照片，所以不要貼到其他地方。如果外流，到同一頁把它刪掉，再建一個新的。
 
