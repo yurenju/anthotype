@@ -286,6 +286,9 @@ function createPasskeyAfterSetup({ world }: Setup) {
 
 const defaults = [ENTER, ENTER, ENTER];
 
+/** The number of stages that it left out, without the list at the end. */
+const done = (text: string) => text.split('設定完成')[0]!.match(/（已完成）/g)?.length;
+
 test('sets up everything, and has nothing left to do the next time', async (t) => {
   const setup = await setUp(t);
   createPasskeyAfterSetup(setup);
@@ -307,13 +310,15 @@ test('sets up everything, and has nothing left to do the next time', async (t) =
     ANTHOTYPE_LOCATION: 'apac',
   });
   assert.equal(world.runs.length, 1);
+  // Only a terminal gets colors and an empty page.
+  assert.ok(!text.includes('\x1b'));
   assert.equal(setup.copied(), world.setupCode);
   assert.equal(usableSetupCode(world.setupCode, 'https://photos.example'), world.setupCode);
   assert.match(text, /https:\/\/anthotype\.someone\.workers\.dev/);
 
   const again = await setup.run([ENTER]);
   assert.equal(again.code, 0, again.text);
-  assert.equal(again.text.match(/已經完成，略過/g)?.length, 5);
+  assert.equal(done(again.text), 5);
   assert.equal(world.runs.length, 1);
 
   // The output may end up in a chat, and other programs see the arguments.
@@ -353,7 +358,7 @@ test('an own domain is only taken from other DNS records after a yes', async (t)
   const setup = await setUp(t);
   const { world, run } = setup;
   world.dns = [{ type: 'A' }];
-  const domain = [ENTER, ENTER, 'https://photos.example.com', 'Photos.example.com'];
+  const domain = [ENTER, ENTER, '2', 'https://photos.example.com', 'Photos.example.com'];
   const first = await run([ENTER, ...domain, ENTER, TOKEN, 'n', 'q']);
   assert.match(first.text, /已經有 DNS 紀錄（A）/);
   assert.ok(!world.secrets.has('CLOUDFLARE_API_TOKEN'));
@@ -367,12 +372,12 @@ test('an own domain is only taken from other DNS records after a yes', async (t)
   // GitHub does not tell the domain, so it is asked again.
   const second = await run([ENTER, 's', TOKEN, 'photos.example.com', 'y', ENTER]);
   assert.equal(second.code, 0, second.text);
-  assert.match(second.text, /圖庫在 https:\/\/photos\.example\.com/);
+  assert.match(second.text, /你的圖庫：https:\/\/photos\.example\.com/);
 });
 
 test('a domain of another account is refused', async (t) => {
   const { world, run } = await setUp(t);
-  const { text } = await run([ENTER, ENTER, ENTER, 'photos.example.org', 's', TOKEN, 'q']);
+  const { text } = await run([ENTER, ENTER, ENTER, 'd', 'photos.example.org', 's', TOKEN, 'q']);
   assert.match(text, /找不到 photos\.example\.org/);
   assert.ok(!world.secrets.has('CLOUDFLARE_API_TOKEN'));
 });
@@ -391,11 +396,11 @@ test('only a run that deployed with the current settings counts', async (t) => {
   world.nextRun = { conclusion: 'success', deployed: 'success' };
   await run([ENTER, 'y', 'q']);
   const settled = await run([ENTER, 'q']);
-  assert.match(settled.text, /\[4\/5\]/);
+  assert.match(settled.text, /▸ 4\/5/);
 
   await run([ENTER, 'y', 'weur', ENTER, ENTER, 'n', 'q'], '1');
   const changed = await run([ENTER, 'n', 'q']);
-  assert.doesNotMatch(changed.text, /\[4\/5\]/);
+  assert.doesNotMatch(changed.text, /▸ 4\/5/);
 });
 
 test('one stage can be done again, also without a clipboard', async (t) => {
@@ -418,7 +423,7 @@ test('one stage can be done again, also without a clipboard', async (t) => {
   // A new run has no token, and GitHub does not give it back.
   const again = await run([ENTER, 'y', 's', TOKEN, other, ENTER], '5');
   assert.equal(again.code, 0, again.text);
-  assert.equal(again.text.match(/已經完成，略過/g)?.length, 4);
+  assert.equal(done(again.text), 4);
   assert.equal(world.setupCode, other);
   for (const secret of [TOKEN, code, other]) {
     assert.ok(!setup.everythingVisible().includes(secret));

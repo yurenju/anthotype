@@ -20,23 +20,47 @@ DEPLOY_STEP='Run pnpm deploy:cloudflare'
 # Shows messages also while a check runs without output.
 exec 3>&2
 
-# ── Shared functions ───────────────────────────────────────
-TITLES=() GUIDES=() CHECKS=() SKIPPED=()
-say()  { printf '  %s\n' "$*"; }
-ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
-bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; }
-die()  { bad "$*" >&3; exit 1; }
+# ── What it looks like ─────────────────────────────────────
+# One question at a time: bold question, gray hint, options, then `>` alone on
+# a line, and afterwards what was chosen. Codes for colors only on a terminal.
+TTY='' BOLD='' GRAY='' RED='' GREEN='' YELLOW='' BLUE='' RESET='' STEP=0
+if [[ -t 1 ]]; then
+  TTY=1
+  if [[ -z "${NO_COLOR:-}" ]]; then
+    BOLD=$'\033[1m' GRAY=$'\033[90m' RED=$'\033[31m' GREEN=$'\033[32m'
+    YELLOW=$'\033[33m' BLUE=$'\033[34m' RESET=$'\033[0m'
+  fi
+fi
 
-# Names everything that is missing at once.
-need() {
-  local c missing=''
-  for c in "$@"; do command -v "$c" >/dev/null || missing="${missing} $c"; done
-  [[ -z "$missing" ]] || die "請先安裝：${missing# }"
+# Keeps what was there before in the history of the terminal.
+clear_page() { [[ -z "$TTY" ]] || printf '\033[H\033[2J'; }
+heading()    { printf '\n  %s%s%s%s\n' "$BOLD" "$BLUE" "$1" "$RESET"; } # without an empty line below
+say()        { printf '  %s\n' "$@"; }
+hint()       { local _h; for _h in "$@"; do printf '  %s%s%s\n' "$GRAY" "$_h" "$RESET"; done; }
+ok()         { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
+# What happened, then what to do about it.
+bad()        { printf '\n  %s✗ %s%s\n' "$RED" "$1" "$RESET"; shift; (( $# == 0 )) || printf '    %s\n' "$@"; }
+# Costs money, replaces something or cannot be undone.
+warn()       { printf '\n  %s⚠ %s%s\n' "$YELLOW" "$1" "$RESET"; shift; (( $# == 0 )) || printf '    %s\n' "$@"; }
+die()        { bad "$@" >&3; exit 1; }
+# Something to do, in any order.
+action()     { printf '  %s•%s %s\n' "$BLUE" "$RESET" "$1"; }
+# Something to do in this order. Numbers start again after a question or a page.
+step()       { STEP=$((STEP + 1)); printf '\n  %s%d.%s %s\n' "$BLUE" "$STEP" "$RESET" "$1"; shift; (( $# == 0 )) || printf '     %s\n' "$@"; }
+question()   { STEP=0; printf '\n  %s%s%s\n' "$BOLD" "$1" "$RESET"; shift; (( $# == 0 )) || hint "$@"; }
+
+# Chinese characters have three bytes and two columns.
+width() {
+  local LC_ALL=C
+  local ascii="${1//[^ -~]/}"
+  echo $(( ${#ascii} + (${#1} - ${#ascii}) * 2 / 3 ))
 }
+pad() { printf '%s%*s' "$1" $(( $2 - $(width "$1") )) ''; } # text, columns
 
 # Always prints the address, for when no browser opens.
 open_url() {
-  say "↗ $1"
+  STEP=0
+  printf '\n  %s↗%s 打開瀏覽器，沒有打開就用這個網址：\n\n  %s\n' "$GREEN" "$RESET" "$1"
   if command -v wslview >/dev/null; then wslview "$1"
   elif command -v powershell.exe >/dev/null; then
     powershell.exe -NoProfile -Command "Start-Process '${1//\'/%27}'" </dev/null
@@ -47,15 +71,69 @@ open_url() {
 
 _read() { # variable, prompt, [-s]; removes spaces and \r around what was pasted
   local _v=""
-  read -r ${3:-} -p "  $2 " _v || { echo; bad "沒有輸入，結束"; exit 1; }
+  read -r ${3:-} -p "  $2" _v || { echo; bad "沒有輸入，結束"; exit 1; }
   [[ -z "${3:-}" ]] || echo
   _v="${_v//$'\r'/}"; _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"
   printf -v "$1" '%s' "$_v"
 }
-ask()        { _read "$1" "$2"; }
-ask_secret() { _read "$1" "${2}（不會顯示）" -s; say "收到 $(printf %s "${!1}" | wc -m | tr -d ' ') 個字"; }
-pause()      { local _p; _read _p "${1:-完成後按 Enter}"; }
-confirm()    { local _c; _read _c "$1 [y/N]"; [[ "$_c" == [Yy]* ]]; }
+ask() { # variable, default or '', question, hint...
+  local _to="$1" _default="$2"; shift 2
+  question "$@"; echo
+  _read "$_to" "${BOLD}>${RESET} ${_default:+${GRAY}[${_default}]${RESET} }"
+  [[ -n "${!_to}" ]] || printf -v "$_to" '%s' "$_default"
+}
+ask_secret() { # variable, question, hint...
+  local _to="$1"; shift
+  question "$@" "貼上後按 Enter，畫面不會顯示。"; echo
+  _read "$_to" "${BOLD}>${RESET} " -s
+  ok "收到 $(printf %s "${!_to}" | wc -m | tr -d ' ') 個字"
+}
+pause()   { local _p; echo; _read _p "${BOLD}${1:-完成後按 Enter}${RESET} "; }
+confirm() { # question
+  local _c; echo; _read _c "${YELLOW}?${RESET} ${BOLD}$1${RESET} ${GRAY}[y/N]${RESET} "
+  if [[ "$_c" == [Yy]* ]]; then ok "是"; else hint "– 否"; return 1; fi
+}
+
+# Takes a number or a value. The first option is the default. With a label, it
+# prints what was chosen, and shows the values. Long ones, like ids, are not shown.
+choose() { # variable, label or '', question, hint or '', 'value|text'...
+  local _to="$1" _label="$2" _n _i=0 _line _value _width=0 _w
+  question "$3" ${4:+"$4"}; shift 4; echo
+  for _line in "$@"; do
+    _w=$(width "${_line#*|}"); (( _w <= _width )) || _width=$_w
+  done
+  for _line in "$@"; do
+    _i=$((_i + 1)); _value="${_line%%|*}"
+    [[ -n "$_label" ]] && (( ${#_value} <= 10 )) || _value=''
+    printf '    %s%d%s  %s  %s%s%s%s\n' "$BOLD" "$_i" "$RESET" "$(pad "${_line#*|}" "$_width")" \
+      "$GRAY" "$_value" "$( (( _i > 1 )) || printf '（預設）')" "$RESET"
+  done
+  echo
+  while :; do
+    _read _n "${BOLD}>${RESET} ${GRAY}[1]${RESET} "
+    _n="${_n:-1}"; _i=0
+    for _line in "$@"; do
+      _i=$((_i + 1)); _value="${_line%%|*}"
+      if [[ "$_n" == "$_i" || "$_n" == "$_value" ]]; then
+        printf -v "$_to" '%s' "$_value"
+        (( ${#_value} <= 10 )) && _value="（${_value}）" || _value=''
+        [[ -z "$_label" ]] || ok "${_label}：${_line#*|}${_value}"
+        return
+      fi
+    done
+    bad "沒有這個選項" "請輸入 1 到 $#。"; echo
+  done
+}
+
+# ── Shared functions ───────────────────────────────────────
+TITLES=() GUIDES=() CHECKS=() RESULTS=()
+
+# Names everything that is missing at once.
+need() {
+  local c missing=''
+  for c in "$@"; do command -v "$c" >/dev/null || missing="${missing} $c"; done
+  [[ -z "$missing" ]] || die "缺少工具：${missing# }" "請先安裝，再執行一次。"
+}
 
 # JSON to lines like `result.0.id<tab>value`. Stops at anything that is not JSON.
 json_flat() {
@@ -110,34 +188,55 @@ field() { printf '%s\n' "$FLAT" | awk -F '\t' -v key="$1" '$1 == key { print $2;
 gh_exists() { # path below the repository
   local error
   error=$(gh api "repos/$REPO/$1" --silent 2>&1) && return 0
-  [[ "$error" == *"HTTP 404"* ]] || die "GitHub 沒有正常回應：${error}"
+  [[ "$error" == *"HTTP 404"* ]] || die "GitHub 沒有正常回應" "$error"
   return 1
 }
 gh_has_secret() { gh_exists "actions/secrets/$1" || { bad "GitHub 沒有 secret $1"; return 1; }; }
 gh_has_var()    { gh_exists "actions/variables/$1" || { bad "GitHub 沒有 variable $1"; return 1; }; }
-gh_secret()     { printf %s "$2" | gh secret set "$1" -R "$REPO" >/dev/null && ok "已寫入 GitHub secret $1"; }
-gh_var()        { gh variable set "$1" -R "$REPO" --body "$2" >/dev/null && ok "已寫入 GitHub variable $1"; }
+gh_secret()     { printf %s "$2" | gh secret set "$1" -R "$REPO" >/dev/null && ok "已存到 GitHub：$1"; }
+gh_var()        { gh variable set "$1" -R "$REPO" --body "$2" >/dev/null && ok "已存到 GitHub：$1"; }
 
-stage() { TITLES+=("$1"); GUIDES+=("$2"); CHECKS+=("$3"); } # title, function that guides, function that checks
+stage() { TITLES+=("$1"); GUIDES+=("$2"); CHECKS+=("$3"); RESULTS+=(''); } # title, function that guides, function that checks
+
+results() { # [number of stages]; one line for each stage that was done or left out
+  local i
+  for (( i = 0; i < ${1:-${#TITLES[@]}}; i++ )); do
+    case "${RESULTS[i]}" in
+      done) ok "$((i + 1))/${#TITLES[@]} ${TITLES[i]}（已完成）" ;;
+      skipped) hint "– $((i + 1))/${#TITLES[@]} ${TITLES[i]}（略過）" ;;
+    esac
+  done
+}
 
 run_stages() { # [number of a stage to do again]
-  local i n=${#TITLES[@]} a redo="${1:-}"
+  local i n=${#TITLES[@]} a redo="${1:-}" left=''
   for (( i = 0; i < n; i++ )); do
-    printf '\n\033[1m[%d/%d] %s\033[0m\n' $((i + 1)) "$n" "${TITLES[i]}"
-    if [[ "$redo" != $((i + 1)) ]] && "${CHECKS[i]}" >/dev/null 2>&1; then ok "已經完成，略過"; continue; fi
-   
-    until "${GUIDES[i]}" && "${CHECKS[i]}"; do
-      ask a "還沒完成。Enter 重做這一關，s 先略過，q 離開："
+    if [[ "$redo" != $((i + 1)) ]] && "${CHECKS[i]}" >/dev/null 2>&1; then
+      RESULTS[i]='done'; ok "$((i + 1))/$n ${TITLES[i]}（已完成）"; continue
+    fi
+    while :; do
+      clear_page
+      [[ -z "$TTY" ]] || results "$i"
+      heading "▸ $((i + 1))/$n · ${TITLES[i]}"
+      if "${GUIDES[i]}" && "${CHECKS[i]}"; then RESULTS[i]='done'; break; fi
+      # Also keeps the error on the page until there is an answer.
+      choose a '' "這一關還沒完成，要怎麼做？" '' 'r|重做這一關' 's|先略過' 'q|離開'
       case "$a" in
-        [Ss]*) SKIPPED+=("$((i + 1)). ${TITLES[i]}"); continue 2 ;;
-        [Qq]*) say "再執行一次就會從沒完成的地方繼續。"; exit 1 ;;
+        s) RESULTS[i]='skipped' left=1; break ;;
+        q) echo; hint "再執行一次，就會從這裡繼續。"; exit 1 ;;
       esac
     done
-    ok "檢查通過"
+    [[ "${RESULTS[i]}" != 'done' ]] || { echo; ok "這一關完成"; }
+    [[ -z "$TTY" || "${RESULTS[i]}" != 'done' ]] || pause "按 Enter 繼續"
   done
-  echo
-  if (( ${#SKIPPED[@]} )); then bad "還沒完成："; printf '    %s\n' "${SKIPPED[@]}"; exit 1; fi
-  ok "全部完成"
+
+  clear_page
+  if [[ -n "$left" ]]; then
+    heading "還沒全部完成"; echo; results; echo
+    action "再執行一次，會從略過的地方繼續。"
+    exit 1
+  fi
+  heading "設定完成"; echo; results
 }
 
 # ── Before the stages: which repository ────────────────────
@@ -148,15 +247,17 @@ find_repo() {
   case "$remote" in *github.com[:/]*/*) REPO="${remote##*github.com[:/]}" ;; esac
 
   if ! gh auth status -h github.com >/dev/null 2>&1; then
-    confirm "gh 還沒登入 GitHub，現在登入嗎？" || die "請先執行 gh auth login"
+    warn "gh 還沒登入 GitHub"
+    confirm "現在登入嗎？" || die "gh 還沒登入" "請先執行 gh auth login。"
     gh auth login -h github.com || die "gh 沒有登入成功"
   fi
-  ask answer "要設定的 GitHub repo${REPO:+ 是 ${REPO}，對的話按 Enter，不對就}輸入 <帳號>/<名稱>："
-  REPO="${answer:-$REPO}"
+  ask answer "$REPO" "要設定哪個 GitHub repo？" "對的話按 Enter 開始，不對就輸入 <帳號>/<名稱>。"
+  REPO="$answer"
   [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "repo 要寫成 <帳號>/<名稱>"
-  admin=$(gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null) || die "讀不到 ${REPO}，請檢查名稱和 gh 登入的帳號"
-  [[ "$admin" == true ]] || die "你不是 ${REPO} 的管理員，不能設定 secrets。請先 fork，再用自己的 repo"
+  admin=$(gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null) || die "讀不到 ${REPO}" "請檢查名稱，以及 gh 登入的帳號。"
+  [[ "$admin" == true ]] || die "你不是 ${REPO} 的管理員" "請先 fork，再用自己的 repo。"
   ok "repo：${REPO}"
+  echo
 }
 
 # ── 1. Location, name and address ──────────────────────────
@@ -167,51 +268,52 @@ worker_name() {
 }
 has_domain() { gh_exists actions/secrets/ANTHOTYPE_DOMAIN; }
 
-ask_domain() { # prompt; sets DOMAIN, which may be empty
+ask_domain() { # question, hint...; sets DOMAIN
   local pattern='^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$'
   while :; do
-    ask DOMAIN "$1"
+    ask DOMAIN '' "$@"
     DOMAIN=$(printf %s "$DOMAIN" | tr '[:upper:]' '[:lower:]')
-    [[ -z "$DOMAIN" || "$DOMAIN" =~ $pattern ]] && return
-    bad "要像 photos.example.com，前面不加 https://，後面不加 /"
+    if [[ "$DOMAIN" =~ $pattern ]]; then ok "網域：${DOMAIN}"; return; fi
+    bad "這不是網域" "要像 photos.example.com，不加 https:// 和 /。"
   done
 }
 
 settings_guide() {
-  local location name pattern='^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$'
+  local location name kind pattern='^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$'
   if gh_exists actions/variables/ANTHOTYPE_LOCATION; then
-    bad "已經設定過了。如果也部署過，現在改會這樣："
-    say "位置：沒有作用，資料不會搬。"
-    say "名稱：會建立新的、空的圖庫，原本的照片還在，但網站看不到。"
-    say "網址：所有 passkey 都不能用，要重新設定。"
+    warn "已經設定過了，部署之後再改會這樣：" \
+      "位置  沒有作用，資料不會搬" \
+      "名稱  網站換成空的圖庫，原本的照片還在 Cloudflare" \
+      "網址  所有 passkey 失效，要重新設定"
     confirm "還是要改嗎？" || return 0
   fi
 
-  say "照片放在哪一區，選離自己最近的。之後不能改。"
-  say "apac 亞太、oc 大洋洲、weur 西歐、eeur 東歐、wnam 北美西部、enam 北美東部"
-  while :; do
-    ask location "位置，直接按 Enter 用 apac："
-    location="${location:-apac}"
-    case "$location" in apac | oc | weur | eeur | wnam | enam) break ;; esac
-    bad "沒有這個位置"
-  done
+  choose location '位置' "照片要放在哪一區？" "選離自己最近的，之後不能改。" \
+    'apac|亞太' 'oc|大洋洲' 'weur|西歐' 'eeur|東歐' 'wnam|北美西部' 'enam|北美東部'
 
   while :; do
-    ask name "Worker、資料庫和儲存空間的名稱，直接按 Enter 用 anthotype："
-    name="${name:-anthotype}"
-    [[ "$name" =~ $pattern ]] && break
-    bad "3 到 50 個字，只能用小寫英文、數字和 -，開頭和結尾不能是 -"
+    ask name anthotype "要叫什麼名稱？" "Worker、資料庫和儲存空間都用這個名稱。"
+    if [[ "$name" =~ $pattern ]]; then ok "名稱：${name}"; break; fi
+    bad "這個名稱不能用" "3 到 50 個小寫英文、數字或 -，頭尾不能是 -。"
   done
 
-  say "網址決定之後，換掉就要重新設定 passkey。"
-  say "要用自己的網域，它得先加進同一個 Cloudflare 帳號。選一個沒有用過的子網域。"
-  ask_domain "自己的網域，例如 photos.example.com，不用的話直接按 Enter："
-  if [[ -n "$DOMAIN" ]]; then
+  choose kind '' "網址要用哪一種？" "之後換網址，就要重新設定 passkey。" \
+    'w|Cloudflare 的 workers.dev' 'd|自己的網域'
+  DOMAIN=''
+  if [[ "$kind" == d ]]; then
+    ask_domain "網域是什麼？" "選沒有用過的子網域，例如 photos.example.com。" \
+      "網域要先加進同一個 Cloudflare 帳號。"
+    echo
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
-  elif has_domain; then
-    confirm "原本設定了自己的網域，要改用 workers.dev 的網址嗎？" || return 1
-    gh secret delete ANTHOTYPE_DOMAIN -R "$REPO" >/dev/null || return 1
-    ok "已刪除 GitHub secret ANTHOTYPE_DOMAIN"
+  else
+    ok "網址：workers.dev"
+    if has_domain; then
+      warn "原本設定的是自己的網域"
+      confirm "要改用 workers.dev 嗎？" || return 1
+      gh secret delete ANTHOTYPE_DOMAIN -R "$REPO" >/dev/null || return 1
+      ok "已從 GitHub 刪除：ANTHOTYPE_DOMAIN"
+    fi
+    echo
   fi
   gh_var ANTHOTYPE_NAME "$name" || return 1
   # Last, because it tells that this stage is done.
@@ -238,12 +340,12 @@ unreachable() { [[ "$CODE" == 000 || "$CODE" == 429 || "$CODE" == 5* ]]; }
 
 # After a request that failed: whether the token or Cloudflare is the reason.
 explain() { # permission
-  if unreachable; then bad "Cloudflare 沒有正常回應（HTTP ${CODE}），等一下再試"
-  else bad "token 不能用 ${1}（HTTP ${CODE}）。請確認有這個權限，也選對了帳號"; fi
+  if unreachable; then bad "Cloudflare 沒有正常回應（HTTP ${CODE}）" "等一下再試。"
+  else bad "token 不能用 ${1}（HTTP ${CODE}）" "請確認有這個權限，也選對了帳號。"; fi
 }
 
 choose_account() {
-  local i=0 answer
+  local i=0
   ACCOUNT=''
   # The reference does not say which permission this needs, so it may be empty.
   if cf GET '/accounts?per_page=50'; then
@@ -252,24 +354,20 @@ choose_account() {
   fi
   if (( i == 1 )); then
     ACCOUNT=$(field result.0.id)
-    ok "Cloudflare 帳號：$(field result.0.name)"
+    ok "帳號：$(field result.0.name)"
   elif (( i > 1 )); then
-    local n
-    say "這個 token 可以用在幾個帳號："
-    for (( n = 0; n < i; n++ )); do say "$((n + 1)). $(field "result.$n.name")"; done
-    while :; do
-      ask answer "要放在哪一個，輸入編號："
-      [[ "$answer" =~ ^[1-9][0-9]?$ ]] && (( answer <= i )) && break
-      bad "編號是 1 到 ${i}"
-    done
-    ACCOUNT=$(field "result.$((answer - 1)).id")
+    local n lines=()
+    for (( n = 0; n < i; n++ )); do lines+=("$(field "result.$n.id")|$(field "result.$n.name")"); done
+    choose ACCOUNT '帳號' "要放在哪一個 Cloudflare 帳號？" '' "${lines[@]}"
   else
-    say "從 token 查不到帳號。打開的網頁裡，「Account Details」有「Account ID」可以複製。"
+    bad "從 token 查不到帳號" "要請你從網頁複製 Account ID。"
     open_url 'https://dash.cloudflare.com/?to=/:account/workers-and-pages'
+    step "在「Account Details」找到「Account ID」。"
+    step "按旁邊的複製。"
     while :; do
-      ask ACCOUNT "貼上 Account ID："
+      ask ACCOUNT '' "Account ID 是什麼？"
       [[ "$ACCOUNT" =~ ^[0-9a-f]{32}$ ]] && break
-      bad "Account ID 是 32 個 0-9 和 a-f"
+      bad "這不是 Account ID" "它有 32 個字，只有 0-9 和 a-f。"
     done
   fi
 }
@@ -286,15 +384,18 @@ check_permissions() {
   else explain D1; failed=1; fi
   while ! cf GET "/accounts/$ACCOUNT/r2/buckets"; do
     if [[ "$(field errors.0.code)" == 10042 || "$(field errors.0.message)" == *'enable R2'* ]]; then
-      bad "這個帳號還沒啟用 R2，照片會放在那裡"
-      say "在打開的網頁加上付款方式，完成 R2 的訂閱。不用建立 bucket。"
-      say "每個月 10 GB 以內免費，超過會自動收費，價格見 https://developers.cloudflare.com/r2/pricing/"
+      warn "還沒啟用 R2，照片會放在那裡" \
+        "每個月 10 GB 以內免費，超過會自動收費。" \
+        "價格：https://developers.cloudflare.com/r2/pricing/"
       open_url 'https://dash.cloudflare.com/?to=/:account/r2/overview'
-      pause "訂閱完成後按 Enter，會再檢查一次"
+      step "加上付款方式。"
+      step "完成 R2 的訂閱，不用建立 bucket。"
+      pause "訂閱完成後按 Enter"
     else explain 'Workers R2 Storage'; failed=1; break; fi
   done
   (( failed )) || { ok "R2 可以讀取"; return 0; }
-  say "可以在同一頁編輯這個 token 的權限，再貼一次，不用重建。"
+  echo
+  hint "可以在網頁上修改這個 token 的權限，再貼一次，不用重建。"
   return 1
 }
 
@@ -302,26 +403,31 @@ read_token() { # sets CF_TOKEN and ACCOUNT when the token can be used
   local token answer kind=plain
   CF_TOKEN=''
   has_domain && kind=domain
-  say "GitHub 用這個 token 部署。它也能刪掉照片，所以不要貼到對話或其他地方。"
-  ask answer "按 Enter 打開建立 token 的網頁，已經有 token 就輸入 s："
-  if [[ "$answer" != [Ss]* ]]; then
+  choose answer '' "GitHub 部署時要用 Cloudflare 的 token" \
+    "它也能刪掉照片，不要貼到對話或其他地方。" \
+    'n|打開網頁建立' 's|已經有了，直接貼上'
+  if [[ "$answer" == n ]]; then
     open_url "$(token_page "$kind")"
-    say "1. 沒有帳號的話，先註冊並驗證 email，再打開一次上面的網址。"
-    say "2. 權限應該已經填好，請對一下，少的就補上，類型都選 Edit："
-    say "   Account：Workers Scripts、D1、Workers R2 Storage"
-    [[ "$kind" == plain ]] || say "   Zone：Workers Routes 選 Edit，Zone 和 DNS 選 Read"
-    say "3. 「Account Resources」只選要用的帳號。"
-    [[ "$kind" == plain ]] || say "   「Zone Resources」選「Specific zone」和你的網域。"
-    say "4. 建立並複製 token。它只會顯示一次，之後的關卡可能還要用，先放進密碼管理員。"
+    step "登入 Cloudflare。" "還沒有帳號就先註冊、驗證 email，再打開一次網址。"
+    step "對一下權限，少的就補上：" ''
+    say '     Workers Scripts      Edit' '     D1                   Edit' '     Workers R2 Storage   Edit'
+    if [[ "$kind" == plain ]]; then
+      step "「Account Resources」只選要用的帳號。"
+    else
+      say '     Workers Routes       Edit' '     Zone                 Read' '     DNS                  Read'
+      step "「Account Resources」只選要用的帳號。"
+      step "「Zone Resources」選「Specific zone」和你的網域。"
+    fi
+    step "建立並複製 token，存進密碼管理員。" "它只會顯示一次，之後可能還要用。"
   fi
   while :; do
-    ask_secret token "貼上 token"
-    if ! [[ "$token" =~ ^[A-Za-z0-9_-]{20,}$ ]]; then bad "這不像 token，請再複製一次"; continue; fi
+    ask_secret token "token 是什麼？"
+    if ! [[ "$token" =~ ^[A-Za-z0-9_-]{20,}$ ]]; then bad "這不像 token" "請再複製一次。"; continue; fi
     CF_TOKEN="$token"
     cf GET /user/tokens/verify && [[ "$(field result.status)" == active ]] && break
     CF_TOKEN=''
     if unreachable; then explain; return 1; fi
-    bad "Cloudflare 不接受這個 token。請確認複製完整，而且是在「My Profile」建立的"
+    bad "Cloudflare 不接受這個 token" "請確認複製完整，而且是在「My Profile」建立的。"
   done
   ok "token 有效"
   choose_account && check_permissions && return 0
@@ -336,8 +442,9 @@ save_token() {
 # For later stages. GitHub never gives a secret back.
 token_ready() {
   [[ -n "$CF_TOKEN" && -n "$ACCOUNT" ]] && return 0
-  say "這一關要用到 Cloudflare 的 token。存在 GitHub 的讀不回來，所以要再貼一次。"
-  say "找不到的話就建一個新的，GitHub 上的會一起換掉。"
+  echo
+  say "這一關要用到 Cloudflare 的 token，請再貼一次。"
+  hint "存在 GitHub 的讀不回來。找不到就建新的，會一起換掉。"
   read_token && save_token
 }
 
@@ -345,8 +452,7 @@ token_ready() {
 check_domain() {
   local zone='' part name service types i
   if [[ -z "$DOMAIN" ]]; then
-    say "GitHub 裡的網域讀不回來，要檢查它，請再輸入一次。"
-    while [[ -z "$DOMAIN" ]]; do ask_domain "自己的網域："; done
+    ask_domain "網域是什麼？" "要檢查它，但存在 GitHub 的讀不回來。"
     gh_secret ANTHOTYPE_DOMAIN "$DOMAIN" || return 1
   fi
   part="$DOMAIN"
@@ -357,13 +463,13 @@ check_domain() {
     part="${part#*.}"
   done
   if [[ -z "$zone" ]]; then
-    bad "在這個帳號找不到 ${DOMAIN} 的網域"
-    say "請確認網域已經加進同一個帳號，而且 token 的「Zone Resources」有選到它。"
-    say "要換網域或不用網域，先離開，再執行：bash scripts/setup-cloudflare.sh 1"
+    bad "找不到 ${DOMAIN} 的網域" \
+      "請確認它在這個帳號，token 的「Zone Resources」也有選到。" \
+      "要換網域就先離開，再執行：" "bash scripts/setup-cloudflare.sh 1"
     return 1
   fi
   if [[ "$(field result.0.status)" != active ]]; then
-    bad "${part} 在 Cloudflare 還不是「Active」，等它生效再繼續"; return 1
+    bad "${part} 還不是「Active」" "等它在 Cloudflare 生效再繼續。"; return 1
   fi
   ok "網域在這個帳號裡"
   cf GET "/zones/$zone/workers/routes" || { explain 'Workers Routes'; return 1; }
@@ -374,7 +480,7 @@ check_domain() {
   service=$(field result.0.service)
   if [[ -n "$service" && "$service" == "$name" ]]; then ok "這個網域已經是 ${name} 的"; return 0; fi
   if [[ -n "$service" ]]; then
-    bad "${DOMAIN} 正在給另一個 Worker「${service}」用，部署會把它搶過來"
+    warn "${DOMAIN} 已經有人用了" "是另一個 Worker「${service}」，部署會把網域搶過來。"
     confirm "確定要用這個網域嗎？"
     return
   fi
@@ -382,10 +488,10 @@ check_domain() {
     types='' i=0
     while [[ -n "$(field "result.$i.type")" ]]; do types="${types} $(field "result.$i.type")"; i=$((i + 1)); done
     if (( i == 0 )); then ok "沒有同名的 DNS 紀錄"; return 0; fi
-    bad "${DOMAIN} 已經有 DNS 紀錄（${types# }），部署會蓋掉，原本的網站會打不開"
+    warn "${DOMAIN} 已經有 DNS 紀錄（${types# }）" "部署會蓋掉它，原本的網站會打不開。"
   else
     explain 'DNS（Read）'
-    say "所以沒辦法檢查。請到網域的「DNS」→「Records」，看有沒有 ${DOMAIN} 的紀錄，有的話會被蓋掉。"
+    warn "沒辦法檢查有沒有同名的 DNS 紀錄" "有的話會被蓋掉。請到「DNS」→「Records」自己看一下。"
   fi
   confirm "確定要用這個網域嗎？"
 }
@@ -393,23 +499,22 @@ check_domain() {
 ensure_subdomain() {
   local name pattern='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
   if cf GET "/accounts/$ACCOUNT/workers/subdomain" && [[ -n "$(field result.subdomain)" ]]; then
-    ok "網址會是 https://$(worker_name).$(field result.subdomain).workers.dev"
+    ok "網址：https://$(worker_name).$(field result.subdomain).workers.dev"
     return 0
   fi
   if unreachable; then explain; return 1; fi
-  say "這個帳號還沒有 workers.dev 的名稱。網址會是 https://$(worker_name).<名稱>.workers.dev，"
-  say "帳號裡所有的 Worker 都用同一個名稱。"
   while :; do
-    ask name "選一個名稱："
-    [[ "$name" =~ $pattern ]] || { bad "只能用小寫英文、數字和 -，開頭和結尾不能是 -"; continue; }
+    ask name '' "workers.dev 要用什麼名稱？" "網址會是 $(worker_name).<名稱>.workers.dev。" \
+      "帳號裡所有的 Worker 都用同一個名稱。"
+    [[ "$name" =~ $pattern ]] || { bad "這個名稱不能用" "只能用小寫英文、數字和 -，頭尾不能是 -。"; continue; }
     if cf PUT "/accounts/$ACCOUNT/workers/subdomain" "{\"subdomain\":\"$name\"}"; then
-      ok "名稱是 ${name}"; return 0
+      ok "workers.dev 的名稱：${name}"; return 0
     fi
     # 10031: taken by someone else.
     [[ "$(field errors.0.code)" == 10031 ]] || break
-    bad "已經有人用了，換一個"
+    bad "已經有人用了" "請換一個。"
   done
-  bad "沒辦法從這裡建立（HTTP ${CODE}）。打開網頁一次，帳號就會得到名稱"
+  bad "沒辦法從這裡建立（HTTP ${CODE}）" "打開網頁一次，帳號就會得到名稱。"
   open_url 'https://dash.cloudflare.com/?to=/:account/workers-and-pages'
   return 1
 }
@@ -418,6 +523,7 @@ token_guide() {
   read_token || return 1
   # Before saving, or the next run would skip what is still wrong.
   if has_domain; then check_domain; else ensure_subdomain; fi || return 1
+  echo
   save_token
 }
 token_check() { gh_has_secret CLOUDFLARE_ACCOUNT_ID && gh_has_secret CLOUDFLARE_API_TOKEN; }
@@ -465,8 +571,11 @@ active_run() { # prints the id of a run that uses the settings and has not ended
 
 watch_run() { # id
   local state tries=0 errors=0 jobs shown=''
-  say "可以在這裡看進度：https://github.com/$REPO/actions/runs/$1"
-  say "通常要十幾分鐘。中途離開沒關係，再執行一次會接著等。"
+  echo
+  say "部署中，通常要十幾分鐘。進度也可以在這裡看："
+  say "https://github.com/$REPO/actions/runs/$1"
+  hint "可以按 Ctrl-C 離開，再執行一次會接著等。"
+  echo
   while :; do
     if state=$(gh api "repos/$REPO/actions/runs/$1" --jq '"\(.status) \(.conclusion)"'); then
       errors=0
@@ -479,38 +588,41 @@ watch_run() { # id
       (( errors < 10 )) || { bad "一直連不到 GitHub"; return 1; }
     fi
     tries=$((tries + 1))
-    (( tries < 360 )) || { bad "等了一小時還沒結束，請看上面的網址"; return 1; }
+    (( tries < 360 )) || { bad "等了一小時還沒結束" "請看上面的網址。"; return 1; }
     sleep 10
   done
   [[ "$state" == 'completed success' ]] && return 0
-  bad "沒有成功（${state#completed }）。失敗的地方："
+  bad "部署沒有成功（${state#completed }）" "失敗的地方："
   gh api "repos/$REPO/actions/runs/$1/jobs?per_page=100" --jq '.jobs[]
     | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
     | "    \(.name)：\([.steps[] | select(.conclusion == "failure") | .name] | join("、"))\n    \(.html_url)"'
-  say "是 deploy 失敗的話，訊息的意思在 docs/deploy.md 的「出錯時」。"
-  say "其他 job 是部署前的測試，跟 Cloudflare 的設定無關，可以先重跑一次。"
+  echo
+  action "deploy 失敗：看 docs/deploy.md 的「出錯時」。"
+  action "其他 job 失敗：跟這裡的設定無關，先重做一次。"
   return 1
 }
 
 deploy_guide() {
   local id before state i
-  token_check || { say "先完成第 2 關。"; return 1; }
+  token_check || { bad "還沒有 token" "先完成第 2 關。"; return 1; }
   state=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW" --jq .state) || state=missing
   if [[ "$state" != active ]]; then
-    bad "GitHub Actions 還沒啟用（${state}），fork 預設是關的"
-    say "在打開的網頁啟用 workflow，左邊選「Verify」，如果有「Enable workflow」也按下去。"
+    bad "GitHub Actions 還沒啟用（${state}）" "fork 預設是關的。"
     open_url "https://github.com/$REPO/actions"
+    step "啟用 workflow。"
+    step "左邊選「Verify」，有「Enable workflow」就按。"
     pause
   fi
   # A new deployment may have a new address.
   ADDRESS=''; git config --local --unset "anthotype.$REPO.address" 2>/dev/null
 
   if id=$(active_run); then
-    say "已經有一個部署在跑，接著等它。"
+    echo; say "已經有一個部署在跑，接著等它。"
     watch_run "$id"; return
   fi
-  say "接著會在 ${REPO} 執行「Verify」，測試通過之後把 main 分支部署到你的 Cloudflare。"
-  say "第一次會建立資料庫和 bucket。之後每次推到 main 也會自動部署。"
+  echo
+  say "會先在 GitHub 跑測試，通過後把 main 部署到 Cloudflare。"
+  hint "第一次會建立資料庫和 bucket。之後推到 main 都會自動部署。"
   confirm "現在部署嗎？" || return 1
   before=$(runs 'branch=main&event=workflow_dispatch&per_page=1') || return 1
   gh api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" -f ref=main --silent || { bad "沒辦法開始執行"; return 1; }
@@ -520,7 +632,7 @@ deploy_guide() {
     [[ -n "$id" && "$id" != "$before" ]] || continue
     watch_run "${id%% *}"; return
   done
-  bad "已經要求執行，但找不到它，請看 https://github.com/$REPO/actions"
+  bad "已經要求執行，但找不到它" "請看 https://github.com/$REPO/actions"
   return 1
 }
 
@@ -539,7 +651,7 @@ find_address() {
   cf GET "/accounts/$ACCOUNT/workers/domains?service=$name" || { explain 'Workers Scripts'; return 1; }
   host=$(field result.0.hostname)
   if [[ -z "$host" ]]; then
-    if has_domain; then bad "Cloudflare 上的 ${name} 還沒有自己的網域，請重做第 3 關"; return 1; fi
+    if has_domain; then bad "${name} 還沒有自己的網域" "請重做第 3 關。"; return 1; fi
     cf GET "/accounts/$ACCOUNT/workers/subdomain" || { explain 'Workers Scripts'; return 1; }
     host="$name.$(field result.subdomain).workers.dev"
   fi
@@ -554,8 +666,9 @@ is_working() {
 site_guide() {
   local i
   find_address || return 1
+  echo
   say "網址：${ADDRESS}"
-  say "等網站回應，新網址的憑證可能要幾分鐘。"
+  hint "等網站回應，新網址可能要幾分鐘。"
   for (( i = 0; i < 20; i++ )); do
     is_working && return 0
     sleep 15
@@ -566,9 +679,9 @@ site_check() {
   known_address || { bad "還不知道網址"; return 1; }
   is_working && { ok "資料庫和儲存空間都正常"; return 0; }
   case "$(field error.code)" in
-    DATABASE_FAILED) bad "資料庫沒有回應。免費用量可能用完了，每天 UTC 0 點重新計算" ;;
-    STORAGE_FAILED) bad "儲存空間沒有回應。到「R2」確認 bucket 還在，訂閱也正常" ;;
-    *) bad "${ADDRESS}/api/status 沒有正常回應（HTTP ${CODE}）" ;;
+    DATABASE_FAILED) bad "資料庫沒有回應" "免費用量可能用完了，每天 UTC 0 點重新計算。" ;;
+    STORAGE_FAILED) bad "儲存空間沒有回應" "到「R2」確認 bucket 還在，訂閱也正常。" ;;
+    *) bad "網站沒有正常回應（HTTP ${CODE}）" "${ADDRESS}/api/status" ;;
   esac
   return 1
 }
@@ -599,23 +712,25 @@ passkey_guide() {
   find_address || return 1
   state=$(login_state)
   case "$state" in
-    '') bad "網站沒有回應，先完成第 4 關"; return 1 ;;
+    '') bad "網站沒有回應" "先完成第 4 關。"; return 1 ;;
     login)
-      bad "這個網站已經有 passkey。重新設定之後，舊的 passkey 和登入都會失效，照片不受影響"
+      warn "這個網站已經有 passkey" "重新設定後，舊的 passkey 和登入都會失效。照片不受影響。"
       confirm "確定要重新設定嗎？" || return 0 ;;
   esac
   token_ready || return 1
 
+  echo
   code=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   if is_strong "$code" && printf %s "$code" | copy >/dev/null; then
-    ok "產生了設定碼，已經放進剪貼簿，不會顯示在這裡"
+    ok "設定碼已經放進剪貼簿"
   else
-    say "沒辦法用剪貼簿，所以設定碼由你產生。"
-    say "用密碼管理員產生 32 個以上的英文和數字並存起來，等一下在網站還要貼一次。"
+    say "這裡不能用剪貼簿，所以設定碼由你產生。"
+    step "用密碼管理員產生 32 個以上的英文和數字。"
+    step "存起來，等一下在網站還要貼一次。"
     while :; do
-      ask_secret code "貼上設定碼"
+      ask_secret code "設定碼是什麼？"
       is_strong "$code" && break
-      bad "太容易猜，或有英文、數字、- 和 _ 以外的字。請產生一組新的"
+      bad "這組設定碼不能用" "太容易猜，或有英文、數字、- 和 _ 以外的字。"
     done
   fi
 
@@ -625,8 +740,8 @@ passkey_guide() {
     explain 'Workers Scripts（Edit）'; return 1
   fi
   code=''
-  ok "已寫入 Worker 的 SETUP_CODE"
-  say "等網站換成新的設定碼。"
+  ok "已存到 Worker：SETUP_CODE"
+  hint "等網站換成新的設定碼。"
   # An older code that nobody used looks the same from outside.
   sleep 5
   for (( i = 0; i < 20; i++ )); do
@@ -635,14 +750,16 @@ passkey_guide() {
     sleep 3
   done
   if [[ "$state" != setup && "$state" != setup-again ]]; then
-    bad "網站還沒讀到設定碼（${state:-沒有回應}），等一下再重做這一關"; return 1
+    bad "網站還沒讀到設定碼（${state:-沒有回應}）" "等一下再重做這一關。"; return 1
   fi
 
-  say "在打開的網頁貼上設定碼，再按「建立 passkey」。"
   open_url "$ADDRESS"
+  step "貼上設定碼。"
+  step "按「建立 passkey」。"
   while :; do
-    ask answer "建立好之後按 Enter。說設定碼不對就等一下再貼，還是不行就輸入 n 產生新的："
-    [[ "$answer" != [Nn]* ]] || return 1
+    choose answer '' "passkey 建立好了嗎？" "網站說設定碼不對的話，等一下再貼一次。" \
+      'y|建立好了' 'n|還是不行，產生新的設定碼'
+    [[ "$answer" == y ]] || return 1
     [[ "$(login_state)" != login ]] || return 0
     bad "網站還沒有新的 passkey"
   done
@@ -659,9 +776,23 @@ stage '部署' deploy_guide deploy_check
 stage '確認網站正常' site_guide site_check
 stage '設定碼和第一把 passkey' passkey_guide passkey_check
 
-if [[ -n "${1:-}" ]] && ! [[ "$1" =~ ^[1-5]$ ]]; then die "關卡編號是 1 到 5"; fi
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
-need git gh curl awk od fold
-find_repo
-run_stages "${1:-}"
-say "圖庫在 ${ADDRESS}，要加其他裝置，從圖庫的選單按「新增裝置」。"
+# A function is read completely before it runs, so that someone can replace this
+# file in the meantime.
+main() {
+  if [[ -n "${1:-}" ]] && ! [[ "$1" =~ ^[1-5]$ ]]; then die "關卡編號是 1 到 5"; fi
+  cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+  need git gh curl awk od fold
+  clear_page
+  heading "把 anthotype 部署到 Cloudflare"
+  echo
+  hint "共 ${#TITLES[@]} 關。隨時可以按 Ctrl-C 離開，再執行會接著做。"
+  find_repo
+  run_stages "${1:-}"
+  echo
+  say "你的圖庫：${ADDRESS}"
+  echo
+  action "加其他裝置：從圖庫的選單按「新增裝置」。"
+  action "之後推到 main 會自動部署，不用再執行這支 script。"
+  exit 0
+}
+main "$@"
