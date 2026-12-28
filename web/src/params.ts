@@ -167,8 +167,12 @@ const example = () => ({
   whiteBalance: { mode: 'custom', temperature: 0, tint: 0 },
   crop: DEFAULT_CROP,
 });
-const MODES = new Set<unknown>(['asShot', 'custom']);
-const RATIOS = new Set<unknown>(['original', 'free', '1:1', '5:4', '4:3', '3:2', '16:9']);
+// As objects, so that the compiler misses a new one.
+const MODES: Record<Params['whiteBalance']['mode'], true> = { asShot: true, custom: true };
+const RATIOS: Record<Crop['ratio'], true> = {
+  ...{ original: true, free: true },
+  ...{ '1:1': true, '5:4': true, '4:3': true, '3:2': true, '16:9': true },
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -191,8 +195,8 @@ export function knowsParams(params: unknown): params is PartialParams {
   if (!isObject(params) || params.version !== 1 || !hasOnly(example(), params)) return false;
   const { whiteBalance, crop } = params as PartialParams;
   return (
-    (whiteBalance === undefined || MODES.has(whiteBalance.mode)) &&
-    (crop?.ratio === undefined || RATIOS.has(crop.ratio))
+    (whiteBalance === undefined || Object.hasOwn(MODES, whiteBalance.mode)) &&
+    (crop?.ratio === undefined || Object.hasOwn(RATIOS, crop.ratio))
   );
 }
 

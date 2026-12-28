@@ -46,6 +46,7 @@ export function goTo(history: History, index: number): History {
  * newer version has written something that this one does not know.
  */
 export function readHistory(stored: unknown): History | null {
+  if (typeof stored !== 'object' || !stored) return null;
   const history = stored as History;
   if (!hasOnly({ steps: [], current: 0 }, history) || !history.steps[history.current]) return null;
   const steps: Step[] = [];

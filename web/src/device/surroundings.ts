@@ -1,6 +1,7 @@
 // What the photos of this device need from the browser. No decisions here,
 // because unit tests replace all of it.
 import { edited } from '../copies.ts';
+import { clock, holdPage } from '../page.ts';
 import type { DeviceSurroundings, Hold } from './photos.ts';
 import { openRecords } from './records.ts';
 
@@ -72,8 +73,6 @@ async function encode(canvas: OffscreenCanvas): Promise<Blob> {
   return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
 }
 
-const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
 export const browser: Omit<DeviceSurroundings, 'page'> = {
   records: openRecords(),
   originals: edited,
@@ -89,10 +88,7 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
     // Browsers without it, or that refuse, keep the photos as long as they can.
     await navigator.storage.persist?.().catch(() => false);
   },
-  holdPage: (isHeld) => {
-    if (isHeld) addEventListener('beforeunload', askBeforeClosing);
-    else removeEventListener('beforeunload', askBeforeClosing);
-  },
+  holdPage,
   onHide: (work) =>
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') work();
@@ -103,11 +99,5 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
     // Also fires when someone changes the address by hand.
     onMove: (listener) => addEventListener('popstate', listener),
   },
-  clock: {
-    now: () => Date.now(),
-    after: (ms, work) => {
-      const timer = setTimeout(work, ms);
-      return () => clearTimeout(timer);
-    },
-  },
+  clock,
 };

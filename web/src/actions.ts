@@ -55,5 +55,6 @@ export function closeOverlay(): boolean {
 /** Once more what could not be stored. Says so, because then the note is gone. */
 export async function retrySaving(): Promise<void> {
   await device.retry();
-  if (device.state.open?.unsaved === null) showToast('已經存好了', 2600);
+  const { open } = device.state;
+  if (open?.keeping === 'stored' && !open.unsaved) showToast('已經存好了', 2600);
 }

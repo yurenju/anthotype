@@ -46,6 +46,10 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await other.goto(page.url());
   await expect(other.getByRole('alert')).toContainText('正在另一個分頁修');
   await expect(other.getByRole('slider').first()).toHaveAttribute('aria-disabled', 'true');
+  await other.getByRole('button', { name: '裁切', exact: true }).click();
+  await expect(other.getByRole('button', { name: '1:1', exact: true })).toBeDisabled();
+  await expect(other.locator('#crop-frame')).toBeHidden();
+  await other.getByRole('button', { name: '調整', exact: true }).click();
   await other.getByRole('button', { name: '在這裡修' }).click();
   await expect(other.locator('#view canvas')).toBeVisible();
   await waitUntilIdle(other);

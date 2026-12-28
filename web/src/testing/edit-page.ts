@@ -200,10 +200,14 @@ class Gpus {
 }
 
 export let gpus = new Gpus();
-/** Why the next file cannot be read. */
-export const file: { problem: ErrorCode | null } = { problem: null };
+/** Why the next file cannot be read, and what its decoder waits for. */
+export const file: { problem: ErrorCode | null; before: Promise<void> | null } = {
+  problem: null,
+  before: null,
+};
 
 const tryDecodeRaw = async (): Promise<Result<Raw>> => {
+  if (file.before) await file.before;
   if (file.problem) {
     return failed(new AppError({ code: file.problem, stage: 'decode', message: '' }));
   }

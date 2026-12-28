@@ -23,13 +23,14 @@ interface Props {
 /** What someone sees first: the photos of this device, to go on with one of them. */
 export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
   const photos = useDevice((state) => state.photos);
+  const hasProblem = useDevice((state) => state.storageProblem !== null);
   const isEmpty = photos?.length === 0;
   return (
     <div className={styles.page}>
       <header className={`${barStyles.bar} ${styles.bar}`}>
         <h1 className={styles.title}>
           裝置上的照片
-          <small role="status">{describe(photos)}</small>
+          <small role="status">{hasProblem ? '讀不到照片' : describe(photos)}</small>
         </h1>
         <Menu className={barStyles.button} />
         {photos && !isEmpty && <ChooseButton {...{ canChoose, onChoose }} />}
@@ -58,15 +59,25 @@ function ChooseButton({ canChoose, onChoose }: Omit<Props, 'isDesktop'>) {
 }
 
 function Empty(props: Omit<Props, 'isDesktop'>) {
-  const isStored = useDevice((state) => state.storageProblem === null);
+  const hasProblem = useDevice((state) => state.storageProblem !== null);
+  if (hasProblem) {
+    return (
+      <main className={styles.empty}>
+        <h2>讀不到裝置上的照片</h2>
+        <p>
+          瀏覽器現在不能讀寫這台裝置的檔案，私密瀏覽的視窗可能不允許。還是可以選一張來修，但不會存起來。
+        </p>
+        <ChooseButton {...props} />
+        <button type="button" disabled={!props.canChoose} onClick={device.readAgain}>
+          再試一次
+        </button>
+      </main>
+    );
+  }
   return (
     <main className={styles.empty}>
       <h2>選一張 RAW 開始</h2>
-      <p>
-        {isStored
-          ? '照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修。'
-          : '這個瀏覽器現在不能存照片，關掉網頁後照片和調整就不見了。可以改用一般的視窗。'}
-      </p>
+      <p>照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修。</p>
       <ChooseButton {...props} />
     </main>
   );

@@ -9,6 +9,8 @@ import wasmUrl from '../wasm/web-hash_bg.wasm?url';
 export interface SaveRequest {
   id: string;
   file: File;
+  /** Without it, this only calculates the hash. */
+  isKept: boolean;
 }
 export type SaveReply = { bytes: number } | { hash: string } | { error: ErrorInfo };
 
@@ -41,12 +43,16 @@ const loaded = whenLoaded(init({ module_or_path: wasmUrl }), 'copy');
 // Its error counts when it is awaited.
 loaded.catch(() => {});
 
+async function create(id: string): Promise<FileSystemSyncAccessHandle> {
+  const handle = await (await folder.open()).getFileHandle(id, { create: true });
+  return handle.createSyncAccessHandle();
+}
+
 /** When it returns, the whole file is on the disk. */
-async function save({ id, file }: SaveRequest): Promise<string> {
+async function save({ id, file, isKept }: SaveRequest): Promise<string> {
   await loaded;
   const hasher = new Hasher();
-  const handle = await (await folder.open()).getFileHandle(id, { create: true });
-  const copy = await handle.createSyncAccessHandle();
+  const copy = isKept ? await create(id) : null;
   try {
     let at = 0;
     let next: Promise<Uint8Array<ArrayBuffer>> | null = file.size > 0 ? readPiece(file, 0) : null;
@@ -58,19 +64,19 @@ async function save({ id, file }: SaveRequest): Promise<string> {
       // Its error counts when it is awaited.
       next?.catch(() => {});
       hasher.update(piece);
-      if (copy.write(piece, { at }) !== piece.length) {
+      if (copy && copy.write(piece, { at }) !== piece.length) {
         throw new AppError({ code: 'DEVICE_FULL', stage: 'copy', message: 'a write was cut' });
       }
       at = after;
       reply({ bytes: piece.length });
     }
-    copy.flush();
-    if (copy.getSize() !== file.size) {
+    copy?.flush();
+    if (copy && copy.getSize() !== file.size) {
       throw new AppError({ code: 'DEVICE_STORAGE_FAILED', stage: 'copy', message: 'wrong size' });
     }
     return hasher.finish();
   } finally {
-    copy.close();
+    copy?.close();
     hasher.free();
   }
 }
@@ -79,7 +85,7 @@ self.addEventListener('message', async ({ data }: MessageEvent<SaveRequest>) => 
   try {
     reply({ hash: await save(data) });
   } catch (thrown) {
-    await folder.remove(data.id);
+    if (data.isKept) await folder.remove(data.id);
     reply({ error: toDeviceError(thrown).toJSON() });
   }
 });

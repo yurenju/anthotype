@@ -210,7 +210,7 @@ export class Copier {
   async #trySave(saver: Saver, { file, importId, photo }: Job): Promise<Result<null>> {
     const id = crypto.randomUUID();
     const start = imports.get().copying?.bytesDone ?? 0;
-    const hash = await saver.trySave({ id, file: file.file }, (bytes) =>
+    const hash = await saver.trySave({ id, file: file.file, isKept: true }, (bytes) =>
       this.#report({ bytesDone: (imports.get().copying?.bytesDone ?? 0) + bytes }),
     );
     if (!hash.ok) {

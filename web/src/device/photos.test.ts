@@ -4,13 +4,14 @@ import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { defaultParams } from '../params.ts';
-import { file, settle } from '../testing/edit-page.ts';
+import { file, gpus, settle } from '../testing/edit-page.ts';
 import { Device, NOON, type Tab } from './testing/device.ts';
 
 let device: Device;
 beforeEach(() => {
   mock.method(console, 'warn', () => {});
-  file.problem = null;
+  Object.assign(file, { problem: null, before: null });
+  gpus.tooSmall.clear();
   device = new Device();
 });
 afterEach(() => {
@@ -423,4 +424,135 @@ test('an address with an unknown photo leads to the list', async () => {
   assert.equal(tab.address.location.hash, '');
   assert.equal(tab.photos.state.photos?.length, 0);
   assert.equal(device.clock.now(), NOON);
+});
+
+test('it is not called stored before it is', async () => {
+  const tab = await device.open();
+  device.copyProblem = 'DEVICE_STORAGE_FAILED';
+  await tab.choose('a.dng');
+  const copy = Promise.withResolvers<void>();
+  Object.assign(device, { copyProblem: null, beforeCopy: copy.promise });
+  let isOver = false;
+  void tab.photos.retry().then(() => (isOver = true));
+  await settle();
+  assert.deepEqual([isOver, unsaved(tab), device.stored.size], [false, 'photo', 0]);
+  copy.resolve();
+  await settle();
+  assert.deepEqual([isOver, unsaved(tab), device.stored.size], [true, null, 1]);
+});
+
+test('without room, steps that are already made are not dropped without a question', async () => {
+  const copy = Promise.withResolvers<void>();
+  Object.assign(device, { copyProblem: 'DEVICE_FULL', beforeCopy: copy.promise });
+  const tab = await device.open();
+  await tab.choose('a.dng');
+  await tab.edit(0.5);
+  copy.resolve();
+  await settle();
+  assert.equal(tab.state.question, 'full');
+  tab.photos.answer(false);
+  await settle();
+  assert.equal(tab.state.question, 'leave');
+  tab.photos.answer(false);
+  await settle();
+  assert.equal(tab.params.exposure, 0.5);
+  assert.deepEqual([keeping(tab), unsaved(tab)], ['temporary', 'photo']);
+});
+
+test('without room, a photo that is already here is still found', async () => {
+  const tab = await edited(0.5);
+  await tab.back();
+  device.copyProblem = 'DEVICE_FULL';
+  await tab.choose('renamed.dng', 'a.dng');
+  assert.deepEqual([keeping(tab), tab.state.question], ['stored', null]);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.equal(device.files.size, 1);
+  // Even when its original is gone, the steps are not.
+  await tab.back();
+  device.files.clear();
+  await tab.choose('a.dng');
+  assert.equal(tab.params.exposure, 0.5);
+  assert.deepEqual(tab.said.slice(-2), [
+    '原檔沒有存起來，下次要再選一次',
+    '這張修過，接著上次的步驟',
+  ]);
+});
+
+test('someone who goes back while a file is decoded gets the list', async () => {
+  const tab = await device.open();
+  const decode = Promise.withResolvers<void>();
+  file.before = decode.promise;
+  await tab.choose('a.dng');
+  await tab.back();
+  decode.resolve();
+  await settle();
+  await settle();
+  assert.equal(tab.state.open, null);
+  assert.equal(tab.address.location.hash, '');
+  assert.deepEqual([device.stored.size, device.files.size], [0, 0]);
+});
+
+test('photos that cannot be read are not called gone', async () => {
+  const tab = await edited(0.5);
+  const id = tab.address.location.hash;
+  tab.close();
+  device.readProblem = 'DATABASE_FAILED';
+  const next = await device.open(id);
+  assert.equal(next.state.storageProblem, 'DATABASE_FAILED');
+  assert.equal(next.address.location.hash, id);
+  device.readProblem = null;
+  void next.photos.readAgain();
+  await settle();
+  await settle();
+  assert.equal(next.params.exposure, 0.5);
+});
+
+test('a photo whose record was cleared can be stored again', async () => {
+  const tab = await edited(0.5);
+  device.stored.clear();
+  device.files.clear();
+  await tab.edit(1);
+  assert.deepEqual([keeping(tab), unsaved(tab)], ['temporary', 'photo']);
+  await tab.photos.retry();
+  assert.deepEqual([keeping(tab), unsaved(tab)], ['stored', null]);
+  assert.equal((await tab.reload()).params.exposure, 1);
+});
+
+test('the last step still counts when another tab takes over during a write', async () => {
+  const first = await edited(0.5);
+  const write = Promise.withResolvers<void>();
+  device.beforeWrite = write.promise;
+  first.step(1);
+  first.step(2);
+  const second = new Promise<void>((resolve) => setImmediate(resolve)).then(() =>
+    device.open(first.address.location.hash),
+  );
+  write.resolve();
+  const tab = await second;
+  await takeOver(tab);
+  assert.equal(tab.params.exposure, 2);
+});
+
+test('a photo that this engine could not show comes with the next one', async () => {
+  (await edited(0.5)).close();
+  const id = `#photo=${device.photo('a.dng').photo.id}`;
+  gpus.tooSmall.add('webgpu');
+  const tab = await device.open(id);
+  // The editor waits a moment, in case the device was lost.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(tab.editor.state.error?.code, 'IMAGE_TOO_LARGE');
+  await tab.editor.switchBackend('webgl2');
+  await settle();
+  await settle();
+  assert.equal(tab.editor.state.photo?.model, 'Synthetic');
+  assert.equal(tab.params.exposure, 0.5);
+});
+
+test('files are not removed when a newer version may know more about them', async () => {
+  const tab = await edited(0.5);
+  tab.close();
+  Object.assign(device.photo('a.dng').photo, { second: 'other' });
+  device.files.set('other', new File([], 'other'));
+  await device.open();
+  assert.equal(device.files.size, 2);
 });

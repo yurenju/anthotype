@@ -2,6 +2,7 @@
 // tests replace all of it.
 import { tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
+import { clock, holdPage } from '../page.ts';
 import type { ChooserSurroundings } from './chooser.ts';
 import type { CopierSurroundings } from './copier.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
@@ -40,8 +41,6 @@ const tabs: Tabs = {
   onLeave: (work) => addEventListener('pagehide', work),
 };
 
-const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
-
 export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroundings = {
   queue,
   tryOpenCopy: uploads.tryOpen,
@@ -59,10 +58,7 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
       name: uploads.name,
     }),
   whileCopying: uploads.whileCopying,
-  holdPage: (isHeld) => {
-    if (isHeld) addEventListener('beforeunload', askBeforeClosing);
-    else removeEventListener('beforeunload', askBeforeClosing);
-  },
+  holdPage,
   tabs,
   startScanWorker: () =>
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),
@@ -75,11 +71,5 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
     },
     back: () => history.back(),
   },
-  clock: {
-    now: () => Date.now(),
-    after: (ms, work) => {
-      const timer = setTimeout(work, ms);
-      return () => clearTimeout(timer);
-    },
-  },
+  clock,
 };

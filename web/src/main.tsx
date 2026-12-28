@@ -20,7 +20,7 @@ editor.connect({
 
 /** For browser tests and `pnpm debug:browser`. */
 const api = {
-  loadFile: (file: Blob) => editor.loadFile(file),
+  loadFile: (file: Blob) => device.choose(new File([file], 'photo')),
   loadChart: () => editor.loadChart(),
   /** Counts as a step, like letting go of a slider. Missing fields are at their default. */
   setParams: (params: Parameters<typeof completeParams>[0]) => {

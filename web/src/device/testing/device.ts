@@ -295,17 +295,21 @@ export class Device {
       onmessage: null as ((event: MessageEvent<SaveReply>) => void) | null,
       addEventListener() {},
       terminate() {},
-      postMessage: async ({ id, file }: SaveRequest) => {
+      postMessage: async ({ id, file, isKept }: SaveRequest) => {
+        const send = (data: SaveReply) => worker.onmessage?.({ data } as MessageEvent<SaveReply>);
+        const hash = sha256(new Uint8Array(await file.arrayBuffer()));
+        if (!isKept) return send({ hash });
         // It is there while it is written.
         this.files.set(id, new File([], id));
         await this.beforeCopy;
         if (tab.isClosed) return;
         if (this.copyProblem) this.files.delete(id);
         else this.files.set(id, file);
-        const data: SaveReply = this.copyProblem
-          ? { error: { code: this.copyProblem, stage: 'copy', message: '' } }
-          : { hash: sha256(new Uint8Array(await file.arrayBuffer())) };
-        worker.onmessage?.({ data } as MessageEvent<SaveReply>);
+        send(
+          this.copyProblem
+            ? { error: { code: this.copyProblem, stage: 'copy', message: '' } }
+            : { hash },
+        );
       },
     };
     return worker as unknown as SaveWorker;
