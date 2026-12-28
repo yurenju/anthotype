@@ -88,6 +88,31 @@ const storesOf = (transaction: IDBTransaction) =>
     thumbnails: IDBObjectStore,
   ];
 
+/** In memory. Nobody promises that a stored one can be read when its record is gone. */
+async function tryCopyThumbnails(ids: readonly string[]): Promise<Result<Map<string, Blob>>> {
+  const stored = await tryUse<[string, Blob][]>(DATABASE, 'readonly', (transaction, done) => {
+    const thumbnails = transaction.objectStore(THUMBNAILS);
+    const found: [string, Blob][] = [];
+    done(found);
+    for (const id of ids) {
+      read<Blob | undefined>(thumbnails.get(id), (blob) => {
+        if (blob) found.push([id, blob]);
+      });
+    }
+  });
+  if (!stored.ok) return stored;
+  const copies = new Map<string, Blob>();
+  for (const [id, blob] of stored.value) {
+    try {
+      copies.set(id, new Blob([await blob.arrayBuffer()], { type: blob.type }));
+    } catch (thrown) {
+      // Not worth keeping the photo. The next step makes another one.
+      console.warn(thrown);
+    }
+  }
+  return ok(copies);
+}
+
 export function openRecords(): Records {
   const channel = new BroadcastChannel(DATABASE.name);
   /** The other tabs hear of it when this is really on the disk. */
@@ -142,24 +167,25 @@ export function openRecords(): Records {
       if (isChanged) channel.postMessage(null);
       return ok(changed.value.result);
     },
-    tryTake: (ids) =>
-      tryWrite<StoredPhoto[]>((transaction, done) => {
+    tryTake: async (ids) => {
+      const thumbnails = await tryCopyThumbnails(ids);
+      if (!thumbnails.ok) return thumbnails;
+      return tryWrite<StoredPhoto[]>((transaction, done) => {
         const stores = storesOf(transaction);
-        const [photos, steps, thumbnails] = stores;
+        const [photos, steps] = stores;
         const taken: StoredPhoto[] = [];
         done(taken);
         for (const id of ids) {
           read<DevicePhoto | undefined>(photos.get(id), (photo) => {
             if (!photo) return;
-            read<unknown>(steps.get(id), (history) =>
-              read<Blob | undefined>(thumbnails.get(id), (thumbnail) => {
-                taken.push({ photo, history, thumbnail: thumbnail ?? null });
-                for (const store of stores) store.delete(id);
-              }),
-            );
+            read<unknown>(steps.get(id), (history) => {
+              taken.push({ photo, history, thumbnail: thumbnails.value.get(id) ?? null });
+              for (const store of stores) store.delete(id);
+            });
           });
         }
-      }),
+      });
+    },
     tryPutBack: (stored) =>
       tryWrite<string[]>((transaction, done) => {
         const [photos, steps, thumbnails] = storesOf(transaction);

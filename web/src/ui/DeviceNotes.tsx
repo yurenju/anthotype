@@ -36,6 +36,7 @@ export function UnsavedNote() {
 function describeDeletion(note: DeletionNote): string {
   if (note.is === 'failed') return '沒有刪掉，照片都還在';
   if (note.is === 'elsewhere') return '正在另一個分頁修的照片不能刪';
+  if (note.is === 'replaced') return '另一個分頁又存了同樣的照片，留著那一份';
   if (note.isStuck) return '沒有復原成功，可以再試一次';
   const text = `已刪除 ${note.photos} 張，空出 ${describeBytes(note.bytes)}`;
   if (note.elsewhere === 0) return text;
@@ -47,6 +48,7 @@ export function ListNotes() {
   const deletion = useDevice((state) => state.deletion);
   // While someone selects, the line below says how much is missing.
   const waiting = useDevice((state) => (state.picks ? null : state.waiting));
+  const missing = useDevice((state) => state.missing ?? 0);
   const canUndo = deletion?.is === 'deleted';
   return (
     <div className={styles.list} role="status">
@@ -60,7 +62,9 @@ export function ListNotes() {
       )}
       {waiting !== null && (
         <div className={styles.note}>
-          <span>{waiting} 還沒有存起來</span>
+          <span>
+            {waiting} 還沒有存起來{missing > 0 && `，還差 ${describeBytes(missing)}`}
+          </span>
           <button type="button" onClick={device.resume}>
             接著修
           </button>

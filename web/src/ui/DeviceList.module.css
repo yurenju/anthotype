@@ -4,15 +4,13 @@
   height: 100%;
 }
 
-.page > .bar {
+.page > header {
   gap: 4px;
   min-height: 56px;
-  padding-left: max(16px, env(safe-area-inset-left));
 }
 
-.page > .selectionBar {
-  gap: 4px;
-  min-height: 56px;
+.page > .bar {
+  padding-left: max(16px, env(safe-area-inset-left));
 }
 
 .title {
@@ -125,11 +123,17 @@
 }
 
 /* Drawn on the photo, with a dark line that bright photos do not hide. */
-.photo:focus-visible {
+.photo:not([aria-pressed]):focus-visible {
   outline: none;
 }
 
-.photo:focus-visible::after,
+/* While someone selects, the frame inside has another meaning. */
+.photo[aria-pressed]:focus-visible {
+  z-index: 1;
+  outline-offset: 1px;
+}
+
+.photo:not([aria-pressed]):focus-visible::after,
 .photo[aria-pressed='true']::after {
   position: absolute;
   inset: 0;
@@ -166,10 +170,6 @@
 .photo[aria-pressed='true'] .mark {
   background: var(--color-thumb);
   color: var(--color-on-primary);
-}
-
-.foot {
-  position: relative;
 }
 
 .selection {

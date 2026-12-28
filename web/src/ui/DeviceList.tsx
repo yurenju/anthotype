@@ -29,6 +29,7 @@ export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
   const hasProblem = useDevice((state) => state.storageProblem !== null);
   const isPicking = useDevice((state) => state.picks !== null);
   const isEmpty = photos?.length === 0;
+  const startButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!isPicking) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -36,6 +37,12 @@ export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
+  }, [isPicking]);
+  // The button that ended it is gone, and a keyboard would start at the top again.
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    if (wasPicking.current && !isPicking) startButton.current?.focus();
+    wasPicking.current = isPicking;
   }, [isPicking]);
   return (
     <div className={styles.page}>
@@ -49,6 +56,7 @@ export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
           </h1>
           {photos && !isEmpty && (
             <button
+              ref={startButton}
               type="button"
               className={barStyles.button}
               onClick={() => device.startPicking()}
@@ -66,7 +74,7 @@ export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
       ) : (
         <Photos photos={photos ?? []} isDesktop={isDesktop} />
       )}
-      <footer className={styles.foot}>
+      <footer>
         <ListNotes />
         {isPicking && <SelectionFoot />}
       </footer>
@@ -183,14 +191,14 @@ function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
       aria-label={name}
       aria-pressed={isPicked}
       title={name}
-      onPointerDown={press.down}
+      onPointerDown={(event) => press.down(event, isPicked === undefined)}
       onPointerUp={press.cancel}
       onPointerCancel={press.cancel}
       onPointerLeave={press.cancel}
       // A long touch would open the menu of the browser.
       onContextMenu={press.menu}
-      onClick={() => {
-        if (press.wasLong()) return;
+      onClick={(event) => {
+        if (press.wasLong(event)) return;
         if (isPicked === undefined) void device.open(id);
         else device.pick(id);
       }}

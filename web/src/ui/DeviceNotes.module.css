@@ -29,21 +29,12 @@
   transform: translateX(-50%);
 }
 
-/* Over the end of the list, and above the line of a selection. */
-.list {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  left: 0;
+/* Below the list, so that it hides no photo, and above the line of a selection. */
+.list:not(:empty) {
   display: grid;
   gap: 8px;
   justify-items: center;
-  padding-bottom: 12px;
-  pointer-events: none;
-}
-
-.list .note {
-  pointer-events: auto;
+  padding: 12px 0 max(12px, env(safe-area-inset-bottom));
 }
 
 .backdrop {

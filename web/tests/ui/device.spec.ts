@@ -74,9 +74,9 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await page.goBack();
   await expect(page.getByRole('heading', { name: '裝置上的照片' })).toContainText('1 張');
   const photo = page.getByRole('button', { name: 'white-xy.dng' });
-  await expect
-    .poll(() => photo.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
-    .toBe(96);
+  const widthOfThumbnail = () =>
+    photo.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
+  await expect.poll(widthOfThumbnail).toBe(96);
   await photo.click();
   await waitUntilIdle(page);
   expect((await historyOf(page)).current).toBe(2);
@@ -102,6 +102,7 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await remove();
   expect(await originalsOf(page)).toBe(1);
   await page.getByRole('button', { name: '復原' }).click();
+  await expect.poll(widthOfThumbnail).toBe(96);
   await photo.click();
   await waitUntilIdle(page);
   expect((await historyOf(page)).current).toBe(2);
