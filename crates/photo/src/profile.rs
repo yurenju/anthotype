@@ -102,19 +102,10 @@ fn to_rec2020(profile: &ColorProfile) -> Option<Mat3> {
 }
 
 fn transfer(curve: &ToneReprCurve) -> Option<Transfer> {
-    let power = |gamma: f64| Transfer::Formula {
-        gamma,
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 0.0,
-        e: 0.0,
-        f: 0.0,
-    };
     match curve {
         ToneReprCurve::Lut(values) => Some(match values.as_slice() {
-            [] => power(1.0),
-            [gamma] => power(f64::from(*gamma) / 256.0),
+            [] => Transfer::power(1.0),
+            [gamma] => Transfer::power(f64::from(*gamma) / 256.0),
             values => Transfer::Table {
                 values: values.to_vec(),
             },
@@ -123,7 +114,7 @@ fn transfer(curve: &ToneReprCurve) -> Option<Transfer> {
             let numbers: Vec<f64> = numbers.iter().map(|v| f64::from(*v)).collect();
             // The five types of the ICC specification.
             let (gamma, a, b, c, d, e, f) = match numbers[..] {
-                [gamma] => return Some(power(gamma)),
+                [gamma] => return Some(Transfer::power(gamma)),
                 [gamma, a, b] => (gamma, a, b, 0.0, -b / a, 0.0, 0.0),
                 [gamma, a, b, c] => (gamma, a, b, 0.0, -b / a, c, c),
                 [gamma, a, b, c, d] => (gamma, a, b, c, d, 0.0, 0.0),

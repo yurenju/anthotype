@@ -1,28 +1,44 @@
 //! Opens any photo that can be edited: RAW files with anthotype-raw, and images,
 //! whose colors are settled, right here. The content decides, not the name.
 
+mod avif;
 mod format;
 mod jpeg;
+mod pixels;
+mod png;
 mod profile;
+mod tiff;
+mod webp;
 
 use anthotype_frame::{Error, ErrorCode, PhotoFrame, Result};
+pub use avif::{avif_info, read_avif};
 use format::Format;
 
 const STAGE: &str = "decode";
+
+/// The name of a format that is not RAW. The start of the file is enough, except
+/// for a TIFF.
+pub fn format_name(file: &[u8]) -> Option<&'static str> {
+    Format::of(file).map(Format::name)
+}
 
 /// On WebAssembly a crash of a decoder cannot be caught, so the page restarts its
 /// worker instead.
 pub fn open(file: Vec<u8>) -> Result<PhotoFrame> {
     match Format::of(&file) {
         Some(Format::Jpeg) => jpeg::decode(&file),
-        Some(other) => Err(not_yet(other.name())),
-        None => {
-            let is_tiff = anthotype_raw::is_picture_tiff(&file);
-            match anthotype_raw::decode(file) {
-                Err(_) if is_tiff => Err(not_yet("TIFF")),
-                result => result.map(PhotoFrame::from),
-            }
+        Some(Format::Tiff) => tiff::decode(&file),
+        Some(Format::Png) => png::decode(&file),
+        Some(Format::Webp) => webp::decode(&file),
+        Some(Format::Avif) => {
+            let message = "AVIF can only be opened on the page, because the browser decodes it";
+            Err(Error::new(ErrorCode::ImageUnsupported, STAGE, message))
         }
+        Some(other) => Err(not_yet(other.name())),
+        None if tiff::has_no_directory(&file) => {
+            Err(pixels::corrupt("the file ends before its directory"))
+        }
+        None => anthotype_raw::decode(file).map(PhotoFrame::from),
     }
 }
 

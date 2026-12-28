@@ -1,12 +1,12 @@
-//! What files other than RAW keep in the form of a TIFF: the shot, and for a TIFF
-//! what kind it is.
+//! What files other than RAW keep about the shot, which has the form of a TIFF.
 
+use crate::directory::Directory;
 use crate::shot::read_shot;
 use anthotype_frame::Shot;
 use rawler::exif::Exif;
 use rawler::formats::tiff::reader::TiffReader;
 use rawler::formats::tiff::{GenericTiffReader, IFD, Value};
-use rawler::tags::{DngTag, TiffCommonTag, TiffTag};
+use rawler::tags::{TiffCommonTag, TiffTag};
 use std::panic::catch_unwind;
 
 /// The first directory.
@@ -24,74 +24,112 @@ fn text(root: &IFD, tag: impl TiffTag) -> Option<String> {
     }
 }
 
-/// The same data without the entries that claim to be longer than all of it. The
-/// reader asks for that much memory before it looks, which ends the program on
-/// WebAssembly.
-fn without_impossible_entries(tiff: &[u8]) -> Vec<u8> {
-    const EXIF: u16 = 0x8769;
-    const PLACE: u16 = 0x8825;
-    /// Bytes of one value for each type, from TIFF 6.0. Others count as bytes.
-    const SIZES: [u64; 13] = [1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-    /// A type and a count that fit, at a place that does not exist. The reader
-    /// skips these.
-    const SKIPPED: [u16; 5] = [4, 0, 2, u16::MAX, u16::MAX];
+const EXIF: u16 = 0x8769;
+const PLACE: u16 = 0x8825;
+/// Other directories, pictures and the notes of the maker.
+const NOT_COPIED: [u16; 3] = [330, 34_675, 37_500];
+/// Of a value, and of all together. What cameras write is far below.
+const MAX_VALUE: usize = 1 << 16;
+const MAX_ALL: usize = 1 << 20;
 
-    let mut out = tiff.to_vec();
-    let is_little = tiff.starts_with(b"II");
-    let short = |at: usize| -> Option<u16> {
-        let bytes = tiff.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(if is_little {
-            u16::from_le_bytes(bytes)
-        } else {
-            u16::from_be_bytes(bytes)
-        })
+/// A copy with only what can be about the shot. rawler asks for the memory of an
+/// entry before it looks at it, and follows every directory, which ends the program
+/// on WebAssembly when a length is wrong. And Photoshop keeps whole layers in here.
+fn copy_short_entries(tiff: &[u8]) -> Option<Vec<u8>> {
+    let first = Directory::first(tiff)?;
+    let mut writer = Writer {
+        is_little: first.is_little(),
+        out: tiff[..4].to_vec(),
     };
-    let long = |at: usize| -> Option<u32> {
-        let bytes = tiff.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if is_little {
-            u32::from_le_bytes(bytes)
+    writer.number(8);
+    writer.directory(&first, 0);
+    Some(writer.out)
+}
+
+struct Writer {
+    is_little: bool,
+    out: Vec<u8>,
+}
+
+impl Writer {
+    fn number(&mut self, v: u32) {
+        self.out.extend(if self.is_little {
+            v.to_le_bytes()
         } else {
-            u32::from_be_bytes(bytes)
-        })
-    };
-    let mut directories: Vec<(usize, bool)> = Vec::new();
-    directories.extend(long(4).map(|at| (at as usize, true)));
-    while let Some((directory, is_first)) = directories.pop() {
-        for i in 0..usize::from(short(directory).unwrap_or(0)) {
-            let Some(entry) = directory.checked_add(2 + 12 * i) else {
-                break;
-            };
-            let (Some(tag), Some(kind), Some(count), Some(value)) = (
-                short(entry),
-                short(entry + 2),
-                long(entry + 4),
-                long(entry + 8),
-            ) else {
-                break;
-            };
-            let size = SIZES.get(usize::from(kind)).unwrap_or(&1);
-            if u64::from(count) * size > tiff.len() as u64 {
-                let skipped = SKIPPED.map(|v| {
-                    if is_little {
-                        v.to_le_bytes()
-                    } else {
-                        v.to_be_bytes()
-                    }
-                });
-                out[entry + 2..entry + 12].copy_from_slice(skipped.as_flattened());
-            } else if is_first && matches!(tag, EXIF | PLACE) {
-                directories.push((value as usize, false));
+            v.to_be_bytes()
+        });
+    }
+
+    fn put_number(&mut self, at: usize, v: u32) {
+        let end = self.out.len();
+        self.number(v);
+        self.out.copy_within(end.., at);
+        self.out.truncate(end);
+    }
+
+    fn short(&mut self, v: u16) {
+        self.out.extend(if self.is_little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        });
+    }
+
+    /// Writes it at the end, and then all that belongs to it.
+    fn directory(&mut self, directory: &Directory, depth: usize) {
+        const LONG: u16 = 4;
+        let nested = |tag| {
+            let at = directory.number(tag).filter(|_| depth < 2)?;
+            directory.at(at as usize)
+        };
+        let nested = [EXIF, PLACE].map(|tag| (tag, nested(tag)));
+        let nested: Vec<_> = nested
+            .into_iter()
+            .filter_map(|(tag, directory)| Some((tag, directory?)))
+            .collect();
+        let mut left = MAX_ALL.saturating_sub(self.out.len());
+        let entries = directory.entries().filter_map(|entry| {
+            let is_other = [EXIF, PLACE].contains(&entry.tag) || NOT_COPIED.contains(&entry.tag);
+            let value = entry.value().filter(|_| !is_other)?;
+            let value = (value.len() <= MAX_VALUE).then_some(value)?;
+            left = left.checked_sub(value.len() + 12)?;
+            Some((entry, value))
+        });
+        let entries: Vec<_> = entries.collect();
+
+        self.short((entries.len() + nested.len()) as u16);
+        let start = self.out.len();
+        for (entry, _) in &entries {
+            self.out.extend(entry.header());
+            self.out.extend(entry.inline());
+        }
+        for (tag, _) in &nested {
+            self.short(*tag);
+            self.short(LONG);
+            self.number(1);
+            self.number(0);
+        }
+        // No other directory follows.
+        self.number(0);
+        let place = |i: usize| start + 12 * i + 8;
+        for (i, (_, value)) in entries.iter().enumerate() {
+            if value.len() > 4 {
+                self.put_number(place(i), self.out.len() as u32);
+                self.out.extend(*value);
             }
         }
+        for (i, (_, directory)) in nested.iter().enumerate() {
+            self.put_number(place(entries.len() + i), self.out.len() as u32);
+            self.directory(directory, depth + 1);
+        }
     }
-    out
 }
 
 /// The shot and the orientation, from 1 to 8, in the EXIF data of a picture.
 /// What cannot be read is left out.
 pub fn read_exif(tiff: &[u8]) -> (Shot, u8) {
     let read = || {
-        let root = root(&without_impossible_entries(tiff))?;
+        let root = root(&copy_short_entries(tiff)?)?;
         let exif = Exif::new(&root).ok()?;
         let make = text(&root, TiffCommonTag::Make);
         let model = text(&root, TiffCommonTag::Model);
@@ -103,18 +141,4 @@ pub fn read_exif(tiff: &[u8]) -> (Shot, u8) {
         .ok()
         .flatten()
         .unwrap_or((Shot::default(), 1))
-}
-
-/// Whether the main content of a TIFF is a picture. RAW files with that form
-/// start with a small one instead, or say that they are a DNG.
-pub fn is_picture_tiff(file: &[u8]) -> bool {
-    const LAST_PICTURE: u32 = 8;
-    let is_tiff = file.starts_with(b"II*\0") || file.starts_with(b"MM\0*");
-    let Some(root) = is_tiff.then(|| root(file)).flatten() else {
-        return false;
-    };
-    let number = |tag| root.get_entry(tag).map(|entry| entry.force_u32(0));
-    let is_whole = number(TiffCommonTag::NewSubFileType).unwrap_or(0) == 0;
-    let has_colors = number(TiffCommonTag::PhotometricInt).is_some_and(|v| v <= LAST_PICTURE);
-    is_whole && has_colors && !root.has_entry(DngTag::DNGVersion)
 }

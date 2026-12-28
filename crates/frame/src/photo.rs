@@ -64,6 +64,18 @@ impl Transfer {
         f: 0.0,
     };
 
+    pub const fn power(gamma: f64) -> Self {
+        Self::Formula {
+            gamma,
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
     pub fn at(&self, x: f64) -> f64 {
         let light = match self {
             Self::Formula {
@@ -98,6 +110,15 @@ impl ImageColor {
             profile: "sRGB".to_owned(),
             curves: [Transfer::SRGB; 3],
             to_rec2020: color::srgb_to_rec2020(),
+        }
+    }
+
+    pub fn display_p3() -> Self {
+        let matrix = color::to_rec2020(&color::DISPLAY_P3_PRIMARIES, color::D65);
+        Self {
+            profile: "Display P3".to_owned(),
+            curves: [Transfer::SRGB; 3],
+            to_rec2020: matrix.expect("its primaries are independent"),
         }
     }
 }

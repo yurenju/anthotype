@@ -174,13 +174,12 @@ test('bad files and an impossible white balance show a reason and a way on', asy
   expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
 });
 
-test('a JPG looks like its file, on both backends, and can be edited and exported', async ({
+test('a JPG and an AVIF look like their files, and can be edited and exported', async ({
   page,
 }) => {
   await open(page);
-  // In Display P3, and turned to the right: the gray patch 160 and the orange one.
-  const { photo } = await choose(page, 'photo.jpg');
-  expect(photo).toMatchObject({ kind: 'image', orientation: 6, warnings: [] });
+  // Both are in Display P3, and turned to the right: the gray patch 160 and the
+  // orange one.
   const places: [number, number][] = [
     [63 - 56, 40],
     [63 - 24, 8],
@@ -195,6 +194,12 @@ test('a JPG looks like its file, on both backends, and can be edited and exporte
       expect(Math.abs(value - (found[i] as number)), found.join()).toBeLessThanOrEqual(2);
     });
   };
+  // The browser decodes this one, and has turned it already.
+  const avif = await choose(page, 'photo.avif');
+  expect(avif.photo).toMatchObject({ kind: 'image', orientation: 1, make: 'anthotype' });
+  await check();
+  const { photo } = await choose(page, 'photo.jpg');
+  expect(photo).toMatchObject({ kind: 'image', orientation: 6, warnings: [] });
   await check();
   await page.evaluate(() => window.__anthotype.switchBackend('webgl2'));
   expect((await getState(page)).error).toBeNull();
