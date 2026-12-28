@@ -8,9 +8,13 @@ const PIXELS_PER_STEP = 4.2;
 const STEPS_PER_TICK = 5;
 const TICKS_PER_MAJOR = 4;
 
-/** One adjustment on a phone: a scale to push under a fixed needle. */
-export function Ruler({ adjustment }: { adjustment: Adjustment }) {
+/**
+ * One adjustment on a phone: a scale to push under a fixed needle. `isAlone` when
+ * no row above says what it is for.
+ */
+export function Ruler({ adjustment, isAlone }: { adjustment: Adjustment; isAlone?: boolean }) {
   const { min, max, step } = adjustment;
+  const name = isAlone ? adjustment.label : adjustment.of;
   const pixels = (value: number) => (value / step) * PIXELS_PER_STEP;
   const ruler = useAdjustment(adjustment, () => -step / PIXELS_PER_STEP);
   const shown = Math.min(Math.max(ruler.value, min), max);
@@ -18,7 +22,7 @@ export function Ruler({ adjustment }: { adjustment: Adjustment }) {
   return (
     <div className={styles.ruler} {...ruler.props}>
       <output className={styles.value}>
-        {adjustment.of && `${adjustment.of} `}
+        {name && `${name} `}
         {ruler.text}
       </output>
       <svg className={styles.scale} aria-hidden="true">

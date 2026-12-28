@@ -357,7 +357,7 @@ test('a mask that is dragged on the photo is also in the exported file', async (
   await open(page, backend);
   await choose(page, 'white-xy.dng');
   await page.getByRole('tab', { name: '遮罩' }).click();
-  await page.getByRole('button', { name: '新增線性' }).click();
+  await page.getByRole('button', { name: '線性' }).click();
   const box = await page.locator('#view canvas').boundingBox();
   if (!box) throw new Error('no photo');
   const at = (x: number, y: number) => ({ x: box.x + x * box.width, y: box.y + y * box.height });

@@ -98,6 +98,28 @@ test('a mask from outside gets its missing fields, in the usual order', () => {
   assert.ok(sameParams(completeParams(old), defaultParams()));
 });
 
+test('an ellipse from outside gets its missing fields, in the usual order', () => {
+  const ellipse = {
+    kind: 'radial' as const,
+    radius: [0.2, 0.1] as const,
+    center: [0.4, 0.5] as const,
+  };
+  const { masks } = completeParams({ masks: [{ ...mask, shapes: [ellipse] }] });
+  assert.deepEqual(Object.entries(masks[0]?.shapes[0] ?? {}), [
+    ['op', 'add'],
+    ['invert', false],
+    ['kind', 'radial'],
+    ['center', [0.4, 0.5]],
+    ['radius', [0.2, 0.1]],
+    ['angle', 0],
+    ['softness', 50],
+  ]);
+  assert.ok(knowsParams({ version: 1, masks }));
+  assert.ok(
+    knowsParams({ version: 1, masks: [{ ...mask, shapes: [{ ...ellipse, invert: true }] }] }),
+  );
+});
+
 test('masks that only a newer version understands are noticed', () => {
   const [shape] = mask.shapes;
   const knows = (...masks: unknown[]) => knowsParams({ version: 1, masks });
@@ -109,8 +131,8 @@ test('masks that only a newer version understands are noticed', () => {
     { ...mask, amounts: { ...mask.amounts, vibrance: 1 } },
     { ...mask, shapes: [] },
     { ...mask, shapes: [shape, shape] },
+    { ...mask, shapes: [{ ...shape, kind: 'star' }] },
     { ...mask, shapes: [{ ...shape, kind: 'radial' }] },
-    { ...mask, shapes: [{ ...shape, invert: true }] },
     { ...mask, shapes: [{ ...shape, op: 'subtract' }] },
     { ...mask, shapes: [{ ...shape, softness: 50 }] },
     null,

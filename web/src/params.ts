@@ -84,15 +84,33 @@ export type MaskAmounts = Record<MaskAmount, number>;
  */
 export type Place = readonly [x: number, y: number];
 
-/** Applies fully before `from`, not at all behind `to`, and fades in between. */
-export interface MaskShape {
-  /** For more than one shape, which is not possible yet, like `invert`. */
+interface AnyShape {
+  /** For more than one shape, which is not possible yet. */
   op: 'add';
+  /** Applies where it would not, and the other way round. */
   invert: boolean;
+}
+
+/** Applies fully before `from`, not at all behind `to`, and fades in between. */
+export interface LinearShape extends AnyShape {
   kind: 'linear';
   from: Place;
   to: Place;
 }
+
+/** Applies inside of an ellipse. */
+export interface RadialShape extends AnyShape {
+  kind: 'radial';
+  center: Place;
+  /** Shares of the long side of the photo. */
+  radius: readonly [x: number, y: number];
+  /** Degrees clockwise. */
+  angle: number;
+  /** How far it fades from its edge towards the center, from 0 to 100. */
+  softness: number;
+}
+
+export type MaskShape = LinearShape | RadialShape;
 
 /** Edits of a part of the photo. */
 export interface Mask {
@@ -169,26 +187,32 @@ export const completeMix = (mix: { [color in MixColor]?: Partial<ColorEdit> } = 
   return Object.fromEntries(entries) as ColorMix;
 };
 
+type PartialShape = Partial<LinearShape> | (Partial<RadialShape> & { kind: 'radial' });
 type PartialMask = Partial<Omit<Mask, 'shapes' | 'amounts'>> & {
-  shapes?: readonly Partial<MaskShape>[];
+  shapes?: readonly PartialShape[];
   amounts?: Partial<MaskAmounts>;
 };
 
 export const completeAmounts = (amounts: Partial<MaskAmounts> = {}): MaskAmounts =>
   Object.fromEntries(MASK_AMOUNTS.map((id) => [id, amounts[id] ?? 0])) as MaskAmounts;
 
+const completeShape = (shape: PartialShape): MaskShape => {
+  const { op = 'add', invert = false } = shape;
+  if (shape.kind === 'radial') {
+    const { center = [0.5, 0.5], radius = [0.25, 0.25], angle = 0, softness = 50 } = shape;
+    return { op, invert, kind: 'radial', center, radius, angle, softness };
+  }
+  const { from = [0.5, 0], to = [0.5, 1] } = shape;
+  // The engine refuses a kind that it does not know, and says which.
+  return { op, invert, kind: shape.kind ?? 'linear', from, to };
+};
+
 /** With every field, always in the same order. */
 const completeMask = (mask: PartialMask): Mask => ({
   id: mask.id ?? '',
   number: mask.number ?? 1,
   enabled: mask.enabled ?? true,
-  shapes: (mask.shapes ?? []).map((shape) => ({
-    op: shape.op ?? 'add',
-    invert: shape.invert ?? false,
-    kind: shape.kind ?? 'linear',
-    from: shape.from ?? [0.5, 0],
-    to: shape.to ?? [0.5, 1],
-  })),
+  shapes: (mask.shapes ?? []).map(completeShape),
   amounts: completeAmounts(mask.amounts),
 });
 
@@ -300,7 +324,10 @@ export function hasOnly(known: object, value: object): boolean {
 }
 
 const EXAMPLE_MASK = completeMask({});
-const EXAMPLE_SHAPE = { op: 'add', invert: false, kind: 'linear', from: [], to: [] };
+const EXAMPLE_SHAPES: { [kind in MaskShape['kind']]: object } = {
+  linear: completeShape({ kind: 'linear' }),
+  radial: completeShape({ kind: 'radial' }),
+};
 
 function knowsMask(mask: unknown): boolean {
   if (!isObject(mask) || !hasOnly(EXAMPLE_MASK, mask)) return false;
@@ -310,10 +337,9 @@ function knowsMask(mask: unknown): boolean {
     shapes.every(
       (shape) =>
         isObject(shape) &&
-        hasOnly(EXAMPLE_SHAPE, shape) &&
-        shape.kind === 'linear' &&
-        (shape.op ?? 'add') === 'add' &&
-        !shape.invert,
+        Object.hasOwn(EXAMPLE_SHAPES, String(shape.kind)) &&
+        hasOnly(EXAMPLE_SHAPES[shape.kind as MaskShape['kind']], shape) &&
+        (shape.op ?? 'add') === 'add',
     )
   );
 }

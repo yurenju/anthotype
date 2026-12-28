@@ -3,7 +3,7 @@
 //! size.
 
 use crate::crop::Picture;
-use crate::params::{AMOUNT_RANGE, EXPOSURE_RANGE};
+use crate::params::{AMOUNT_RANGE, EXPOSURE_RANGE, STRENGTH_RANGE};
 use anthotype_frame::color::{self, Vec3};
 use anthotype_frame::{Error, ErrorCode, Result, temperature};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,11 @@ pub const MASKS: usize = 16;
 
 /// A photo is 1 wide and high. Masks may reach out of it, but not without end.
 const PLACE_RANGE: RangeInclusive<f64> = -10.0..=10.0;
-/// Closer together, both ends of a gradient are the same place.
+const ANGLE_RANGE: RangeInclusive<f64> = -360.0..=360.0;
+/// Shapes that are smaller than this have no size.
 const SMALLEST: f64 = 1e-4;
+/// The shader cannot fade over no distance at all.
+const SHARPEST: f64 = 0.002;
 
 /// What a temperature of 100 does: the photo becomes as much warmer as when the
 /// light is said to be bluer by this many mired. Compared with Lightroom.
@@ -45,6 +48,10 @@ fn yes() -> bool {
     true
 }
 
+fn half() -> f64 {
+    50.0
+}
+
 /// Places are on the photo after the orientation from the camera and before the
 /// crop, from 0 to 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,11 +61,27 @@ pub enum MaskShape {
     Linear {
         #[serde(default)]
         op: MaskOp,
-        /// Not possible yet.
+        /// Applies where it would not, and the other way round.
         #[serde(default)]
         invert: bool,
         from: [f64; 2],
         to: [f64; 2],
+    },
+    /// Applies inside of an ellipse.
+    Radial {
+        #[serde(default)]
+        op: MaskOp,
+        #[serde(default)]
+        invert: bool,
+        center: [f64; 2],
+        /// Shares of the long side of the photo.
+        radius: [f64; 2],
+        /// Degrees clockwise.
+        #[serde(default)]
+        angle: f64,
+        /// How far it fades from its edge towards the center, from 0 to 100.
+        #[serde(default = "half")]
+        softness: f64,
     },
 }
 
@@ -154,16 +177,29 @@ impl MaskShape {
             }
             Ok(())
         };
-        let Self::Linear {
-            invert, from, to, ..
-        } = self;
-        if *invert {
-            return Err(invalid(format!("{name}.invert is true, expected false")));
-        }
-        check_place("from", from)?;
-        check_place("to", to)?;
-        if (to[0] - from[0]).hypot(to[1] - from[1]) < SMALLEST {
-            return Err(invalid(format!("{name}.to is the same place as from")));
+        match self {
+            Self::Linear { from, to, .. } => {
+                check_place("from", from)?;
+                check_place("to", to)?;
+                if (to[0] - from[0]).hypot(to[1] - from[1]) < SMALLEST {
+                    return Err(invalid(format!("{name}.to is the same place as from")));
+                }
+            }
+            Self::Radial {
+                center,
+                radius,
+                angle,
+                softness,
+                ..
+            } => {
+                check_place("center", center)?;
+                for (i, value) in radius.iter().enumerate() {
+                    let range = SMALLEST..=*PLACE_RANGE.end();
+                    check_range(&format!("{name}.radius[{i}]"), *value, &range)?;
+                }
+                check_range(&format!("{name}.angle"), *angle, &ANGLE_RANGE)?;
+                check_range(&format!("{name}.softness"), *softness, &STRENGTH_RANGE)?;
+            }
         }
         Ok(())
     }
@@ -172,9 +208,18 @@ impl MaskShape {
 /// Same as in develop.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuShape {
+    across: [f32; 3],
+    start: f32,
+    down: [f32; 3],
+    inverted: u32,
+}
+
+/// Same as in develop.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuMask {
-    along: [f32; 3],
-    unused: u32,
+    shape: GpuShape,
     light: [f32; 4],
     color: [f32; 4],
     effects: [f32; 4],
@@ -211,7 +256,7 @@ impl GpuMasks {
             let [shape] = mask.shapes.as_slice() else {
                 continue;
             };
-            *place = amounts.for_gpu(shape.along(&upright));
+            *place = amounts.for_gpu(shape.for_gpu(&upright));
         }
         out
     }
@@ -235,13 +280,12 @@ impl GpuMasks {
 }
 
 impl MaskAmounts {
-    fn for_gpu(&self, along: [f32; 3]) -> GpuMask {
+    fn for_gpu(&self, shape: GpuShape) -> GpuMask {
         let amounts = |v: [f64; 4]| v.map(|v| (v / 100.0) as f32);
         let light = [self.contrast, self.highlights, self.shadows];
         let [contrast, highlights, shadows] = light.map(|v| (v / 100.0) as f32);
         GpuMask {
-            along,
-            unused: 0,
+            shape,
             light: [self.exposure as f32, contrast, highlights, shadows],
             color: amounts([self.whites, self.blacks, self.temperature, self.tint]),
             effects: amounts([self.saturation, self.texture, self.clarity, self.dehaze]),
@@ -290,13 +334,39 @@ impl Upright {
 }
 
 impl MaskShape {
-    /// See `Mask` in develop.wgsl.
-    fn along(&self, photo: &Upright) -> [f32; 3] {
-        let Self::Linear { from, to, .. } = self;
-        let (from, to) = (photo.at(*from), photo.at(*to));
-        let (x, y) = (to[0] - from[0], to[1] - from[1]);
-        let length = x * x + y * y;
-        photo.row(from, [x / length, y / length])
+    fn for_gpu(&self, photo: &Upright) -> GpuShape {
+        match self {
+            Self::Linear {
+                invert, from, to, ..
+            } => {
+                let (from, to) = (photo.at(*from), photo.at(*to));
+                let (x, y) = (to[0] - from[0], to[1] - from[1]);
+                let length = x * x + y * y;
+                GpuShape {
+                    across: photo.row(from, [x / length, y / length]),
+                    start: -1.0,
+                    down: [0.0; 3],
+                    inverted: (*invert).into(),
+                }
+            }
+            Self::Radial {
+                invert,
+                center,
+                radius,
+                angle,
+                softness,
+                ..
+            } => {
+                let center = photo.at(*center);
+                let (sin, cos) = angle.to_radians().sin_cos();
+                GpuShape {
+                    across: photo.row(center, [cos / radius[0], sin / radius[0]]),
+                    start: (1.0 - (softness / 100.0).max(SHARPEST)) as f32,
+                    down: photo.row(center, [-sin / radius[1], cos / radius[1]]),
+                    inverted: (*invert).into(),
+                }
+            }
+        }
     }
 }
 

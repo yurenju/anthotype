@@ -103,11 +103,21 @@ struct Uniforms {
     masks: array<Mask, 16>,
 }
 
+// Where a mask applies.
+struct Shape {
+    // Turns a place in the photo, from 0 to 1, into how far it is along the
+    // gradient: 0 where it starts to fade, and 1 where nothing is left. For an
+    // ellipse, both rows give the place in it, whose edge is 1 from the center.
+    across: vec3f,
+    // Where an ellipse starts to fade, from the center. -1 for a gradient.
+    start: f32,
+    down: vec3f,
+    inverted: u32,
+}
+
 // Edits of a part of the photo, on the same scales as those of the whole.
 struct Mask {
-    // Turns a place in the photo, from 0 to 1, into how far it is along the
-    // gradient: 0 where it starts to fade, and 1 where nothing is left.
-    along: vec3f,
+    shape: Shape,
     // Exposure in stops, contrast, highlights, shadows.
     light: vec4f,
     // Whites, blacks, temperature, tint.
@@ -572,6 +582,18 @@ fn preview_between(position: vec2f) -> vec3f {
     return clamp(sum, low, high);
 }
 
+// How much of a shape there is at a place in the photo.
+fn share_of(shape: Shape, place: vec3f) -> f32 {
+    let across = dot(shape.across, place);
+    var gone: f32;
+    if shape.start < 0.0 {
+        gone = smoothstep(0.0, 1.0, across);
+    } else {
+        gone = smoothstep(shape.start, 1.0, length(vec2f(across, dot(shape.down, place))));
+    }
+    return select(1.0 - gone, gone, shape.inverted == 1u);
+}
+
 fn collect_edits(at: vec2f) {
     e = Edits(
         u.exposure_stops, u.exposure_gain, u.contrast, u.highlights, u.shadows, u.whites,
@@ -585,7 +607,7 @@ fn collect_edits(at: vec2f) {
     var effects = vec4f(u.saturation, u.texture, u.clarity, u.dehaze);
     let place = vec3f(at, 1.0);
     for (var i = 0u; i < u.mask_count; i++) {
-        let share = 1.0 - smoothstep(0.0, 1.0, dot(u.masks[i].along, place));
+        let share = share_of(u.masks[i].shape, place);
         if i32(i) == u.shown_mask {
             painted = share;
         }

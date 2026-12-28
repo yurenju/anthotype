@@ -6,16 +6,17 @@ import { redo, reset, undo } from './actions.ts';
 import { editor, toastText } from './app.ts';
 import { cropOf } from './crop-editing.ts';
 import {
-  addLinear,
+  addShape,
   deleteMask,
+  invertMask,
   maskEditing,
   maskPlacing,
   selectMask,
   toggleMask,
   toggleShowing,
 } from './mask-editing.ts';
-import { maskAdjustments } from './masks.ts';
-import type { Mask } from './params.ts';
+import { maskAdjustments, maskName, softnessAdjustment } from './masks.ts';
+import type { LinearShape, Mask } from './params.ts';
 import { FakeStage, gpus, openPhoto, params, settle, steps } from './testing/edit-page.ts';
 import { followPhoto } from './ui/use-photo-gestures.ts';
 import { zoomState } from './zoom.ts';
@@ -41,18 +42,21 @@ const mask = (index = 0): Mask => {
   assert.ok(found);
   return found;
 };
+const gradient = (index = 0): LinearShape => {
+  const [shape] = mask(index).shapes;
+  assert.equal(shape?.kind, 'linear');
+  return shape as LinearShape;
+};
 /** Both ends, in pixels from the middle of the photo. */
 const ends = (index = 0) => {
-  const [shape] = mask(index).shapes;
-  return [shape?.from, shape?.to].map((place) =>
-    [((place?.[0] ?? 0) - 0.5) * 960, ((place?.[1] ?? 0) - 0.5) * 640].map(
-      (v) => Math.round(v) || 0,
-    ),
+  const { from, to } = gradient(index);
+  return [from, to].map((place) =>
+    [(place[0] - 0.5) * 960, (place[1] - 0.5) * 640].map((v) => Math.round(v) || 0),
   );
 };
 /** Moves the exposure of a mask, like a slider. */
 const expose = (value: number, index = 0) => {
-  const [exposure] = maskAdjustments(mask(index), 'light');
+  const [exposure] = maskAdjustments(mask(index).id, maskName(mask(index)), 'light');
   assert.ok(exposure);
   editor.setParams(exposure.set(params(), value, { temperature: 5000, tint: 0 }));
   editor.commit(`${exposure.name} ${exposure.format(value)}`);
@@ -61,7 +65,7 @@ const expose = (value: number, index = 0) => {
 test('the red comes with a new mask and goes with its first edit', async () => {
   const { showing } = maskEditing();
   assert.equal(showing, false);
-  addLinear();
+  addShape('linear');
   await settle();
   assert.equal(maskEditing().showing, true);
   assert.equal(gpus.screen.mask, 0);
@@ -72,7 +76,7 @@ test('the red comes with a new mask and goes with its first edit', async () => {
   await settle();
   assert.equal(maskEditing().showing, false);
   assert.equal(gpus.screen.mask, undefined);
-  addLinear();
+  addShape('linear');
   await settle();
   assert.equal(gpus.screen.mask, 1);
   // Not in the picture for the list, and back afterwards.
@@ -91,7 +95,7 @@ test('the red comes with a new mask and goes with its first edit', async () => {
 });
 
 test('handles change the mask, and each drag is a step', async () => {
-  addLinear();
+  addShape('linear');
   assert.deepEqual(ends(), [
     [0, -192],
     [0, 38],
@@ -122,7 +126,7 @@ test('handles change the mask, and each drag is a step', async () => {
 });
 
 test('a press without a drag is no step, and pans or zooms where there is no handle', () => {
-  addLinear();
+  addShape('linear');
   stage.drag([0, -77], [2, -76]);
   assert.equal(steps().length, 2);
   for (const timeStamp of [1000, 1100]) {
@@ -135,7 +139,7 @@ test('a press without a drag is no step, and pans or zooms where there is no han
 });
 
 test('a second finger or the browser puts the mask back', () => {
-  addLinear();
+  addShape('linear');
   const before = params();
   const finger = (id: number) => ({ id, pointerType: 'touch' as const });
   stage.down([0, -70], finger(1));
@@ -164,7 +168,7 @@ test('a second finger or the browser puts the mask back', () => {
 });
 
 test('a drag that comes back to where it started is no step', () => {
-  addLinear();
+  addShape('linear');
   // Turned, so that the way there and back is not exact.
   editor.setParams({
     ...params(),
@@ -173,7 +177,7 @@ test('a drag that comes back to where it started is no step', () => {
   editor.commit('裁切');
   const before = params();
   const count = steps().length;
-  const { from, to } = mask().shapes[0] ?? { from: [0, 0] as const, to: [0, 0] as const };
+  const { from, to } = gradient();
   const { toStage } = maskPlacing(editor.state, zoomState());
   const middle = toStage([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]);
   stage.down([middle.x, middle.y]);
@@ -186,7 +190,7 @@ test('a drag that comes back to where it started is no step', () => {
 });
 
 test('a drag that ends while the GPU comes back is still a step', () => {
-  addLinear();
+  addShape('linear');
   stage.down([0, -77]);
   stage.move([0, 0]);
   editor.store.set({ busy: true });
@@ -196,7 +200,7 @@ test('a drag that ends while the GPU comes back is still a step', () => {
 });
 
 test('the wheel does not zoom while a handle is held', () => {
-  addLinear();
+  addShape('linear');
   stage.down([0, -77]);
   stage.wheel([0, 0], -500);
   assert.equal(zoomState().view.scale, 1);
@@ -204,9 +208,9 @@ test('the wheel does not zoom while a handle is held', () => {
 });
 
 test('the point of another mask selects it, and can be dragged at once', () => {
-  addLinear();
+  addShape('linear');
   stage.drag([0, -77], [-300, 100]);
-  addLinear();
+  addShape('linear');
   assert.equal(maskEditing().selected, mask(1).id);
   stage.down([-300, 100]);
   stage.up([-300, 100]);
@@ -228,7 +232,7 @@ test('the point of another mask selects it, and can be dragged at once', () => {
 });
 
 test('masks are turned off, deleted and reset, and all of it can be undone', async () => {
-  addLinear();
+  addShape('linear');
   expose(-1);
   toggleMask(mask().id);
   assert.deepEqual([mask().enabled, mask().amounts.exposure], [false, -1]);
@@ -250,10 +254,10 @@ test('masks are turned off, deleted and reset, and all of it can be undone', asy
 });
 
 test('the 17th mask is refused with a reason', () => {
-  for (let i = 0; i < 16; i++) addLinear();
+  for (let i = 0; i < 16; i++) addShape('linear');
   const before = params();
   assert.equal(before.masks.length, 16);
-  addLinear();
+  addShape('linear');
   assert.match(toastText() ?? '', /最多 16 個/);
   assert.equal(params(), before);
   assert.equal(steps().length, 17);
@@ -262,12 +266,71 @@ test('the 17th mask is refused with a reason', () => {
 
 // The last one, because the choice stays.
 test('once the user has pressed the button, only the button decides', () => {
-  addLinear();
+  addShape('linear');
   toggleShowing();
   assert.equal(maskEditing().showing, false);
-  addLinear();
+  addShape('linear');
   assert.equal(maskEditing().showing, false);
   toggleShowing();
   expose(-1, 1);
   assert.equal(maskEditing().showing, true);
+});
+
+test('a circle is moved, resized, turned and inverted, and its fading changed', async () => {
+  // The photo is 960 x 640 here, so its radius is 0.26 * 640 = 166.4 pixels.
+  addShape('radial');
+  addShape('radial');
+  addShape('linear');
+  undo();
+  undo();
+  const shape = () => {
+    const [shape] = mask().shapes;
+    assert.ok(shape?.kind === 'radial');
+    return shape;
+  };
+  selectMask(mask().id);
+  const near = (actual: number, expected: number) =>
+    assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} instead of ${expected}`);
+  stage.down([166, 0]);
+  stage.move([262, 0]);
+  assert.equal(toastText(), null);
+  stage.move([167, 3]);
+  assert.equal(toastText(), '正圓');
+  stage.move([262, 0]);
+  stage.up([262, 0]);
+  near(shape().radius[0], (166.4 + 96) / 960);
+  near(shape().radius[1], 166.4 / 960);
+  // Anywhere inside of it, away from the points.
+  stage.drag([100, 50], [148, 50]);
+  near(shape().center[0], 0.55);
+  // A tap there can be one of a double tap.
+  const count = steps().length;
+  for (const timeStamp of [1000, 1100]) {
+    stage.down([100, 50], { timeStamp });
+    stage.up([100, 50], { timeStamp });
+  }
+  assert.ok(zoomState().view.scale > 1);
+  stage.wheel([0, 0], 5000);
+  assert.equal(steps().length, count);
+  // From above the middle to the right of it.
+  stage.drag([48, -200], [248, 0]);
+  near(shape().angle, 90);
+  invertMask(mask().id);
+  assert.equal(shape().invert, true);
+
+  await settle();
+  const softness = softnessAdjustment(mask().id, maskName(mask()));
+  editor.setParams(softness.set(params(), 20, { temperature: 5000, tint: 0 }));
+  editor.commit(`${softness.name} ${softness.format(20)}`);
+  // It has to be seen while its edge changes.
+  assert.equal(maskEditing().showing, true);
+  assert.equal(shape().softness, 20);
+  assert.deepEqual(steps().slice(1), [
+    '新增圓形 1',
+    '圓形 1 大小',
+    '圓形 1 移動',
+    '圓形 1 旋轉',
+    '圓形 1 反轉',
+    '圓形 1 柔邊 20',
+  ]);
 });
