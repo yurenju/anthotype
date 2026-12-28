@@ -8,6 +8,7 @@ import { useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import { CloudButton } from '../import/CloudButton.tsx';
 import { ImportButton } from '../import/ImportButton.tsx';
@@ -23,6 +24,8 @@ import styles from './library.module.css';
 // The popups need as much code as everything else here, so it comes after the
 // first thumbnails.
 const LibraryMenu = laterPart(async () => (await import('./LibraryMenu.tsx')).LibraryMenu);
+
+const EarlierPhotos = laterPart(async () => (await import('./EarlierPhotos.tsx')).EarlierPhotos);
 
 // The same goes for imports, until someone wants one.
 const Confirm = laterPart(async () => (await import('../import/Confirm.tsx')).Confirm);
@@ -45,6 +48,7 @@ export function Library() {
   const isConfirming = useImports((status) => status.confirming);
   // Photos may wait on this device. Until that is known, it only looks empty.
   const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
+  const hasUnknown = useSyncing(({ problems }) => [...problems.values()].includes('FILE_UNKNOWN'));
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
@@ -95,6 +99,7 @@ export function Library() {
       ) : (
         <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
+      {hasUnknown && !isCovered && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
       {open !== null && <OnePhoto id={open} />}
       {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
       <Message />

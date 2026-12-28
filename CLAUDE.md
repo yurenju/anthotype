@@ -44,14 +44,14 @@
 - `crates/samples`：產生合成的 RAW 和一般圖檔。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器、HEIC 解碼器和雜湊。`web-photo` 是兩個解碼器共用的部分。HEIC 的那個用到才下載（`web/src/heic.ts`）。
-- `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版和縮圖，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
+- `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版和縮圖，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。`log-out.ts` 是登出，`earlier.ts` 帶入以前修過的照片。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
-- `web/src/device`：修圖頁存在裝置上的照片和步驟，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
+- `web/src/device`：存在裝置上的照片和步驟，圖庫和修圖頁共用，`kept.ts` 決定哪些原檔可以清掉，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
 - `web/src/sync`：把步驟送到雲端、接別台的步驟，做法見 `docs/tech-stack.md` 的「步驟的同步」。API 的格式和合併規則在 `shared/edits.ts`。
 - `web/src/diagnostics`：診斷紀錄，記下做過的事並送到 Worker 的 log，做法見 `docs/tech-stack.md` 的「診斷紀錄」。格式在 `shared/diagnostics.ts`，查詢在 `scripts/diagnostics.ts`。`web/src/diagnostics.ts` 是「複製診斷資訊」的內容。
-- `web/src/offline`：修圖頁的 service worker、換新版和安裝，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
-- `web/edit.html`：修圖頁，在 GitHub Pages 是首頁（`pnpm build:pages`）。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
+- `web/src/offline`：修圖頁的 service worker、換新版、安裝，以及連上網路時轉到圖庫，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
+- `web/edit.html`：修圖頁，有圖庫時只在離線時用，在 GitHub Pages 是首頁（`pnpm build:pages`）。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
 
 ## 除錯
 

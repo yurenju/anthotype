@@ -10,8 +10,9 @@
 // - Without room for a new photo, someone can delete others first. Until then,
 //   the new one and its steps wait in memory. How photos are deleted is
 //   explained in deletion.ts.
-// - An original of the library can be downloaded again. So without room for it,
-//   only its steps are stored, and nobody has to decide anything.
+// - An original of the library can be downloaded again. So without room for one,
+//   those of other photos go first, see kept.ts. When that is not enough, only
+//   its steps are stored, and nobody has to decide anything.
 // - The library shows how a photo looks now. When someone rests or leaves, this
 //   makes the pictures for it, and sync/syncer.ts sends them.
 // - The steps of other devices come in through `receive`, see sync/syncer.ts.
@@ -25,17 +26,23 @@ import { currentStep, hasNoIds, type History, readHistory } from '../history.ts'
 import type { SaveRequest } from '../import/save.worker.ts';
 import { Saver, type SaveWorker } from '../import/saver.ts';
 import type { Clock } from '../page.ts';
-import { hasOnly, type PhotoKind, sameParams } from '../params.ts';
+import { type PhotoKind, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
 import type { Look, ShownLook } from '../sync/look.ts';
 import type { Pictures } from '../sync/pictures.ts';
 import { type Received, versionOf } from '../sync/receive.ts';
 import { type CloudEdits, reconcile } from '../sync/reconcile.ts';
-import { EXAMPLE_SYNC, NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
+import { NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
 import { Address, type Browser } from './address.ts';
 import { Deletion } from './deletion.ts';
 import { bytesOf, sortPhotos } from './list.ts';
-import type { DevicePhoto, ListedPhoto, Records } from './records.ts';
+import {
+  type DevicePhoto,
+  isUnderstood,
+  type ListedPhoto,
+  type Records,
+  tryListFiles,
+} from './records.ts';
 
 /** Only one tab has it. */
 export interface Hold {
@@ -56,6 +63,11 @@ export interface DeviceSurroundings {
   startSaveWorker: () => SaveWorker;
   /** How many of these bytes still fit. Null when nobody knows. */
   measureSpace: (wanted: number) => Promise<number | null>;
+  /**
+   * Removes originals that the cloud has, until so many bytes are free. Resolves
+   * to how many it were.
+   */
+  makeRoom: (bytes: number) => Promise<number>;
   /** Null when another tab has the photo. `onLost`: another tab wants it or took it. */
   tryHold: (id: string, onLost: () => void) => Promise<Hold | null>;
   /** Lets the other tab finish, but not forever: it may be frozen. */
@@ -198,11 +210,6 @@ interface Waiting {
   history: History;
 }
 
-const EXAMPLE: DevicePhoto = {
-  ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
-  ...{ owner: '', current: 0, kind: 'image', sync: EXAMPLE_SYNC },
-};
-
 const problem = (code: ErrorCode, message: string) =>
   new AppError({ code, stage: 'edits', message });
 
@@ -238,6 +245,9 @@ function withSteps(
   editedAt = Math.max(editedAt, arrived.editedAt + 1);
   return { ...photo, current, editedAt, sync };
 }
+
+/** More than the steps of one photo need. */
+const STEPS_BYTES = 1_000_000;
 
 /** After the last step, someone may be done with the photo. */
 const PICTURE_MS = 1500;
@@ -308,19 +318,7 @@ export class DevicePhotos {
   }
 
   #removeLeftovers(): Promise<void> {
-    return this.#around.originals.removeLeftovers(() => this.#tryListFiles());
-  }
-
-  /** The originals that have a record. */
-  async #tryListFiles(): Promise<Result<Set<string>>> {
-    const listed = await this.#around.records.tryList();
-    if (!listed.ok) return listed;
-    const example = { ...EXAMPLE, thumbnail: null };
-    // Only whether there is a thumbnail differs, which says nothing about the version.
-    const isKnown = listed.value.every((photo) => hasOnly(example, { ...photo, thumbnail: null }));
-    // A newer version may keep more files than this one can find.
-    if (!isKnown) return failed(problem('EDITS_TOO_NEW', 'nothing is removed'));
-    return ok(new Set(listed.value.map(({ file }) => file)));
+    return this.#around.originals.removeLeftovers(() => tryListFiles(this.#around.records));
   }
 
   /** Reads again what could not be read. */
@@ -916,12 +914,13 @@ export class DevicePhotos {
       this.#around.records.tryChange(id, 'all', ({ photo, history }) => {
         if (!photo) return { result: null };
         const made = { by: this.#editor.author, at: photo.editedAt };
-        const known = hasOnly(EXAMPLE, photo) ? readHistory(history, made) : null;
+        const known = isUnderstood(photo) ? readHistory(history, made) : null;
         const apart = photo.sync?.apart ?? null;
         // What this version does not understand stays as it is.
         if (!known || !isWritten) return { result: { photo, history: known, apart } };
         const sync = photo.sync && { ...photo.sync, apart: null };
-        const claimed = { ...photo, owner, ...(sync && { sync }) };
+        const openedAt = this.#around.clock.now();
+        const claimed = { ...photo, owner, openedAt, ...(sync && { sync }) };
         // The ids have to be the same the next time.
         const change = { photo: claimed, ...(hasNoIds(history) && { history: known }) };
         return { result: { photo: claimed, history: known, apart }, change };
@@ -951,7 +950,8 @@ export class DevicePhotos {
     const { promise: hash, resolve } = Promise.withResolvers<Result<string>>();
     const copying = originals
       .whileCopying(async () => {
-        resolve(await this.#trySave({ id, file, isKept: true }));
+        const save = () => this.#trySave({ id, file, isKept: true });
+        resolve(await this.#tryWithRoom(file.size, save));
         // Until it has a record, someone could take it for a leftover.
         await isOver;
       })
@@ -964,6 +964,13 @@ export class DevicePhotos {
       await copying;
     };
     return { file: id, hash, finish, discard };
+  }
+
+  /** Once more, when there is room for so many bytes now. */
+  async #tryWithRoom<T>(bytes: number, write: () => Promise<Result<T>>): Promise<Result<T>> {
+    const written = await write();
+    if (written.ok || written.error.code !== 'DEVICE_FULL') return written;
+    return (await this.#around.makeRoom(bytes)) > 0 ? write() : written;
   }
 
   async #trySave(request: SaveRequest): Promise<Result<string>> {
@@ -1001,7 +1008,7 @@ export class DevicePhotos {
     const { arrived } = current;
     const blank: DevicePhoto = {
       ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
-      ...{ addedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
+      ...{ addedAt: now, openedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
       ...(current.kind === 'image' && { kind: current.kind }),
     };
     const photo = withSteps(blank, history, arrived, now);
@@ -1011,8 +1018,10 @@ export class DevicePhotos {
     }
     const added =
       hold &&
-      (await records.tryChange(id, 'photo', ({ photo: same }) =>
-        same ? { result: false } : { result: true, change: { photo, history } },
+      (await this.#tryWithRoom(STEPS_BYTES, () =>
+        records.tryChange(id, 'photo', ({ photo: same }) =>
+          same ? { result: false } : { result: true, change: { photo, history } },
+        ),
       ));
     if (added?.ok && added.value) {
       copy?.finish();
@@ -1162,15 +1171,13 @@ export class DevicePhotos {
     while (current.photo && current.saved !== current.latest) {
       const { latest, arrived } = current;
       const { id, owner } = current.photo;
-      const saved = await records.tryChange<DevicePhoto | 'gone' | 'lost'>(
-        id,
-        'photo',
-        ({ photo }) => {
+      const saved = await this.#tryWithRoom(STEPS_BYTES, () =>
+        records.tryChange<DevicePhoto | 'gone' | 'lost'>(id, 'photo', ({ photo }) => {
           if (!photo) return { result: 'gone' };
           if (photo.owner !== owner) return { result: 'lost' };
           const change = { photo: withSteps(photo, latest, arrived, clock.now()), history: latest };
           return { result: change.photo, change };
-        },
+        }),
       );
       const stored = saved.ok ? saved.value : 'failed';
       if (stored === 'lost') return this.#lose(id);

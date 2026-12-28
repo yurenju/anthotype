@@ -141,7 +141,7 @@ GitHub Actions 用它代表你部署。
 ## 7. 確認成功
 
 1. 到 Cloudflare 的「Workers & Pages」打開 `anthotype`，可以看到它的網址。
-2. 打開網址，會看到圖庫。修圖頁在 `<網址>/edit`，圖庫的選單裡也有。
+2. 打開網址，會看到圖庫。照片從圖庫打開來修。
 3. 打開 `<網址>/api/status`，應該看到：
 
    ```json

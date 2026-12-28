@@ -9,6 +9,8 @@ export interface SyncedPhoto {
   /** Of the cloud, as far as this device knows. */
   revision: number;
   isSynced: boolean;
+  /** What its original takes on this device. 0 when only the steps are here. */
+  bytes: number;
 }
 export interface SyncStatus {
   /** Photos that were edited on this device, by the hash of their original. Null until they are read. */
@@ -28,6 +30,14 @@ const NEVER_SENT = new Set<ErrorCode | undefined>(['FILE_UNKNOWN', 'EDITS_OF_OTH
 export const countUnsynced = ({ photos, problems }: SyncStatus): number =>
   [...(photos ?? [])].filter(([id, { isSynced }]) => !isSynced && !NEVER_SENT.has(problems.get(id)))
     .length;
+
+/** The originals that are on this device for the next time that someone edits them. */
+export function countKept({ photos }: SyncStatus): { photos: number; bytes: number } {
+  const sizes = [...(photos?.values() ?? [])]
+    .map(({ bytes }) => bytes)
+    .filter((bytes) => bytes > 0);
+  return { photos: sizes.length, bytes: sizes.reduce((sum, bytes) => sum + bytes, 0) };
+}
 
 export interface SyncText {
   icon: 'done' | 'sending' | 'waiting';

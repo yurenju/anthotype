@@ -4,6 +4,7 @@ import type { DiagnosticEvent } from '../../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../../shared/result.ts';
 import type { Author } from '../../author.ts';
+import { KeptOriginals } from '../../device/kept.ts';
 import { Device, type Tab } from '../../device/testing/device.ts';
 import { createBegin } from '../../diagnostics/operation.ts';
 import { type FakeCloud, sha256 } from '../../import/testing/cloud.ts';
@@ -17,20 +18,23 @@ import { type SyncMessage, Syncer } from '../syncer.ts';
 const contentOf = (name: string) => new TextEncoder().encode(name);
 export const hashOf = (name: string): string => sha256(contentOf(name));
 
-/** `photo`: another file of the same photo. */
-export function addToLibrary(cloud: FakeCloud, name: string, photo = name): void {
+/** `photo`: another file of the same photo. `isStored`: backed up, not only announced. */
+export function addToLibrary(cloud: FakeCloud, name: string, photo = name, isStored = true): void {
   const [hash, { length: size }] = [hashOf(name), contentOf(name)];
   cloud.announce({
     ...{ hash, name, size, photoId: hashOf(photo), displayable: false },
     ...{ capturedAt: null, utcOffset: null, modifiedAt: 0, modifiedOffset: 0 },
     ...{ kind: name.endsWith('.jpg') ? 'jpeg' : 'raw', ratio: null, details: {} },
   });
+  const file = cloud.files.get(hash);
+  if (file) file.stored = isStored;
 }
 
 /** A page of the library. */
 export class SyncedTab {
   readonly tab: Tab;
   readonly syncer: Syncer;
+  readonly kept: KeptOriginals;
   /** What it has written down for whoever looks for a problem. */
   readonly records: DiagnosticEvent[] = [];
   readonly status = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
@@ -76,6 +80,12 @@ export class SyncedTab {
       isHidden: () => this.isHidden,
       onHide: (work) => (this.#onHide = work),
     });
+    this.kept = new KeptOriginals({
+      ...{ send, records: machine.records(tab), pictures: machine.picturesFor(tab) },
+      ...{ tryHold: machine.holdFor(tab), takeOver: machine.takeOverFor(tab) },
+      originals: machine.originalsFor(tab),
+    });
+    tab.makeRoom = this.kept.makeRoom;
     this.syncer.connect(tab.photos);
     this.syncer.start();
   }
@@ -92,12 +102,11 @@ export class SyncedTab {
   async open(name: string, isEdited = false): Promise<Result<unknown>> {
     const { photos } = this.tab;
     const id = hashOf(name);
-    const isHere = photos.has(id);
     let result: Result<unknown> | null = null;
     void (async () => {
-      const prepared = await this.syncer.tryPrepare(id, { isHere, isEdited });
+      const prepared = await this.syncer.tryPrepare(id, { isHere: photos.has(id), isEdited });
       if (!prepared.ok) return (result = prepared);
-      if (isHere) await photos.open(id);
+      if (await photos.isHere(id)) await photos.open(id);
       else {
         const file = new File([contentOf(name)], name);
         await photos.openOriginal(id, file, () => true, prepared.value.cloud);

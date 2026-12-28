@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { bytesNeeded, choice } from './chooser.ts';
 import { filesToImport } from './chosen.ts';
+import { measureWithClearable } from './space.ts';
 import { imports } from './status.ts';
 import { Device, EVENING, MINUTE } from './testing/device.ts';
 import { Page } from './testing/page.ts';
@@ -398,6 +399,29 @@ test('without capture times, files of different folders stay apart', async () =>
     ['P1.JPG', 'P1.ORF'],
     ['P1.JPG', 'P1.ORF'],
   ]);
+});
+
+test('photos that can be downloaded again count as room, and go when it is needed', async () => {
+  const measure = async (wanted: number) => Math.min(wanted, 30);
+  assert.equal(await measureWithClearable(measure, async () => 50, 100), 80);
+  assert.equal(await measureWithClearable(measure, async () => 90, 100), 100);
+  // Nobody has to ask when there is room, or when nobody knows.
+  const never = () => assert.fail('it has asked');
+  assert.equal(await measureWithClearable(measure, never, 20), 20);
+  assert.equal(await measureWithClearable(async () => null, never, 20), null);
+
+  page.freeBytes = 0;
+  page.clearableBytes = 1000;
+  await page.chooser.choose([new File(['a'], 'P1.dng')]);
+  await device.settle();
+  // Only looking at it removes nothing.
+  assert.equal(page.clearableBytes, 1000);
+  const { photos } = chosen();
+  page.chooser.take(photos);
+  page.copier.add(photos);
+  await device.settle();
+  assert.deepEqual(names(), ['P1.dng']);
+  assert.equal(page.clearableBytes, 0);
 });
 
 // -- Diagnostic records --

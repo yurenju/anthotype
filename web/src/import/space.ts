@@ -18,6 +18,17 @@ export async function measureSpace(
   }
 }
 
+/** The same, with what an import can remove, because it can be downloaded again. */
+export async function measureWithClearable(
+  measure: (wanted: number) => Promise<number | null>,
+  measureClearable: () => Promise<number>,
+  wanted: number,
+): Promise<number | null> {
+  const room = await measure(wanted);
+  if (room === null || room >= wanted) return room;
+  return Math.min(wanted, room + (await measureClearable()));
+}
+
 async function ask(folder: CopyFolder, request: SpaceRequest): Promise<SpaceReply> {
   const worker = new Worker(new URL('./space.worker.ts', import.meta.url), {
     type: 'module',

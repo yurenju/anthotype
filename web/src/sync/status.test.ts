@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ErrorCode } from '../../../shared/errors.ts';
 import { showsLogin } from '../cloud/api.ts';
-import { countUnsynced, describeEdits, describeSync } from './status.ts';
+import { countKept, countUnsynced, describeEdits, describeSync } from './status.ts';
 
 const here = (current: number, revision: number, isSynced: boolean) => ({
-  ...{ current, revision, isSynced },
+  ...{ current, revision, isSynced, bytes: 0 },
 });
 
 test('it only says that it is synced when the cloud has said so', () => {
@@ -32,7 +32,7 @@ test('the information counts the steps that someone sees', () => {
   assert.equal(describeEdits(undefined, undefined, null), null);
 });
 
-test('a logout only has to wait for photos of the library', () => {
+test('only photos that the cloud takes are still to be sent', () => {
   const photos = new Map([
     ['a', here(1, 1, true)],
     ['b', here(1, 1, false)],
@@ -44,6 +44,16 @@ test('a logout only has to wait for photos of the library', () => {
     ['d', 'EDITS_OF_OTHER_FILE'],
   ]);
   assert.equal(countUnsynced({ photos, trouble: null, problems }), 1);
+});
+
+test('only originals that are here take space', () => {
+  const photos = new Map([
+    ['a', { ...here(1, 1, true), bytes: 20 }],
+    ['b', here(1, 1, true)],
+    ['c', { ...here(1, 0, false), bytes: 5 }],
+  ]);
+  const status = { photos, trouble: null, problems: new Map() };
+  assert.deepEqual(countKept(status), { photos: 2, bytes: 25 });
 });
 
 test('an expired login waits until someone is done with the photo', () => {

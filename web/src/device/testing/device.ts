@@ -98,6 +98,8 @@ export class Tab {
   looks: [id: string, look: ShownLook][] = [];
   /** Then the library shows what the cloud says again. */
   dropped: string[] = [];
+  /** Like library/kept.ts, for a page of the library. */
+  makeRoom: (bytes: number) => Promise<number> = async () => 0;
   hide: () => void = () => {};
   /** What is not a step yet. */
   finishEdits: () => void = () => {};
@@ -221,40 +223,13 @@ export class Device {
     void tab.photos.start({
       isLibrary,
       records: this.records(tab),
-      originals: {
-        tryOpen: async (file) => {
-          const original = this.files.get(file);
-          return original ? ok(original) : problem('DEVICE_FILE_MISSING');
-        },
-        remove: async (file) => void this.files.delete(file),
-        whileCopying: async (work) => {
-          this.#copying.push(tab);
-          try {
-            return await work();
-          } finally {
-            this.#copying.splice(this.#copying.indexOf(tab), 1);
-          }
-        },
-        removeLeftovers: async (tryListNeeded) => {
-          if (this.isCopying) return;
-          const needed = await tryListNeeded();
-          if (!needed.ok) return;
-          for (const file of this.files.keys())
-            if (!needed.value.has(file)) this.files.delete(file);
-        },
-      },
+      originals: this.originalsFor(tab),
       startSaveWorker: () => this.#startSaveWorker(tab),
       measureSpace: async (wanted) =>
         this.capacity === Infinity || this.isCopying ? null : Math.min(wanted, this.#room),
+      makeRoom: (bytes) => tab.makeRoom(bytes),
       tryHold: this.holdFor(tab),
-      takeOver: async (id, onLost) => {
-        const holder = this.#holds.get(id);
-        if (holder && !holder.tab.isFrozen) {
-          holder.onLost();
-          await settle();
-        }
-        return this.#hold(id, tab, onLost);
-      },
+      takeOver: this.takeOverFor(tab),
       copyPicture: async (canvas) => {
         const screen = gpus.screens.find((screen) => screen.canvas === canvas);
         return new Blob([JSON.stringify(screen?.shown?.params.exposure)]);
@@ -290,10 +265,44 @@ export class Device {
     return tab;
   }
 
+  originalsFor(tab: Tab): DeviceSurroundings['originals'] {
+    return {
+      tryOpen: async (file) => {
+        const original = this.files.get(file);
+        return original ? ok(original) : problem('DEVICE_FILE_MISSING');
+      },
+      remove: async (file) => void this.files.delete(file),
+      whileCopying: async (work) => {
+        this.#copying.push(tab);
+        try {
+          return await work();
+        } finally {
+          this.#copying.splice(this.#copying.indexOf(tab), 1);
+        }
+      },
+      removeLeftovers: async (tryListNeeded) => {
+        if (this.isCopying) return;
+        const needed = await tryListNeeded();
+        if (!needed.ok) return;
+        for (const file of this.files.keys()) if (!needed.value.has(file)) this.files.delete(file);
+      },
+    };
+  }
+
   holdFor =
     (tab: Tab): DeviceSurroundings['tryHold'] =>
     async (id, onLost) =>
       this.#holds.has(id) ? null : this.#hold(id, tab, onLost);
+  takeOverFor =
+    (tab: Tab): DeviceSurroundings['takeOver'] =>
+    async (id, onLost) => {
+      const holder = this.#holds.get(id);
+      if (holder && !holder.tab.isFrozen) {
+        holder.onLost();
+        await settle();
+      }
+      return this.#hold(id, tab, onLost);
+    };
   #hold(id: string, tab: Tab, onLost: () => void): Hold {
     const hold = { tab, onLost };
     this.#holds.set(id, hold);
@@ -337,7 +346,11 @@ export class Device {
             history: reads === 'all' ? stored?.history : null,
           }),
         );
-        if (change) {
+        if (change?.remove) {
+          if (this.writeProblem) return problem(this.writeProblem);
+          this.stored.delete(id);
+          this.#tellOthers(records);
+        } else if (change) {
           if (this.writeProblem) return problem(this.writeProblem);
           if (change.history) this.writes++;
           const { photo = stored?.photo, history = stored?.history } = structuredClone({
@@ -389,7 +402,7 @@ export class Device {
         return ok(null);
       },
       tryRemove: async (id, step) => {
-        if (this.pictures.get(id)?.step === step) this.pictures.delete(id);
+        if (!step || this.pictures.get(id)?.step === step) this.pictures.delete(id);
         return ok(null);
       },
       onWrite: (listener) => void this.#pictureListeners.set(pictures, { tab, listener }),

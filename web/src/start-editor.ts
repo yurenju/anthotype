@@ -63,7 +63,7 @@ export function startEngine(): Promise<void> {
 
 /** `change`: where the page is not like the edit page. */
 export const startPhotos = (
-  change: Partial<Pick<DeviceSurroundings, 'address' | 'isLibrary' | 'showLook'>> = {},
+  change: Partial<Pick<DeviceSurroundings, 'address' | 'isLibrary' | 'makeRoom' | 'showLook'>> = {},
 ): Promise<void> =>
   device.start({
     ...browser,

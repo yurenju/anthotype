@@ -48,7 +48,12 @@ test('the RAW is edited, then the TIFF, unless another file was edited before', 
 
 test('the information also tells about steps that stay on this device', () => {
   const files = filesOf(['a.dng', 'a.jpg']);
-  const here = (current: number, isSynced: boolean) => ({ current, revision: 0, isSynced });
+  const here = (current: number, isSynced: boolean) => ({
+    bytes: 0,
+    current,
+    revision: 0,
+    isSynced,
+  });
   const status = (photos: [string, SyncedPhoto][], problems: [string, ErrorCode][] = []) => ({
     ...{ photos: new Map(photos), trouble: null, problems: new Map(problems) },
   });

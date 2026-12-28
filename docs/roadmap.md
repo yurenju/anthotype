@@ -40,7 +40,7 @@
 
 1. **備份和瀏覽**（[#28](https://github.com/yurenju/anthotype/issues/28)，完成）：部署、登入、匯入、瀏覽、放大看。在手機手動選檔匯入也在這一批。
 2. **挑片**：評分、留用或淘汰、篩選、垃圾桶。
-3. **修圖存到雲端**（[#105](https://github.com/yurenju/anthotype/issues/105)，進行中）：從圖庫打開照片來修並同步。已經可以從圖庫打開 RAW 和一般圖檔來修（[#125](https://github.com/yurenju/anthotype/issues/125)），每一步都會同步，兩台裝置都改過時步驟都留著，圖庫會顯示修過的樣子。
+3. **修圖存到雲端**（[#105](https://github.com/yurenju/anthotype/issues/105)，進行中）：從圖庫打開照片來修並同步。已經可以從圖庫打開 RAW 和一般圖檔來修（[#125](https://github.com/yurenju/anthotype/issues/125)），每一步都會同步，兩台裝置都改過時步驟都留著，圖庫會顯示修過的樣子。以前在裝置上修過的照片可以帶進圖庫，空間不夠時自動清掉裝置上的原檔。還沒有的是離線打開圖庫。
 
 這樣排的理由：
 
