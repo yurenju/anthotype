@@ -126,7 +126,7 @@ const CRASHING_FILE = [
   ...[0, 0, 0, 0],
 ];
 
-test('bad files show a reason and the next file still works', async ({ page }) => {
+test('bad files and an impossible white balance show a reason and a way on', async ({ page }) => {
   await open(page);
   for (const [name, code, text] of [
     ['damaged.dng', 'RAW_CORRUPT', '損壞'],
@@ -155,6 +155,23 @@ test('bad files show a reason and the next file still works', async ({ page }) =
   const { photo, params: kept } = await getState(page);
   expect(photo?.model).toBe('Synthetic');
   expect(kept.exposure).toBe(0.05);
+
+  const impossible = () =>
+    page.evaluate(() => {
+      const { getState, setParams } = window.__anthotype;
+      // The matrix of this camera gives less than no blue for such a light.
+      const whiteBalance = { mode: 'custom', temperature: 2000, tint: 150 } as const;
+      setParams({ ...getState().params, exposure: 1, whiteBalance });
+    });
+  await impossible();
+  await expect(page.getByRole('alert')).toContainText('不能用這組色溫和色調');
+  await (await slider(page, '色調')).dblclick();
+  await expect(page.getByRole('alert')).toBeHidden();
+
+  await impossible();
+  await page.getByRole('button', { name: '改回照片的白平衡' }).click();
+  await expect(page.getByRole('alert')).toBeHidden();
+  expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
 });
 
 test('a JPG looks like its file, on both backends, and can be edited and exported', async ({
@@ -195,27 +212,6 @@ test('a JPG looks like its file, on both backends, and can be edited and exporte
   await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
   // Not the name of the original.
   expect((await downloading).suggestedFilename()).toBe('photo-edited.jpg');
-});
-
-test('an impossible white balance explains itself until it is changed', async ({ page }) => {
-  await open(page);
-  await choose(page, 'neutral.dng');
-  const impossible = () =>
-    page.evaluate(() => {
-      const { getState, setParams } = window.__anthotype;
-      // The matrix of this camera gives less than no blue for such a light.
-      const whiteBalance = { mode: 'custom', temperature: 2000, tint: 150 } as const;
-      setParams({ ...getState().params, exposure: 1, whiteBalance });
-    });
-  await impossible();
-  await expect(page.getByRole('alert')).toContainText('不能用這組色溫和色調');
-  await (await slider(page, '色調')).dblclick();
-  await expect(page.getByRole('alert')).toBeHidden();
-
-  await impossible();
-  await page.getByRole('button', { name: '改回照片的白平衡' }).click();
-  await expect(page.getByRole('alert')).toBeHidden();
-  expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
 });
 
 test('when a backend cannot show the photo or none is left, the page can try again', async ({
