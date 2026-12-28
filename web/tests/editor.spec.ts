@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { Backend } from '../src/engine.ts';
-import type { Crop, Params } from '../src/params.ts';
+import { type Crop, defaultParams, type Params } from '../src/params.ts';
 import {
   choose,
   expect,
@@ -182,6 +182,12 @@ test('photos look the same as on the command line', async ({ page, backend }, te
       denoise: 60,
       vibrance: 40,
       saturation: -10,
+      colorMix: {
+        ...defaultParams().colorMix,
+        orange: { hue: 40, saturation: 50, luminance: 0 },
+        green: { hue: -60, saturation: 0, luminance: -80 },
+        blue: { hue: 100, saturation: -40, luminance: 70 },
+      },
       curve: {
         all: [
           [0, 0.02],

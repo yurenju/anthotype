@@ -1,7 +1,7 @@
 import type { Editor } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { UpdateMeter } from './meter.ts';
-import type { CurvePoint } from './params.ts';
+import { completeMix, type CurvePoint } from './params.ts';
 import { Store } from './store.ts';
 
 const STORAGE_KEY = 'anthotype.soak';
@@ -131,6 +131,11 @@ async function runSoak(
       denoise: Math.round(50 + 50 * wave(0.85)),
       vibrance: Math.round(60 * wave(0.5)),
       saturation: Math.round(40 * wave(1)),
+      colorMix: completeMix({
+        orange: { saturation: Math.round(80 * wave(0.72)) },
+        green: { hue: Math.round(100 * wave(0.62)) },
+        blue: { luminance: Math.round(80 * wave(0.52)) },
+      }),
       curve: {
         all: bent(0.15 * wave(0.4)),
         red: bent(0.05 * wave(0.3)),

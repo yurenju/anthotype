@@ -1,13 +1,13 @@
 # 介面樣式
 
-介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前六批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)、[#63](https://github.com/yurenju/anthotype/issues/63)、[#78](https://github.com/yurenju/anthotype/issues/78)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
+介面的顏色、尺寸和元件規則。版面和操作方式寫在各個 spec 裡，這裡只管樣子。目前只寫單張修圖前七批（[#17](https://github.com/yurenju/anthotype/issues/17)、[#25](https://github.com/yurenju/anthotype/issues/25)、[#38](https://github.com/yurenju/anthotype/issues/38)、[#59](https://github.com/yurenju/anthotype/issues/59)、[#63](https://github.com/yurenju/anthotype/issues/63)、[#78](https://github.com/yurenju/anthotype/issues/78)、[#82](https://github.com/yurenju/anthotype/issues/82)）和圖庫第一批（[#28](https://github.com/yurenju/anthotype/issues/28)）用得到的部分，之後用到新的再加。
 
 樣子可以看[樣式比較頁](https://claude.ai/artifact/NWMyzGQuow8arrNo3HmKm7)（只有擁有者的帳號打得開），選「B 深灰、A 圓點、B 一行、B 加圖示」。頁面和這份文件不同時，以文件為準。
 
 ## 原則
 
 - **照片是主角**：介面只用中性灰，紅綠藍三個值要相同。照片旁邊的顏色會影響判斷。
-- **彩色只用來表示顏色**：色溫和色調的軌道、紅綠藍曲線、色階分布圖。不選品牌色，選取、連結和錯誤也不用彩色。
+- **彩色只用來表示顏色**：色溫和色調的軌道、混色的圓點和軌道、紅綠藍曲線、色階分布圖。不選品牌色，選取、連結和錯誤也不用彩色。
 - **只有深色介面**：不跟著系統切換淺色。
 - **狀態不只靠亮度**：錯誤要有圖示和文字，選到的項目要有 `aria-pressed` 或 `aria-selected`。
 
@@ -45,6 +45,17 @@
   --color-blue: #6a92ff;
   --gradient-temperature: linear-gradient(90deg, #3f7fd0, #d8d8d8 40%, #e0a640);
   --gradient-tint: linear-gradient(90deg, #4da64d, #d0d0d0, #c050b8);
+  --mix-red: #e5484d; /* 混色的八個顏色 */
+  --mix-orange: #ee8a3c;
+  --mix-yellow: #e6cf3f;
+  --mix-green: #55b455;
+  --mix-aqua: #45bdbd;
+  --mix-blue: #4c7de8;
+  --mix-purple: #8f62d9;
+  --mix-magenta: #d457ae;
+  --mix-gray: #8a8a8a; /* 飽和度 -100 */
+  --mix-dark: #222222; /* 明度 -100 */
+  --mix-bright: #f2f2f2; /* 明度 100 */
 
   --font: system-ui, 'Noto Sans TC', sans-serif;
   --text-small: 13px; /* 圖示下的字、項目下的數值 */
@@ -88,9 +99,10 @@
 
 選單、對話框、分頁這類有現成行為的元件用 Base UI，只加上這裡的樣式。滑桿、刻度尺和曲線的操作方式比較特別，照 spec 自己寫。
 
-- **滑桿（電腦）**：一行，由左到右是名稱、軌道、數值。軌道高 4 px，圓點直徑 14 px。從預設值到目前值填上 `fill`。改過的數值用 `text`，沒改過用 `text-muted`。色溫和色調的軌道用漸層，不填 `fill`。
-- **刻度尺（手機）**：指針固定在中間，3 px 寬，刻度在下面移動。預設值的位置有一個小圓點。目前的數值放在刻度上方。
+- **滑桿（電腦）**：一行，由左到右是名稱、軌道、數值。軌道高 4 px，圓點直徑 14 px。從預設值到目前值填上 `fill`。改過的數值用 `text`，沒改過用 `text-muted`。色溫、色調和混色的軌道用漸層，不填 `fill`。混色的漸層兩端是滑桿拉到底時的樣子：色相是前後兩個顏色，飽和度左邊是灰，明度是暗到亮。
+- **刻度尺（手機）**：指針固定在中間，3 px 寬，刻度在下面移動。預設值的位置有一個小圓點。目前的數值放在刻度上方，混色的前面加上顏色，例如「藍 -20」。
 - **項目列（手機）**：名稱在上，數值在下，可以左右捲動。選到的項目自動捲到看得到的位置。
+- **混色的圓點**：八個一排，平均分配寬度，電腦直徑 22 px，手機 26 px。選到的外面有 2 px 的 `thumb` 圈，不加 `selected` 底色，因為多一塊灰看起來像別的顏色。改過的下方有 4 px 的 `thumb` 小點，名稱加上「已調整」。手機左右不留邊，360 px 寬時每個可以按的範圍才有 44 px。
 - **曲線**：底色 `well`，線寬 2.5 px，點的直徑 12 px，選到時 16 px 並填滿。「全部」用 `text`，其他用自己的顏色。背景的分布圖和格線用很淡的白色。
 - **面板分組（電腦）**：標題一行，右邊是箭頭圖示，往上表示可以收合，往下表示可以展開。組和組之間用分隔線，不用卡片或陰影。
 - **面板切換（電腦）**：右側面板最上面兩個並排的按鈕，圖示在左、文字在右，選到的用 `selected`。

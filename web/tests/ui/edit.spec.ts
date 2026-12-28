@@ -81,6 +81,22 @@ test('every slider changes the photo', async ({ page }) => {
     expect(await readColors(page, places), name).toEqual(before);
   }
 
+  // The mix has one set of sliders for eight colors.
+  await page.getByRole('button', { name: '黃', exact: true }).click();
+  const mixed = await slider(page, '黃 明度');
+  await mixed.focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
+  const { colorMix } = defaultParams();
+  const yellow = { hue: 0, saturation: 0, luminance: -60 };
+  expect(await params(page)).toEqual({
+    ...defaultParams(),
+    colorMix: { ...colorMix, yellow },
+  });
+  expect(await readColors(page, places)).not.toEqual(before);
+  await expect(page.getByRole('button', { name: '黃，已調整' })).toBeVisible();
+  await mixed.dblclick();
+  expect(await readColors(page, places)).toEqual(before);
+
   // These two need noise or edges, and cannot be negative.
   await choose(page, 'noisy.dng');
   const noisy = await readColors(page, places);

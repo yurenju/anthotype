@@ -118,6 +118,21 @@ pub fn prophoto_to_rec2020() -> Mat3 {
     multiply(&xyz_to_rec2020(), &multiply(&adapt(D50, D65), &to_xyz))
 }
 
+/// To the light that each kind of cone in the eye sees, the first step to Oklab
+/// (Björn Ottosson, 2020).
+pub fn rec2020_to_cones() -> Mat3 {
+    const SRGB_TO_CONES: Mat3 = [
+        [0.412_221_470_8, 0.536_332_536_3, 0.051_445_992_9],
+        [0.211_903_498_2, 0.680_699_545_1, 0.107_396_956_6],
+        [0.088_302_461_9, 0.281_718_837_6, 0.629_978_700_5],
+    ];
+    multiply(&SRGB_TO_CONES, &rec2020_to_srgb())
+}
+
+pub fn cones_to_rec2020() -> Mat3 {
+    invert(&rec2020_to_cones()).expect("the cones are independent")
+}
+
 pub fn srgb_decode(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92

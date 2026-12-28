@@ -35,7 +35,7 @@ export function slidingEvents(
   };
   const commit = () => {
     sliding.pending = null;
-    editor.commit(`${adjustment.label} ${adjustment.format(read())}`);
+    editor.commit(`${adjustment.name ?? adjustment.label} ${adjustment.format(read())}`);
   };
   // Losing the focus in any other case must not end the drag of something else.
   const commitTyping = () => {

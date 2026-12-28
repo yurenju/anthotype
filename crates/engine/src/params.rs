@@ -1,3 +1,4 @@
+use crate::color_mix::ColorMix;
 use crate::crop::Crop;
 use crate::curve::Curves;
 use anthotype_frame::{Error, ErrorCode, Result};
@@ -45,6 +46,8 @@ pub struct Params {
     #[serde(default)]
     pub saturation: f64,
     #[serde(default)]
+    pub color_mix: ColorMix,
+    #[serde(default)]
     pub curve: Curves,
     /// `None` shows the whole photo.
     #[serde(default)]
@@ -80,6 +83,7 @@ impl Default for Params {
             denoise: 0.0,
             vibrance: 0.0,
             saturation: 0.0,
+            color_mix: ColorMix::default(),
             curve: Curves::default(),
             crop: None,
         }
@@ -131,6 +135,7 @@ impl Params {
         for (name, strength) in [("sharpen", params.sharpen), ("denoise", params.denoise)] {
             check(name, strength, &STRENGTH_RANGE)?;
         }
+        params.color_mix.check()?;
         params.curve.check()?;
         if let Some(crop) = &params.crop {
             crop.check()?;
@@ -165,6 +170,16 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    #[test]
+    fn a_color_that_is_missing_in_the_mix_is_not_changed() {
+        let params = Params::from_json(
+            r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"colorMix":{"green":{"hue":-30}}}"#,
+        );
+        let mut expected = ColorMix::default();
+        expected.green.hue = -30.0;
+        assert_eq!(params.unwrap().color_mix, expected);
     }
 
     #[test]
@@ -225,6 +240,18 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"custom","temperature":10,"tint":0}}"#,
                 "temperature",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"colorMix":{"blue":{"hue":-101}}}"#,
+                "colorMix.blue.hue",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"colorMix":{"red":{"luminance":"x"}}}"#,
+                "colorMix.red.luminance",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"colorMix":{"cyan":{}}}"#,
+                "cyan",
             ),
             (r#"{"version":1,"exposure":0}"#, "whiteBalance"),
         ] {

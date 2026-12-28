@@ -3,7 +3,10 @@ import { Aperture, Crop, Droplet, Focus, Spline, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Adjustment, COLOR, DETAIL, EFFECTS, LIGHT } from '../adjustments.ts';
 import { asShotLight, editor, useCanEdit, useEditor } from '../app.ts';
+import { selectAmount, useMixEditing } from '../color-mix-editing.ts';
+import { changedColors, MIX_AMOUNTS, mixAdjustment } from '../color-mix.ts';
 import { useDetailOpen } from '../zoom.ts';
+import { ColorDots } from './ColorMix.tsx';
 import { PhoneCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { ICON } from './icon.ts';
@@ -39,7 +42,7 @@ export function PhonePanel() {
         <OneAtATime adjustments={LIGHT} />
       </Tabs.Panel>
       <Tabs.Panel value="color" keepMounted>
-        <OneAtATime adjustments={COLOR} />
+        <ColorPanel />
       </Tabs.Panel>
       <Tabs.Panel value="effects" keepMounted>
         <OneAtATime adjustments={EFFECTS} />
@@ -87,12 +90,78 @@ function OneAtATime({ adjustments }: { adjustments: Adjustment[] }) {
   );
 }
 
+/** Like the other colors, and one more item that has a row of colors below it. */
+function ColorPanel() {
+  // Null is the mix.
+  const [picked, setPicked] = useState<Adjustment | null>(COLOR[0] ?? null);
+  const color = useMixEditing((state) => state.color);
+  const amount = useMixEditing((state) => state.amount);
+  const changed = useEditor((state) => changedColors(state.params.colorMix).length);
+  const mixed = mixAdjustment(color, amount);
+  return (
+    <div className={`${styles.content} ${picked ? '' : styles.mixing}`}>
+      <div className={styles.items} role="group" aria-label="調整項目">
+        {COLOR.map((adjustment) => (
+          <Item
+            key={adjustment.id}
+            adjustment={adjustment}
+            isPicked={adjustment === picked}
+            onPick={() => setPicked(adjustment)}
+          />
+        ))}
+        <ItemButton
+          label="混色"
+          value={changed ? `${changed} 色` : '0'}
+          isChanged={changed > 0}
+          isPicked={!picked}
+          onPick={() => setPicked(null)}
+        />
+      </div>
+      {!picked && (
+        <>
+          <ColorDots />
+          <div className={styles.items} role="group" aria-label="混色項目">
+            {MIX_AMOUNTS.map(({ id }) => (
+              <Item
+                key={id}
+                adjustment={mixAdjustment(color, id)}
+                isPicked={id === amount}
+                onPick={() => selectAmount(id)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+      <Ruler key={(picked ?? mixed).id} adjustment={picked ?? mixed} />
+    </div>
+  );
+}
+
 function Item(props: { adjustment: Adjustment; isPicked: boolean; onPick: () => void }) {
   const { adjustment, isPicked, onPick } = props;
-  const button = useRef<HTMLButtonElement>(null);
-  const disabled = !useCanEdit();
   const value = useEditor((state) => adjustment.get(state.params, asShotLight(state)));
   const initial = useEditor((state) => adjustment.initial(asShotLight(state)));
+  return (
+    <ItemButton
+      label={adjustment.label}
+      value={adjustment.format(value)}
+      isChanged={value !== initial}
+      isPicked={isPicked}
+      onPick={onPick}
+    />
+  );
+}
+
+function ItemButton(props: {
+  label: string;
+  value: string;
+  isChanged: boolean;
+  isPicked: boolean;
+  onPick: () => void;
+}) {
+  const { label, value, isChanged, isPicked, onPick } = props;
+  const button = useRef<HTMLButtonElement>(null);
+  const disabled = !useCanEdit();
   useEffect(() => {
     if (isPicked) button.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [isPicked]);
@@ -100,13 +169,13 @@ function Item(props: { adjustment: Adjustment; isPicked: boolean; onPick: () => 
     <button
       ref={button}
       type="button"
-      className={`${styles.item} ${value === initial ? '' : styles.changed}`}
+      className={`${styles.item} ${isChanged ? styles.changed : ''}`}
       aria-pressed={isPicked}
       disabled={disabled}
       onClick={onPick}
     >
-      {adjustment.label}
-      <small>{adjustment.format(value)}</small>
+      {label}
+      <small>{value}</small>
     </button>
   );
 }

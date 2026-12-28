@@ -272,6 +272,7 @@ impl Engine {
             Stage::ToneCurve,
             Stage::Contrast,
             Stage::Saturation,
+            Stage::ColorMix,
             Stage::Display,
             Stage::Curve,
         ] {

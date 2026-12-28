@@ -82,7 +82,8 @@ test('a new point has the keyboard, and the next one after it is removed', async
   await page.keyboard.press('Shift+ArrowDown');
   expect((await curve(page))[1]?.[1]).toBeCloseTo(1 - 10 / 255, 2);
 
-  await page.getByRole('button', { name: '紅', exact: true }).click();
+  const channels = page.getByRole('group', { name: '曲線的顏色' });
+  await channels.getByRole('button', { name: '紅', exact: true }).click();
   await click(page, await onChart(chart, [0.5, 0.5]));
   expect(await curve(page, 'red')).toHaveLength(3);
 

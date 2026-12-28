@@ -39,6 +39,27 @@ export interface Crop {
   chosen: Frame;
 }
 
+/** In the order of the hues. Magenta is followed by red again. */
+export const MIX_COLORS = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'aqua',
+  'blue',
+  'purple',
+  'magenta',
+] as const;
+export type MixColor = (typeof MIX_COLORS)[number];
+
+/** From -100 to 100. The engine takes a missing one as 0. */
+export interface ColorEdit {
+  hue: number;
+  saturation: number;
+  luminance: number;
+}
+export type ColorMix = Record<MixColor, ColorEdit>;
+
 /** Same format as `Params` in crates/engine/src/params.rs, which checks it. */
 export interface Params {
   version: 1;
@@ -59,6 +80,8 @@ export interface Params {
   denoise: number;
   vibrance: number;
   saturation: number;
+  /** Edits of single colors. */
+  colorMix: ColorMix;
   /** Points from left to right. A curve is flat outside of them. */
   curve: Curves;
   /** Null shows the whole photo. */
@@ -86,6 +109,15 @@ export const customLight = (params: Params, asShot: Light): Light =>
     ? { temperature: params.whiteBalance.temperature, tint: params.whiteBalance.tint }
     : usableLight(asShot);
 
+/** With every field, always in the same order. */
+export const completeMix = (mix: { [color in MixColor]?: Partial<ColorEdit> } = {}): ColorMix => {
+  const entries = MIX_COLORS.map((color) => {
+    const { hue = 0, saturation = 0, luminance = 0 } = mix[color] ?? {};
+    return [color, { hue, saturation, luminance }];
+  });
+  return Object.fromEntries(entries) as ColorMix;
+};
+
 const STRAIGHT: readonly CurvePoint[] = [
   [0, 0],
   [1, 1],
@@ -108,6 +140,7 @@ export const defaultParams = (): Params => ({
   denoise: 0,
   vibrance: 0,
   saturation: 0,
+  colorMix: completeMix(),
   curve: { all: STRAIGHT, red: STRAIGHT, green: STRAIGHT, blue: STRAIGHT },
   crop: null,
 });
@@ -124,7 +157,8 @@ export const DEFAULT_CROP: Crop = {
   chosen: WHOLE,
 };
 
-type PartialParams = Partial<Omit<Params, 'curve' | 'crop'>> & {
+type PartialParams = Partial<Omit<Params, 'colorMix' | 'curve' | 'crop'>> & {
+  colorMix?: Parameters<typeof completeMix>[0];
   curve?: Partial<Curves>;
   crop?: Partial<Crop> | null;
 };
@@ -149,6 +183,7 @@ export const completeParams = (params: PartialParams): Params => {
       whiteBalance.mode === 'custom'
         ? { mode: 'custom', temperature: whiteBalance.temperature, tint: whiteBalance.tint }
         : { mode: 'asShot' },
+    colorMix: completeMix(params.colorMix),
     curve: { ...defaults.curve, ...params.curve },
     crop: crop
       ? {

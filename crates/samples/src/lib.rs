@@ -63,6 +63,9 @@ pub enum Scene {
     /// Gray, from black on the left to four times saturation on the right.
     /// Channels saturate one after another.
     Overexposed,
+    /// Every hue from left to right, from gray at the top to strong colors at
+    /// the bottom.
+    Wheel,
 }
 
 #[derive(Clone)]
@@ -185,6 +188,16 @@ impl Sample {
             Scene::Patches => {
                 let index = (y / patch).min(3) * 6 + (x / patch).min(5);
                 PATCHES[index as usize].map(|v| color::srgb_decode(f64::from(v) / 255.0))
+            }
+            Scene::Wheel => {
+                let [width, height] = self.size().map(f64::from);
+                let hue = 6.0 * f64::from(x) / width;
+                let strength = 0.8 * f64::from(y) / height;
+                [5.0, 3.0, 1.0].map(|start: f64| {
+                    let k = (start + hue) % 6.0;
+                    let share = k.min(4.0 - k).clamp(0.0, 1.0);
+                    color::srgb_decode(0.75 * (1.0 - strength * share))
+                })
             }
             Scene::Overexposed => [4.0 * f64::from(x) / f64::from(self.size()[0]); 3],
         }

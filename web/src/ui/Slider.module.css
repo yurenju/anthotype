@@ -30,14 +30,6 @@
   background: var(--color-track);
 }
 
-.temperature {
-  background: var(--gradient-temperature);
-}
-
-.tint {
-  background: var(--gradient-tint);
-}
-
 .fill {
   position: absolute;
   inset-block: 0;

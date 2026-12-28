@@ -59,10 +59,24 @@ test('what a newer version has added is noticed at any depth', () => {
     { ...params, masks: [] },
     { ...params, curve: { ...params.curve, luma: [] } },
     { ...params, crop: { ...DEFAULT_CROP, frame: { ...DEFAULT_CROP.frame, skew: 1 } } },
+    { ...params, colorMix: { ...params.colorMix, teal: { hue: 1 } } },
     { ...params, crop: { ...DEFAULT_CROP, ratio: '2:1' } },
     { ...params, whiteBalance: { mode: 'auto' } },
     null,
   ]) {
     assert.ok(!knowsParams(newer), JSON.stringify(newer));
   }
+});
+
+test('a mix from outside gets its missing colors and values, in the usual order', () => {
+  const { colorMix, ...old } = defaultParams();
+  assert.equal(Object.keys(colorMix).length, 8);
+  assert.ok(sameParams(completeParams(old), defaultParams()));
+  // Another order would look like an edit.
+  const mixed = { magenta: { luminance: 0, hue: 0 }, blue: { luminance: -20, hue: 0 }, red: {} };
+  const expected = {
+    ...defaultParams(),
+    colorMix: { ...colorMix, blue: { hue: 0, saturation: 0, luminance: -20 } },
+  };
+  assert.ok(sameParams(completeParams({ ...old, colorMix: mixed }), expected));
 });

@@ -42,6 +42,19 @@ test(
     await expect(page.getByRole('group', { name: '色調曲線' })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: '在照片上拉' })).toBeInViewport({ ratio: 1 });
     expect(await width()).toBeLessThanOrEqual(360);
+    await page.getByRole('tab', { name: '顏色' }).click();
+    await page.getByRole('button', { name: /^混色/ }).click();
+    await page.getByRole('button', { name: '洋紅' }).click();
+    await page.getByRole('button', { name: /^明度/ }).click();
+    const ruler = page.getByRole('slider', { name: '洋紅 明度' });
+    await expect(ruler).toBeInViewport({ ratio: 1 });
+    await expect(ruler).toHaveText(/^洋紅 0/);
+    for (const name of ['紅', '洋紅']) {
+      const dot = page.getByRole('button', { name, exact: true });
+      await expect(dot).toBeInViewport({ ratio: 1 });
+    }
+    expect(await width()).toBeLessThanOrEqual(360);
+    await expectLargeControls();
     await page.getByRole('tab', { name: '裁切' }).click();
     await expect(page.getByRole('button', { name: '原始' })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: '還原' })).toBeInViewport({ ratio: 1 });
@@ -84,7 +97,13 @@ test('the panel has its groups in order, and they can be closed', async ({ page 
   await open(page);
   await choose(page, 'white-xy.dng');
   const panel = page.getByRole('complementary', { name: '調整' });
-  await expect(panel.getByRole('heading')).toHaveText(['亮度', '顏色', '效果', '細節', '曲線']);
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText([
+    '亮度',
+    '顏色',
+    '效果',
+    '細節',
+    '曲線',
+  ]);
   // It only scrolls up and down. Test browsers hide scroll bars. On Windows,
   // one takes 17 pixels.
   const [content, visible] = await panel.evaluate((element) => {

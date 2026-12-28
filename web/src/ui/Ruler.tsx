@@ -17,7 +17,10 @@ export function Ruler({ adjustment }: { adjustment: Adjustment }) {
   const initial = Math.min(Math.max(ruler.initial, min), max);
   return (
     <div className={styles.ruler} {...ruler.props}>
-      <output className={styles.value}>{ruler.text}</output>
+      <output className={styles.value}>
+        {adjustment.of && `${adjustment.of} `}
+        {ruler.text}
+      </output>
       <svg className={styles.scale} aria-hidden="true">
         <g transform={`translate(${-pixels(shown)})`}>
           <Ticks adjustment={adjustment} />

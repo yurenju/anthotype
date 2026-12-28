@@ -106,7 +106,7 @@ fn dumped_stages_can_be_compared() {
             &out,
         ]);
         assert!(result.status.success(), "{result:?}");
-        assert_eq!(json(&result.stdout)["stages"].as_array().unwrap().len(), 21);
+        assert_eq!(json(&result.stdout)["stages"].as_array().unwrap().len(), 22);
         folder
     };
     let (a, b) = (render("stages-a", 0.0), render("stages-b", 0.5));
@@ -118,7 +118,7 @@ fn dumped_stages_can_be_compared() {
     assert!(same("05-demosaic"));
     assert!(same("11-local-gain"));
     assert!(!same("13-exposure"));
-    assert!(!same("21-curve"));
+    assert!(!same("22-curve"));
 }
 
 #[test]
