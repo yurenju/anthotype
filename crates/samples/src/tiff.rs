@@ -105,17 +105,13 @@ impl Picture {
         let samples = self.samples();
         let channels = samples.len() / (WIDTH * HEIGHT) as usize;
         let [width, height] = tiff.piece;
-        let groups: Vec<_> = if tiff.planar {
-            (0..channels).map(|i| i..i + 1).collect()
-        } else {
-            [0..channels].into()
-        };
+        let together = if tiff.planar { 1 } else { channels };
         let mut compression = 1;
         let mut pieces = Vec::new();
-        for group in groups {
+        for first in (0..channels).step_by(together) {
             for top in (0..HEIGHT).step_by(height as usize) {
                 for left in (0..WIDTH).step_by(width as usize) {
-                    let piece = tiff.piece(self, &samples, [left, top], group.clone());
+                    let piece = tiff.piece(self, &samples, [left, top], first..first + together);
                     let (kind, bytes) = tiff.compress(&piece);
                     compression = kind;
                     pieces.push(bytes);

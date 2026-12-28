@@ -341,7 +341,10 @@ fn read_piece<S: Sample>(
         return Err(corrupt(format!("piece {index} is damaged")));
     }
     if header.bits == 16 && header.is_little != cfg!(target_endian = "little") {
-        out.chunks_exact_mut(2).for_each(<[u8]>::reverse);
+        out.as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .for_each(|v| v.reverse());
     }
     if header.has_differences && header.bits >= 8 {
         let channels = if header.is_planar { 1 } else { header.channels };
@@ -413,7 +416,7 @@ fn sample<S: Sample>(row: &[u8], i: usize) -> S {
 
 fn put_row<S: Sample>(out: &mut [S], row: &[u8], header: &Header) {
     let channels = header.channels;
-    for (x, out) in out.chunks_exact_mut(3).enumerate() {
+    for (x, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let at = |channel| -> S {
             if header.bits < 8 {
                 S::from_number(small_sample(row, x, header))
@@ -452,7 +455,7 @@ fn small_sample(row: &[u8], x: usize, header: &Header) -> u32 {
 
 /// The opacity comes after all colors.
 fn put_plane<S: Sample>(out: &mut [S], row: &[u8], header: &Header, plane: usize) {
-    for (x, out) in out.chunks_exact_mut(3).enumerate() {
+    for (x, out) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let value: S = sample(row, x);
         match &header.colors {
             Colors::Rgb if plane < 3 => out[plane] = value,

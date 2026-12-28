@@ -48,7 +48,7 @@ where
         let row = row.ok_or_else(|| corrupt("rows are missing"))?;
         let pixels = row.data().chunks_exact(channels * size_of::<S>());
         let used = pixels.len() * 3;
-        for (out, pixel) in rgb.chunks_exact_mut(3).zip(pixels) {
+        for (out, pixel) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
             put(out, pixel, is_gray);
         }
         match row.interlace() {
