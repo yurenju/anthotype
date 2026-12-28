@@ -51,6 +51,8 @@ const LONGEST_WAIT = 30 * MINUTE;
 const PATIENCE_MS = 4 * SECOND;
 /** Of different photos in a row. The rest does not have to try it too. */
 const MAX_FAILURES = 3;
+/** While something waits, nothing may stop for longer than that. Failures still wait longer. */
+const LOOK_AGAIN_MS = 30 * SECOND;
 /** For someone who drags. The other photos do not have to wait for the end of it. */
 const DRAG_MS = 1 * SECOND;
 /** Then the picture of an open photo is worth sending. */
@@ -364,8 +366,8 @@ export class Syncer {
     const times = [this.#allWait, this.#checkWait, ...this.#waits.values()].map(
       ({ until }) => until,
     );
-    const next = Math.min(...times.filter((time) => time > now));
-    if (next === Number.POSITIVE_INFINITY) return;
+    // A wait may have ended during the last try, and then nothing else would start the next one.
+    const next = Math.min(now + LOOK_AGAIN_MS, ...times.filter((time) => time > now));
     this.#cancelTimer = clock.after(next - now, () => void this.#run());
   }
 

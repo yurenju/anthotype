@@ -6,13 +6,19 @@ import { tryHoldNow } from '../device/surroundings.ts';
 import { library } from '../library/library.ts';
 import { me } from '../me.ts';
 import { clock, onHide } from '../page.ts';
+import { createLead } from './lead.ts';
 import { openPictures } from './pictures.ts';
 import { syncing } from './status.ts';
 import type { SyncMessage, SyncSurroundings } from './syncer.ts';
 
-/** A slow phone sends half a megabyte in less than that. */
+/** For an answer with many steps, on a slow phone. */
 const PATIENCE_MS = 60_000;
-/** Bytes in a millisecond. Pictures are larger, and get more time. */
+/**
+ * For what this device sends. A phone that comes back to another network may
+ * wait for an answer that never comes, and nothing else is sent meanwhile.
+ */
+const SENDING_MS = 15_000;
+/** Bytes in a millisecond. What is large gets more time. */
 const SLOWEST = 10;
 
 const channel = new BroadcastChannel('anthotype-sync');
@@ -26,31 +32,12 @@ export const surroundings: SyncSurroundings = {
   isHidden: () => document.visibilityState === 'hidden',
   onHide,
   send: (path, init) => {
-    const size = init?.body instanceof Blob ? init.body.size : 0;
-    const signal = AbortSignal.timeout(PATIENCE_MS + size / SLOWEST);
+    const body = init?.body;
+    const size = body instanceof Blob ? body.size : typeof body === 'string' ? body.length : 0;
+    const signal = AbortSignal.timeout(body ? SENDING_MS + size / SLOWEST : PATIENCE_MS);
     return trySend(path, { ...init, signal });
   },
-  lead: (work, onLost) => {
-    let isWaiting = false;
-    const request = (options: LockOptions) =>
-      navigator.locks
-        .request('anthotype-syncing', options, () => {
-          isWaiting = false;
-          work();
-          // Until the tab is closed, or another one takes it.
-          return new Promise<never>(() => {});
-        })
-        .catch(() => {
-          onLost();
-          // When the other one is closed, this may be the last one.
-          if (!isWaiting) wait();
-        });
-    const wait = () => {
-      isWaiting = true;
-      void request({});
-    };
-    return () => void request({ steal: true });
-  },
+  lead: (work, onLost) => createLead(navigator.locks, work, onLost),
   channel: {
     post: (message) => channel.postMessage(message),
     listen: (work) => channel.addEventListener('message', ({ data }) => work(data as SyncMessage)),

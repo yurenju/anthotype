@@ -112,6 +112,35 @@ test('when nobody comes back, it tries again by itself, but less and less often'
   assert.equal(page.isSynced('a.dng'), true);
 });
 
+test('a wait that ends while other photos are sent is not forgotten', async () => {
+  const page = await edited(phone, 0.5);
+  addToLibrary(cloud, 'b.dng');
+  cloud.isOnline = false;
+  await page.edit(1);
+  await page.leave();
+  await page.open('b.dng');
+  await page.edit(1);
+  await page.leave();
+  cloud.isOnline = true;
+  // The first one fails, and the second one takes longer than the wait for that.
+  let requests = 0;
+  const { fetch } = cloud;
+  const slow = Promise.withResolvers<void>();
+  const slowly: typeof fetch = async (path, init) => {
+    if (init?.method !== 'PUT' || !String(path).endsWith('/edits')) return fetch(path, init);
+    if (++requests === 1) return refusal('DATABASE_BUSY', 503);
+    if (requests === 2) await slow.promise;
+    return fetch(path, init);
+  };
+  Object.assign(cloud, { fetch: slowly });
+  await page.return();
+  await phone.wait(10_000);
+  slow.resolve();
+  await settled();
+  await phone.wait(60_000);
+  assert.deepEqual([page.isSynced('a.dng'), page.isSynced('b.dng')], [true, true]);
+});
+
 test('an expired login does not interrupt anyone', async () => {
   const page = await edited(phone, 0.5);
   cloud.isLoggedIn = false;
