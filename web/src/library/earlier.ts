@@ -21,7 +21,7 @@ export const findEarlier = (
     .filter((id) => !queued.has(id));
 
 export interface EarlierSurroundings {
-  records: Pick<Records, 'tryListPhotos'>;
+  records: Pick<Records, 'tryChange' | 'tryListPhotos'>;
   tryOpen: (file: string) => Promise<Result<File>>;
   readMetadata: (file: Blob) => Promise<Metadata>;
   importer: {
@@ -47,6 +47,16 @@ async function toChosen(
   return { ...{ file, name, folder: '', kind, displayable, label }, metadata, known: false };
 }
 
+/** The original is gone, so nobody has to offer it again. Its steps stay. */
+async function forgetFile({ id, file }: DevicePhoto, records: EarlierSurroundings['records']) {
+  const forgotten = await records.tryChange(id, 'photo', ({ photo }) =>
+    photo?.file === file
+      ? { result: null, change: { photo: { ...photo, file: '' } } }
+      : { result: null },
+  );
+  if (!forgotten.ok) console.warn(forgotten.error);
+}
+
 /** Resolves to how many originals cannot be read, or to why nothing was imported. */
 export async function importEarlier(
   ids: readonly string[],
@@ -64,7 +74,11 @@ export async function importEarlier(
     const original = await tryOpen(photo.file);
     if (original.ok && original.value.size === photo.size) {
       files.push(await toChosen(photo, original.value, readMetadata));
-    } else unreadable++;
+    } else {
+      unreadable++;
+      if (!original.ok && original.error.code === 'DEVICE_FILE_MISSING')
+        await forgetFile(photo, records);
+    }
   }
   if (files.length > 0) importer.import(groupFiles(files));
   return { unreadable };

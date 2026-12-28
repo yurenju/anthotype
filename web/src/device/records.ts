@@ -1,6 +1,7 @@
 // What is stored about the photos of the edit page, next to their originals in
 // OPFS. Only reads and writes: who may write what is decided in photos.ts.
-import { ok, type Result } from '../../../shared/result.ts';
+import { AppError } from '../../../shared/errors.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import type { History } from '../history.ts';
 import { hasOnly } from '../params.ts';
@@ -43,6 +44,18 @@ const EXAMPLE: DevicePhoto = {
 };
 /** False when a newer version has written it. That one may keep more than this one can find. */
 export const isUnderstood = (photo: DevicePhoto): boolean => hasOnly(EXAMPLE, photo);
+
+/** The originals that have a record. */
+export async function tryListFiles(
+  records: Pick<Records, 'tryListPhotos'>,
+): Promise<Result<Set<string>>> {
+  const listed = await records.tryListPhotos();
+  if (!listed.ok) return listed;
+  if (listed.value.every(isUnderstood)) return ok(new Set(listed.value.map(({ file }) => file)));
+  // A newer version may keep more files than this one can find.
+  const message = 'nothing is removed';
+  return failed(new AppError({ code: 'EDITS_TOO_NEW', stage: 'edits', message }));
+}
 
 export interface ListedPhoto extends DevicePhoto {
   thumbnail: Blob | null;

@@ -10,6 +10,7 @@
 //
 // To make room, only the original goes, and its record with the steps stays.
 // After a logout, nothing of these photos may stay.
+import { type EditsBatch, editsPath } from '../../../shared/edits.ts';
 import {
   type CheckedFiles,
   type CheckFiles,
@@ -21,12 +22,12 @@ import { json, type trySend } from '../cloud/api.ts';
 import type { Pictures } from '../sync/pictures.ts';
 import { isSynced } from '../sync/state.ts';
 import type { DeviceSurroundings } from './photos.ts';
-import { type DevicePhoto, isUnderstood, type Records } from './records.ts';
+import { type DevicePhoto, isUnderstood, type Records, tryListFiles } from './records.ts';
 
 export interface KeptSurroundings extends Pick<DeviceSurroundings, 'tryHold' | 'takeOver'> {
   records: Pick<Records, 'tryChange' | 'tryListPhotos'>;
-  originals: Pick<DeviceSurroundings['originals'], 'remove'>;
-  pictures: Pick<Pictures, 'tryRead' | 'tryRemove'>;
+  originals: Pick<DeviceSurroundings['originals'], 'remove' | 'removeLeftovers'>;
+  pictures: Pick<Pictures, 'tryListIds' | 'tryRead' | 'tryRemove'>;
   /** Without asking for the login, and never without an end. */
   send: typeof trySend;
 }
@@ -65,21 +66,35 @@ export class KeptOriginals {
 
   /** Until this many bytes are free, or as many as possible. */
   async tryClear(wanted = Infinity): Promise<Result<Cleared>> {
+    const found = await this.#tryFind();
+    if (!found.ok) return found;
+    const { clearable, all } = found.value;
+    const cleared: Cleared = { photos: 0, bytes: 0, left: all };
+    for (const { id, size } of clearable) {
+      if (cleared.bytes >= wanted) break;
+      if (!(await this.#clear(id))) continue;
+      cleared.photos++;
+      cleared.bytes += size;
+      cleared.left--;
+    }
+    return ok(cleared);
+  }
+
+  /** How many bytes `makeRoom` could free, as far as anyone knows. */
+  measure = async (): Promise<number> => {
+    const found = await this.#tryFind();
+    return found.ok ? found.value.clearable.reduce((sum, { size }) => sum + size, 0) : 0;
+  };
+
+  async #tryFind(): Promise<Result<{ clearable: DevicePhoto[]; all: number }>> {
     const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return listed;
     const kept = listed.value.filter(({ file }) => file);
     const candidates = kept.filter(hasSyncedSteps).toSorted(byLastVisit);
     const states = await this.#tryAsk(candidates);
     if (!states.ok) return states;
-    const cleared: Cleared = { photos: 0, bytes: 0, left: kept.length };
-    for (const { id, size } of candidates) {
-      if (cleared.bytes >= wanted) break;
-      if (states.value.get(id) !== 'stored' || !(await this.#clear(id))) continue;
-      cleared.photos++;
-      cleared.bytes += size;
-      cleared.left--;
-    }
-    return ok(cleared);
+    const clearable = candidates.filter(({ id }) => states.value.get(id) === 'stored');
+    return ok({ clearable, all: kept.length });
   }
 
   /** For someone who needs the space now. Resolves to how many bytes became free. */
@@ -96,10 +111,17 @@ export class KeptOriginals {
     if (!listed.ok) return listed;
     const states = await this.#tryAsk(listed.value);
     if (!states.ok) return states;
+    // An older copy of the database may have come back, without the last steps.
+    const sent = listed.value.find(({ sync }) => sync?.write);
+    const library = sent ? await this.#tryAskForLibrary(sent) : ok(null);
+    if (!library.ok) return library;
+    const isElsewhere = ({ sync }: DevicePhoto) =>
+      Boolean(sync?.write) && sync?.library !== library.value;
     const leaving: Leaving = { ids: [], unsynced: 0, notStored: 0 };
     for (const photo of listed.value) {
       if (states.value.get(photo.id) !== 'stored') leaving.notStored++;
-      else if (!hasSyncedSteps(photo) || (await this.#hasNewPicture(photo))) leaving.unsynced++;
+      else if (!hasSyncedSteps(photo) || isElsewhere(photo) || (await this.#hasNewPicture(photo)))
+        leaving.unsynced++;
       else leaving.ids.push(photo.id);
     }
     return ok(leaving);
@@ -124,6 +146,31 @@ export class KeptOriginals {
       }
       await hold?.release();
     }
+    await this.#removeLeftovers();
+  }
+
+  /** What an earlier logout has left behind, when the page was closed in the middle of it. */
+  async #removeLeftovers(): Promise<void> {
+    const { records, originals, pictures } = this.#around;
+    await originals.removeLeftovers(() => tryListFiles(records));
+    const drawn = await pictures.tryListIds();
+    const listed = await records.tryListPhotos();
+    if (!drawn.ok || !listed.ok) return;
+    const known = new Set(listed.value.map(({ id }) => id));
+    for (const id of drawn.value.filter((id) => !known.has(id))) {
+      const removed = await pictures.tryRemove(id);
+      if (!removed.ok) console.warn(removed.error);
+    }
+  }
+
+  /** The id of the library that the cloud has now. */
+  async #tryAskForLibrary({ id, sync }: DevicePhoto): Promise<Result<string | null>> {
+    // Without the steps, because this device has them.
+    const path = `${editsPath(id)}?from=0&known=${sync?.write}`;
+    const batch = await this.#around.send<EditsBatch>(path);
+    // Without the photo, all of them are asked about its original anyway.
+    if (!batch.ok && batch.error.code === 'FILE_UNKNOWN') return ok(null);
+    return batch.ok ? ok(batch.value.library) : batch;
   }
 
   /** What the cloud has of these originals. */

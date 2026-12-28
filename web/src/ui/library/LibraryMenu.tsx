@@ -134,7 +134,9 @@ function describeStaying({ unsent, unsynced, notStored, isUnsure }: Staying): st
     texts.push(`有 ${notStored} 張修過的照片，原檔還沒有備份到雲端。登出後它們會留在這台裝置。`);
   }
   if (isUnsure) {
-    texts.push('現在沒辦法確認雲端有哪些照片。登出後，修過的照片都會留在這台裝置。');
+    texts.push(
+      '現在沒辦法確認雲端有哪些照片。登出後，修過的照片都會留在這台裝置。先重新登入，再登出就會清掉。',
+    );
   }
   return texts;
 }

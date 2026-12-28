@@ -6,6 +6,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { FakeCloud } from '../import/testing/cloud.ts';
 import { addToLibrary, hashOf, Machine, type SyncedTab } from '../sync/testing/machine.ts';
 import { file, gpus } from '../testing/edit-page.ts';
+import { lookOf } from './testing/device.ts';
 
 let cloud: FakeCloud;
 let phone: Machine;
@@ -202,4 +203,22 @@ test('a picture that is not in the cloud yet keeps the photo until it is', async
   await page.leave();
   await phone.wait(100);
   assert.deepEqual(await plan(page), { ids: [], unsynced: 1, notStored: 0 });
+});
+
+test('after an older copy of the database came back, a logout keeps the steps', async () => {
+  const page = await edited('a.dng', 'b.dng');
+  await phone.wait(60_000);
+  cloud.libraryId = 'restored';
+  assert.deepEqual(await plan(page), { ids: [], unsynced: 2, notStored: 0 });
+});
+
+test('the next logout removes what an interrupted one has left', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
+  const { photo } = phone.photo('a.dng');
+  phone.pictures.set('gone', { ...lookOf(1), step: 'x', isOriginal: false, madeAt: 0 });
+  phone.stored.delete(photo.id);
+  await page.kept.forget([]);
+  assert.equal(phone.files.size, 0);
+  assert.equal(phone.pictures.size, 0);
 });

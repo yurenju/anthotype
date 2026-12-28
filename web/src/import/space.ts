@@ -18,15 +18,15 @@ export async function measureSpace(
   }
 }
 
-/** The same, after `makeRoom` has removed what can be downloaded again. */
-export async function measureWithRoom(
+/** The same, with what an import can remove, because it can be downloaded again. */
+export async function measureWithClearable(
   measure: (wanted: number) => Promise<number | null>,
-  makeRoom: (bytes: number) => Promise<number>,
+  measureClearable: () => Promise<number>,
   wanted: number,
 ): Promise<number | null> {
   const room = await measure(wanted);
   if (room === null || room >= wanted) return room;
-  return (await makeRoom(wanted - room)) > 0 ? measure(wanted) : room;
+  return Math.min(wanted, room + (await measureClearable()));
 }
 
 async function ask(folder: CopyFolder, request: SpaceRequest): Promise<SpaceReply> {

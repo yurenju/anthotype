@@ -20,7 +20,15 @@ let imported: ChosenPhoto[];
 let problem: ErrorCode | null;
 let photos: DevicePhoto[];
 const around: EarlierSurroundings = {
-  records: { tryListPhotos: async () => ok(photos) },
+  records: {
+    tryListPhotos: async () => ok(photos),
+    tryChange: async (id, _, work) => {
+      const index = photos.findIndex((photo) => photo.id === id);
+      const { result, change } = work({ photo: photos[index] ?? null, history: null });
+      if (change?.photo) photos[index] = change.photo;
+      return ok(result);
+    },
+  },
   tryOpen: async (name) => {
     const file = files.get(name);
     const error = { code: 'DEVICE_FILE_MISSING', stage: 'test', message: '' } as const;
@@ -63,6 +71,11 @@ test('photos that the library does not have are offered until an import has them
 
 test('one press imports them with their names', async () => {
   assert.deepEqual(await importEarlier(['a', 'b', 'c'], around), { unreadable: 1 });
+  // The one that is gone is not offered again.
+  assert.deepEqual(
+    photos.map(({ file }) => file),
+    ['file-a', 'file-b', ''],
+  );
   const chosen = imported.flatMap(({ files }) => files);
   assert.deepEqual(chosen.map(({ name }) => name).toSorted(), ['IMG_1.dng', 'photo']);
   // The second one has no extension, but it was edited, so it is a RAW.

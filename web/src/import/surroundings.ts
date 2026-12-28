@@ -10,7 +10,7 @@ import type { CopierSurroundings } from './copier.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
 import type { Tabs } from './not-imported.ts';
 import { queue } from './queue.ts';
-import { measureSpace, measureWithRoom } from './space.ts';
+import { measureSpace, measureWithClearable } from './space.ts';
 import type { UploaderSurroundings } from './uploader.ts';
 
 function watchLeaving(onChange: (isLeaving: boolean) => void): () => void {
@@ -63,7 +63,8 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),
   prepareImages,
   measureSpace: (wanted, signal) =>
-    measureWithRoom((bytes) => measureSpace(uploads, bytes, signal), kept.makeRoom, wanted),
+    measureWithClearable((bytes) => measureSpace(uploads, bytes, signal), kept.measure, wanted),
+  makeRoom: kept.makeRoom,
   history: {
     push: (onBack) => {
       history.pushState({ ...history.state, importing: true }, '');

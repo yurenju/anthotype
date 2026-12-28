@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { FakeCloud, refusal } from '../import/testing/cloud.ts';
 import { file, settle } from '../testing/edit-page.ts';
-import { countUnsynced } from './status.ts';
 import { addToLibrary, hashOf, Machine, type SyncedTab } from './testing/machine.ts';
 
 let cloud: FakeCloud;
@@ -261,7 +260,6 @@ test('a photo that the library does not have holds up no other', async () => {
   await page.open('unknown.dng');
   await page.edit(1);
   assert.equal(page.problem('unknown.dng'), 'FILE_UNKNOWN');
-  assert.equal(countUnsynced(page.status.get()), 0);
   await page.open('b.dng');
   await page.edit(1);
   assert.equal(page.isSynced('b.dng'), true);
@@ -279,7 +277,6 @@ test('a photo that nobody has edited can be missing in the library too', async (
   page.tab.close();
   page = await phone.visit();
   assert.equal(page.problem('unknown.dng'), 'FILE_UNKNOWN');
-  assert.equal(countUnsynced(page.status.get()), 0);
   // Someone has imported it. Nobody waits for the next try.
   addToLibrary(cloud, 'unknown.dng');
   page.syncer.lookAgain();

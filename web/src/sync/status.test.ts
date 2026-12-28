@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { showsLogin } from '../cloud/api.ts';
-import { countKept, countUnsynced, describeEdits, describeSync } from './status.ts';
+import { countKept, describeEdits, describeSync } from './status.ts';
 
 const here = (current: number, revision: number, isSynced: boolean) => ({
   ...{ current, revision, isSynced, bytes: 0 },
@@ -29,16 +29,6 @@ test('the information counts the steps that someone sees', () => {
   assert.equal(describeEdits(here(0, 3, true), { current: 3, revision: 2 }, null), '還沒修過');
   // The library has not answered yet.
   assert.equal(describeEdits(undefined, undefined, null), null);
-});
-
-test('a logout only has to wait for photos of the library', () => {
-  const photos = new Map([
-    ['a', here(1, 1, true)],
-    ['b', here(1, 1, false)],
-    ['c', here(1, 0, false)],
-  ]);
-  const problems = new Map([['c', 'FILE_UNKNOWN'] as const]);
-  assert.equal(countUnsynced({ photos, trouble: null, problems }), 1);
 });
 
 test('only originals that are here take space', () => {

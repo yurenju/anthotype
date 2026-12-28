@@ -2,10 +2,11 @@
 // someone wants to edit, because it brings the engine and the decoder along.
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { device, editor } from '../app.ts';
+import { device, editor, offline } from '../app.ts';
 import { tryApi, tryReceive } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
 import { queue } from '../import/queue.ts';
+import { browser as offlineBrowser } from '../offline/surroundings.ts';
 import { connectEditor, startEngine, startPhotos } from '../start-editor.ts';
 import { syncer } from '../sync/sync.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
@@ -17,6 +18,15 @@ import { tryFetchOriginal } from './original.ts';
 import { previews } from './previews.ts';
 import { newIdOf } from './queued.ts';
 
+let isKept = false;
+/** The photos that are edited here can also be edited without a network, on the edit page. */
+function keepEditPage(): void {
+  if (isKept) return;
+  isKept = true;
+  offline.connect(offlineBrowser);
+  void offline.prepare();
+}
+
 let starting: Promise<void> | null = null;
 async function tryStartEngine(): Promise<Result<null>> {
   if (!editor.state.gpu) {
@@ -24,7 +34,10 @@ async function tryStartEngine(): Promise<Result<null>> {
     await starting;
   }
   const { gpu, error } = editor.state;
-  if (gpu) return ok(null);
+  if (gpu) {
+    keepEditPage();
+    return ok(null);
+  }
   const missing = { code: 'GPU_UNAVAILABLE', stage: 'library-edit', message: 'no engine' } as const;
   return failed(new AppError(error ?? missing));
 }

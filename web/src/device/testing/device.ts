@@ -223,28 +223,7 @@ export class Device {
     void tab.photos.start({
       isLibrary,
       records: this.records(tab),
-      originals: {
-        tryOpen: async (file) => {
-          const original = this.files.get(file);
-          return original ? ok(original) : problem('DEVICE_FILE_MISSING');
-        },
-        remove: async (file) => void this.files.delete(file),
-        whileCopying: async (work) => {
-          this.#copying.push(tab);
-          try {
-            return await work();
-          } finally {
-            this.#copying.splice(this.#copying.indexOf(tab), 1);
-          }
-        },
-        removeLeftovers: async (tryListNeeded) => {
-          if (this.isCopying) return;
-          const needed = await tryListNeeded();
-          if (!needed.ok) return;
-          for (const file of this.files.keys())
-            if (!needed.value.has(file)) this.files.delete(file);
-        },
-      },
+      originals: this.originalsFor(tab),
       startSaveWorker: () => this.#startSaveWorker(tab),
       measureSpace: async (wanted) =>
         this.capacity === Infinity || this.isCopying ? null : Math.min(wanted, this.#room),
@@ -284,6 +263,30 @@ export class Device {
     });
     await settle();
     return tab;
+  }
+
+  originalsFor(tab: Tab): DeviceSurroundings['originals'] {
+    return {
+      tryOpen: async (file) => {
+        const original = this.files.get(file);
+        return original ? ok(original) : problem('DEVICE_FILE_MISSING');
+      },
+      remove: async (file) => void this.files.delete(file),
+      whileCopying: async (work) => {
+        this.#copying.push(tab);
+        try {
+          return await work();
+        } finally {
+          this.#copying.splice(this.#copying.indexOf(tab), 1);
+        }
+      },
+      removeLeftovers: async (tryListNeeded) => {
+        if (this.isCopying) return;
+        const needed = await tryListNeeded();
+        if (!needed.ok) return;
+        for (const file of this.files.keys()) if (!needed.value.has(file)) this.files.delete(file);
+      },
+    };
   }
 
   holdFor =

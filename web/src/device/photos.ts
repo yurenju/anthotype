@@ -36,7 +36,13 @@ import { NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
 import { Address, type Browser } from './address.ts';
 import { Deletion } from './deletion.ts';
 import { bytesOf, sortPhotos } from './list.ts';
-import { type DevicePhoto, isUnderstood, type ListedPhoto, type Records } from './records.ts';
+import {
+  type DevicePhoto,
+  isUnderstood,
+  type ListedPhoto,
+  type Records,
+  tryListFiles,
+} from './records.ts';
 
 /** Only one tab has it. */
 export interface Hold {
@@ -310,17 +316,7 @@ export class DevicePhotos {
   }
 
   #removeLeftovers(): Promise<void> {
-    return this.#around.originals.removeLeftovers(() => this.#tryListFiles());
-  }
-
-  /** The originals that have a record. */
-  async #tryListFiles(): Promise<Result<Set<string>>> {
-    const listed = await this.#around.records.tryListPhotos();
-    if (!listed.ok) return listed;
-    const isKnown = listed.value.every(isUnderstood);
-    // A newer version may keep more files than this one can find.
-    if (!isKnown) return failed(problem('EDITS_TOO_NEW', 'nothing is removed'));
-    return ok(new Set(listed.value.map(({ file }) => file)));
+    return this.#around.originals.removeLeftovers(() => tryListFiles(this.#around.records));
   }
 
   /** Reads again what could not be read. */

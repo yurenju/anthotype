@@ -28,20 +28,27 @@ const describe = ({ photos, bytes }: Cleared): string =>
   `清掉 ${photos} 張，空出 ${describeBytes(bytes)}`;
 
 export function ClearKept({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // What has begun cannot be taken back, and someone should see how it ends.
+  const [isRunning, setRunning] = useState(false);
   return (
-    <AlertDialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
+    <AlertDialog.Root open={open} onOpenChange={(next) => !next && !isRunning && onClose()}>
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className={noteStyles.backdrop} />
         <AlertDialog.Popup className={noteStyles.dialog}>
-          <Question onClose={onClose} />
+          <Question {...{ isRunning, setRunning, onClose }} />
         </AlertDialog.Popup>
       </AlertDialog.Portal>
     </AlertDialog.Root>
   );
 }
 
-function Question({ onClose }: { onClose: () => void }) {
-  const [isRunning, setRunning] = useState(false);
+interface Props {
+  isRunning: boolean;
+  setRunning: (isRunning: boolean) => void;
+  onClose: () => void;
+}
+
+function Question({ isRunning, setRunning, onClose }: Props) {
   const [error, setError] = useState<AppError | null>(null);
   const [cleared, setCleared] = useState<Cleared | null>(null);
   const clear = async () => {
@@ -77,7 +84,7 @@ function Question({ onClose }: { onClose: () => void }) {
       <button type="button" disabled={isRunning} onClick={clear}>
         {isRunning ? '清掉中…' : '清掉'}
       </button>
-      <button type="button" onClick={onClose}>
+      <button type="button" disabled={isRunning} onClick={onClose}>
         取消
       </button>
       {error && <ErrorNote error={error} />}

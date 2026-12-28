@@ -59,6 +59,8 @@ export class Page {
   readonly held = new Set<string>();
   /** Room on the device. */
   freeBytes = 1e12;
+  /** What `makeRoom` can free. */
+  clearableBytes = 0;
   isHeld = false;
   whileCopying: CopierSurroundings['whileCopying'] = (work) => work();
   /** Entries of the history that belong to the choice. */
@@ -83,6 +85,12 @@ export class Page {
         },
       },
       removeCopy: async (id) => void copies.delete(id),
+      makeRoom: async () => {
+        const bytes = this.clearableBytes;
+        this.clearableBytes = 0;
+        this.freeBytes += bytes;
+        return bytes;
+      },
       whileCopying: (work) => this.whileCopying(work),
       holdPage: (isHeld) => (this.isHeld = isHeld),
       startSaveWorker: () => this.#start<SaveRequest, SaveReply>((...all) => this.#save(...all)),

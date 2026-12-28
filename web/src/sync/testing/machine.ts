@@ -77,7 +77,7 @@ export class SyncedTab {
     this.kept = new KeptOriginals({
       ...{ send, records: machine.records(tab), pictures: machine.picturesFor(tab) },
       ...{ tryHold: machine.holdFor(tab), takeOver: machine.takeOverFor(tab) },
-      originals: { remove: async (file) => void machine.files.delete(file) },
+      originals: machine.originalsFor(tab),
     });
     tab.makeRoom = this.kept.makeRoom;
     this.syncer.connect(tab.photos);

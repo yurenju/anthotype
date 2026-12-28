@@ -19,6 +19,8 @@ export interface CopierSurroundings {
   };
   startSaveWorker(): SaveWorker;
   removeCopy(id: string): Promise<void>;
+  /** Removes what can be downloaded again. Resolves to how many bytes became free. */
+  makeRoom(bytes: number): Promise<number>;
   /** While this runs, no file without a record is removed. */
   whileCopying<T>(work: () => Promise<T>): Promise<T>;
   /** Whether the browser has to ask before it closes the page. */
@@ -53,6 +55,8 @@ const STOPS_ALL = new Set<ErrorCode>([
 
 const keyOf = ({ name, capturedAt }: Pick<QueuedFile, 'name' | 'capturedAt'>) =>
   capturedAt === null ? null : `${startOfSecond(capturedAt)} ${shotOf(name)}`;
+const ROOM_AT_ONCE = 200_000_000;
+
 const NOTHING: Copying = { running: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 };
 const sizeOf = (jobs: readonly Job[]) => jobs.reduce((sum, { file }) => sum + file.file.size, 0);
 
@@ -183,9 +187,16 @@ export class Copier {
     for (let job = this.#waiting.shift(); job; job = this.#waiting.shift()) {
       const current = job;
       // One at a time, so that whoever measures the space gets a turn.
-      const saved = await this.#around
-        .whileCopying(() => this.#trySave(this.prepare(), current))
-        .catch((thrown) => failed(toAppError(thrown, 'copy')));
+      const save = () =>
+        this.#around
+          .whileCopying(() => this.#trySave(this.prepare(), current))
+          .catch((thrown) => failed(toAppError(thrown, 'copy')));
+      let saved = await save();
+      if (!saved.ok && saved.error.code === 'DEVICE_FULL') {
+        // For some of the next ones too, or each of them would ask the cloud.
+        const bytes = Math.max(current.file.file.size, ROOM_AT_ONCE);
+        if ((await this.#around.makeRoom(bytes)) > 0) saved = await save();
+      }
       if (saved.ok) {
         job.photo.left--;
         const { photosDone } = imports.get().copying ?? NOTHING;
