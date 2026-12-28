@@ -23,6 +23,9 @@ export default defineConfig<Options>({
   use: {
     baseURL: `http://localhost:${port}/`,
     screenshot: 'only-on-failure',
+    // Loads every file in the background, and `page.route` does not see what goes
+    // through it. The test that needs it allows it.
+    serviceWorkers: 'block',
     launchOptions: chromiumOptions(),
   },
   projects: [

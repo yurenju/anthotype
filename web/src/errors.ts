@@ -98,7 +98,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   },
   EDITS_TOO_NEW: {
     title: '這張照片用新版修過',
-    text: '這個分頁還是舊版，看不懂新的調整。請重新整理來更新，照片和調整都還在。',
+    text: '這個分頁還是舊版，看不懂新的調整。請關掉其他修圖的分頁，再重新整理來更新。照片和調整都還在。',
   },
   IMPORT_INTERRUPTED: {
     title: '匯入到一半頁面就關掉了',

@@ -26,8 +26,10 @@ const originalsOf = (page: Page) =>
     return names.length;
   });
 
+test.use({ serviceWorkers: 'allow' });
+
 // What happens when something goes wrong is in the unit tests. This is about
-// the storage, the locks and the history of a real browser.
+// the storage, the locks, the history and the service worker of a real browser.
 test('a photo and its steps are still there after a reload, in one tab at a time', async ({
   page,
   context,
@@ -87,8 +89,37 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   await expect(page.getByText('這張修過，接著上次的步驟')).toBeVisible();
   expect((await historyOf(page)).current).toBe(2);
 
-  // Deleted photos come back with everything, until the page is closed.
   await page.getByRole('button', { name: '回到照片清單' }).click();
+
+  // Only the build has a list of its files, which is stored in the background.
+  if (process.env.ANTHOTYPE_TEST_BUILD) {
+    await page.waitForFunction(() => window.__anthotype.isOfflineReady());
+    await page.goto('about:blank');
+    await context.setOffline(true);
+    await open(page, 'webgl2');
+    await photo.click();
+    await waitUntilIdle(page);
+    expect((await historyOf(page)).current).toBe(2);
+    await page.goBack();
+    // Its hash and the export have not been used on this page yet.
+    await choose(page, 'neutral.dng');
+    await (await slider(page, '曝光')).focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await waitUntilStored(page);
+    await page.getByRole('button', { name: '匯出' }).click();
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
+    await downloading;
+    await page.getByRole('dialog').getByRole('button', { name: '完成' }).click();
+    await context.setOffline(false);
+    await page.getByRole('button', { name: '回到照片清單' }).click();
+    await page.getByRole('button', { name: '選取' }).click();
+    await page.getByRole('button', { name: 'neutral.dng' }).click();
+    await page.getByRole('button', { name: '刪除' }).click();
+    await expect(page.getByRole('button', { name: 'neutral.dng' })).toBeHidden();
+  }
+
+  // Deleted photos come back with everything, until the page is closed.
   await page.getByRole('button', { name: '選取' }).click();
   await page.goBack();
   await expect(page.getByRole('heading', { name: '裝置上的照片' })).toBeVisible();

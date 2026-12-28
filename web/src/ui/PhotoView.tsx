@@ -1,7 +1,16 @@
 import { CircleAlert } from 'lucide-react';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ErrorCode } from '../../../shared/errors.ts';
-import { device, editor, exporter, useCanEdit, useDevice, useEditor, useToast } from '../app.ts';
+import {
+  device,
+  editor,
+  exporter,
+  offline,
+  useCanEdit,
+  useDevice,
+  useEditor,
+  useToast,
+} from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
@@ -134,14 +143,23 @@ function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {
 /** What helps when a stored photo cannot be edited here and now. */
 function DeviceAction({ problem, onChoose }: { problem: ErrorCode; onChoose: () => void }) {
   const id = useDevice((state) => state.open?.id ?? '');
+  const [isUpdating, setUpdating] = useState(false);
+  const update = async () => {
+    setUpdating(true);
+    await offline.reopenWithUpdate(() => {
+      const { open } = device.state;
+      return open?.id === id && open.problem === 'EDITS_TOO_NEW';
+    });
+    setUpdating(false);
+  };
   const [label, act] = (() => {
     if (problem === 'EDITED_ELSEWHERE') return ['在這裡修', () => device.takeOver(id)] as const;
-    if (problem === 'EDITS_TOO_NEW') return ['重新整理', () => location.reload()] as const;
+    if (problem === 'EDITS_TOO_NEW') return [isUpdating ? '更新中…' : '重新整理', update] as const;
     if (problem === 'DEVICE_FILE_MISSING') return ['選擇 RAW', onChoose] as const;
     return ['再試一次', () => device.open(id)] as const;
   })();
   return (
-    <button type="button" className={styles.primary} onClick={act}>
+    <button type="button" className={styles.primary} disabled={isUpdating} onClick={act}>
       {label}
     </button>
   );

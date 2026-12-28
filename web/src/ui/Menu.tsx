@@ -2,9 +2,10 @@ import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { editor, soak, useEditor, isReady } from '../app.ts';
+import { editor, isReady, offline, soak, useEditor, useOffline } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
 import type { Backend } from '../engine.ts';
+import type { OfflineState } from '../offline/offline.ts';
 import type { SoakResult } from '../soak.ts';
 import { useStore } from '../store.ts';
 import { ICON } from './icon.ts';
@@ -56,6 +57,8 @@ export function Menu({ className, choose }: Props) {
           選擇另一張 RAW
         </button>
       )}
+      <OfflineRow />
+      <InstallRow onDone={() => setOpen(false)} />
       <BackendRow />
       <div className={styles.section}>
         <SoakRow />
@@ -67,6 +70,41 @@ export function Menu({ className, choose }: Props) {
         <a href="https://github.com/yurenju/anthotype">原始碼</a>
       </nav>
     </Popup>
+  );
+}
+
+const OFFLINE_TEXTS: Record<OfflineState['files'], string> = {
+  preparing: '準備中',
+  ready: '可以打開和修圖',
+  unavailable: '還不能用',
+};
+
+function OfflineRow() {
+  const files = useOffline((state) => state.files);
+  return (
+    <div className={styles.row}>
+      沒有網路時
+      <span className={styles.note} role="status">
+        {OFFLINE_TEXTS[files]}
+      </span>
+    </div>
+  );
+}
+
+function InstallRow({ onDone }: { onDone: () => void }) {
+  const canInstall = useOffline((state) => state.canInstall);
+  if (!canInstall) return null;
+  return (
+    <button
+      type="button"
+      className={styles.row}
+      onClick={() => {
+        void offline.install();
+        onDone();
+      }}
+    >
+      安裝成 app
+    </button>
   );
 }
 
