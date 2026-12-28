@@ -41,21 +41,36 @@ const get = async (from = 0) =>
 const idsOf = ({ steps }: EditsBatch) => steps.map((step) => (step as { id: string }).id).join('');
 
 test('nobody has edited a new photo', async () => {
-  const nothing = { revision: 0, write: null, current: 0, editedAt: 0, steps: [], more: false };
+  const nothing = {
+    library: expect.any(String),
+    revision: 0,
+    write: null,
+    current: 0,
+    editedAt: 0,
+    steps: [],
+    more: false,
+  };
   expect(await get()).toEqual(nothing);
   expect((await device.photo(photo)).edits).toBeNull();
 });
 
 test('steps are added at the end, and the photo gets a new change number', async () => {
   const first = edits('oab', { current: 1 });
-  expect(await store(first)).toEqual({ revision: 1 });
+  expect(await store(first)).toMatchObject({ revision: 1 });
   const { change } = await device.first();
   const second = edits('c', { after: first.write, keep: 2, current: 2 });
-  expect(await store(second)).toEqual({ revision: 2 });
+  expect(await store(second)).toMatchObject({ revision: 2 });
   const { steps, ...rest } = await get();
   expect(steps).toEqual([step('o'), step('a'), step('c')]);
   expect(rest).toEqual({
-    ...{ revision: 2, write: second.write, current: 2, editedAt: NOON, more: false },
+    ...{
+      library: expect.any(String),
+      revision: 2,
+      write: second.write,
+      current: 2,
+      editedAt: NOON,
+      more: false,
+    },
   });
   expect((await device.photo(photo)).edits).toEqual({ file: hash, revision: 2, current: 2 });
   expect((await device.changes(change)).photos.map(([id]) => id)).toEqual([photo]);
@@ -73,12 +88,12 @@ test('the same request again changes nothing', async () => {
   const first = edits('oa');
   await store(first);
   const { change } = await device.first();
-  expect(await store(first)).toEqual({ revision: 1 });
+  expect(await store(first)).toMatchObject({ revision: 1 });
   expect(idsOf(await get())).toBe('oa');
   expect((await device.first()).change).toBe(change);
   const second = edits('b', { after: first.write, keep: 2, current: 2 });
   const answers = await Promise.all([store(second), store(second)]);
-  expect(answers).toEqual([{ revision: 2 }, { revision: 2 }]);
+  expect(answers.map(({ revision }) => revision)).toEqual([2, 2]);
   expect(idsOf(await get())).toBe('oab');
 });
 
@@ -137,7 +152,7 @@ test('steps can go ahead, and count when the write comes', async () => {
   expect(await get()).toMatchObject({ revision: 0, write: null, steps: [] });
   expect((await device.photo(photo)).edits).toBeNull();
   const first = edits('oabc', { steps: [step('c')] });
-  expect(await store(first)).toEqual({ revision: 1 });
+  expect(await store(first)).toMatchObject({ revision: 1 });
   expect(idsOf(await get())).toBe('oabc');
   // Another write takes away what came early and was not part of it.
   await read(await stage([step('z')]));
@@ -224,4 +239,17 @@ test('the steps go away with the photo', async () => {
     'SELECT (SELECT count(*) FROM edits) + (SELECT count(*) FROM edit_steps) AS n',
   ).first<{ n: number }>();
   expect(left?.n).toBe(0);
+});
+
+test('steps of a write that the device knows are not sent again', async () => {
+  const first = edits('oab');
+  await store(first);
+  const ask = async (known: string) =>
+    read<EditsBatch>(await device.request(`${editsPath(hash)}?from=0&known=${known}`));
+  expect(await ask(`,${first.write}`)).toMatchObject({
+    write: first.write,
+    steps: [],
+    more: false,
+  });
+  expect((await ask(crypto.randomUUID())).steps).toHaveLength(3);
 });

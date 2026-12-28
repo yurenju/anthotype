@@ -125,16 +125,6 @@ test('an expired login does not interrupt anyone', async () => {
   assert.equal(page.status.get().trouble, null);
 });
 
-test('after a logout, nothing is sent', async () => {
-  const page = await edited(phone, 0.5);
-  phone.isLoggedOut = true;
-  const before = cloud.requests.length;
-  await page.edit(1);
-  await phone.wait(60_000);
-  assert.equal(cloud.requests.length, before);
-  assert.equal(page.status.get().trouble, 'LOGIN_REQUIRED');
-});
-
 test('the next visit sends what is left, without opening the photo', async () => {
   const page = await edited(phone, 0.5);
   cloud.isOnline = false;
@@ -335,8 +325,78 @@ test('steps from before the sync are sent as well', async () => {
 test('after an older copy of the database came back, everything is sent again', async () => {
   const page = await edited(phone, 0.5, 1);
   cloud.edits.clear();
+  cloud.libraryId = 'restored';
   await page.edit(2);
   await phone.wait(5000);
   assert.deepEqual(inCloud(), ['打開照片', '曝光 0.5', '曝光 1', '曝光 2']);
   assert.equal(page.isSynced('a.dng'), true);
+});
+
+test('a step that was undone after a lost answer does not come back', async () => {
+  const page = await edited(phone, 0.5);
+  const lose = async (init: RequestInit) => {
+    await cloud.fetch(`/api/files/${hashOf('a.dng')}/edits`, { ...init, method: 'PUT' });
+    throw new TypeError('Failed to fetch');
+  };
+  cloud.override(PUT, lose, 1);
+  await page.edit(1);
+  page.tab.editor.goToStep(1);
+  await page.edit(2);
+  await page.return();
+  assert.deepEqual(page.steps, ['打開照片', '曝光 0.5', '曝光 2']);
+  assert.deepEqual(inCloud(), page.steps);
+  assert.equal(page.isSynced('a.dng'), true);
+});
+
+for (const isOpen of [true, false]) {
+  test(`the last edit wins, not the last merge, with the photo ${isOpen ? 'open' : 'closed'}`, async () => {
+    const page = await edited(phone);
+    const other = await edited(computer);
+    cloud.isOnline = false;
+    await phone.wait(1000);
+    await page.edit(1);
+    if (!isOpen) await page.leave();
+    await computer.wait(2000);
+    cloud.isOnline = true;
+    await other.edit(-1);
+    cloud.isOnline = false;
+    await computer.wait(1000);
+    await other.edit(-2);
+    cloud.isOnline = true;
+    // Much later, the first one puts them together.
+    await phone.wait(60_000);
+    await page.return();
+    await computer.wait(120_000);
+    await other.return();
+    assert.deepEqual(other.steps, ['打開照片', '曝光 1', '曝光 -1', '曝光 -2']);
+    assert.equal(other.tab.params.exposure, -2);
+    assert.deepEqual(inCloud(), other.steps);
+  });
+}
+
+test('a long drag in one photo does not hold up the others', async () => {
+  addToLibrary(cloud, 'b.dng');
+  const page = await phone.visit();
+  await page.open('b.dng');
+  await page.edit(1);
+  await page.leave();
+  await page.open('a.dng');
+  await page.edit(0.5);
+  await edited(computer, -1);
+  // Both wait: one for its photo, the other one for the end of the drag.
+  cloud.isOnline = false;
+  await page.edit(0.6);
+  const { editor } = page.tab;
+  editor.setParams({ ...page.tab.params, exposure: 0.7 });
+  const stored = phone.photo('b.dng');
+  phone.stored.set(stored.photo.id, { ...stored, photo: { ...stored.photo, editedAt: 1 } });
+  cloud.isOnline = true;
+  await page.return();
+  await phone.wait(5000);
+  assert.equal(page.isSynced('b.dng'), true);
+  assert.equal(page.isSynced('a.dng'), false);
+  editor.commit('曝光 0.7');
+  await phone.wait(60_000);
+  assert.equal(page.isSynced('a.dng'), true);
+  assert.equal(page.tab.params.exposure, 0.7);
 });

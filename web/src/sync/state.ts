@@ -14,6 +14,8 @@ interface Write {
 export interface SyncState extends Write {
   /** 0 when nobody has written yet. */
   revision: number;
+  /** The id of the library that has said so. Null when none has. */
+  library: string | null;
   /** On its way. Its answer may have got lost, so it may be in the cloud already. */
   sending: Write | null;
   /** Another device has edited it at the same time. Until someone has been told. */
@@ -22,12 +24,12 @@ export interface SyncState extends Write {
 
 /** With every field, for `hasOnly`. */
 export const EXAMPLE_SYNC: SyncState = {
-  ...{ write: '', ids: [], current: 0, editedAt: 0, revision: 0 },
+  ...{ write: '', ids: [], current: 0, editedAt: 0, revision: 0, library: '' },
   sending: { write: '', ids: [], current: 0, editedAt: 0 },
   apart: { device: '', kind: 'phone' },
 };
 export const NOTHING_KNOWN: SyncState = {
-  ...{ write: null, ids: [], current: 0, editedAt: 0, revision: 0 },
+  ...{ write: null, ids: [], current: 0, editedAt: 0, revision: 0, library: null },
   ...{ sending: null, apart: null },
 };
 

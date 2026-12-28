@@ -52,8 +52,7 @@ export class SyncedTab {
       ...{ send, ask: send },
       ...{ status: this.status, clock, me: author, records: machine.records(tab) },
       tryHold: machine.holdFor(tab),
-      isLoggedOut: () => machine.isLoggedOut,
-      lead: (work) => machine.lead(this, work),
+      lead: (work, onLost) => machine.lead({ page: this, work, onLost }),
       channel: {
         post: (message) => machine.post(this, message),
         listen: (work) => machine.listeners.set(this, work),
@@ -108,12 +107,18 @@ export class SyncedTab {
   }
 }
 
+interface Leader {
+  page: SyncedTab;
+  work: () => void;
+  onLost: () => void;
+}
+
 export class Machine extends Device {
   readonly cloud: FakeCloud;
   readonly author: Author;
-  isLoggedOut = false;
   readonly listeners = new Map<SyncedTab, (message: SyncMessage) => void>();
-  readonly #leaders: { page: SyncedTab; work: () => void }[] = [];
+  /** The first one leads, the others wait for it. */
+  readonly #leaders: Leader[] = [];
 
   constructor(cloud: FakeCloud, device: string, kind: Author['kind']) {
     super();
@@ -138,9 +143,14 @@ export class Machine extends Device {
     }
   }
 
-  lead(page: SyncedTab, work: () => void): void {
-    this.#leaders.push({ page, work });
-    if (this.#leaders.length === 1) work();
+  lead(leader: Leader): () => void {
+    return () => {
+      const [last] = this.#leaders;
+      const others = this.#leaders.filter((other) => other !== leader);
+      this.#leaders.splice(0, Infinity, leader, ...others);
+      if (last !== leader && !last?.page.tab.isFrozen) last?.onLost();
+      leader.work();
+    };
   }
   override forget(tab: Tab): void {
     super.forget(tab);

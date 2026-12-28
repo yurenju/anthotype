@@ -58,10 +58,16 @@ export interface SendEdits extends SendSteps {
 }
 export interface StoredEdits {
   revision: number;
+  /** Another one when someone has put back an older copy of the database. */
+  library: string;
 }
 
-/** `GET /api/files/:hash/edits?from=<position>` */
+/**
+ * `GET /api/files/:hash/edits?from=<position>&known=<write>,<write>`. There are no
+ * steps in the answer when its `write` is one of those that the device knows.
+ */
 export interface EditsBatch {
+  library: string;
   /** 0 when nobody has edited it yet. */
   revision: number;
   write: string | null;

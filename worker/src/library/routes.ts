@@ -61,7 +61,10 @@ library.get('/api/files/:hash', async (c) =>
 );
 
 library.get('/api/files/:hash/edits', async (c) =>
-  answerJson(c, await tryReadEdits(c.env.DB, c.req.param('hash'), c.req.query('from'))),
+  answerJson(
+    c,
+    await tryReadEdits(c.env.DB, c.req.param('hash'), c.req.query('from'), c.req.query('known')),
+  ),
 );
 library.put('/api/files/:hash/edits', limited, async (c) =>
   answer(c, await tryStoreEdits(c.env.DB, c.req.param('hash'), await readJson(c))),

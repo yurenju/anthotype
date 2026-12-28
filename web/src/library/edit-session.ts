@@ -220,7 +220,8 @@ export class EditSession {
     const { hash } = raw;
     const isHere = await device.isHere(hash);
     const wasEdited = device.has(hash);
-    const preparing = sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
+    const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
+    const preparing = wasEdited ? prepare() : null;
     let queueProblem: ErrorCode | null = null;
     if (!isHere && raw.state !== 'stored' && !raw.copy) {
       // After a reload, the import may not have said yet that it is here.
@@ -243,7 +244,8 @@ export class EditSession {
     const started = await starting;
     if (!started.ok) return started;
     if (signal.aborted) return ok('open');
-    const prepared = await preparing;
+    // Not before the download, or the steps would be as old as that is long.
+    const prepared = await (preparing ?? prepare());
     if (!prepared.ok) return prepared;
     if (signal.aborted) return ok('open');
     const { cloud, mayBeOld } = prepared.value;

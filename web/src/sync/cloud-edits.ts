@@ -13,32 +13,41 @@ import { json, type trySend } from '../cloud/api.ts';
 import { readHistory, type Step } from '../history.ts';
 import type { CloudEdits } from './reconcile.ts';
 
-const problem = (code: ErrorCode, message: string) =>
+export const problem = (code: ErrorCode, message: string) =>
   failed(new AppError({ code, stage: 'sync', message }));
+/** This version does not understand them, so they stay as they are. */
+export const tooNew = (where: string) =>
+  problem('EDITS_TOO_NEW', `${where} has steps of a newer version`);
 
 /** Another device may write while they are read. */
 const MAX_TRIES = 5;
 
+/** `known`: what this device knows, see `versionOf`. The steps of these writes are not sent. */
 export async function tryFetchEdits(
   send: typeof trySend,
   hash: string,
   me: Author,
+  known = '',
 ): Promise<Result<CloudEdits>> {
   for (let i = 0; i < MAX_TRIES; i++) {
     const steps: unknown[] = [];
     let first: EditsBatch | null = null;
     for (;;) {
-      const batch = await send<EditsBatch>(`${editsPath(hash)}?from=${steps.length}`);
+      const batch = await send<EditsBatch>(
+        `${editsPath(hash)}?from=${steps.length}&known=${known}`,
+      );
       if (!batch.ok) return batch;
       first ??= batch.value;
       if (batch.value.write !== first.write) break;
       steps.push(...batch.value.steps);
       if (batch.value.more) continue;
-      const { revision, write, current, editedAt } = first;
-      if (!write) return ok({ revision, write, history: null, editedAt });
+      const { library, revision, write, current, editedAt } = first;
+      if (!write || steps.length === 0) {
+        return ok({ library, revision, write, history: null, editedAt });
+      }
       const history = readHistory({ steps, current }, { by: me, at: editedAt });
-      if (!history) return problem('EDITS_TOO_NEW', 'the cloud has steps of a newer version');
-      return ok({ revision, write, history, editedAt });
+      if (!history) return tooNew('the cloud');
+      return ok({ library, revision, write, history, editedAt });
     }
   }
   return problem('DATABASE_BUSY', 'other devices keep changing the steps');
@@ -62,10 +71,13 @@ export function splitSteps(steps: readonly Step[], limit = MAX_STEPS_SIZE): Step
   return parts;
 }
 
+/** With the contents of the steps that the cloud does not have. */
+export type NewEdits = Omit<SendEdits, 'steps'> & { steps: readonly Step[] };
+
 export async function trySendEdits(
   send: typeof trySend,
   hash: string,
-  edits: Omit<SendEdits, 'steps'> & { steps: readonly Step[] },
+  edits: NewEdits,
 ): Promise<Result<StoredEdits>> {
   const parts = splitSteps(edits.steps);
   for (const steps of parts.slice(0, -1)) {

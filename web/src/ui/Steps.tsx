@@ -44,7 +44,12 @@ function useSyncText(): SyncText | null {
 export function SyncLine() {
   const status = useSyncText();
   return (
-    <div className={styles.sync} role="status">
+    // Every step is sent, which nobody wants to hear each time.
+    <div
+      id="sync"
+      className={styles.sync}
+      aria-live={status?.icon === 'waiting' ? 'polite' : 'off'}
+    >
       {status && ICONS[status.icon]}
       {status?.text}
       {status?.needsLogin && (

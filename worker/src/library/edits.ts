@@ -21,6 +21,7 @@ const MAX_BATCH = 500_000;
 
 interface EditsRow {
   photo: string;
+  library: string;
   revision: number | null;
   write: string | null;
   steps: number;
@@ -32,7 +33,7 @@ interface EditsRow {
 async function find(DB: D1Database, hash: string): Promise<EditsRow | null> {
   if (!isHash(hash)) return null;
   return DB.prepare(
-    `SELECT files.photo_id AS photo, revision, write, steps, current, edited_at
+    `SELECT files.photo_id AS photo, (SELECT library_id FROM library) AS library, revision, write, steps, current, edited_at
      FROM files LEFT JOIN edits ON edits.photo_id = files.photo_id WHERE hash = ?`,
   )
     .bind(hash)
@@ -46,14 +47,20 @@ export async function tryReadEdits(
   DB: D1Database,
   hash: string,
   from = '0',
+  known = '',
 ): Promise<Result<string>> {
   if (!/^\d{1,6}$/.test(from)) return invalid('This is not a position.');
   const row = await find(DB, hash);
   if (!row) return unknown();
-  const answer = (batch: Omit<EditsBatch, 'steps'>, steps: string) =>
-    ok(`{"steps":${steps},${JSON.stringify(batch).slice(1)}`);
+  const { library } = row;
+  const answer = (batch: Omit<EditsBatch, 'steps' | 'library'>, steps: string) =>
+    ok(`{"steps":${steps},${JSON.stringify({ library, ...batch }).slice(1)}`);
   if (!row.revision) {
     return answer({ revision: 0, write: null, current: 0, editedAt: 0, more: false }, '[]');
+  }
+  if (row.write && known.split(',').includes(row.write)) {
+    const { revision, write, current, edited_at: editedAt } = row;
+    return answer({ revision, write, current, editedAt, more: false }, '[]');
   }
   // Read together, or a write could come in between.
   const [edits, batch] = await DB.batch([
@@ -140,7 +147,8 @@ export async function tryStoreEdits(
   const row = await find(DB, hash);
   if (!row) return unknown();
   // The answer to the first try got lost.
-  if (row.write === write) return ok({ revision: row.revision ?? 0 });
+  const { library } = row;
+  if (row.write === write) return ok({ revision: row.revision ?? 0, library });
   if (row.write !== after) return conflict();
   const { photo } = row;
   try {
@@ -178,7 +186,7 @@ export async function tryStoreEdits(
     if (reason !== 'revision') throw error;
     // It may have been the same request, sent twice.
     const now = await find(DB, hash);
-    return now?.write === write ? ok({ revision: now.revision ?? 0 }) : conflict();
+    return now?.write === write ? ok({ revision: now.revision ?? 0, library }) : conflict();
   }
-  return ok({ revision: (row.revision ?? 0) + 1 });
+  return ok({ revision: (row.revision ?? 0) + 1, library });
 }

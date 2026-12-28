@@ -214,10 +214,12 @@ function withSteps(
   // Something was sent in the meantime. The answer of the cloud clears it up.
   if (!arrived || versionOf(photo.sync) !== arrived.before) return { ...photo, current, editedAt };
   const { sync } = arrived;
-  if (latest === arrived.history && sync.editedAt === arrived.editedAt) {
-    // Exactly what the cloud has.
+  if (latest === arrived.history) {
+    // To put steps together is no edit, or an older one could win over a newer one.
     editedAt = Math.max(arrived.editedAt, photo.editedAt + 1);
-    return { ...photo, current, editedAt, sync: { ...sync, editedAt } };
+    // Perhaps it is exactly what the cloud has.
+    const isDone = sync.editedAt === arrived.editedAt;
+    return { ...photo, current, editedAt, sync: isDone ? { ...sync, editedAt } : sync };
   }
   editedAt = Math.max(editedAt, arrived.editedAt + 1);
   return { ...photo, current, editedAt, sync };
@@ -1221,7 +1223,9 @@ export class DevicePhotos {
     if (!this.#isResting) return null;
     const { saved, latest } = current;
     // Without a place to store anything, more steps do not make it better.
-    if (!read.ok || !read.value || saved !== latest) return 'done';
+    if (!read.ok || !read.value || this.state.open?.unsaved) return 'done';
+    // Someone has just made another step.
+    if (saved !== latest) return null;
     const { editedAt, sync: known = null } = read.value;
     if (versionOf(known) !== before) return 'late';
     const next = reconcile({ history: latest, editedAt, sync: known }, cloud, this.#editor.author);

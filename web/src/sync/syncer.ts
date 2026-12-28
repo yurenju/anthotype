@@ -11,22 +11,22 @@
 //   that for an open one, so it is asked to.
 // - Nobody is asked for the passkey because of this. The page says that the
 //   steps wait for the login, and someone can go on editing.
-import { countShared, type SendEdits } from '../../../shared/edits.ts';
-import { AppError, type ErrorCode } from '../../../shared/errors.ts';
+import { countShared, type StoredEdits } from '../../../shared/edits.ts';
+import type { AppError, ErrorCode } from '../../../shared/errors.ts';
 import {
   type CheckedFiles,
   type CheckFiles,
   MAX_FILES_PER_CHECK,
 } from '../../../shared/library.ts';
-import { failed, ok, type Result } from '../../../shared/result.ts';
+import { ok, type Result } from '../../../shared/result.ts';
 import type { Author } from '../author.ts';
 import { json, type trySend } from '../cloud/api.ts';
 import type { DeviceSurroundings } from '../device/photos.ts';
 import type { DevicePhoto, Records } from '../device/records.ts';
-import { hasNoIds, readHistory, type Step } from '../history.ts';
+import { hasNoIds, readHistory } from '../history.ts';
 import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
-import { tryFetchEdits, trySendEdits } from './cloud-edits.ts';
+import { type NewEdits, problem, tooNew, tryFetchEdits, trySendEdits } from './cloud-edits.ts';
 import { type Received, tryReceive, versionOf } from './receive.ts';
 import type { CloudEdits } from './reconcile.ts';
 import { isSynced, NOTHING_KNOWN, type SyncState } from './state.ts';
@@ -38,6 +38,10 @@ const MINUTE = 60 * SECOND;
 const LONGEST_WAIT = 30 * MINUTE;
 /** Someone wants to edit now, and the steps on this device are fine too. */
 const PATIENCE_MS = 4 * SECOND;
+/** Of different photos in a row. The rest does not have to try it too. */
+const MAX_FAILURES = 3;
+/** For someone who drags. The other photos do not have to wait for the end of it. */
+const DRAG_MS = 1 * SECOND;
 /** Another device may write again and again, but not forever. */
 const MAX_CONFLICTS = 5;
 
@@ -49,9 +53,7 @@ export type SyncMessage =
   /** Someone has the photo open and has to put the steps together. */
   | { is: 'pull'; id: string }
   /** From the tab that sends. */
-  | { is: 'status'; trouble: ErrorCode | null; problems: [string, ErrorCode][] }
-  /** To the tab that sends: something is better now, or a new tab wants to know. */
-  | { is: 'wake' };
+  | { is: 'status'; trouble: ErrorCode | null; problems: [string, ErrorCode][] };
 
 export interface SyncSurroundings {
   status: Store<SyncStatus>;
@@ -61,11 +63,12 @@ export interface SyncSurroundings {
   send: typeof trySend;
   /** For someone who waits for the answer, so it asks for the login. */
   ask: typeof trySend;
-  /** Then nothing is sent, not even to find that out. */
-  isLoggedOut: () => boolean;
   me: Author;
-  /** Does it as soon as no other tab does. */
-  lead: (work: () => void) => void;
+  /**
+   * One tab at a time leads. The returned function takes it from any other one,
+   * because a tab in the background may be frozen. `onLost`: another tab did.
+   */
+  lead: (work: () => void, onLost: () => void) => () => void;
   channel: { post(message: SyncMessage): void; listen(work: (message: SyncMessage) => void): void };
   /** The network, the login or someone is back. */
   onReturn: (work: () => void) => void;
@@ -78,6 +81,12 @@ export interface OpenEdits {
   /** Waits until nobody is in the middle of something. */
   receive(id: string, cloud: CloudEdits, before: string): Promise<Received>;
 }
+
+const describe = (photo: DevicePhoto): SyncedPhoto => ({
+  current: photo.current ?? null,
+  revision: photo.sync?.revision ?? 0,
+  isSynced: isSynced(photo),
+});
 
 interface Wait {
   tries: number;
@@ -110,21 +119,25 @@ export class Syncer {
   start(): void {
     if (this.#isStarted) return;
     this.#isStarted = true;
-    const { records, channel, onReturn, lead } = this.#around;
+    const { records, channel, onReturn } = this.#around;
+    const lead = this.#around.lead(
+      () => {
+        this.#isLeader = true;
+        this.#wake();
+      },
+      () => (this.#isLeader = false),
+    );
     records.onChange(() => void this.#look());
     channel.listen((message) => this.#hear(message));
     onReturn(() => {
-      this.wake();
+      if (this.#isLeader) this.#wake();
+      else lead();
       const id = this.#edits?.openId();
       // Another device may have gone on with it.
       if (id) void this.pull(id);
     });
     void this.#look();
-    channel.post({ is: 'wake' });
-    lead(() => {
-      this.#isLeader = true;
-      this.wake();
-    });
+    lead();
   }
 
   connect(edits: OpenEdits): void {
@@ -132,20 +145,15 @@ export class Syncer {
   }
 
   /** What did not work is worth another try. */
-  wake = (): void => {
-    if (!this.#isLeader) return this.#around.channel.post({ is: 'wake' });
+  #wake(): void {
     this.#waits.clear();
     this.#allWait = { tries: 0, until: 0 };
     this.#checkWait = { tries: 0, until: 0 };
     void this.#run();
-  };
+  }
 
   #hear(message: SyncMessage): void {
-    if (message.is === 'wake') {
-      if (!this.#isLeader) return;
-      this.#publish();
-      this.wake();
-    } else if (message.is === 'pull') {
+    if (message.is === 'pull') {
       if (this.#edits?.openId() === message.id) void this.pull(message.id);
     } else if (!this.#isLeader) {
       const { trouble, problems } = message;
@@ -175,17 +183,18 @@ export class Syncer {
     }
     // A later one may have been faster.
     if (look === this.#lastLook) {
-      const photos = listed.value.map((photo): [string, SyncedPhoto] => [
-        photo.id,
-        {
-          current: photo.current ?? null,
-          revision: photo.sync?.revision ?? 0,
-          isSynced: isSynced(photo),
-        },
-      ]);
-      this.#around.status.set({ photos: new Map(photos) });
+      const photos = new Map(listed.value.map((photo) => [photo.id, describe(photo)]));
+      this.#around.status.set({ photos });
     }
     return listed.value.some((photo) => !isSynced(photo));
+  }
+
+  /** Many photos may wait, so this does not read all of them after each one. */
+  async #refreshOne(id: string): Promise<void> {
+    const { records, status } = this.#around;
+    const read = await records.tryChange(id, 'photo', ({ photo }) => ({ result: photo }));
+    if (!read.ok || !read.value) return;
+    status.set({ photos: new Map(status.get().photos).set(id, describe(read.value)) });
   }
 
   // ---- Sending
@@ -212,11 +221,7 @@ export class Syncer {
   }
 
   async #sendAll(): Promise<void> {
-    const { records, clock, isLoggedOut } = this.#around;
-    if (isLoggedOut()) {
-      this.#trouble = 'LOGIN_REQUIRED';
-      return;
-    }
+    const { records, clock } = this.#around;
     const listed = await records.tryListPhotos();
     if (!listed.ok) return console.warn(listed.error);
     // The last one first, because someone may want to go on with it elsewhere.
@@ -226,9 +231,10 @@ export class Syncer {
     const ids = new Set(waiting.map(({ id }) => id));
     for (const id of this.#problems.keys()) if (!ids.has(id)) this.#problems.delete(id);
     await this.#check(waiting);
+    let failures = 0;
     for (const { id, sync } of waiting) {
       const now = clock.now();
-      if (this.#allWait.until > now || isLoggedOut()) return;
+      if (this.#allWait.until > now || !this.#isLeader) return;
       if (!sync?.write && !this.#inLibrary.get(id)) continue;
       if ((this.#waits.get(id)?.until ?? 0) > now) continue;
       const sent = await this.#trySend(id);
@@ -236,8 +242,13 @@ export class Syncer {
         this.#waits.delete(id);
         this.#problems.delete(id);
         this.#succeeded();
-        await this.#refresh();
-      } else this.#failed(id, sent.error);
+        failures = 0;
+        await this.#refreshOne(id);
+      } else {
+        this.#failed(id, sent.error);
+        // Probably not because of these photos.
+        if (++failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
+      }
       this.#publish();
     }
   }
@@ -315,12 +326,17 @@ export class Syncer {
   /** Until the cloud has everything that this device has now. */
   async #trySend(id: string): Promise<Result<null>> {
     for (let i = 0; i < MAX_CONFLICTS; i++) {
+      // The answer to the last one got lost. Only the cloud knows whether it has it.
+      if (await this.#isPending(id)) {
+        const pulled = await this.#tryPull(id);
+        if (!pulled.ok) return pulled;
+      }
       const prepared = await this.#tryPrepare(id);
       if (!prepared.ok) return prepared;
       if (!prepared.value) return ok(null);
       const { write } = prepared.value;
       const sent = await trySendEdits(this.#around.send, id, prepared.value);
-      if (sent.ok) return this.#tryFinish(id, write, sent.value.revision);
+      if (sent.ok) return this.#tryFinish(id, write, sent.value);
       const { code } = sent.error;
       if (code !== 'EDITS_CONFLICT' && code !== 'EDITS_INCOMPLETE') return sent;
       const pulled = await this.#tryPull(id);
@@ -328,12 +344,19 @@ export class Syncer {
       // The other tab writes into the record, and that starts it again.
       if (pulled.value === 'open') return sent;
     }
-    return failed(new AppError({ code: 'EDITS_CONFLICT', stage: 'sync', message: 'again' }));
+    return problem('EDITS_CONFLICT', 'other devices keep changing the steps');
+  }
+
+  async #isPending(id: string): Promise<boolean> {
+    const read = await this.#around.records.tryChange(id, 'photo', ({ photo }) => ({
+      result: Boolean(photo?.sync?.sending),
+    }));
+    return read.ok && read.value;
   }
 
   /** Writes down what is going to be sent. Null when there is nothing. */
-  #tryPrepare(id: string): Promise<Result<(Omit<SendEdits, 'steps'> & { steps: Step[] }) | null>> {
-    type Prepared = { edits: (Omit<SendEdits, 'steps'> & { steps: Step[] }) | null } | null;
+  #tryPrepare(id: string): Promise<Result<NewEdits | null>> {
+    type Prepared = { edits: NewEdits | null } | null;
     return this.#around.records
       .tryChange<Prepared>(id, 'all', (stored) => {
         const { photo } = stored;
@@ -365,18 +388,17 @@ export class Syncer {
       .then((prepared) => {
         if (!prepared.ok) return prepared;
         if (prepared.value) return ok(prepared.value.edits);
-        const message = 'this device has steps of a newer version';
-        return failed(new AppError({ code: 'EDITS_TOO_NEW', stage: 'sync', message }));
+        return tooNew('this device');
       });
   }
 
   /** The cloud has it. In the meantime, there may be more steps. */
-  #tryFinish(id: string, write: string, revision: number): Promise<Result<null>> {
+  #tryFinish(id: string, write: string, { revision, library }: StoredEdits): Promise<Result<null>> {
     return this.#around.records.tryChange(id, 'photo', ({ photo }) => {
       const { sync } = photo ?? {};
       if (!photo || !sync?.sending || sync.sending.write !== write) return { result: null };
       const { sending, apart } = sync;
-      const next: SyncState = { ...sending, revision, apart, sending: null };
+      const next: SyncState = { ...sending, revision, library, apart, sending: null };
       return { result: null, change: { photo: { ...photo, sync: next } } };
     });
   }
@@ -394,8 +416,13 @@ export class Syncer {
     id: string,
     { isHere, isEdited }: { isHere: boolean; isEdited: boolean },
   ): Promise<Result<{ cloud: CloudEdits | null; mayBeOld: boolean }>> {
+    const { promise: patience, resolve } = Promise.withResolvers<null>();
     if (!isHere) {
-      const cloud = await tryFetchEdits(this.#around.ask, id, this.#around.me);
+      const asking = tryFetchEdits(this.#around.ask, id, this.#around.me);
+      const stop = this.#around.clock.after(PATIENCE_MS, () => resolve(null));
+      const cloud = await (isEdited ? asking : Promise.race([asking, patience]));
+      stop();
+      if (!cloud) return ok({ cloud: null, mayBeOld: false });
       if (cloud.ok) return ok({ cloud: cloud.value, mayBeOld: false });
       if (isEdited || cloud.error.code === 'EDITS_TOO_NEW') return cloud;
       console.warn(cloud.error);
@@ -403,9 +430,8 @@ export class Syncer {
     }
     const old = ok({ cloud: null, mayBeOld: true });
     const before = await this.#versionOf(id);
-    const { promise: patience, resolve } = Promise.withResolvers<null>();
     const stop = this.#around.clock.after(PATIENCE_MS, () => resolve(null));
-    const cloud = await Promise.race([this.#tryFetch(id), patience]);
+    const cloud = await Promise.race([this.#tryFetch(id, before), patience]);
     stop();
     if (!cloud) return old;
     if (!cloud.ok) {
@@ -420,8 +446,8 @@ export class Syncer {
     return received.ok && received.value === 'done' ? ok({ cloud: null, mayBeOld: false }) : old;
   }
 
-  #tryFetch = (id: string): Promise<Result<CloudEdits>> =>
-    tryFetchEdits(this.#around.send, id, this.#around.me);
+  #tryFetch = (id: string, before: string): Promise<Result<CloudEdits>> =>
+    tryFetchEdits(this.#around.send, id, this.#around.me, before);
 
   /** For a photo that nobody has open in this tab. */
   #tryReceive = (id: string, cloud: CloudEdits, before: string): Promise<Result<Received>> =>
@@ -447,12 +473,18 @@ export class Syncer {
     let received: Result<Received> = ok('late');
     for (let i = 0; i < MAX_CONFLICTS && received.ok && received.value === 'late'; i++) {
       const before = await this.#versionOf(id);
-      const cloud = await this.#tryFetch(id);
+      const cloud = await this.#tryFetch(id, before);
       if (!cloud.ok) return cloud;
       received = await this.#tryReceive(id, cloud.value, before);
       if (!received.ok || received.value !== 'open') continue;
       if (this.#edits?.openId() === id) {
-        received = ok(await this.#edits.receive(id, cloud.value, before));
+        const { promise: patience, resolve } = Promise.withResolvers<Received>();
+        const stop = this.#around.clock.after(DRAG_MS, () => resolve('open'));
+        const receiving = this.#edits.receive(id, cloud.value, before);
+        const result = await Promise.race([receiving, patience]);
+        stop();
+        received = ok(result);
+        if (result === 'open') return received;
       } else {
         this.#around.channel.post({ is: 'pull', id });
         return received;

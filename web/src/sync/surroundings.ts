@@ -2,7 +2,7 @@
 // replace all of it.
 import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { openRecords } from '../device/records.ts';
-import { browser } from '../device/surroundings.ts';
+import { tryHoldNow } from '../device/surroundings.ts';
 import { me } from '../me.ts';
 import { clock } from '../page.ts';
 import { syncing } from './status.ts';
@@ -14,23 +14,31 @@ const PATIENCE_MS = 60_000;
 const channel = new BroadcastChannel('anthotype-sync');
 
 export const surroundings: SyncSurroundings = {
-  ...{ status: syncing, me, clock, tryHold: browser.tryHold, ask: tryApi },
+  ...{ status: syncing, me, clock, tryHold: tryHoldNow, ask: tryApi },
   // Its own, so that it also hears of the changes in this tab.
   records: openRecords(),
   send: (path, init) => trySend(path, { ...init, signal: AbortSignal.timeout(PATIENCE_MS) }),
-  isLoggedOut: () => {
-    const { state } = cloud.get();
-    // Null when the Worker has not answered yet. Then the answer to this says it.
-    return state !== null && state !== 'logged-in';
+  lead: (work, onLost) => {
+    let isWaiting = false;
+    const request = (options: LockOptions) =>
+      navigator.locks
+        .request('anthotype-syncing', options, () => {
+          isWaiting = false;
+          work();
+          // Until the tab is closed, or another one takes it.
+          return new Promise<never>(() => {});
+        })
+        .catch(() => {
+          onLost();
+          // When the other one is closed, this may be the last one.
+          if (!isWaiting) wait();
+        });
+    const wait = () => {
+      isWaiting = true;
+      void request({});
+    };
+    return () => void request({ steal: true });
   },
-  lead: (work) =>
-    void navigator.locks
-      .request('anthotype-syncing', () => {
-        work();
-        // Until the tab is closed.
-        return new Promise<never>(() => {});
-      })
-      .catch(console.warn),
   channel: {
     post: (message) => channel.postMessage(message),
     listen: (work) => channel.addEventListener('message', ({ data }) => work(data as SyncMessage)),

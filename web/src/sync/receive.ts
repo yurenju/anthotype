@@ -1,10 +1,10 @@
 // Puts the steps of the cloud into the record of a photo that nobody has open.
-import { AppError } from '../../../shared/errors.ts';
-import { failed, ok, type Result } from '../../../shared/result.ts';
+import { ok, type Result } from '../../../shared/result.ts';
 import type { Author } from '../author.ts';
 import type { DeviceSurroundings } from '../device/photos.ts';
 import type { DevicePhoto } from '../device/records.ts';
 import { readHistory } from '../history.ts';
+import { tooNew } from './cloud-edits.ts';
 import { type CloudEdits, reconcile } from './reconcile.ts';
 import type { SyncState } from './state.ts';
 
@@ -14,9 +14,9 @@ import type { SyncState } from './state.ts';
  */
 export type Received = 'done' | 'open' | 'late';
 
-/** What a device knew before it has asked the cloud. */
+/** What a device knew before it has asked the cloud, which gets to see it. */
 export const versionOf = (sync: SyncState | null | undefined): string =>
-  `${sync?.write} ${sync?.sending?.write}`;
+  `${sync?.write ?? ''},${sync?.sending?.write ?? ''}`;
 
 export async function tryReceive(
   { records, tryHold }: Pick<DeviceSurroundings, 'records' | 'tryHold'>,
@@ -51,7 +51,5 @@ export async function tryReceive(
     await hold.release();
   }
   if (!written.ok) return written;
-  if (written.value !== 'newer') return ok(written.value);
-  const message = 'this device has steps of a newer version';
-  return failed(new AppError({ code: 'EDITS_TOO_NEW', stage: 'sync', message }));
+  return written.value === 'newer' ? tooNew('this device') : ok(written.value);
 }

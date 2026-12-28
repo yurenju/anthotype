@@ -6,9 +6,11 @@ import { NOTHING_KNOWN, type SyncState } from './state.ts';
 
 /** All steps of a photo in the cloud. */
 export interface CloudEdits {
+  library: string;
   /** 0 and null when nobody has edited it. */
   revision: number;
   write: string | null;
+  /** Also null when this device knows the write already. */
   history: History | null;
   editedAt: number;
 }
@@ -31,23 +33,26 @@ const isSame = (one: readonly string[], other: readonly string[]) =>
 
 export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Reconciled {
   const { history, editedAt, sync: known } = local;
-  const { write, revision, history: theirs } = cloud;
+  const { library, write, revision, history: theirs } = cloud;
   const apart = known?.apart ?? null;
+  const know = (last: typeof NOTHING_KNOWN | NonNullable<SyncState['sending']>): Reconciled => {
+    const { ids, current, editedAt: at } = last;
+    const sync = { ...{ library, write, revision, ids, current }, sending: null, apart };
+    return { history: null, editedAt, sync: { ...sync, editedAt: at } };
+  };
+  if (known?.write && write === known.write) return know(known);
+  // The answer got lost, but the steps did not.
+  if (known?.sending && write === known.sending.write) return know(known.sending);
   // Nobody has edited it, or someone has put back an older copy of the
   // database. Then everything has to be sent once more.
   if (!theirs) return { history: null, editedAt, sync: { ...NOTHING_KNOWN, apart } };
 
   const [mine, ids] = [idsOf(history), idsOf(theirs)];
   const { current } = theirs;
-  const sync = { write, revision, ids, current, sending: null, apart };
-  const stay = (editedAt: number): Reconciled => ({
-    ...{ history: null, editedAt: local.editedAt },
-    sync: { ...sync, editedAt },
-  });
-  if (known && write === known.write) return stay(known.editedAt);
-  // The answer got lost, but the steps did not.
-  if (known?.sending && write === known.sending.write) return stay(known.sending.editedAt);
-  if (isSame(mine, ids) && history.current === current) return stay(editedAt);
+  const sync = { library, write, revision, ids, current, sending: null, apart };
+  if (isSame(mine, ids) && history.current === current) {
+    return { history: null, editedAt, sync: { ...sync, editedAt } };
+  }
 
   const before = known?.write ? known : { ids: [FIRST_STEP], current: 0 };
   const take = (): Reconciled => {
@@ -55,8 +60,9 @@ export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Rec
     const at = Math.max(cloud.editedAt, editedAt + 1);
     return { history: theirs, editedAt: at, sync: { ...sync, editedAt: at } };
   };
-  // A lower number is from an older copy of the database, which may lack steps.
-  const isNext = revision > (known?.revision ?? 0);
+  // After an older copy of the database was put back, it may lack steps that
+  // nobody has taken away.
+  const isNext = !known?.write || library === known.library;
   const isUnchanged = isSame(mine, before.ids) && history.current === before.current;
   if (isUnchanged && isNext) return take();
 

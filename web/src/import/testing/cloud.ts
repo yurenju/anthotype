@@ -42,7 +42,7 @@ const isSameSecond = (one: number | null, other: number | null) =>
   one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
 
 /** The steps of one file. */
-interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more'> {
+interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more' | 'library'> {
   ids: string[];
   /** Also those that arrived early. */
   contents: Map<string, { id: string }>;
@@ -55,7 +55,10 @@ type Answer = (init: RequestInit) => Response | Promise<Response>;
 export class FakeCloud {
   readonly files = new Map<string, CloudFile>();
   readonly photos = new Map<string, CloudPhoto>();
+  /** By the photo, like the real one. */
   readonly edits = new Map<string, CloudEdits>();
+  /** Another one after an older copy of the database was put back. */
+  libraryId = 'library';
   readonly #uploads = new Map<string, { hash: string; parts: Map<number, Uint8Array> }>();
   /** `PUT /api/files/…`, in the order in which they arrived. */
   readonly requests: string[] = [];
@@ -129,7 +132,8 @@ export class FakeCloud {
       if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
       if (number) return this.#stageSteps(id, json<SendSteps>());
       if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
-      return this.#readEdits(id, Number(searchParams.get('from')));
+      const known = searchParams.get('known')?.split(',') ?? [];
+      return this.#readEdits(id, Number(searchParams.get('from')), known);
     }
     if (kind === 'files') return this.#store(id, body);
     if (kind === 'photos') return this.#setImage(id, action ?? '', searchParams, init, body);
@@ -167,15 +171,19 @@ export class FakeCloud {
 
   #editsOf(hash: string): CloudEdits {
     const none = { revision: 0, write: null, current: 0, editedAt: 0, ids: [] };
-    const edits = this.edits.get(hash) ?? { ...none, contents: new Map() };
-    this.edits.set(hash, edits);
+    const photo = this.files.get(hash)?.photoId ?? '';
+    const edits = this.edits.get(photo) ?? { ...none, contents: new Map() };
+    this.edits.set(photo, edits);
     return edits;
   }
-  #readEdits(hash: string, from: number): Response {
+  #readEdits(hash: string, from: number, known: string[]): Response {
     const { ids, contents, ...edits } = this.#editsOf(hash);
     const steps = ids.slice(from, from + BATCH).map((id) => contents.get(id));
-    const batch: EditsBatch = { ...edits, steps, more: from + BATCH < ids.length };
-    return Response.json(batch);
+    const library = this.libraryId;
+    const more = from + BATCH < ids.length;
+    const batch: EditsBatch = { library, ...edits, steps, more };
+    const isKnown = edits.write !== null && known.includes(edits.write);
+    return Response.json(isKnown ? { ...batch, steps: [], more: false } : batch);
   }
   #stageSteps(hash: string, { steps }: SendSteps): Response {
     const { contents } = this.#editsOf(hash);
@@ -185,13 +193,15 @@ export class FakeCloud {
   #storeEdits(hash: string, { write, after, keep, ids, steps, ...to }: SendEdits): Response {
     const edits = this.#editsOf(hash);
     const { revision, contents } = edits;
-    if (edits.write === write) return Response.json({ revision });
+    const library = this.libraryId;
+    if (edits.write === write) return Response.json({ revision, library });
     if (edits.write !== after) return refusal('EDITS_CONFLICT', 409);
     const all = new Map([...steps.map((step) => [step.id, step] as const), ...contents]);
     const next = [...edits.ids.slice(0, keep), ...ids];
     if (next.some((id) => !all.has(id))) return refusal('EDITS_INCOMPLETE', 409);
-    this.edits.set(hash, { ...to, write, revision: revision + 1, ids: next, contents: all });
-    return Response.json({ revision: revision + 1 });
+    const photo = this.files.get(hash)?.photoId ?? '';
+    this.edits.set(photo, { ...to, write, revision: revision + 1, ids: next, contents: all });
+    return Response.json({ revision: revision + 1, library });
   }
 
   #add({ importId, files }: AddFiles): Response {

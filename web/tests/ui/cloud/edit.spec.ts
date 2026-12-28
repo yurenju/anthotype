@@ -27,7 +27,7 @@ async function addStep(page: Page) {
 }
 /** Above the steps, which a phone only shows when someone asks for them. */
 async function syncLine(page: Page) {
-  const line = page.getByRole('status').filter({ hasText: /同步|等網路/ });
+  const line = page.locator('#sync');
   const steps = page.getByRole('button', { name: '步驟', exact: true });
   if ((await steps.isVisible()) && !(await line.isVisible())) await steps.click();
   return line;

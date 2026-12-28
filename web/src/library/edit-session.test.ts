@@ -462,12 +462,16 @@ test('a photo begins with the steps of the cloud', async () => {
   const history = addStep(newHistory(defaultParams()), '曝光 0.5', params, made);
   const { promise, resolve } = Promise.withResolvers<void>();
   network.before = promise;
-  cloud = ok({ cloud: { revision: 1, write: 'w', history, editedAt: 1 }, mayBeOld: false });
+  cloud = ok({
+    cloud: { library: 'l', revision: 1, write: 'w', history, editedAt: 1 },
+    mayBeOld: false,
+  });
   await start(A);
-  // Asked for while the original is still on its way.
-  assert.deepEqual(prepared, [{ id: hashOf('a.dng'), isHere: false, isEdited: false }]);
+  // During a long download, another device may go on.
+  assert.deepEqual(prepared, []);
   resolve();
   await rest();
+  assert.deepEqual(prepared, [{ id: hashOf('a.dng'), isHere: false, isEdited: false }]);
   isEditing(A);
   assert.equal(tab.params.exposure, 0.5);
   assert.deepEqual(pulled, []);
