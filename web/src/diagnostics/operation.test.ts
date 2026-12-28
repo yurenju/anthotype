@@ -90,6 +90,25 @@ test('tries that go on for days leave few records, but the one that works is the
   assert.deepEqual(kinds(), ['stuck']);
 });
 
+test('what is usually quick only leaves a record when it was slow, stuck or has failed', () => {
+  begin('preview', { slowMs: 2000 }).end('done');
+  begin('preview', { slowMs: 2000 }).end('cancelled');
+  assert.deepEqual(kinds(), []);
+  begin('preview', { slowMs: 2000 }).fail(
+    new AppError({ code: 'STORAGE_FAILED', stage: 'preview', message: '' }),
+  );
+  assert.deepEqual(kinds(), ['end']);
+  events = [];
+  const slow = begin('preview', { slowMs: 2000 });
+  goTo(2000);
+  slow.end('done');
+  assert.deepEqual(kinds(), ['end']);
+  events = [];
+  begin('preview', { slowMs: 2000 });
+  goTo(32_000);
+  assert.deepEqual(kinds(), ['stuck']);
+});
+
 test('nothing comes after the end', () => {
   const operation = begin('sync');
   operation.end('cancelled');
