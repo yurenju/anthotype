@@ -4,6 +4,11 @@
 
 照片會存在自己的帳號裡。Worker、D1 資料庫和 R2 儲存空間（bucket）都由部署程式建立，不用手動建。
 
+有兩種做法，結果一樣：
+
+- **用 script**（建議）：它會打開該去的網頁、檢查每一步，再把設定寫進 GitHub 和 Cloudflare。
+- **自己動手**：從[第 1 步](#1-準備-cloudflare-帳號)開始照著做。
+
 Cloudflare 後台的文字偶爾會改，找不到按鈕時，找意思相近的。
 
 ## 需要什麼
@@ -13,12 +18,34 @@ Cloudflare 後台的文字偶爾會改，找不到按鈕時，找意思相近的
 - 一個 GitHub 帳號，裡面有這個 repo 或它的 fork。
 - 自己的網域，可有可無。
 
-R2 每個月免費 10 GB，超過的部分每 GB 每月約 0.015 美元（2026-12 查的）。照片很容易超過 10 GB，而且 Cloudflare 不會在超過時自動停止，實際價格看 [R2 的價格](https://developers.cloudflare.com/r2/pricing/)。
+R2 每個月免費 10 GB，超過的部分每 GB 每月 0.0185 美元。2027-01-01 以前訂閱的，到 2027-03-15 為止是 0.015 美元（2026-12 查的）。照片很容易超過 10 GB，而且 Cloudflare 不會在超過時自動停止，最新的價格看 [R2 的價格](https://developers.cloudflare.com/r2/pricing/)。
+
+## 用 script 設定
+
+在 WSL、Linux 或 macOS 的終端機執行。需要 git、curl 和 [GitHub CLI](https://cli.github.com/)（`gh`），不需要 Node 和 pnpm。用自己的 fork 時，clone 的也要是 fork。
+
+```bash
+cd anthotype
+bash scripts/setup-cloudflare.sh
+```
+
+它會帶你做完下面的第 1 到第 7 步，分成五關：
+
+1. 選資料的位置、名稱和網址。
+2. 建立 API token。網頁上的權限會先填好，貼上之後會檢查權限和 R2，用自己的網域時也會檢查有沒有同名的 DNS 紀錄。
+3. 部署，並等它完成。
+4. 確認網站、資料庫和儲存空間都正常。
+5. 產生設定碼、寫進 Worker、放進剪貼簿，再帶你建立第一把 passkey。
+
+- **中途可以離開。** 再執行一次，會略過已經完成的關卡。
+- **重做某一關**：在後面加上編號，例如 `bash scripts/setup-cloudflare.sh 5`。
+- **密鑰不會顯示，也不會存成檔案。** token 只存進 GitHub 的 Secrets，設定碼只存進 Worker。GitHub 的 Secrets 讀不回來，所以隔一段時間再執行第 4、5 關時，可能要再貼一次 token。
+- 部署之前只能確認 token 可以「讀取」。少了「Edit」的話，會在第 3 關部署時失敗，回到第 2 關修正。
 
 ## 1. 準備 Cloudflare 帳號
 
 1. 到 <https://dash.cloudflare.com/sign-up> 註冊，並完成 email 驗證。
-2. 從左邊選單打開「R2 Object Storage」，照畫面加上付款方式，完成 R2 的訂閱。不用建立 bucket。
+2. 從左邊選單打開「Storage & databases」→「R2」→「Overview」，照畫面加上付款方式，完成 R2 的訂閱。不用建立 bucket。
 3. 從左邊選單打開「Workers & Pages」。第一次打開時，帳號會得到一個 `<名稱>.workers.dev` 的網域。如果畫面請你選名稱，就選一個。
 4. 在同一頁的「Account Details」複製「Account ID」，第 4 步會用到。
 
@@ -29,7 +56,7 @@ passkey 只能在建立時的網址使用。之後換網址就要重新註冊，
 - **用 workers.dev**：不用做任何事，網址是 `https://anthotype.<名稱>.workers.dev`。
 - **用自己的網域**：
   1. 網域要先加進同一個 Cloudflare 帳號，狀態是「Active」。
-  2. 選一個沒有用過的子網域，例如 `photos.example.com`。到網域的「DNS」→「Records」，確認沒有同名的紀錄。**同名的紀錄可能會被部署程式蓋掉**，原本的網站就打不開。
+  2. 選一個沒有用過的子網域，例如 `photos.example.com`。到網域的「DNS」→「Records」，確認沒有同名的紀錄。**同名的紀錄會直接被部署程式蓋掉，不會先問**，原本的網站就打不開。
   3. 不用自己加 DNS 紀錄，部署時會建立紀錄和憑證。
 
 用了自己的網域之後，workers.dev 的網址會關閉，讓網站只有一個網址。
@@ -38,8 +65,8 @@ passkey 只能在建立時的網址使用。之後換網址就要重新註冊，
 
 GitHub Actions 用它代表你部署。
 
-1. 打開右上角的個人選單 →「My Profile」→「API Tokens」→「Create Token」。
-2. 選「Create Custom Token」的「Get started」。不要用現成的「Edit Cloudflare Workers」範本，它沒有 D1 的權限。
+1. 打開右上角的個人選單 →「Settings」→「User settings」→「API credentials」→「API tokens」→「Create token」。
+2. 在「Policies」選「Start from scratch」。不要用現成的「Edit Cloudflare Workers」範本，它沒有 D1 的權限。
 3. 名稱填 `anthotype deploy`，再加上這些權限：
 
    | 範圍 | 項目 | 權限 | 用途 |
@@ -49,9 +76,10 @@ GitHub Actions 用它代表你部署。
    | Account | Workers R2 Storage | Edit | 建立 bucket |
    | Zone | Workers Routes | Edit | 只有用自己的網域時才需要 |
 
-   有些畫面把「Edit」寫成「Write」，意思相同。
-4. 「Account Resources」只選這個帳號。用自己的網域時，「Zone Resources」選「Specific zone」和那個網域。
-5. 建立之後複製 token。它只會顯示一次。
+   有些畫面把「Edit」寫成「Write」，意思相同。用 script 又有自己的網域時，還要「Zone」和「DNS」的 Read，用來檢查同名的 DNS 紀錄。
+4. 帳號的範圍只選這個帳號，不要留在「All accounts」。用自己的網域時，網域的範圍也只選那一個，不要留在「All zones」。到期日維持「No expiration」，IP 不用限制。
+5. 按「Continue to summary」，在「Permission policies」確認沒有「All accounts」和「All zones」，有的話按「Back」回去改。
+6. 按「Create token」，然後複製 token。它只會顯示一次。
 
 這個 token 可以刪掉照片，所以不要貼到其他地方。如果外流，到同一頁把它刪掉，再建一個新的。
 
@@ -136,7 +164,7 @@ GitHub Actions 用它代表你部署。
 | 網站顯示「還不能設定」 | 沒有 `SETUP_CODE`，名稱打錯，或太容易猜到。重做第 6 步 |
 | 網站顯示「設定碼不對」 | 換成重新產生的設定碼，貼上時不要漏字 |
 | 狀態顯示 `DATABASE_FAILED` | 可能是今天的 D1 免費用量用完了，每天 UTC 0 點重新計算 |
-| 狀態顯示 `STORAGE_FAILED` | 到「R2 Object Storage」確認 bucket 還在，訂閱也正常 |
+| 狀態顯示 `STORAGE_FAILED` | 到「R2」確認 bucket 還在，訂閱也正常 |
 
 `/api/status` 的詳細錯誤在 Cloudflare 的「Workers & Pages」→ `anthotype` →「Observability」。
 
