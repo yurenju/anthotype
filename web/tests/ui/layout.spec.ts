@@ -49,6 +49,7 @@ test(
     const ruler = page.getByRole('slider', { name: '洋紅 明度' });
     await expect(ruler).toBeInViewport({ ratio: 1 });
     await expect(ruler).toHaveText(/^洋紅 0/);
+    await expect(page.getByRole('button', { name: '在照片上拉' })).toBeInViewport({ ratio: 1 });
     for (const name of ['紅', '洋紅']) {
       const dot = page.getByRole('button', { name, exact: true });
       await expect(dot).toBeInViewport({ ratio: 1 });

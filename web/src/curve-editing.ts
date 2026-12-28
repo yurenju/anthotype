@@ -1,6 +1,7 @@
 import { canEdit, editor, showToast } from './app.ts';
 import { canRemove, movePoint, pointAt, removePoint } from './curve.ts';
 import type { Channel, CurvePoint } from './params.ts';
+import { type Pull, startPull } from './pulling.ts';
 import { Store, useStore } from './store.ts';
 
 export const CHANNELS: { id: Channel; label: string }[] = [
@@ -15,25 +16,13 @@ const editing = new Store<{
   channel: Channel;
   /** Index of the selected point. */
   point: number | null;
-  /** Whether dragging on the photo should change the curve. */
-  pulling: boolean;
-  /** Whether the curve can be seen. */
-  open: boolean;
-}>({ channel: 'all', point: null, pulling: false, open: false });
+}>({ channel: 'all', point: null });
 
 export const useCurveEditing = <S>(select: (state: ReturnType<typeof editing.get>) => S): S =>
   useStore(editing, select);
 
 export const selectChannel = (channel: Channel) => editing.set({ channel, point: null });
 export const selectPoint = (point: number | null) => editing.set({ point });
-export const setCurveOpen = (open: boolean) => editing.set({ open });
-export const isPulling = ({ pulling, open } = editing.get()): boolean => pulling && open;
-
-export function togglePulling(): void {
-  const pulling = !editing.get().pulling;
-  editing.set({ pulling });
-  showToast(pulling ? '在照片上按住，往上變亮，往下變暗' : null, 2600);
-}
 
 /** The curve that is shown, and which of its points is selected. */
 export const selection = () => {
@@ -106,51 +95,19 @@ const PULL_REACH = 0.045;
 /** Finger movement from black to white. */
 const PULL_PIXELS = 260;
 
-export interface Pull {
-  /** Pixels upwards since the start. */
-  move: (up: number) => void;
-  end: () => void;
-  cancel: () => void;
-}
-
 /** Starts to pull the curve at the brightness of this place, from 0 to 1. */
-export function startPull(x: number, y: number): Pull | null {
-  if (!canEdit()) return null;
-  const { channel } = editing.get();
-  const before = editor.state.params;
-  let from: CurvePoint | null = null;
-  let up = 0;
-  let status: 'running' | 'ended' | 'cancelled' = 'running';
-  const apply = () => {
-    if (from) moveSelected([from[0], from[1] + up / PULL_PIXELS]);
-  };
-  const finish = () => {
-    showToast(null);
-    commitCurve();
-  };
-  void editor.pickTones(x, y).then((tones) => {
-    // The answer takes a moment. A fast finger may be gone already.
-    if (!tones || status === 'cancelled' || editor.state.params !== before) return;
-    grabPoint(tones[channel], PULL_REACH);
-    from = selectedPoint();
-    apply();
-    if (status === 'ended') finish();
-  });
-  return {
-    move: (next) => {
-      up = next;
-      if (status === 'running') apply();
+export const startCurvePull = (x: number, y: number): Pull | null =>
+  startPull(
+    () => editor.pickTones(x, y),
+    (tones) => {
+      grabPoint(tones[editing.get().channel], PULL_REACH);
+      const from = selectedPoint();
+      return (
+        from && {
+          move: (up) => moveSelected([from[0], from[1] + up / PULL_PIXELS]),
+          end: commitCurve,
+          cancel: () => selectPoint(null),
+        }
+      );
     },
-    end: () => {
-      status = 'ended';
-      if (from) finish();
-    },
-    cancel: () => {
-      status = 'cancelled';
-      if (!from) return;
-      showToast(null);
-      selectPoint(null);
-      editor.setParams(before);
-    },
-  };
-}
+  );

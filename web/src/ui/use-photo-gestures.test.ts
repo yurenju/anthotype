@@ -2,11 +2,14 @@
 // middle is 0, 0.
 import '../testing/browser.ts';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, mock, test } from 'node:test';
-import { editor } from '../app.ts';
+import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test';
+import { redo, undo } from '../actions.ts';
+import { editor, toastText } from '../app.ts';
+import { pickedColor, selectAmount, selectColor } from '../color-mix-editing.ts';
 import { wholeCrop } from '../crop.ts';
-import { selectChannel, setCurveOpen, togglePulling } from '../curve-editing.ts';
-import type { Channel } from '../params.ts';
+import { selectChannel } from '../curve-editing.ts';
+import { type Channel, defaultParams, type MixColor } from '../params.ts';
+import { type PullTarget, pullTarget, setPullable, togglePulling } from '../pulling.ts';
 import {
   FakeStage,
   gpus,
@@ -172,13 +175,18 @@ test('two fingers zoom, and the one that stays moves the photo', () => {
 
 const curve = (channel: Channel = 'all') => params().curve[channel];
 
-test('pulling on the photo changes the curve at the brightness there', async (t) => {
-  setCurveOpen(true);
-  togglePulling();
+/** Shows a panel with the button for pulling, and presses it. */
+function turnOn(t: TestContext, target: PullTarget): void {
+  setPullable(target, true);
+  togglePulling(target);
   t.after(() => {
-    togglePulling();
-    setCurveOpen(false);
+    if (pullTarget() === target) togglePulling(target);
+    setPullable(target, false);
   });
+}
+
+test('pulling on the photo changes the curve at the brightness there', async (t) => {
+  turnOn(t, 'curve');
   gpus.tones = [122 / 255, 0, 0, 150 / 255];
   stage.drag([0, 0], [0, -26]);
   await settle();
@@ -225,12 +233,7 @@ test('pulling on the photo changes the curve at the brightness there', async (t)
 });
 
 test('pulling takes the place under the pointer, also when zoomed', async (t) => {
-  setCurveOpen(true);
-  togglePulling();
-  t.after(() => {
-    togglePulling();
-    setCurveOpen(false);
-  });
+  turnOn(t, 'curve');
   stage.drag([240, 160], [240, 140]);
   await settle();
   assert.deepEqual(gpus.picked, [0.75, 0.75]);
@@ -242,9 +245,131 @@ test('pulling takes the place under the pointer, also when zoomed', async (t) =>
 });
 
 test('pulling only works while the curve is open', async (t) => {
-  togglePulling();
-  t.after(togglePulling);
+  togglePulling('curve');
+  t.after(() => togglePulling('curve'));
   stage.drag([0, 0], [0, -26]);
   await settle();
   assert.equal(curve().length, 2);
+});
+
+const saturation = (color: MixColor) => params().colorMix[color].saturation;
+/** As much of red, orange, yellow and so on is where the finger is. */
+const lookAt = (...colors: number[]) => {
+  gpus.colors = [...colors, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8);
+};
+
+test('pulling on the photo changes the colors there together', async (t) => {
+  turnOn(t, 'mix');
+  selectAmount('saturation');
+  // Leaves: more yellow than green, and less than a quarter as much orange.
+  lookAt(0, 0.1, 0.6, 0.3);
+  // Up is more, and two pixels are one step for the color that is there most.
+  stage.drag([0, 0], [0, -40]);
+  await settle();
+  assert.deepEqual([saturation('yellow'), saturation('green'), saturation('orange')], [20, 10, 0]);
+  assert.deepEqual(steps(), ['打開照片', '混色 黃、綠 飽和度']);
+  // The next one goes on from there, also for another amount.
+  stage.drag([0, 0], [0, 80]);
+  await settle();
+  assert.deepEqual([saturation('yellow'), saturation('green')], [-20, -10]);
+  selectAmount('luminance');
+  stage.drag([0, 0], [0, 20]);
+  await settle();
+  assert.equal(params().colorMix.yellow.luminance, -10);
+  assert.equal(steps().at(-1), '混色 黃、綠 明度');
+  undo();
+  assert.equal(params().colorMix.yellow.luminance, 0);
+  assert.equal(saturation('yellow'), -20);
+});
+
+test('a pull ends at the end of the slider', async (t) => {
+  turnOn(t, 'mix');
+  selectAmount('saturation');
+  lookAt(0, 0, 1, 0.5);
+  stage.drag([0, 0], [0, -300]);
+  await settle();
+  assert.deepEqual([saturation('yellow'), saturation('green')], [100, 75]);
+});
+
+test('undo during a pull is not taken back by it', async (t) => {
+  turnOn(t, 'mix');
+  selectAmount('saturation');
+  lookAt(1);
+  stage.drag([0, 0], [0, -40]);
+  await settle();
+  stage.down([0, 0]);
+  await settle();
+  undo();
+  stage.move([0, -20]);
+  stage.up([0, -20]);
+  assert.equal(saturation('red'), 0);
+  redo();
+  assert.equal(saturation('red'), 20);
+});
+
+test('a press on the photo picks the color, and only a pull is a step', async (t) => {
+  turnOn(t, 'mix');
+  selectAmount('hue');
+  selectColor('red');
+  lookAt(0, 0, 0, 0, 0.2, 0.8);
+  stage.down([0, 0]);
+  await settle();
+  assert.equal(pickedColor(), 'blue');
+  assert.equal(toastText(), '色相：藍 0、水藍 0');
+  stage.up([0, 0]);
+  assert.equal(toastText(), null);
+  assert.deepEqual(steps(), ['打開照片']);
+});
+
+test('gray has no color to pull', async (t) => {
+  turnOn(t, 'mix');
+  selectColor('red');
+  lookAt(0, 0, 0.03, 0.03);
+  stage.drag([0, 0], [0, -40]);
+  await settle();
+  assert.equal(toastText(), '這裡幾乎沒有顏色');
+  assert.equal(pickedColor(), 'red');
+  assert.deepEqual(params().colorMix, defaultParams().colorMix);
+  assert.deepEqual(steps(), ['打開照片']);
+});
+
+test('a second finger takes the pull of the colors back', async (t) => {
+  turnOn(t, 'mix');
+  selectAmount('saturation');
+  lookAt(1);
+  stage.down([-40, 0], { id: 1 });
+  stage.move([-40, -20], { id: 1 });
+  await settle();
+  assert.equal(saturation('red'), 10);
+  stage.down([40, -20], { id: 2 });
+  stage.move([-80, -20], { id: 1 });
+  stage.move([80, -20], { id: 2 });
+  stage.up([-80, -20], { id: 1 });
+  stage.up([80, -20], { id: 2 });
+  assert.equal(saturation('red'), 0);
+  assert.deepEqual(steps(), ['打開照片']);
+});
+
+test('colors are looked for below the finger, in a place of the same size when zoomed', async (t) => {
+  turnOn(t, 'mix');
+  lookAt(1);
+  stage.drag([240, 160], [240, 140]);
+  await settle();
+  assert.deepEqual(gpus.pickedColors, [0.75, 0.75, 28 / 960]);
+  stage.pinch(80, 160);
+  stage.drag([240, 160], [240, 140]);
+  await settle();
+  assert.deepEqual(gpus.pickedColors, [0.625, 0.625, 14 / 960]);
+});
+
+test('only one of the curve and the mix can be pulled', (t) => {
+  // A wide screen shows both.
+  turnOn(t, 'curve');
+  turnOn(t, 'mix');
+  assert.equal(pullTarget(), 'mix');
+  togglePulling('curve');
+  assert.equal(pullTarget(), 'curve');
+  setPullable('curve', false);
+  assert.equal(pullTarget(), null);
+  togglePulling('curve');
 });

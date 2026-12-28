@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import type { ErrorCode } from '../../../shared/errors.ts';
 import { device, editor, exporter, useCanEdit, useDevice, useEditor, useToast } from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
-import { isPulling, useCurveEditing } from '../curve-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
+import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
 import { CropFrame } from './CropFrame.tsx';
@@ -30,7 +30,7 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
   }, []);
   const toast = useToast();
   const hasNote = useDevice((state) => (state.open?.unsaved ?? null) !== null);
-  const pulling = useCurveEditing(isPulling);
+  const pulling = usePulling((state) => pullTarget(state) !== null);
   return (
     <main ref={stage} id="view" className={`${styles.stage} ${pulling ? styles.pulling : ''}`}>
       <div ref={photo} className={styles.photo} />

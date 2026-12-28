@@ -1,6 +1,8 @@
 import { type RefObject, useEffect } from 'react';
 import { editor } from '../app.ts';
-import { isPulling, type Pull, startPull } from '../curve-editing.ts';
+import { startMixPull } from '../color-mix-editing.ts';
+import { startCurvePull } from '../curve-editing.ts';
+import { type Pull, pullTarget } from '../pulling.ts';
 import {
   detailScale,
   DOUBLE_TAP_DISTANCE,
@@ -28,6 +30,9 @@ import {
 import { onZoomIn, setZoom } from '../zoom.ts';
 import { pinchOf, placeOn } from './pointers.ts';
 
+/** Width of what a finger points at, in pixels of the screen. */
+const FINGER = 28;
+
 /** From here on, the whole photo looks blurred. */
 const ENLARGED = 1.25;
 
@@ -37,7 +42,7 @@ type Gesture =
   | { kind: 'pinch'; from: Spread; view: View };
 
 /**
- * Zooms and moves the photo, or pulls the curve on it, until the returned
+ * Zooms and moves the photo, or pulls the curve or the colors on it, until the returned
  * function is called. Works on the elements directly, so that the photo follows a
  * finger without waiting for React.
  */
@@ -112,6 +117,15 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     show(view.scale > 1 ? FITTED : zoom(view, detailScale(scale), at, maxScale(scale)));
   };
 
+  const pullAt = (point: Point): Pull | null => {
+    const target = pullTarget();
+    const fitted = fittedSize();
+    const at = target && size && toPhoto(point, view, fitted);
+    if (!at) return null;
+    if (target === 'curve') return startCurvePull(at.x, at.y);
+    return startMixPull(at.x, at.y, FINGER / (fitted.width * view.scale));
+  };
+
   const onDown = (event: PointerEvent) => {
     // Buttons of a message are inside of the stage too.
     if (event.button !== 0 || (event.target as Element).closest('button, [role=alert]')) return;
@@ -119,8 +133,7 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
     const point = placeOf(event);
     pointers.set(event.pointerId, point);
     if (pointers.size === 1) {
-      const at = isPulling() && size && toPhoto(point, view, fittedSize());
-      const pull = at && startPull(at.x, at.y);
+      const pull = pullAt(point);
       if (pull) gesture = { kind: 'pull', from: point, pull };
       else startPan(point, false);
     }

@@ -69,3 +69,26 @@ const ADJUSTMENTS = new Map(
 /** The slider for one amount of a color. Always the same object. */
 export const mixAdjustment = (color: MixColor, amount: MixAmount): Adjustment =>
   ADJUSTMENTS.get(`${color}-${amount}`) as Adjustment;
+
+/** Below this, a place is gray, or so close that an edit does not show. */
+const LEAST_COLOR = 0.1;
+/** What a color needs, compared to the one that a place has most of. */
+const LEAST_SHARE = 0.25;
+const MOST_COLORS = 3;
+
+/**
+ * The colors to change together at a place with these amounts, from the most to
+ * the least. The first has a share of 1. Empty where it is gray.
+ */
+export function pulledColors(
+  amounts: Record<MixColor, number>,
+): { color: MixColor; share: number }[] {
+  const sorted = MIX_COLORS.map((color) => ({ color, amount: amounts[color] }));
+  sorted.sort((a, b) => b.amount - a.amount);
+  const most = sorted[0]?.amount ?? 0;
+  if (sorted.reduce((sum, { amount }) => sum + amount, 0) < LEAST_COLOR) return [];
+  return sorted
+    .map(({ color, amount }) => ({ color, share: amount / most }))
+    .filter(({ share }) => share >= LEAST_SHARE)
+    .slice(0, MOST_COLORS);
+}

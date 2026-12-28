@@ -1,6 +1,6 @@
 //! Edits of single colors against their formula, and what they leave alone.
 
-use anthotype_engine::{ColorEdit, ColorMix, Engine, Params, Rgba8Image, Stage};
+use anthotype_engine::{ColorEdit, ColorMix, Crop, Engine, Frame, Params, Rgba8Image, Stage};
 use anthotype_frame::color::{self, Mat3, Vec3};
 use anthotype_samples::{PATCH, PATCHES, Sample, Scene};
 use pollster::block_on;
@@ -127,11 +127,21 @@ fn smoothstep(from: f64, to: f64, v: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+// The hues of the colors, and red once more.
+const HUES: [f64; 9] = [27.0, 55.0, 95.0, 130.0, 195.0, 262.0, 300.0, 342.0, 387.0];
+
+/// The color before a hue, how much of the edit comes from the next one, and how
+/// much of both applies.
+fn place([_, chroma, hue]: Vec3) -> (usize, f64, f64) {
+    let hue = if hue < HUES[0] { hue + 360.0 } else { hue };
+    let low = HUES.iter().rposition(|start| *start <= hue).unwrap();
+    let share = smoothstep(HUES[low], HUES[low + 1], hue);
+    (low, share, smoothstep(0.004, 0.03, chroma))
+}
+
 /// Weak enough that every patch stays inside of the colors of a screen.
 #[test]
 fn every_edit_matches_its_formula() {
-    // The hues of the colors, and red once more.
-    const HUES: [f64; 9] = [27.0, 55.0, 95.0, 130.0, 195.0, 262.0, 300.0, 342.0, 387.0];
     let edit = |hue, saturation, luminance| ColorEdit {
         hue,
         saturation,
@@ -161,10 +171,7 @@ fn every_edit_matches_its_formula() {
     let image = render(&mut engine(&Sample::default()), mix);
     for (actual, patch) in patches(&image).into_iter().zip(PATCHES) {
         let [l, chroma, hue] = to_oklch(patch);
-        let hue = if hue < HUES[0] { hue + 360.0 } else { hue };
-        let low = HUES.iter().rposition(|start| *start <= hue).unwrap();
-        let share = smoothstep(HUES[low], HUES[low + 1], hue);
-        let strength = smoothstep(0.004, 0.03, chroma);
+        let (low, share, strength) = place([l, chroma, hue]);
         let degrees = |i: usize| {
             let i = i % 8;
             let reach = if edits[i].hue < 0.0 {
@@ -333,4 +340,97 @@ fn a_mix_of_zeros_is_no_edit() {
         &image.unwrap().values
     };
     assert!(values(Stage::ColorMix) == values(Stage::Saturation));
+}
+
+fn pick(engine: &mut Engine, [x, y]: [f64; 2], width: f64) -> [f64; 8] {
+    engine.start_color_pick(x, y, width).unwrap();
+    loop {
+        if let Some(shares) = engine.take_color_pick().unwrap() {
+            return shares;
+        }
+    }
+}
+
+fn assert_shares(actual: [f64; 8], expected: [f64; 8], name: &str) {
+    for (a, b) in actual.into_iter().zip(expected) {
+        // The patches come from 8 bits, and a finger is less exact than this.
+        assert!((a - b).abs() < 0.03, "{name}: {actual:?}, not {expected:?}");
+    }
+}
+
+/// The shares of a patch.
+fn expected_shares(patch: [u8; 3]) -> [f64; 8] {
+    let (low, share, strength) = place(to_oklch(patch));
+    let mut shares = [0.0; 8];
+    shares[low] = strength * (1.0 - share);
+    shares[(low + 1) % 8] = strength * share;
+    shares
+}
+
+#[test]
+fn a_place_has_the_colors_from_before_the_mix() {
+    let mut engine = engine(&Sample::default());
+    let turned = everywhere(
+        ColorEdit {
+            hue: 100.0,
+            saturation: -50.0,
+            luminance: 50.0,
+        },
+        false,
+    );
+    for color_mix in [ColorMix::default(), turned] {
+        engine
+            .set_params(Params {
+                color_mix,
+                ..Default::default()
+            })
+            .unwrap();
+        for (i, patch) in PATCHES.into_iter().enumerate() {
+            let center = [(i % 6) as f64 + 0.5, (i / 6) as f64 + 0.5];
+            let shares = pick(&mut engine, [center[0] / 6.0, center[1] / 4.0], 0.05);
+            assert_shares(shares, expected_shares(patch), &format!("{patch:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_place_is_on_the_crop_and_has_all_colors_around_it() {
+    let sample = Sample {
+        times: 4,
+        ..Default::default()
+    };
+    let mut engine = engine(&sample);
+    // Mirrored and turned to the right, the last row is the left column, and the
+    // last column the top row. This leaves two columns and rows in the middle.
+    let crop = Crop {
+        flip: true,
+        turns: 1,
+        // Too little to bring other patches to the places below.
+        angle: 3.0,
+        frame: Frame {
+            x: 0.5,
+            y: 0.5,
+            width: 2.0 / 4.0,
+            height: 2.0 / 6.0,
+        },
+        ..Default::default()
+    };
+    engine
+        .set_params(Params {
+            crop: Some(crop),
+            ..Default::default()
+        })
+        .unwrap();
+    let [yellow, purple, red] = [15, 9, 8].map(|i| expected_shares(PATCHES[i]));
+    let shares = pick(&mut engine, [0.25, 0.25], 0.1);
+    assert_shares(shares, yellow, "yellow");
+    let shares = pick(&mut engine, [0.75, 0.75], 0.1);
+    assert_shares(shares, red, "red");
+    // On the border between two patches. Reading a RAW mixes their colors in the
+    // few pixels next to it.
+    let shares = pick(&mut engine, [0.5, 0.25], 0.5);
+    for (i, share) in shares.into_iter().enumerate() {
+        let half = (yellow[i] + purple[i]) / 2.0;
+        assert!((share - half).abs() < 0.1, "{shares:?}");
+    }
 }

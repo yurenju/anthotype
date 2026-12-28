@@ -10,6 +10,7 @@ import { ColorDots } from './ColorMix.tsx';
 import { PhoneCropPanel } from './CropPanel.tsx';
 import { CurvePanel } from './CurvePanel.tsx';
 import { ICON } from './icon.ts';
+import { PullButton } from './PullButton.tsx';
 import { Ruler } from './Ruler.tsx';
 import styles from './PhonePanel.module.css';
 
@@ -42,7 +43,7 @@ export function PhonePanel() {
         <OneAtATime adjustments={LIGHT} />
       </Tabs.Panel>
       <Tabs.Panel value="color" keepMounted>
-        <ColorPanel />
+        <ColorPanel isOpen={tab === 'color' && !cropping} />
       </Tabs.Panel>
       <Tabs.Panel value="effects" keepMounted>
         <OneAtATime adjustments={EFFECTS} />
@@ -91,7 +92,7 @@ function OneAtATime({ adjustments }: { adjustments: Adjustment[] }) {
 }
 
 /** Like the other colors, and one more item that has a row of colors below it. */
-function ColorPanel() {
+function ColorPanel({ isOpen }: { isOpen: boolean }) {
   // Null is the mix.
   const [picked, setPicked] = useState<Adjustment | null>(COLOR[0] ?? null);
   const color = useMixEditing((state) => state.color);
@@ -120,15 +121,19 @@ function ColorPanel() {
       {!picked && (
         <>
           <ColorDots />
-          <div className={styles.items} role="group" aria-label="混色項目">
-            {MIX_AMOUNTS.map(({ id }) => (
-              <Item
-                key={id}
-                adjustment={mixAdjustment(color, id)}
-                isPicked={id === amount}
-                onPick={() => selectAmount(id)}
-              />
-            ))}
+          <div className={styles.amounts}>
+            <div className={styles.items} role="group" aria-label="混色項目">
+              {MIX_AMOUNTS.map(({ id }) => (
+                <Item
+                  key={id}
+                  adjustment={mixAdjustment(color, id)}
+                  isPicked={id === amount}
+                  onPick={() => selectAmount(id)}
+                />
+              ))}
+            </div>
+            {/* Not kept, because dragging on the photo depends on it being there. */}
+            {isOpen && <PullButton target="mix" />}
           </div>
         </>
       )}

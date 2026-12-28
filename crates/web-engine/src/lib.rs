@@ -223,6 +223,20 @@ impl WebEngine {
         ))
     }
 
+    /// `width` is the side of the square to look at, as a share of the picture.
+    #[wasm_bindgen(js_name = startColorPick)]
+    pub fn start_color_pick(&mut self, x: f64, y: f64, width: f64) -> Result<(), JsValue> {
+        self.engine.start_color_pick(x, y, width).map_err(throw)
+    }
+
+    /// How much of the edit of each color the place gets, from red to magenta, or
+    /// nothing while the GPU still works.
+    #[wasm_bindgen(js_name = takeColorPick)]
+    pub fn take_color_pick(&mut self) -> Result<Option<Vec<f64>>, JsValue> {
+        let shares = self.engine.take_color_pick().map_err(throw)?;
+        Ok(shares.map(Vec::from))
+    }
+
     #[wasm_bindgen(js_name = setParams)]
     pub fn set_params(&mut self, json: &str) -> Result<(), JsValue> {
         Params::from_json(json)

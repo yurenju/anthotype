@@ -160,6 +160,11 @@ export class FakeScreen {
       this.#check();
       this.#gpus.picked = [x, y];
     },
+    startColorPick: (x: number, y: number, width: number) => {
+      this.#check();
+      this.#gpus.pickedColors = [x, y, width];
+    },
+    takeColorPick: () => new Float64Array(this.#gpus.colors),
     takePick: () => new Float32Array(this.#gpus.tones),
   };
 }
@@ -187,6 +192,10 @@ class Gpus {
   picked = [0, 0];
   /** The brightness of the place that someone presses: all, red, green, blue. */
   tones = [0.5, 0.5, 0.5, 0.5];
+  /** Where someone looked for colors, and the width of the place. */
+  pickedColors = [0, 0, 0];
+  /** How much of each color is there, from red to magenta. */
+  colors = [0, 0, 0, 0, 0, 0, 0, 0];
 
   open = async (backend: Backend): Promise<EngineScreen> => {
     if (this.missing.has(backend)) refuse('GPU_UNAVAILABLE');

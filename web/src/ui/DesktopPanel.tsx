@@ -72,7 +72,8 @@ function Adjustments({ cropping }: { cropping: boolean }) {
         {COLOR.map((adjustment) => (
           <Slider key={adjustment.id} adjustment={adjustment} />
         ))}
-        <ColorMixPanel />
+        {/* Not kept either, like the curve. */}
+        {!cropping && <ColorMixPanel />}
       </Group>
       <Group title="效果">
         {EFFECTS.map((adjustment) => (

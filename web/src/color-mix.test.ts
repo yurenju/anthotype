@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changedColors, mixAdjustment } from './color-mix.ts';
+import { changedColors, mixAdjustment, pulledColors } from './color-mix.ts';
 import { defaultParams } from './params.ts';
 
 const asShot = { temperature: 5500, tint: 0 };
@@ -38,4 +38,19 @@ test('the ends of a hue are the colors next to it, all the way around', () => {
   assert.deepEqual(colors('green'), ['--mix-yellow', '--mix-green', '--mix-aqua']);
   assert.deepEqual(colors('red'), ['--mix-magenta', '--mix-red', '--mix-orange']);
   assert.deepEqual(colors('magenta'), ['--mix-purple', '--mix-magenta', '--mix-red']);
+});
+
+test('a pull takes up to three colors, but none that a place has little of', () => {
+  const none = { red: 0, orange: 0, yellow: 0, green: 0, aqua: 0, blue: 0, purple: 0, magenta: 0 };
+  assert.deepEqual(pulledColors({ ...none, yellow: 0.2, green: 0.4, aqua: 0.05 }), [
+    { color: 'green', share: 1 },
+    { color: 'yellow', share: 0.5 },
+  ]);
+  const many = pulledColors({ ...none, red: 0.2, orange: 0.24, blue: 0.21, purple: 0.19 });
+  assert.deepEqual(
+    many.map(({ color }) => color),
+    ['orange', 'blue', 'red'],
+  );
+  // A gray wall with some noise.
+  assert.deepEqual(pulledColors({ ...none, orange: 0.03, blue: 0.02 }), []);
 });
