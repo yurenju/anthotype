@@ -11,7 +11,7 @@ import { FakeClock } from '../../testing/clock.ts';
 import { connect, gpus, settle } from '../../testing/edit-page.ts';
 import type { Browser } from '../address.ts';
 import { DevicePhotos, type Hold } from '../photos.ts';
-import type { DevicePhoto, Records } from '../records.ts';
+import type { Records, StoredPhoto } from '../records.ts';
 
 export const NOON = new Date(2026, 11, 24, 12).getTime();
 
@@ -49,6 +49,10 @@ class FakeHistory implements Browser {
       back: () => this.go(-1),
     };
   }
+  /** The next step back would leave the page. */
+  get isAtStart(): boolean {
+    return this.#at === 0;
+  }
   onMove(listener: () => void): void {
     this.#listener = listener;
   }
@@ -77,9 +81,9 @@ export class Tab {
   bugs: unknown[] = [];
   hide: () => void = () => {};
 
-  constructor(device: Device, hash: string) {
+  constructor(device: Device, address: FakeHistory) {
     this.#device = device;
-    this.address = new FakeHistory(hash);
+    this.address = address;
   }
 
   get state() {
@@ -117,10 +121,10 @@ export class Tab {
     this.isClosed = true;
     this.#device.forget(this);
   }
-  /** In a new page at the same address. */
+  /** In a new page with the same history. */
   async reload(): Promise<Tab> {
     this.close();
-    return this.#device.open(this.address.location.hash);
+    return this.#device.open(this.address);
   }
 }
 
@@ -129,10 +133,7 @@ export class Device {
   /** The originals. */
   readonly files = new Map<string, File>();
   /** What a disk would hold, so nobody can change it by accident. */
-  readonly stored = new Map<
-    string,
-    { photo: DevicePhoto; history: unknown; thumbnail: Blob | null }
-  >();
+  readonly stored = new Map<string, StoredPhoto>();
   readonly tabs = new Set<Tab>();
   readonly #holds = new Map<string, { tab: Tab; onLost: () => void }>();
   /** Copies that are not over, or have no record yet. */
@@ -143,6 +144,8 @@ export class Device {
   writeProblem: ErrorCode | null = null;
   /** Why files cannot be copied. */
   copyProblem: ErrorCode | null = null;
+  /** Bytes that the originals may take. */
+  capacity = Infinity;
   /** Copies wait for it. */
   beforeCopy: Promise<void> | null = null;
   /** Writes wait for it. */
@@ -150,6 +153,10 @@ export class Device {
   /** How many times steps were written. */
   writes = 0;
   isPersistent = false;
+
+  get #room(): number {
+    return this.capacity - [...this.files.values()].reduce((sum, { size }) => sum + size, 0);
+  }
 
   photo(name: string) {
     const stored = [...this.stored.values()].find(({ photo }) => photo.name === name);
@@ -171,8 +178,8 @@ export class Device {
     for (const [id, hold] of this.#holds) if (hold.tab === tab) this.#holds.delete(id);
   }
 
-  async open(hash = ''): Promise<Tab> {
-    const tab = new Tab(this, hash);
+  async open(address: string | FakeHistory = ''): Promise<Tab> {
+    const tab = new Tab(this, typeof address === 'string' ? new FakeHistory(address) : address);
     this.tabs.add(tab);
     connect(tab.editor);
     void tab.editor.start('webgpu');
@@ -202,6 +209,8 @@ export class Device {
         },
       },
       startSaveWorker: () => this.#startSaveWorker(tab),
+      measureSpace: async (wanted) =>
+        this.capacity === Infinity ? null : Math.min(wanted, this.#room),
       tryHold: async (id, onLost) => (this.#holds.has(id) ? null : this.#hold(id, tab, onLost)),
       takeOver: async (id, onLost) => {
         const holder = this.#holds.get(id);
@@ -282,12 +291,33 @@ export class Device {
           if (!photo) throw new Error('steps without a photo');
           const thumbnail = change.thumbnail ?? stored?.thumbnail ?? null;
           this.stored.set(id, { photo, history, thumbnail });
-          for (const [other, listener] of this.#listeners) if (other !== tab) listener();
+          this.#tellOthers(tab);
         }
         return ok(result as T);
       },
+      tryTake: async (ids) => {
+        if (this.beforeWrite) await this.beforeWrite;
+        if (tab.isClosed) return new Promise(() => {});
+        if (this.writeProblem) return problem(this.writeProblem);
+        const taken = ids.flatMap((id) => this.stored.get(id) ?? []);
+        for (const id of ids) this.stored.delete(id);
+        this.#tellOthers(tab);
+        return ok(taken);
+      },
+      tryPutBack: async (photos) => {
+        if (tab.isClosed) return new Promise(() => {});
+        if (this.writeProblem) return problem(this.writeProblem);
+        const back = photos.filter(({ photo }) => !this.stored.has(photo.id));
+        for (const stored of back) this.stored.set(stored.photo.id, stored);
+        this.#tellOthers(tab);
+        return ok(back.map(({ photo }) => photo.id));
+      },
       onChange: (listener) => void this.#listeners.set(tab, listener),
     };
+  }
+
+  #tellOthers(tab: Tab): void {
+    for (const [other, listener] of this.#listeners) if (other !== tab) listener();
   }
 
   #startSaveWorker(tab: Tab): SaveWorker {
@@ -303,13 +333,10 @@ export class Device {
         this.files.set(id, new File([], id));
         await this.beforeCopy;
         if (tab.isClosed) return;
-        if (this.copyProblem) this.files.delete(id);
+        const code = this.copyProblem ?? (file.size > this.#room ? 'DEVICE_FULL' : null);
+        if (code) this.files.delete(id);
         else this.files.set(id, file);
-        send(
-          this.copyProblem
-            ? { error: { code: this.copyProblem, stage: 'copy', message: '' } }
-            : { hash },
-        );
+        send(code ? { error: { code, stage: 'copy', message: '' } } : { hash });
       },
     };
     return worker as unknown as SaveWorker;

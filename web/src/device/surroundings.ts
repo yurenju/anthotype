@@ -1,6 +1,7 @@
 // What the photos of this device need from the browser. No decisions here,
 // because unit tests replace all of it.
 import { edited } from '../copies.ts';
+import { measureSpace } from '../import/space.ts';
 import { clock, holdPage } from '../page.ts';
 import type { DeviceSurroundings, Hold } from './photos.ts';
 import { openRecords } from './records.ts';
@@ -10,6 +11,8 @@ const HOLD = 'anthotype-edit:';
 const asks = new BroadcastChannel('anthotype-take-over');
 /** Then the other tab is frozen, or the browser is very slow. */
 const PATIENCE_MS = 1500;
+/** Another tab may keep deleted files for as long as someone may want them back. */
+const MEASURE_MS = 1500;
 
 /** Keeps the lock until the page lets go of it, or closes. */
 function tryLock(id: string, options: LockOptions, onLost: () => void): Promise<Hold | null> {
@@ -81,6 +84,7 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
       type: 'module',
       name: edited.name,
     }),
+  measureSpace: (wanted) => measureSpace(edited, wanted, AbortSignal.timeout(MEASURE_MS)),
   tryHold: (id, onLost) => tryLock(id, { ifAvailable: true }, onLost),
   takeOver,
   copyPicture,

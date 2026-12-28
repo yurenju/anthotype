@@ -1,15 +1,11 @@
 /* Like a menu, but it does not go away by itself. */
 .note {
-  position: absolute;
-  top: 12px;
-  left: 50%;
   display: flex;
   gap: 4px;
   align-items: center;
   width: max-content;
   max-width: calc(100% - 24px);
   padding: 4px 4px 4px 16px;
-  transform: translateX(-50%);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-large);
   background: var(--color-panel);
@@ -17,7 +13,37 @@
 }
 
 .note button {
+  flex: none;
   font-weight: 600;
+}
+
+.note span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.overPhoto {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Over the end of the list, and above the line of a selection. */
+.list {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding-bottom: 12px;
+  pointer-events: none;
+}
+
+.list .note {
+  pointer-events: auto;
 }
 
 .backdrop {

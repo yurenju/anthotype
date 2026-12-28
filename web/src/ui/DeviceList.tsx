@@ -1,11 +1,14 @@
-import { Image as ImageIcon } from 'lucide-react';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { Check, CircleCheck, Image as ImageIcon } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { device, useDevice } from '../app.ts';
 import { bytesOf, groupPhotos } from '../device/list.ts';
 import type { ListedPhoto } from '../device/records.ts';
 import { describeBytes } from '../library/details.ts';
 import { fillRow, usableRatio } from '../library/layout.ts';
+import { ListNotes } from './DeviceNotes.tsx';
+import { SelectionBar, SelectionFoot } from './DeviceSelection.tsx';
 import { ICON } from './icon.ts';
+import { LongPress } from './long-press.ts';
 import { Menu } from './Menu.tsx';
 import styles from './DeviceList.module.css';
 import barStyles from './TopBar.module.css';
@@ -24,22 +27,49 @@ interface Props {
 export function DeviceList({ isDesktop, canChoose, onChoose }: Props) {
   const photos = useDevice((state) => state.photos);
   const hasProblem = useDevice((state) => state.storageProblem !== null);
+  const isPicking = useDevice((state) => state.picks !== null);
   const isEmpty = photos?.length === 0;
+  useEffect(() => {
+    if (!isPicking) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') void device.stopPicking();
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, [isPicking]);
   return (
     <div className={styles.page}>
-      <header className={`${barStyles.bar} ${styles.bar}`}>
-        <h1 className={styles.title}>
-          裝置上的照片
-          <small role="status">{hasProblem ? '讀不到照片' : describe(photos)}</small>
-        </h1>
-        <Menu className={barStyles.button} />
-        {photos && !isEmpty && <ChooseButton {...{ canChoose, onChoose }} />}
-      </header>
+      {isPicking ? (
+        <SelectionBar />
+      ) : (
+        <header className={`${barStyles.bar} ${styles.bar}`}>
+          <h1 className={styles.title}>
+            裝置上的照片
+            <small role="status">{hasProblem ? '讀不到照片' : describe(photos)}</small>
+          </h1>
+          {photos && !isEmpty && (
+            <button
+              type="button"
+              className={barStyles.button}
+              onClick={() => device.startPicking()}
+            >
+              <CircleCheck {...ICON} />
+              選取
+            </button>
+          )}
+          <Menu className={barStyles.button} />
+          {photos && !isEmpty && <ChooseButton {...{ canChoose, onChoose }} />}
+        </header>
+      )}
       {isEmpty ? (
         <Empty {...{ canChoose, onChoose }} />
       ) : (
         <Photos photos={photos ?? []} isDesktop={isDesktop} />
       )}
+      <footer className={styles.foot}>
+        <ListNotes />
+        {isPicking && <SelectionFoot />}
+      </footer>
     </div>
   );
 }
@@ -133,6 +163,10 @@ function rowsOf(photos: ListedPhoto[], shape: Parameters<typeof fillRow>[3]) {
 
 function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
   const { id, name, thumbnail } = photo;
+  /** Undefined while nobody selects. */
+  const isPicked = useDevice((state) => state.picks?.has(id));
+  const [press] = useState(() => new LongPress(() => void device.startPicking(id)));
+  useEffect(() => press.cancel, [press]);
   const showThumbnail = useCallback(
     (image: HTMLImageElement) => {
       if (!thumbnail) return;
@@ -147,8 +181,19 @@ function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
       className={styles.photo}
       style={{ width: ratioOf(photo) * height, height }}
       aria-label={name}
+      aria-pressed={isPicked}
       title={name}
-      onClick={() => device.open(id)}
+      onPointerDown={press.down}
+      onPointerUp={press.cancel}
+      onPointerCancel={press.cancel}
+      onPointerLeave={press.cancel}
+      // A long touch would open the menu of the browser.
+      onContextMenu={press.menu}
+      onClick={() => {
+        if (press.wasLong()) return;
+        if (isPicked === undefined) void device.open(id);
+        else device.pick(id);
+      }}
     >
       {thumbnail ? (
         <img ref={showThumbnail} alt="" draggable={false} />
@@ -157,6 +202,9 @@ function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
           <ImageIcon {...ICON} />
           {name}
         </span>
+      )}
+      {isPicked !== undefined && (
+        <span className={styles.mark}>{isPicked && <Check {...ICON} size={16} />}</span>
       )}
     </button>
   );

@@ -7,6 +7,9 @@
 // - Every finished step is stored with all others. When that fails, the page
 //   says so until a later try works.
 // - One tab at a time has a photo. Another one can take it over.
+// - Without room for a new photo, someone can delete others first. Until then,
+//   the new one and its steps wait in memory. How photos are deleted is
+//   explained in deletion.ts.
 //
 // Everything of the browser comes in through `DeviceSurroundings`.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
@@ -19,7 +22,8 @@ import type { Clock } from '../page.ts';
 import { hasOnly, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
 import { Address, type Browser } from './address.ts';
-import { sortPhotos } from './list.ts';
+import { Deletion } from './deletion.ts';
+import { bytesOf, sortPhotos } from './list.ts';
 import type { DevicePhoto, ListedPhoto, Records } from './records.ts';
 
 /** Only one tab has it. */
@@ -37,6 +41,8 @@ export interface DeviceSurroundings {
     removeLeftovers(tryListNeeded: () => Promise<Result<Set<string>>>): Promise<void>;
   };
   startSaveWorker: () => SaveWorker;
+  /** How many of these bytes still fit. Null when nobody knows. */
+  measureSpace: (wanted: number) => Promise<number | null>;
   /** Null when another tab has the photo. `onLost`: another tab wants it or took it. */
   tryHold: (id: string, onLost: () => void) => Promise<Hold | null>;
   /** Lets the other tab finish, but not forever: it may be frozen. */
@@ -74,8 +80,28 @@ export interface OpenPhoto {
   unsaved: 'steps' | 'photo' | 'no-storage' | null;
 }
 
-/** `full`: go on without storing the photo? `leave`: lose what is not stored? */
-export type Question = 'full' | 'leave';
+/**
+ * `full`: go on without storing the photo, or delete others first? `leave`:
+ * lose what is not stored? `drop`: the same, about the photo that waits.
+ */
+export type Question = 'full' | 'leave' | 'drop';
+/** `delete` is only for `full`. */
+export type Answer = 'yes' | 'no' | 'delete';
+
+/** What came of the last time that someone deleted something. */
+export type DeletionNote =
+  | {
+      is: 'deleted';
+      photos: number;
+      bytes: number;
+      /** Photos that another tab is editing. They were not deleted. */
+      elsewhere: number;
+      /** They could not be brought back. */
+      isStuck: boolean;
+    }
+  /** Another tab is editing all of them. */
+  | { is: 'elsewhere' }
+  | { is: 'failed' };
 
 export interface DeviceState {
   /** The last edited one first. Null while they are read. */
@@ -88,6 +114,13 @@ export interface DeviceState {
   busy: boolean;
   /** Waits for `answer`. */
   question: Question | null;
+  /** The photos of the list that someone has selected. Null while nobody selects. */
+  picks: ReadonlySet<string> | null;
+  deletion: DeletionNote | null;
+  /** The name of a new photo that waits for room. */
+  waiting: string | null;
+  /** How many bytes the photo of `full` or `waiting` needs. Null when nobody knows. */
+  missing: number | null;
 }
 
 /** The original of a new photo, on its way to this device. */
@@ -116,6 +149,12 @@ interface Current {
   abandon: () => void;
 }
 
+/** A new photo that someone wants to make room for. */
+interface Waiting {
+  file: File;
+  history: History;
+}
+
 const EXAMPLE: DevicePhoto = {
   ...{ id: '', name: '', size: 0, file: '', addedAt: 0, editedAt: 0, picturedAt: 0, ratio: 0 },
   owner: '',
@@ -124,21 +163,27 @@ const EXAMPLE: DevicePhoto = {
 const problem = (code: ErrorCode, message: string) =>
   new AppError({ code, stage: 'edits', message });
 
+/** Two tabs had the same new photo. */
+const OVERTAKEN = '另一個分頁先存了這張，這裡剛才的調整沒有留下來';
+
 /** After the last step, someone may be done with the photo. */
 const PICTURE_MS = 1500;
 
 export class DevicePhotos {
   readonly store = new Store<DeviceState>({
     ...{ photos: null, storageProblem: null, open: null, busy: false, question: null },
+    ...{ picks: null, deletion: null, waiting: null, missing: null },
   });
   readonly #editor: Editor;
   #connected: DeviceSurroundings | null = null;
   #address: Address | null = null;
+  #deletion: Deletion | null = null;
+  #waitingPhoto: Waiting | null = null;
   #current: Current | null = null;
   /** Opening and closing happen one after the other. */
   #queue: Promise<unknown> = Promise.resolve();
-  #waiting = 0;
-  #reply: ((isYes: boolean) => void) | null = null;
+  #running = 0;
+  #reply: ((answer: Answer) => void) | null = null;
   #stopTimer: () => void = () => {};
   /** Goes up with every change of the list by this tab. */
   #changes = 0;
@@ -164,6 +209,7 @@ export class DevicePhotos {
   start(around: DeviceSurroundings): Promise<void> {
     this.#connected = around;
     this.#address = new Address(around.address, () => this.#onMove());
+    this.#deletion = new Deletion(around);
     around.records.onChange(() => void this.#list());
     around.onHide(() => {
       if (this.#current) void this.#draw(this.#current);
@@ -173,6 +219,7 @@ export class DevicePhotos {
       if (!this.state.storageProblem) {
         void around.originals.removeLeftovers(() => this.#tryListFiles());
       }
+      this.#followPicking();
       await this.#goToAddress();
     });
   }
@@ -181,7 +228,10 @@ export class DevicePhotos {
   async #tryListFiles(): Promise<Result<Set<string>>> {
     const listed = await this.#around.records.tryList();
     if (!listed.ok) return listed;
-    const isKnown = listed.value.every((photo) => hasOnly({ ...EXAMPLE, thumbnail: null }, photo));
+    const isKnown = listed.value.every((photo) =>
+      // Not the thumbnail, which would have to be another object.
+      hasOnly({ ...EXAMPLE, thumbnail: null }, { ...photo, thumbnail: null }),
+    );
     // A newer version may keep more files than this one can find.
     if (!isKnown) return failed(problem('EDITS_TOO_NEW', 'nothing is removed'));
     return ok(new Set(listed.value.map(({ file }) => file)));
@@ -205,7 +255,132 @@ export class DevicePhotos {
     });
 
   /** To the question that is open. */
-  answer = (isYes: boolean): void => this.#reply?.(isYes);
+  answer = (answer: Answer): void => this.#reply?.(answer);
+
+  // ---- Deleting
+
+  /** Starts a selection, with this photo or an empty one. */
+  startPicking = (id?: string): Promise<void> =>
+    this.#run(async () => {
+      if (this.state.open || this.state.picks || !this.state.photos?.length) return;
+      this.#place.startPicking();
+      this.store.set({ picks: new Set(id ? [id] : []) });
+    });
+  stopPicking = (): Promise<void> => this.#run(async () => this.#stopPicking());
+  /** Selects a photo, or no longer. */
+  pick = (id: string): void => {
+    const { picks } = this.state;
+    if (!picks) return;
+    const next = new Set(picks);
+    if (!next.delete(id)) next.add(id);
+    this.store.set({ picks: next });
+  };
+  /** Selects all, or none when all are selected. */
+  pickAll = (): void => {
+    const { picks, photos } = this.state;
+    if (!picks || !photos) return;
+    const ids = picks.size === photos.length ? [] : photos.map(({ id }) => id);
+    this.store.set({ picks: new Set(ids) });
+  };
+
+  deletePicked = (): Promise<void> =>
+    this.#run(async () => {
+      const ids = [...(this.state.picks ?? [])];
+      if (ids.length === 0) return;
+      this.store.set({ deletion: null });
+      const deleted = await this.#deletion?.tryDelete(ids);
+      if (!deleted) return;
+      if (!deleted.ok) {
+        console.warn(deleted.error);
+        // The selection stays, for another try.
+        this.store.set({ deletion: { is: 'failed' } });
+        return;
+      }
+      const { photos, elsewhere } = deleted.value;
+      const bytes = bytesOf(photos);
+      const isThere = (id: string) => !ids.includes(id) || elsewhere.includes(id);
+      this.#changes++;
+      this.#showPhotos((this.state.photos ?? []).filter(({ id }) => isThere(id)));
+      this.#makeRoom(bytes);
+      const counts = { photos: photos.length, bytes, elsewhere: elsewhere.length };
+      if (photos.length > 0) {
+        this.store.set({ deletion: { is: 'deleted', ...counts, isStuck: false } });
+      } else if (elsewhere.length > 0) this.store.set({ deletion: { is: 'elsewhere' } });
+      this.#stopPicking();
+    });
+
+  /** Brings back what was deleted last. */
+  undoDeletion = (): Promise<void> =>
+    this.#run(async () => {
+      const { deletion } = this.state;
+      if (deletion?.is !== 'deleted') return;
+      const restored = await this.#deletion?.tryUndo();
+      if (!restored?.ok) {
+        console.warn(restored?.error);
+        this.store.set({ deletion: { ...deletion, isStuck: true } });
+        return;
+      }
+      this.store.set({ deletion: null });
+      this.#makeRoom(-deletion.bytes);
+      this.#changes++;
+      await this.#list();
+    });
+
+  /** Someone has read why nothing was deleted. */
+  dismissDeletion = (): void => {
+    if (this.state.deletion?.is !== 'deleted') this.store.set({ deletion: null });
+  };
+
+  /** The photo that waits for room, once more. */
+  resume = (): Promise<void> =>
+    this.#run(async () => {
+      const waiting = this.#waitingPhoto;
+      if (waiting) await this.#choose(waiting.file, waiting);
+    });
+
+  #makeRoom(bytes: number): void {
+    const { missing } = this.state;
+    if (missing !== null) this.store.set({ missing: missing - bytes });
+  }
+
+  #stopPicking(): void {
+    if (!this.state.picks) return;
+    this.store.set({ picks: null });
+    this.#place.stopPicking();
+  }
+
+  /** After a reload, and after the back and forward buttons. */
+  #followPicking(): void {
+    if (!this.#place.isPicking) this.store.set({ picks: null });
+    else if (this.state.photos?.length) this.store.set({ picks: this.state.picks ?? new Set() });
+    else this.#place.stopPicking();
+  }
+
+  #setWaiting(waiting: Waiting | null): void {
+    this.#waitingPhoto = waiting;
+    this.store.set({ waiting: waiting?.file.name ?? null });
+    this.#holdPage();
+  }
+  get #hasWaitingSteps(): boolean {
+    return (this.#waitingPhoto?.history.steps.length ?? 0) > 1;
+  }
+
+  /**
+   * Another photo is about to be opened. After that, nothing can be undone.
+   * False when someone does not want to lose the steps of the one that waits.
+   */
+  async #leaveList(next: Waiting | null = null): Promise<boolean> {
+    if (!next && this.#hasWaitingSteps && (await this.#ask('drop')) !== 'yes') {
+      if (!this.state.open) this.#place.leave();
+      return false;
+    }
+    if (!next) this.#setWaiting(null);
+    this.#stopPicking();
+    await this.#place.settled;
+    this.store.set({ deletion: null });
+    await this.#deletion?.finish();
+    return true;
+  }
 
   /** Once more what could not be stored. */
   async retry(): Promise<void> {
@@ -229,15 +404,15 @@ export class DevicePhotos {
   // ---- The page
 
   #run(work: () => Promise<void>): Promise<void> {
-    this.#waiting++;
+    this.#running++;
     this.store.set({ busy: true });
     const done = this.#queue
       .then(() => this.#address?.settled)
       .then(work)
       .catch((thrown) => this.#around.page.recordBug(thrown))
       .finally(() => {
-        this.#waiting--;
-        this.store.set({ busy: this.#waiting > 0 });
+        this.#running--;
+        this.store.set({ busy: this.#running > 0 });
       });
     this.#queue = done;
     return done;
@@ -251,6 +426,7 @@ export class DevicePhotos {
 
   /** Whether the edits would be gone with the page. */
   get #isAtRisk(): boolean {
+    if (this.#hasWaitingSteps) return true;
     const current = this.#current;
     if (!current) return false;
     if (current.photo) return current.saved !== current.latest;
@@ -270,12 +446,12 @@ export class DevicePhotos {
     this.#around.holdPage(isAtRisk);
   }
 
-  #ask(question: Question): Promise<boolean> {
+  #ask(question: Question): Promise<Answer> {
     return new Promise((resolve) => {
-      this.#reply = (isYes) => {
+      this.#reply = (answer) => {
         this.#reply = null;
         this.store.set({ question: null });
-        resolve(isYes);
+        resolve(answer);
       };
       this.store.set({ question });
     });
@@ -285,10 +461,11 @@ export class DevicePhotos {
   #onMove(): void {
     const { open, question } = this.state;
     if (open && !this.#place.isOpen && (question || this.#around.page.closeOverlay())) {
-      this.answer(false);
+      this.answer('no');
       if (this.state.open) this.#place.show(open.id);
       return;
     }
+    this.#followPicking();
     void this.#run(() => this.#goToAddress());
   }
 
@@ -314,12 +491,13 @@ export class DevicePhotos {
     if (!current.photo && !this.#editor.state.photo) return true;
     await current.kept;
     // It was not stored, and someone did not want to go on with it.
-    if (this.#current !== current) return true;
+    // With a photo that waits for room, the list comes next, and nothing else.
+    if (this.#current !== current) return !this.#waitingPhoto;
     if (current.photo) await this.#save(current);
     if (!this.#isAtRisk) return true;
     // Going back has changed it already, and going back again is an answer.
     this.#place.show(this.state.open?.id ?? null);
-    return this.#ask('leave');
+    return (await this.#ask('leave')) === 'yes';
   }
 
   /** Another photo comes, or the list. */
@@ -373,8 +551,9 @@ export class DevicePhotos {
 
   // ---- Opening
 
-  async #choose(file: File): Promise<void> {
-    if (!(await this.#mayLeave())) return;
+  /** `waiting`: this file was chosen before, and has these steps already. */
+  async #choose(file: File, waiting: Waiting | null = null): Promise<void> {
+    if (!(await this.#mayLeave()) || !(await this.#leaveList(waiting))) return;
     if (this.state.storageProblem) await this.#list();
     const { name } = file;
     if (!this.state.open) {
@@ -384,19 +563,21 @@ export class DevicePhotos {
       this.#place.show(null);
     }
     const copy = this.state.storageProblem ? null : this.#copy(file);
-    const outcome: { is: 'undecoded' | 'known' | 'new' } = { is: 'undecoded' };
+    const outcome: { is: 'undecoded' | 'known' | 'overtaken' | 'new' } = { is: 'undecoded' };
     await this.#editor.loadFile(file, async () => {
       const known = copy && (await this.#findSame(file, copy));
       // Someone did not want to wait for it, and has gone back.
       if (!this.#place.isOpen) return null;
       await this.#putAway();
+      const hasSteps = this.#hasWaitingSteps;
+      this.#setWaiting(null);
       if (known) {
-        outcome.is = 'known';
+        outcome.is = hasSteps ? 'overtaken' : 'known';
         const beginning = await this.#enter(known, false, copy);
         if (beginning !== 'gone') return beginning;
       }
       outcome.is = 'new';
-      const beginning = asNew(file);
+      const beginning = waiting ? { name, history: waiting.history } : asNew(file);
       this.#current = this.#start(beginning.history, file);
       const keeping = copy ? 'copying' : 'temporary';
       const unsaved = copy ? null : 'no-storage';
@@ -408,9 +589,12 @@ export class DevicePhotos {
     if (outcome.is === 'undecoded') void copy?.discard();
     else if (outcome.is === 'new') {
       if (copy && this.#current) this.#keep(this.#current, copy);
-    } else if (this.#current) this.#around.page.say('這張修過，接著上次的步驟');
-    // The last photo is still there, but this one is not for this tab.
-    else await this.#editor.closePhoto();
+    } else {
+      if (outcome.is === 'overtaken') this.#around.page.say(OVERTAKEN);
+      else if (this.#current) this.#around.page.say('這張修過，接著上次的步驟');
+      // The last photo is still there, but this one is not for this tab.
+      if (!this.#current) await this.#editor.closePhoto();
+    }
   }
 
   #start(history: History, chosen: File | null = null): Current {
@@ -431,7 +615,7 @@ export class DevicePhotos {
   }
 
   async #open(id: string, isTakenOver = false): Promise<void> {
-    if (!(await this.#mayLeave())) return;
+    if (!(await this.#mayLeave()) || !(await this.#leaveList())) return;
     await this.#putAway();
     await this.#editor.closePhoto();
     this.#place.show(id);
@@ -566,9 +750,9 @@ export class DevicePhotos {
   }
 
   #keep(current: Current, copy: Copy): void {
-    current.kept = this.#store(current, copy).catch((thrown) => {
+    current.kept = this.#store(current, copy).catch(async (thrown) => {
       this.#around.page.recordBug(thrown);
-      void copy.discard();
+      await copy.discard();
       return this.#keepNot(current, toAppError(thrown, 'edits'));
     });
   }
@@ -576,7 +760,7 @@ export class DevicePhotos {
   async #store(current: Current, copy: Copy): Promise<void> {
     const [isShown, hash] = [await this.#isShown(current), await copy.hash];
     if (!isShown || this.#current !== current || !hash.ok) {
-      void copy.discard();
+      await copy.discard();
       if (!hash.ok && isShown) await this.#keepNot(current, hash.error);
       return;
     }
@@ -607,12 +791,12 @@ export class DevicePhotos {
       return;
     }
     await hold?.release();
-    void copy.discard();
+    await copy.discard();
     if (added && !added.ok) return this.#keepNot(current, added.error);
     if (this.#current !== current) return;
     // Another tab has opened the same file a moment ago. Its steps count.
     if (current.latest.steps.length > 1) {
-      this.#around.page.say('另一個分頁先存了這張，這裡剛才的調整沒有留下來');
+      this.#around.page.say(OVERTAKEN);
     }
     this.#forget(current);
     await this.#list();
@@ -646,21 +830,46 @@ export class DevicePhotos {
       this.#show({ keeping: 'temporary', unsaved: 'photo' });
       return;
     }
-    if (await this.#ask('full')) {
+    const { chosen } = current;
+    this.store.set({ missing: await this.#measureMissing(chosen?.size ?? 0) });
+    if (this.#current !== current) return;
+    const answer = await this.#ask('full');
+    if (answer === 'delete' && chosen) return this.#postpone(current, chosen);
+    if (answer === 'yes') {
       this.#show({ keeping: 'temporary', unsaved: null });
       this.#around.page.say('這張不會存起來');
       return;
     }
     const isEdited = () => current.latest.steps.length > 1;
-    if (isEdited() && !(await this.#ask('leave'))) {
+    if (isEdited() && (await this.#ask('leave')) !== 'yes') {
       this.#show({ keeping: 'temporary', unsaved: 'photo' });
       return;
     }
     this.#forget(current);
-    // Not awaited: someone who leaves the photo waits for this.
+    this.#planList();
+  }
+
+  /** Not awaited: someone who leaves the photo waits for what calls this. */
+  #planList(): void {
     void this.#run(async () => {
       if (!this.#current && this.state.open?.id === null) await this.#showList();
     });
+  }
+
+  /** How much room this file still needs, without the copy that has failed. */
+  async #measureMissing(size: number): Promise<number | null> {
+    const room = await this.#around.measureSpace(size);
+    // It did not fit, so something is wrong with that number.
+    return room === null || room >= size ? null : size - room;
+  }
+
+  /** Someone wants to delete other photos first. */
+  #postpone(current: Current, file: File): void {
+    this.#around.page.finishEdits();
+    this.#setWaiting({ file, history: current.latest });
+    this.#forget(current);
+    this.#planList();
+    void this.startPicking();
   }
 
   // ---- Storing steps
@@ -670,7 +879,7 @@ export class DevicePhotos {
     const current = this.#current;
     const { history, photo, busy, error, gpu, size } = this.#editor.state;
     this.#holdPage();
-    const isIdle = this.#waiting === 0 && !busy;
+    const isIdle = this.#running === 0 && !busy;
     if (current && isIdle && gpu && !size && !error) {
       // It could not be shown, but there is another engine now.
       void this.#run(() => this.#showAgain(current));
@@ -797,7 +1006,19 @@ export class DevicePhotos {
       this.store.set({ photos: this.state.photos ?? [], storageProblem: listed.error.code });
       return;
     }
-    this.store.set({ photos: sortPhotos(listed.value), storageProblem: null });
+    this.store.set({ storageProblem: null });
+    this.#showPhotos(listed.value);
+  }
+
+  /** What is gone cannot be selected either. */
+  #showPhotos(photos: ListedPhoto[]): void {
+    const { picks } = this.state;
+    const ids = photos.map(({ id }) => id);
+    this.store.set({
+      photos: sortPhotos(photos),
+      picks: picks && new Set(ids.filter((id) => picks.has(id))),
+    });
+    if (photos.length === 0) this.#stopPicking();
   }
 
   #listOne(photo: DevicePhoto, thumbnail?: Blob): void {

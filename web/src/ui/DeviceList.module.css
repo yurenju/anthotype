@@ -1,6 +1,6 @@
 .page {
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   height: 100%;
 }
 
@@ -8,6 +8,11 @@
   gap: 4px;
   min-height: 56px;
   padding-left: max(16px, env(safe-area-inset-left));
+}
+
+.page > .selectionBar {
+  gap: 4px;
+  min-height: 56px;
 }
 
 .title {
@@ -105,6 +110,7 @@
 
 .photo {
   flex: none;
+  position: relative;
   min-height: 0;
   padding: 0;
   overflow: hidden;
@@ -120,11 +126,11 @@
 
 /* Drawn on the photo, with a dark line that bright photos do not hide. */
 .photo:focus-visible {
-  position: relative;
   outline: none;
 }
 
-.photo:focus-visible::after {
+.photo:focus-visible::after,
+.photo[aria-pressed='true']::after {
   position: absolute;
   inset: 0;
   border: 3px solid var(--color-thumb);
@@ -137,6 +143,56 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.photo[aria-pressed='false'] img,
+.photo[aria-pressed='false'] .blank {
+  opacity: 0.55;
+}
+
+.mark {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-thumb);
+  border-radius: 50%;
+  background: var(--color-overlay);
+}
+
+.photo[aria-pressed='true'] .mark {
+  background: var(--color-thumb);
+  color: var(--color-on-primary);
+}
+
+.foot {
+  position: relative;
+}
+
+.selection {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  border-top: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
+.selection p {
+  flex: 1;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.selection button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .blank {

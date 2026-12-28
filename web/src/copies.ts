@@ -66,3 +66,6 @@ export class CopyFolder {
 export const uploads = new CopyFolder('originals', 'anthotype-copying');
 /** The photos of the edit page. This is the only copy that the page has. */
 export const edited = new CopyFolder('edited-originals', 'anthotype-edited-copying');
+
+/** For a worker, which only gets the name. */
+export const folderNamed = (name: string): CopyFolder => (name === edited.name ? edited : uploads);
