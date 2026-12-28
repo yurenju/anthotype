@@ -25,11 +25,14 @@ export type Reply = { ready: true } | PhotoReply | SmallPicture | { error: Error
 const reply = (message: Reply, transfer: Transferable[] = []) =>
   self.postMessage(message, { transfer });
 
+const isJpeg = (file: Uint8Array) => file[0] === 0xff && file[1] === 0xd8;
+
 self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
+  let bytes = new Uint8Array();
   try {
     await whenLoaded(init({ module_or_path: wasmUrl }), 'decode');
     reply({ ready: true });
-    const bytes = new Uint8Array(await data.file.arrayBuffer());
+    bytes = new Uint8Array(await data.file.arrayBuffer());
     if (data.longEdge !== undefined) {
       const small = decodeTiff(bytes, data.longEdge);
       const png = small.takePng() as Uint8Array<ArrayBuffer>;
@@ -44,7 +47,11 @@ self.addEventListener('message', async ({ data }: MessageEvent<Request>) => {
     // files are known to cause one.
     const error: ErrorInfo =
       thrown instanceof WebAssembly.RuntimeError
-        ? { code: 'RAW_CORRUPT', stage: 'decode', message: `decoder crashed: ${thrown.message}` }
+        ? {
+            code: isJpeg(bytes) ? 'IMAGE_CORRUPT' : 'RAW_CORRUPT',
+            stage: 'decode',
+            message: `decoder crashed: ${thrown.message}`,
+          }
         : toAppError(thrown, 'decode').toJSON();
     reply({ error });
   }

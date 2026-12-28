@@ -307,6 +307,42 @@ mod tests {
         assert_close(measure(REAL, steps, [-1.0, 1.0]));
     }
 
+    /// Images keep the brightness in a curve, so the noise there is not the one that
+    /// was added until the curve is undone.
+    #[test]
+    fn finds_the_noise_of_an_image() {
+        let info = ImageInfo {
+            make: String::new(),
+            model: String::new(),
+            width: SIDE,
+            height: SIDE,
+            orientation: 1,
+            color: anthotype_frame::ImageColor::srgb(),
+            warnings: Vec::new(),
+        };
+        let encode = |v: f64| {
+            if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let mut random = anthotype_samples::Random::new(1);
+        let mut samples = Vec::new();
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let light = 0.01 + steps(x, y);
+                // The same for all colors, so it is that of the brightness.
+                let value = light + random.normal() * (REAL.shot * light + REAL.read).sqrt();
+                let sample = encode(value.clamp(0.0, 1.0)) * 65_535.0;
+                samples.extend([sample.round() as u16; 3]);
+            }
+        }
+        assert_close(Noise::measure_image(&info, Samples::Sixteen(&samples)));
+        let bytes: Vec<u8> = samples.iter().map(|v| (v / 257) as u8).collect();
+        assert_close(Noise::measure_image(&info, Samples::Eight(&bytes)));
+    }
+
     /// Sensors may be full below the white level, and some cameras cut off
     /// everything below black. Neither place shows any noise.
     #[test]

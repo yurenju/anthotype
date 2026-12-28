@@ -181,10 +181,21 @@ impl WebEngine {
     ) -> Result<(), JsValue> {
         let info = match kind.as_str() {
             "raw" => serde_json::from_str::<RawInfo>(&info).map(PhotoInfo::from),
-            _ => serde_json::from_str::<ImageInfo>(&info).map(PhotoInfo::from),
+            "image" => serde_json::from_str::<ImageInfo>(&info).map(PhotoInfo::from),
+            other => {
+                let message = format!("{other:?} is no kind of photo");
+                return Err(throw(Error::new(
+                    ErrorCode::ParamsInvalid,
+                    "prepare",
+                    message,
+                )));
+            }
         };
-        let info =
-            info.map_err(|e| throw(Error::new(ErrorCode::RawCorrupt, "prepare", e.to_string())))?;
+        let code = match kind.as_str() {
+            "raw" => ErrorCode::RawCorrupt,
+            _ => ErrorCode::ImageCorrupt,
+        };
+        let info = info.map_err(|e| throw(Error::new(code, "prepare", e.to_string())))?;
         let samples = copy(&samples)?;
         self.engine
             .load(info, &samples, Some(long_edge))

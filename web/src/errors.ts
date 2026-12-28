@@ -8,7 +8,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     text: '例如 Fujifilm 的 X-Trans。請選其他相機拍的 RAW。',
   },
   RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
-  IMAGE_UNSUPPORTED: { title: '還不能修這種圖檔', text: '目前可以修 RAW 和 JPG。' },
+  IMAGE_UNSUPPORTED: { title: '還不能修這種圖檔', text: '目前可以修 RAW 和大部分的 JPG。' },
   IMAGE_COLORS_UNSUPPORTED: {
     title: '不能修 CMYK 的照片',
     text: '這是印刷用的色彩。請先用其他軟體轉成 RGB，再打開。',
@@ -17,7 +17,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '讀不出照片',
     text: '檔案內容損壞。請重新複製一份，或選別的照片。',
   },
-  IMAGE_TOO_LARGE: { title: '照片太大', text: '照片超過這台裝置能處理的大小。' },
+  IMAGE_TOO_LARGE: {
+    title: '照片太大',
+    text: '照片超過能處理的大小。可以先用其他軟體縮小，再打開。',
+  },
   GPU_UNAVAILABLE: {
     title: '不能用這個後端',
     text: '這台裝置或瀏覽器不支援。可以從選單換另一個後端。',

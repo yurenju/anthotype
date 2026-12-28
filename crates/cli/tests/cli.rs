@@ -148,3 +148,17 @@ fn full_size_pictures_are_the_same_as_at_once() {
     let compare = anthotype(&["compare", &parts, &whole, "--max", "1.5"]);
     assert!(compare.status.success(), "{compare:?}");
 }
+
+#[test]
+fn a_jpeg_can_be_inspected_and_rendered() {
+    let photo = sample("photo.jpg");
+    let info = json(&anthotype(&["inspect", &photo]).stdout);
+    assert_eq!(info["model"], "Synthetic");
+    assert_eq!(info["color"]["profile"], "Display P3");
+
+    let out = temp("photo.png");
+    let render = anthotype(&["render", &photo, "--out", &out]);
+    assert!(render.status.success(), "{render:?}");
+    // The file is on its side.
+    assert_eq!(image::image_dimensions(&out).unwrap(), (64, 96));
+}

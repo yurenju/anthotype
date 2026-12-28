@@ -141,7 +141,9 @@ export const asNew = (file: Blob, kind: PhotoKind): Beginning => ({
 });
 
 /** Without a photo, everything is as for a RAW. */
-export const kindOf = ({ photo }: Pick<State, 'photo'>): PhotoKind => photo?.kind ?? 'raw';
+/** While the photo is still being read, the edits may show it. */
+export const kindOf = ({ photo, params }: Pick<State, 'photo' | 'params'>): PhotoKind =>
+  photo?.kind ?? (params.whiteBalance.mode === 'relative' ? 'image' : 'raw');
 
 const sameSize = (a: Size | null, b: Size | null): boolean =>
   a?.width === b?.width && a?.height === b?.height;

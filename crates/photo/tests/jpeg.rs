@@ -260,6 +260,9 @@ fn files_that_cannot_be_edited() {
     // Height and width come after the length and the number of bits.
     let frame = jpeg.windows(2).position(|v| v == [0xff, 0xc0]).unwrap();
     huge[frame + 5..frame + 9].copy_from_slice(&[0x4e, 0x20, 0x4e, 0x20]);
+    let mut damaged = jpeg.clone();
+    let middle = jpeg.len() * 3 / 4;
+    damaged[middle..middle + 40].fill(0xaa);
     let tiff = [
         &b"II*\0\x08\0\0\0\x01\0"[..],
         // PhotometricInterpretation: RGB.
@@ -275,6 +278,7 @@ fn files_that_cannot_be_edited() {
             jpeg[..jpeg.len() - 200].to_vec(),
             ImageCorrupt,
         ),
+        ("a few wrong bytes", damaged, ImageCorrupt),
         ("start only", jpeg[..20].to_vec(), ImageCorrupt),
         ("huge", huge, ImageTooLarge),
         ("PNG", b"\x89PNG\r\n\x1a\n".to_vec(), ImageUnsupported),
@@ -294,4 +298,73 @@ fn a_missing_end_mark_does_not_matter() {
     let whole = anthotype_photo::open(file.clone()).unwrap();
     file.truncate(file.len() - 2);
     assert_eq!(anthotype_photo::open(file).unwrap(), whole);
+}
+
+/// Bytes that belong to nothing, between two parts before the picture.
+#[test]
+fn small_mistakes_before_the_picture_do_not_matter() {
+    let file = Picture::default().to_jpeg();
+    let whole = anthotype_photo::open(file.clone()).unwrap();
+    let tables = file.windows(2).position(|v| v == [0xff, 0xdb]).unwrap();
+    let odd = [&file[..tables], &[0; 9], &file[tables..]].concat();
+    assert_eq!(anthotype_photo::open(odd.clone()).unwrap(), whole);
+    // They do not hide that the rest is missing.
+    let half = odd[..odd.len() / 2].to_vec();
+    let error = anthotype_photo::open(half).unwrap_err();
+    assert_eq!(error.code, ErrorCode::ImageCorrupt);
+}
+
+/// The file with a change at the start of its EXIF data, counted from there.
+fn with_exif(change: impl Fn(&mut [u8])) -> PhotoFrame {
+    let mut file = Picture {
+        shot: true,
+        orientation: 6,
+        ..Default::default()
+    }
+    .to_jpeg();
+    let name = b"Exif\0\0";
+    let start = file.windows(name.len()).position(|v| v == name).unwrap() + name.len();
+    change(&mut file[start..]);
+    anthotype_photo::open(file).unwrap()
+}
+
+#[test]
+fn damaged_exif_data_only_loses_what_is_damaged() {
+    // The first directory starts at 8.
+    let entries = |exif: &[u8]| usize::from(u16::from_le_bytes([exif[8], exif[9]]));
+    // The next directory, for the thumbnail, is nowhere.
+    let dangling = with_exif(|exif| {
+        let next = 10 + 12 * entries(exif);
+        exif[next..next + 4].copy_from_slice(&0x00ff_ffff_u32.to_le_bytes());
+    });
+    assert_eq!(dangling, with_exif(|_| {}));
+    // The maker, which comes first, claims to be very long.
+    let long = with_exif(|exif| exif[14..18].copy_from_slice(&0x9000_0000_u32.to_le_bytes()));
+    assert_eq!(long.shot.make, None);
+    assert_eq!(long.shot.model.as_deref(), Some("Synthetic"));
+    assert_eq!(long.info.orientation(), 6);
+}
+
+#[test]
+fn an_incomplete_profile_is_not_used() {
+    let picture = Picture {
+        profile: Some(Profile::DisplayP3),
+        ..Default::default()
+    };
+    let name = b"ICC_PROFILE\0";
+    let file = picture.to_jpeg();
+    let start = file.windows(name.len()).position(|v| v == name).unwrap() + name.len();
+    // The number of parts comes second. The profile follows, with the size of its
+    // first tag.
+    let mut parts = file.clone();
+    parts[start + 1] = 2;
+    let mut tag = file;
+    tag[start + 2 + 128 + 12..][..4].copy_from_slice(&[0xff; 4]);
+    for file in [parts, tag] {
+        let PhotoInfo::Image(info) = anthotype_photo::open(file).unwrap().info else {
+            panic!("it is an image");
+        };
+        assert_eq!(info.color.profile, "sRGB");
+        assert_eq!(info.warnings.len(), 1, "{:?}", info.warnings);
+    }
 }

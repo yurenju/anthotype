@@ -15,26 +15,19 @@ const MAX_SIDE: usize = 65_535;
 const END_OF_IMAGE: [u8; 2] = [0xff, 0xd9];
 
 pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
-    match decode_as(file, true) {
-        // Files that are slightly off are common, and the rest of the picture is
-        // fine.
-        Err(Problem::Damaged(_)) => decode_as(file, false),
-        // Only the end mark may be missing. A less strict decoder would turn
-        // everything that is missing into a gray area.
-        Err(Problem::EndsEarly(_)) => decode_as(&[file, &END_OF_IMAGE].concat(), true),
+    match decode_as(file) {
+        // Some programs leave out the end mark. If more is missing, this fails
+        // as well.
+        Err(Problem::EndsEarly(_)) => decode_as(&[file, &END_OF_IMAGE].concat()),
         result => result,
     }
     .map_err(|problem| match problem {
-        Problem::Damaged(message) | Problem::EndsEarly(message) => {
-            Error::new(ErrorCode::ImageCorrupt, STAGE, message)
-        }
+        Problem::EndsEarly(message) => Error::new(ErrorCode::ImageCorrupt, STAGE, message),
         Problem::Final(error) => error,
     })
 }
 
 enum Problem {
-    /// May work when the decoder is less strict.
-    Damaged(String),
     EndsEarly(String),
     Final(Error),
 }
@@ -42,11 +35,18 @@ enum Problem {
 impl From<DecodeErrors> for Problem {
     fn from(error: DecodeErrors) -> Self {
         let message = error.to_string();
-        match error {
-            DecodeErrors::Unsupported(_) => Self::Final(not_yet(&format!("JPEG with {message}"))),
-            _ if error.is_recoverable_eof() => Self::EndsEarly(message),
-            _ => Self::Damaged(message),
-        }
+        let code = match error {
+            _ if error.is_recoverable_eof() => return Self::EndsEarly(message),
+            DecodeErrors::Unsupported(_) => {
+                return Self::Final(not_yet(&format!("JPEG with {message}")));
+            }
+            // The decoder has no kind of its own for this.
+            DecodeErrors::FormatStatic(text) if text.starts_with("Could not allocate") => {
+                ErrorCode::OutOfMemory
+            }
+            _ => ErrorCode::ImageCorrupt,
+        };
+        Self::Final(Error::new(code, STAGE, message))
     }
 }
 
@@ -58,14 +58,18 @@ fn reserve(bytes: usize) -> std::result::Result<Vec<u8>, Problem> {
     Ok(room)
 }
 
-fn decode_as(file: &[u8], strict: bool) -> std::result::Result<PhotoFrame, Problem> {
+fn decode_as(file: &[u8]) -> std::result::Result<PhotoFrame, Problem> {
     let options = DecoderOptions::default()
-        .set_strict_mode(strict)
+        .set_strict_mode(false)
         .set_max_width(MAX_SIDE)
         .set_max_height(MAX_SIDE)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(file), options);
+    // Files that are slightly off before the picture are common, and it is fine. In
+    // the picture itself, a decoder that is not strict turns what it cannot read
+    // into a gray area.
     decoder.decode_headers()?;
+    decoder.set_options(options.set_strict_mode(true));
     let input = decoder.input_colorspace();
     if matches!(input, Some(ColorSpace::CMYK | ColorSpace::YCCK)) {
         let message = "the picture is in CMYK, the colors of printers";
@@ -79,20 +83,17 @@ fn decode_as(file: &[u8], strict: bool) -> std::result::Result<PhotoFrame, Probl
         let error = Error::new(ErrorCode::ImageTooLarge, STAGE, message);
         return Err(Problem::Final(error));
     }
-    // The decoder keeps two more bytes for each sample of these. It would end the
-    // program when they are not there, so this asks for them first.
-    let more = match decoder.info() {
-        Some(info) if info.sof.is_progressive() => 2 * bytes,
-        _ => 0,
-    };
-    drop(reserve(bytes + more)?);
     let mut samples = reserve(bytes)?;
     samples.resize(bytes, 0);
     decoder.decode_into(&mut samples)?;
 
     let mut warnings = Vec::new();
     let is_gray = input == Some(ColorSpace::Luma);
-    let color = image_color(decoder.icc_profile().as_deref(), is_gray, &mut warnings);
+    let profile = decoder.icc_profile();
+    if profile.is_none() && has_profile(file) {
+        warnings.push("color profile not used: parts of it are missing".to_owned());
+    }
+    let color = image_color(profile.as_deref(), is_gray, &mut warnings);
     let (shot, orientation) = decoder
         .exif()
         .map_or_else(Default::default, |exif| anthotype_raw::read_exif(exif));
@@ -110,4 +111,13 @@ fn decode_as(file: &[u8], strict: bool) -> std::result::Result<PhotoFrame, Probl
         samples: samples.into(),
         shot,
     })
+}
+
+/// Whether the file has at least a part of a color profile. The decoder does not
+/// tell a broken one from none.
+fn has_profile(file: &[u8]) -> bool {
+    const NAME: &[u8] = b"ICC_PROFILE\0";
+    // Profiles come before the picture.
+    let start = &file[..file.len().min(1 << 20)];
+    start.windows(NAME.len()).any(|part| part == NAME)
 }

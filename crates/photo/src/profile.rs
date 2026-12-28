@@ -20,7 +20,29 @@ pub fn image_color(
     })
 }
 
+/// Whether all parts are inside of the profile. The crate that reads them adds up
+/// their positions without a check, which ends the program on WebAssembly.
+fn is_complete(profile: &[u8]) -> bool {
+    const HEADER: usize = 128;
+    let number = |at: usize| {
+        let bytes = profile.get(at..at + 4)?;
+        Some(u32::from_be_bytes(bytes.try_into().ok()?) as usize)
+    };
+    number(HEADER).is_some_and(|count| {
+        (0..count).all(|i| {
+            let end = || {
+                let tag = i.checked_mul(12)?.checked_add(HEADER + 4)?;
+                number(tag + 4)?.checked_add(number(tag + 8)?)
+            };
+            end().is_some_and(|end| end <= profile.len())
+        })
+    })
+}
+
 fn read(profile: &[u8], is_gray: bool) -> Result<ImageColor, String> {
+    if !is_complete(profile) {
+        return Err("it is damaged".to_owned());
+    }
     let profile = ColorProfile::new_from_slice(profile).map_err(|e| e.to_string())?;
     let name = profile.description.as_ref().and_then(text);
     let name = name.unwrap_or_else(|| "unnamed".to_owned());
