@@ -100,6 +100,14 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '這張照片用新版修過',
     text: '這個分頁還是舊版，看不懂新的調整。請關掉其他修圖的分頁，再重新整理來更新。照片和調整都還在。',
   },
+  ORIGINAL_CORRUPT: {
+    title: '下載的原檔不完整',
+    text: '內容和備份時的不同，所以沒有留下來。請再試一次。',
+  },
+  ORIGINAL_ELSEWHERE: {
+    title: '原檔還沒備份',
+    text: '它還在另一台裝置等待上傳，備份好才能在這裡修。',
+  },
   IMPORT_INTERRUPTED: {
     title: '匯入到一半頁面就關掉了',
     text: '請從原本的地方再匯入一次。',

@@ -1,0 +1,17 @@
+.screen {
+  display: grid;
+  height: 100%;
+}
+
+.phone {
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+/* The last column is empty in the edit page. */
+.desktop {
+  grid-template: auto minmax(0, 1fr) / 200px minmax(0, 1fr) 330px auto;
+}
+
+.desktop > :first-child {
+  grid-column: 1 / -1;
+}

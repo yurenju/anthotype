@@ -68,7 +68,11 @@ export function PhotoStage({ photo, previous, next, opened, onSwitch, onBroken }
   );
 }
 
-function SwitchButton(props: { direction: -1 | 1; isLast: boolean; onSwitch: Props['onSwitch'] }) {
+export function SwitchButton(props: {
+  direction: -1 | 1;
+  isLast: boolean;
+  onSwitch: Props['onSwitch'];
+}) {
   const { direction, isLast, onSwitch } = props;
   const name = direction < 0 ? '上一張' : '下一張';
   const Icon = direction < 0 ? ChevronLeft : ChevronRight;
@@ -98,7 +102,7 @@ interface SlideProps {
 }
 
 /** Thumbnail and preview fill the same box, so nothing moves when one replaces the other. */
-function Slide({ photo, position, image, onBroken }: SlideProps) {
+export function Slide({ photo, position, image, onBroken }: SlideProps) {
   const { thumbnail, color, displayable, name, label } = photo;
   const [seenRatio, setSeenRatio] = useState<number | null>(null);
   // The images themselves are rounded to whole pixels. They only count when

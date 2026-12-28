@@ -30,6 +30,13 @@
   padding: 0;
 }
 
+.done {
+  min-width: 52px;
+  min-height: 48px;
+  padding: 0 8px;
+  font-weight: 600;
+}
+
 .hold {
   touch-action: none;
 }
@@ -51,7 +58,7 @@
   width: 100%;
 }
 
-/* Eight buttons have to fit into 360 px. */
+/* Seven buttons have to fit into 360 px. */
 @media (max-width: 899.98px) {
   .bar {
     gap: 0;

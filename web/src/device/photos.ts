@@ -10,6 +10,8 @@
 // - Without room for a new photo, someone can delete others first. Until then,
 //   the new one and its steps wait in memory. How photos are deleted is
 //   explained in deletion.ts.
+// - An original of the library can be downloaded again. So without room for it,
+//   only its steps are stored, and nobody has to decide anything.
 //
 // Everything of the browser comes in through `DeviceSurroundings`.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
@@ -33,6 +35,8 @@ export interface Hold {
 }
 
 export interface DeviceSurroundings {
+  /** Whether all photos of this page come from the library. */
+  isLibrary: boolean;
   records: Records;
   originals: {
     tryOpen(file: string): Promise<Result<File>>;
@@ -139,6 +143,8 @@ interface Copy {
 interface Current {
   /** What was chosen. Needed again when it could not be stored. */
   chosen: File | null;
+  /** The hash of an original that can be downloaded again. */
+  inLibrary: string | null;
   photo: DevicePhoto | null;
   hold: Hold | null;
   /** The steps on the disk. */
@@ -168,8 +174,13 @@ const EXAMPLE: DevicePhoto = {
 const problem = (code: ErrorCode, message: string) =>
   new AppError({ code, stage: 'edits', message });
 
+/** Of a photo in a browser that stores nothing. */
+const NOT_KEPT = ['temporary', 'no-storage'] as const;
+
 /** Two tabs had the same new photo. */
 const OVERTAKEN = '另一個分頁先存了這張，這裡剛才的調整沒有留下來';
+
+const NO_ROOM = '原檔沒有留在這台裝置，下次要再下載';
 
 /** After the last step, someone may be done with the photo. */
 const PICTURE_MS = 1500;
@@ -264,6 +275,30 @@ export class DevicePhotos {
   open = (id: string): Promise<void> => this.#run(() => this.#open(id));
   /** For a photo that another tab has. */
   takeOver = (id: string): Promise<void> => this.#run(() => this.#open(id, true));
+  /**
+   * An original of the library that is not on this device yet. `id` is its hash.
+   * Resolves to why it was not opened. `isWanted` is asked before it is shown.
+   */
+  openOriginal = async (id: string, file: File, isWanted: () => boolean): Promise<Result<null>> => {
+    let opened: Result<null> = failed(problem('INTERNAL', 'it did not open'));
+    await this.#run(async () => {
+      opened = await this.#tryOpenOriginalOf(id, file, isWanted);
+    });
+    return opened;
+  };
+  /** Whether all photos of this page come from the library. */
+  get isLibrary(): boolean {
+    return this.#connected?.isLibrary ?? false;
+  }
+  /** Whether it was edited on this device. */
+  has = (id: string): boolean => this.state.photos?.some((photo) => photo.id === id) ?? false;
+  /** Whether `open` finds its original. */
+  isHere = async (id: string): Promise<boolean> => {
+    // What came before may change it.
+    await this.#queue;
+    const photo = this.state.photos?.find((photo) => photo.id === id);
+    return photo !== undefined && (await this.#tryOpenOriginal(photo)).ok;
+  };
   close = (): Promise<void> =>
     this.#run(async () => {
       if (await this.#mayLeave()) await this.#showList();
@@ -492,12 +527,11 @@ export class DevicePhotos {
 
   async #goToAddress(): Promise<void> {
     const { photo: id, isOpen } = this.#place;
-    const { open, photos, storageProblem } = this.state;
+    const { open, storageProblem } = this.state;
     // The photo of the address is probably still there.
     if (storageProblem && !open) return;
     if (isOpen && id === (open ? open.id : undefined)) return;
-    const isKnown = photos?.some((photo) => photo.id === id);
-    if (id && isKnown) return this.#open(id);
+    if (id && this.has(id)) return this.#open(id);
     // Deleted, never stored, or no photo at all.
     if (!open) return this.#place.leave();
     if (await this.#mayLeave()) await this.#showList();
@@ -632,7 +666,8 @@ export class DevicePhotos {
 
   #start(history: History, chosen: File | null = null): Current {
     return {
-      ...{ chosen, photo: null, hold: null, saved: null, latest: history, saving: null },
+      ...{ chosen, inLibrary: null, photo: null, hold: null },
+      ...{ saved: null, latest: history, saving: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
   }
@@ -640,11 +675,57 @@ export class DevicePhotos {
   /** The photo with the same content. Only waits for the hash when there may be one. */
   async #findSame(file: File, copy: Copy): Promise<string | null> {
     if (!this.state.photos?.some(({ size }) => size === file.size)) return null;
-    let hash = await copy.hash;
-    // Without room for another copy, there may still be the first one.
-    if (!hash.ok) hash = await this.#trySave({ id: copy.file, file, isKept: false });
-    const id = hash.ok ? hash.value : null;
-    return this.state.photos.some((photo) => photo.id === id) ? id : null;
+    const hash = await this.#tryHash(file, copy);
+    return hash.ok && this.has(hash.value) ? hash.value : null;
+  }
+
+  /** Without room for a copy, the content still has a hash. */
+  async #tryHash(file: File, copy: Copy | null): Promise<Result<string>> {
+    const hash = await copy?.hash;
+    if (hash?.ok) return hash;
+    return this.#trySave({ id: copy?.file ?? '', file, isKept: false });
+  }
+
+  async #tryOpenOriginalOf(id: string, file: File, isWanted: () => boolean): Promise<Result<null>> {
+    if (!(await this.#mayLeave())) return ok(null);
+    await this.#leaveList();
+    await this.#putAway();
+    await this.#editor.closePhoto();
+    if (this.state.storageProblem) await this.#list();
+    const copy = this.state.storageProblem ? null : this.#copy(file);
+    let refusal: AppError | null = null;
+    let isAsked = false;
+    let isNew = false;
+    await this.#editor.loadFile(file, async () => {
+      isAsked = true;
+      const hash = await this.#tryHash(file, copy);
+      if (!hash.ok) refusal = hash.error;
+      else if (hash.value !== id) refusal = problem('ORIGINAL_CORRUPT', 'it has another hash');
+      if (refusal || !isWanted()) {
+        void copy?.discard();
+        return null;
+      }
+      this.#place.show(id);
+      if (this.has(id)) {
+        const beginning = await this.#enter(id, false, copy);
+        if (beginning !== 'gone') return beginning;
+      }
+      isNew = true;
+      const beginning = asNew(file);
+      this.#current = { ...this.#start(beginning.history, file), inLibrary: id };
+      const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
+      this.store.set({ open: { id, name: file.name, keeping, problem: null, unsaved } });
+      this.#holdPage();
+      return beginning;
+    });
+    if (isNew && copy && this.#current) this.#keep(this.#current, copy);
+    if (!isAsked) {
+      void copy?.discard();
+      const { error } = this.#editor.state;
+      refusal = error && new AppError(error);
+      this.#editor.dismissError();
+    }
+    return refusal ? failed(refusal) : ok(null);
   }
 
   async #open(id: string, isTakenOver = false): Promise<void> {
@@ -684,7 +765,7 @@ export class DevicePhotos {
     isTakenOver: boolean,
     copy: Copy | null = null,
   ): Promise<Beginning | null | 'gone'> {
-    const { tryHold, takeOver } = this.#around;
+    const { tryHold, takeOver, isLibrary } = this.#around;
     const hold = await (isTakenOver ? takeOver : tryHold)(id, () => this.#lose(id));
     const entered = hold && (await this.#tryClaim(id));
     if (entered?.ok && !entered.value) {
@@ -716,10 +797,11 @@ export class DevicePhotos {
         copy.finish();
       } else {
         void copy.discard();
-        this.#around.page.say('原檔沒有存起來，下次要再選一次');
+        this.#around.page.say(isLibrary ? NO_ROOM : '原檔沒有存起來，下次要再選一次');
       }
     } else void copy?.discard();
-    this.#current = { ...this.#start(history), photo, hold, saved: history };
+    const inLibrary = isLibrary ? id : null;
+    this.#current = { ...this.#start(history), inLibrary, photo, hold, saved: history };
     this.#present(id);
     return { name: photo.name, history };
   }
@@ -800,14 +882,19 @@ export class DevicePhotos {
       if (!hash.ok && isShown) await this.#keepNot(current, hash.error);
       return;
     }
-    const id = hash.value;
+    await this.#record(current, hash.value, copy);
+  }
+
+  /** From now on, every step is stored. Without a copy, the original is not. */
+  async #record(current: Current, id: string, copy: Copy | null): Promise<void> {
     const { records, tryHold, persist, clock } = this.#around;
     if (this.state.photos?.length === 0) void persist();
     const hold = await tryHold(id, () => this.#lose(id));
     const [now, history] = [clock.now(), current.latest];
     const { name, size } = current.chosen ?? { name: '', size: 0 };
     const photo: DevicePhoto = {
-      ...{ id, name, size, file: copy.file, owner: crypto.randomUUID() },
+      // Without a copy, this is the name of a file that does not exist.
+      ...{ id, name, size, file: copy?.file ?? crypto.randomUUID(), owner: crypto.randomUUID() },
       ...{ addedAt: now, editedAt: now, picturedAt: 0, ratio: null },
     };
     const added =
@@ -816,7 +903,7 @@ export class DevicePhotos {
         same ? { result: false } : { result: true, change: { photo, history } },
       ));
     if (added?.ok && added.value) {
-      copy.finish();
+      copy?.finish();
       Object.assign(current, { photo, hold, saved: history });
       this.#listOne(photo);
       if (this.#current !== current) return hold?.release();
@@ -827,8 +914,13 @@ export class DevicePhotos {
       return;
     }
     await hold?.release();
-    await copy.discard();
-    if (added && !added.ok) return this.#keepNot(current, added.error);
+    await copy?.discard();
+    if (added && !added.ok) {
+      if (!current.inLibrary) return this.#keepNot(current, added.error);
+      console.warn(added.error);
+      if (this.#current === current) this.#show({ keeping: 'temporary', unsaved: 'photo' });
+      return;
+    }
     if (this.#current !== current) return;
     // Another tab has opened the same file a moment ago. Its steps count.
     if (current.latest.steps.length > 1) {
@@ -861,8 +953,10 @@ export class DevicePhotos {
 
   async #keepNot(current: Current, error: AppError): Promise<void> {
     if (this.#current !== current) return;
+    const { inLibrary } = current;
     if (error.code !== 'DEVICE_FULL') {
       console.warn(error);
+      if (inLibrary) return this.#keepSteps(current, inLibrary);
       this.#show({ keeping: 'temporary', unsaved: 'photo' });
       return;
     }
@@ -879,6 +973,7 @@ export class DevicePhotos {
         return this.#store(current, this.#copy(chosen));
       }
     }
+    if (inLibrary) return this.#keepSteps(current, inLibrary);
     const answer = await this.#ask('full');
     if (answer === 'delete' && chosen) return this.#postpone(current, chosen);
     if (answer === 'yes') {
@@ -893,6 +988,12 @@ export class DevicePhotos {
     }
     this.#forget(current);
     this.#planList();
+  }
+
+  async #keepSteps(current: Current, id: string): Promise<void> {
+    this.store.set({ missing: null });
+    await this.#record(current, id, null);
+    if (this.#current === current && current.photo) this.#around.page.say(NO_ROOM);
   }
 
   /** Not awaited: someone who leaves the photo waits for what calls this. */

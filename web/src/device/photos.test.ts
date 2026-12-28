@@ -3,6 +3,7 @@
 import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { sha256 } from '../import/testing/cloud.ts';
 import { defaultParams } from '../params.ts';
 import { file, gpus, settle } from '../testing/edit-page.ts';
 import { Device, NOON, type Tab } from './testing/device.ts';
@@ -565,4 +566,103 @@ test('files without a record are removed when the other photos have thumbnails',
   device.files.set('other', new File([], 'other'));
   await tab.reload();
   assert.deepEqual([...device.files.keys()], [device.photo('a.dng').photo.file]);
+});
+
+// ---- Originals of the library
+
+const idOf = (content: string) => sha256(new TextEncoder().encode(content));
+
+/** Opens what the library has downloaded, and says why it did not work. */
+async function openOriginal(tab: Tab, content: string, id = idOf(content), isWanted = () => true) {
+  const opening = tab.photos.openOriginal(id, new File([content], `${content}.dng`), isWanted);
+  await settle();
+  const opened = await opening;
+  return opened.ok ? null : opened.error.code;
+}
+
+test('an original of the library is stored under its hash, and goes on where it was', async () => {
+  const tab = await device.open('', true);
+  assert.equal(await openOriginal(tab, 'a'), null);
+  await tab.edit(0.5);
+  assert.equal(tab.state.open?.id, idOf('a'));
+  assert.equal(keeping(tab), 'stored');
+  void tab.photos.close();
+  await settle();
+  assert.equal(tab.photos.has(idOf('a')), true);
+  // For example because its original was not here anymore.
+  device.files.clear();
+  assert.equal(await openOriginal(tab, 'a'), null);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.equal(device.files.size, 1);
+  assert.equal((await tab.reload()).params.exposure, 0.5);
+});
+
+test('an original with other content is not opened, and leaves nothing here', async () => {
+  const tab = await device.open('', true);
+  assert.equal(await openOriginal(tab, 'a', idOf('b')), 'ORIGINAL_CORRUPT');
+  assert.equal(tab.state.open, null);
+  assert.equal(tab.editor.state.photo, null);
+  assert.equal(tab.address.location.hash, '');
+  assert.equal(device.files.size, 0);
+  assert.equal(device.stored.size, 0);
+});
+
+test('an original that cannot be decoded says why, and leaves nothing here', async () => {
+  const tab = await device.open('', true);
+  file.problem = 'RAW_SENSOR_UNSUPPORTED';
+  assert.equal(await openOriginal(tab, 'a'), 'RAW_SENSOR_UNSUPPORTED');
+  assert.equal(tab.state.open, null);
+  // The screen of the library says it, and not the one for editing.
+  assert.equal(tab.editor.state.error, null);
+  assert.equal(device.files.size, 0);
+});
+
+test('an original that nobody waits for anymore is not opened', async () => {
+  const tab = await device.open('', true);
+  assert.equal(await openOriginal(tab, 'a', idOf('a'), () => false), null);
+  assert.equal(tab.state.open, null);
+  assert.equal(device.files.size, 0);
+});
+
+test('without room for an original of the library, its steps are stored all the same', async () => {
+  const tab = await device.open('', true);
+  device.capacity = 0;
+  assert.equal(await openOriginal(tab, 'a'), null);
+  assert.equal(tab.state.question, null);
+  await tab.edit(0.5);
+  assert.equal(unsaved(tab), null);
+  assert.equal(tab.isHeld, false);
+  assert.equal(device.files.size, 0);
+  assert.equal(device.stored.size, 1);
+  assert.match(tab.said.join(), /原檔沒有留在這台裝置/);
+  void tab.photos.close();
+  await settle();
+  // It has to be downloaded again.
+  assert.equal(await tab.photos.isHere(idOf('a')), false);
+  assert.equal(await openOriginal(tab, 'a'), null);
+  assert.equal(tab.params.exposure, 0.5);
+});
+
+test('room that a crash has taken is used for an original of the library', async () => {
+  const tab = await device.open('', true);
+  device.files.set('leftover', new File(['12'], 'leftover'));
+  device.capacity = 2;
+  assert.equal(await openOriginal(tab, 'a'), null);
+  assert.equal(await tab.photos.isHere(idOf('a')), true);
+  assert.deepEqual(tab.said, []);
+});
+
+test('without room, a photo of the library whose record was cleared asks nothing', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  device.stored.clear();
+  device.files.clear();
+  device.capacity = 0;
+  await tab.edit(0.5);
+  assert.equal(unsaved(tab), 'photo');
+  void tab.photos.retry();
+  await settle();
+  assert.equal(tab.state.question, null);
+  assert.equal(unsaved(tab), null);
+  assert.equal(device.stored.size, 1);
 });

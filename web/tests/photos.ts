@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Page, TestInfo } from '@playwright/test';
+import { expect, type Page, type TestInfo } from '@playwright/test';
 import { type Exif, jpegWithExif, tiffWithExif } from '../../shared/testing/photo-files.ts';
 import { samplePath } from './fixtures.ts';
 
@@ -58,3 +58,25 @@ export function writeFiles(info: TestInfo, files: Files, folder = 'card'): strin
   }
   return root;
 }
+
+/** Imports all of them, like someone who chose them. */
+export async function importFiles(page: Page, files: Record<string, Buffer>) {
+  await page
+    .getByLabel('要匯入的檔案')
+    .first()
+    .setInputFiles(Object.entries(files).map(([name, buffer]) => ({ name, buffer, mimeType: '' })));
+  const confirm = page.getByRole('region', { name: '匯入' });
+  await expect(confirm.getByRole('heading')).toHaveText(/^選了/);
+  await confirm.getByRole('button', { name: /^匯入/ }).click();
+}
+/** The library of someone who is logged in. */
+export async function openEmpty(page: Page) {
+  await page.goto('./');
+  await page.waitForFunction(() => window.__library?.getState().imports.uploading);
+}
+/** Everything is in the cloud. */
+export const waitUntilSafe = (page: Page) =>
+  page.waitForFunction(() => {
+    const { local, imports, photos } = window.__library.getState();
+    return photos && !imports.copying?.running && !imports.uploading?.busy && local === 0;
+  });

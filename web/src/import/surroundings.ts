@@ -2,7 +2,7 @@
 // tests replace all of it.
 import { tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
-import { clock, holdPage } from '../page.ts';
+import { clock, createHold } from '../page.ts';
 import type { ChooserSurroundings } from './chooser.ts';
 import type { CopierSurroundings } from './copier.ts';
 import { prepareImages, tryMakeImages } from './image-maker.ts';
@@ -58,7 +58,7 @@ export const browser: UploaderSurroundings & CopierSurroundings & ChooserSurroun
       name: uploads.name,
     }),
   whileCopying: uploads.whileCopying,
-  holdPage,
+  holdPage: createHold(),
   tabs,
   startScanWorker: () =>
     new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' }),

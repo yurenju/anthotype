@@ -70,6 +70,10 @@ export type ErrorCode =
   | 'EDITED_ELSEWHERE'
   /** A newer version of the page has stored something that this one does not know. */
   | 'EDITS_TOO_NEW'
+  /** A downloaded original does not match its hash. */
+  | 'ORIGINAL_CORRUPT'
+  /** An original that only another device has, because it still waits for its upload there. */
+  | 'ORIGINAL_ELSEWHERE'
   /** The page was closed before it had copied this file. */
   | 'IMPORT_INTERRUPTED'
   /** A part of the page could not be loaded: no network, or there is a newer version. */

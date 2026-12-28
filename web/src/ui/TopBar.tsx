@@ -1,38 +1,37 @@
-import { ArrowLeft, History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-react';
+import { History, Redo2, RotateCcw, SquareSplitHorizontal, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { redo, reset, undo } from '../actions.ts';
-import { canEdit, device, editor, showToast, useCanEdit, useDevice, useEditor } from '../app.ts';
+import { canEdit, device, editor, showToast, useCanEdit, useEditor } from '../app.ts';
 import { defaultParams, sameParams } from '../params.ts';
 import { ExportPanel } from './ExportPanel.tsx';
 import { ICON } from './icon.ts';
 import { Menu } from './Menu.tsx';
+import type { FileSource } from './PhotoView.tsx';
 import { Popup } from './Popup.tsx';
 import { StepList } from './Steps.tsx';
 import styles from './TopBar.module.css';
 
-interface Props {
-  isDesktop: boolean;
-  canChoose: boolean;
-  onChoose: () => void;
+/** The way back to where the photo was opened. */
+export interface Done {
+  isPossible: boolean;
+  act: () => unknown;
 }
 
-export function TopBar({ isDesktop, canChoose, onChoose }: Props) {
+interface Props {
+  isDesktop: boolean;
+  done: Done;
+  source: FileSource;
+}
+
+export function TopBar({ isDesktop, done, source }: Props) {
   const ready = useCanEdit();
-  // The chart does not come from the list.
-  const hasList = useDevice((state) => state.open !== null);
   const canUndo = useEditor(({ history }) => history.current > 0);
   const canRedo = useEditor(({ history }) => history.current < history.steps.length - 1);
   return (
     <header className={styles.bar}>
-      <button
-        type="button"
-        className={styles.icon}
-        aria-label="回到照片清單"
-        title="回到照片清單"
-        disabled={!canChoose || !hasList}
-        onClick={device.close}
-      >
-        <ArrowLeft {...ICON} />
+      {/* No arrow, which would look like the one for undo next to it. */}
+      <button type="button" className={styles.done} disabled={!done.isPossible} onClick={done.act}>
+        完成
       </button>
       <button
         type="button"
@@ -59,7 +58,8 @@ export function TopBar({ isDesktop, canChoose, onChoose }: Props) {
       <CompareButton disabled={!ready} />
       {isDesktop && <ResetButton className={styles.button}>重設</ResetButton>}
       <ExportPanel className={styles.button} isDesktop={isDesktop} />
-      <Menu className={styles.button} choose={{ isPossible: canChoose, onChoose }} />
+      {/* The library knows which file it is. */}
+      <Menu className={styles.button} choose={device.isLibrary ? undefined : source} />
     </header>
   );
 }

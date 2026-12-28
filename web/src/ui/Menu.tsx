@@ -2,13 +2,14 @@ import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { editor, isReady, offline, soak, useEditor, useOffline } from '../app.ts';
+import { device, editor, isReady, offline, soak, useEditor, useOffline } from '../app.ts';
 import { createDiagnostics } from '../diagnostics.ts';
 import type { Backend } from '../engine.ts';
 import type { OfflineState } from '../offline/offline.ts';
 import type { SoakResult } from '../soak.ts';
 import { useStore } from '../store.ts';
 import { ICON } from './icon.ts';
+import type { FileSource } from './PhotoView.tsx';
 import { Popup } from './Popup.tsx';
 import styles from './Menu.module.css';
 
@@ -20,7 +21,7 @@ const BACKENDS: { id: Backend; name: string }[] = [
 interface Props {
   className: string | undefined;
   /** For another file, where no other button does that. */
-  choose?: { isPossible: boolean; onChoose: () => void };
+  choose?: FileSource | undefined;
 }
 
 export function Menu({ className, choose }: Props) {
@@ -39,7 +40,7 @@ export function Menu({ className, choose }: Props) {
       open={open}
       onOpenChange={setOpen}
     >
-      {__HAS_LIBRARY__ && (
+      {__HAS_LIBRARY__ && !device.isLibrary && (
         <a className={`${styles.row} ${styles.link}`} href="./">
           回到圖庫
         </a>
@@ -50,15 +51,24 @@ export function Menu({ className, choose }: Props) {
           className={styles.row}
           disabled={!choose.isPossible}
           onClick={() => {
-            choose.onChoose();
+            choose.act();
             setOpen(false);
           }}
         >
           選擇另一張 RAW
         </button>
       )}
-      <OfflineRow />
-      <InstallRow onDone={() => setOpen(false)} />
+      {device.isLibrary ? (
+        <div className={styles.row}>
+          步驟
+          <span className={styles.note}>只存在這台裝置</span>
+        </div>
+      ) : (
+        <>
+          <OfflineRow />
+          <InstallRow onDone={() => setOpen(false)} />
+        </>
+      )}
       <BackendRow />
       <div className={styles.section}>
         <SoakRow />

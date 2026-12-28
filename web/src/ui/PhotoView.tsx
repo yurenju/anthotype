@@ -14,6 +14,7 @@ import {
 import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { isMasking } from '../mask-editing.ts';
+import { reopenPage } from '../program.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
 import { useStore } from '../store.ts';
 import { offersFullSize, ratioText, useZoom, zoomToFullSize } from '../zoom.ts';
@@ -28,10 +29,19 @@ interface Props {
   /** Around the photo, and around the frame of a crop. */
   padding: number;
   cropPadding: number;
-  onChoose: () => void;
+  source: FileSource;
+  /** Between the photo and what the page says about it. */
+  children?: ReactNode;
 }
 
-export function PhotoView({ padding, cropPadding, onChoose }: Props) {
+/** Where another try gets the original from. */
+export interface FileSource {
+  label: string;
+  isPossible: boolean;
+  act: () => unknown;
+}
+
+export function PhotoView({ padding, cropPadding, source, children }: Props) {
   const stage = useRef<HTMLElement>(null);
   const photo = useRef<HTMLDivElement>(null);
   const cropping = useEditor(isCropping);
@@ -49,7 +59,8 @@ export function PhotoView({ padding, cropPadding, onChoose }: Props) {
       {cropping && <CropFrame stageRef={stage} photoRef={photo} padding={cropPadding} />}
       {masking && <MaskHandles />}
       {!cropping && <Zoom />}
-      <Message onChoose={onChoose} />
+      {children}
+      <Message source={source} />
       <UnsavedNote />
       <div role="status">
         {toast && (
@@ -83,7 +94,7 @@ function Zoom() {
 }
 
 /** What is shown while there is no photo, or a problem with it. */
-function Message({ onChoose }: { onChoose: () => void }) {
+function Message({ source }: { source: FileSource }) {
   const error = useEditor((state) => state.error);
   const busy = useEditor((state) => state.busy);
   const opening = useDevice((state) => state.busy);
@@ -107,12 +118,12 @@ function Message({ onChoose }: { onChoose: () => void }) {
         code={error.code}
         isOverPhoto={hasPicture}
         detail={`${error.code}：${error.message}`}
-        action={<ErrorAction hasPicture={hasPicture} onChoose={onChoose} />}
+        action={<ErrorAction hasPicture={hasPicture} source={source} />}
       />
     );
   }
   if (!problem) return null;
-  return <Problem code={problem} action={<DeviceAction problem={problem} onChoose={onChoose} />} />;
+  return <Problem code={problem} action={<DeviceAction problem={problem} source={source} />} />;
 }
 
 interface ProblemProps {
@@ -125,16 +136,18 @@ interface ProblemProps {
 
 /** The usual text is about photos that wait for their upload. */
 const CHOOSE_AGAIN = '調整和步驟都還在。請重新選同一個檔案，就能接著修。';
+const DOWNLOAD_AGAIN = '調整和步驟都還在。再下載一次原檔，就能接著修。';
 
 function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {
   const { title, text } = ERROR_TEXTS[code];
+  const again = device.isLibrary ? DOWNLOAD_AGAIN : CHOOSE_AGAIN;
   return (
     <div className={styles.message}>
       <div className={`${styles.card} ${isOverPhoto ? styles.overPhoto : ''}`} role="alert">
         <CircleAlert {...ICON} />
         <h2>{title}</h2>
         <p>
-          {code === 'DEVICE_FILE_MISSING' ? CHOOSE_AGAIN : text}
+          {code === 'DEVICE_FILE_MISSING' ? again : text}
           {code === 'INTERNAL' && '如果一直發生，請從選單複製診斷資訊回報。'}
         </p>
         {detail && <p className={styles.detail}>{detail}</p>}
@@ -145,21 +158,24 @@ function Problem({ code, isOverPhoto = false, detail, action }: ProblemProps) {
 }
 
 /** What helps when a stored photo cannot be edited here and now. */
-function DeviceAction({ problem, onChoose }: { problem: ErrorCode; onChoose: () => void }) {
+function DeviceAction({ problem, source }: { problem: ErrorCode; source: FileSource }) {
   const id = useDevice((state) => state.open?.id ?? '');
   const [isUpdating, setUpdating] = useState(false);
   const update = async () => {
     setUpdating(true);
-    await offline.reopenWithUpdate(() => {
-      const { open } = device.state;
-      return open?.id === id && open.problem === 'EDITS_TOO_NEW';
-    });
+    // Nothing keeps an old version of the library.
+    if (device.isLibrary) await reopenPage();
+    else
+      await offline.reopenWithUpdate(() => {
+        const { open } = device.state;
+        return open?.id === id && open.problem === 'EDITS_TOO_NEW';
+      });
     setUpdating(false);
   };
   const [label, act] = (() => {
     if (problem === 'EDITED_ELSEWHERE') return ['在這裡修', () => device.takeOver(id)] as const;
     if (problem === 'EDITS_TOO_NEW') return [isUpdating ? '更新中…' : '重新整理', update] as const;
-    if (problem === 'DEVICE_FILE_MISSING') return ['選擇 RAW', onChoose] as const;
+    if (problem === 'DEVICE_FILE_MISSING') return [source.label, source.act] as const;
     return ['再試一次', () => device.open(id)] as const;
   })();
   return (
@@ -169,7 +185,7 @@ function DeviceAction({ problem, onChoose }: { problem: ErrorCode; onChoose: () 
   );
 }
 
-function ErrorAction({ hasPicture, onChoose }: { hasPicture: boolean; onChoose: () => void }) {
+function ErrorAction({ hasPicture, source }: { hasPicture: boolean; source: FileSource }) {
   const code = useEditor((state) => state.error?.code);
   const hasGpu = useEditor((state) => state.gpu !== null);
   const [label, act] = (() => {
@@ -186,7 +202,7 @@ function ErrorAction({ hasPicture, onChoose }: { hasPicture: boolean; onChoose: 
     if (!hasGpu) return ['再試一次', () => editor.retry()] as const;
     // The photo from before is still there.
     if (hasPicture) return ['回到照片', () => editor.dismissError()] as const;
-    return ['選擇 RAW', onChoose] as const;
+    return [source.label, source.act] as const;
   })();
   return (
     <button type="button" className={styles.primary} onClick={act}>

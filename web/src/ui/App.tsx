@@ -1,14 +1,9 @@
-import { useEffect, useRef } from 'react';
-import { redo, undo } from '../actions.ts';
+import { useRef } from 'react';
 import { device, soak, useDevice, useEditor } from '../app.ts';
 import { useStore } from '../store.ts';
-import { DesktopPanel } from './DesktopPanel.tsx';
 import { DeviceList } from './DeviceList.tsx';
 import { DeviceQuestion } from './DeviceNotes.tsx';
-import { PhonePanel } from './PhonePanel.tsx';
-import { PhotoView } from './PhotoView.tsx';
-import { StepsPanel } from './Steps.tsx';
-import { TopBar } from './TopBar.tsx';
+import { EditScreen } from './EditScreen.tsx';
 import { useIsDesktop } from './use-is-desktop.ts';
 import styles from './App.module.css';
 
@@ -24,35 +19,21 @@ export function App() {
   const canChoose = !isEditorBusy && !isDeviceBusy && !running;
   const choose = () => input.current?.click();
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
-      event.preventDefault();
-      if (event.shiftKey) redo();
-      else undo();
-    };
-    addEventListener('keydown', onKeyDown);
-    return () => removeEventListener('keydown', onKeyDown);
-  }, []);
-
   return (
     <>
       {hasPhoto || hasOther ? (
-        <div className={`${styles.app} ${isDesktop ? styles.desktop : styles.phone}`}>
-          <TopBar isDesktop={isDesktop} canChoose={canChoose} onChoose={choose} />
-          {isDesktop && <StepsPanel />}
-          <PhotoView
-            padding={isDesktop ? 20 : 0}
-            // Android takes touches near the sides of the screen to go back.
-            cropPadding={isDesktop ? 36 : 32}
-            onChoose={choose}
-          />
-          {isDesktop ? <DesktopPanel /> : <PhonePanel />}
-        </div>
+        <EditScreen
+          isDesktop={isDesktop}
+          // The chart does not come from the list.
+          done={{ isPossible: canChoose && hasPhoto, act: device.close }}
+          source={{ label: '選擇 RAW', isPossible: canChoose, act: choose }}
+        />
       ) : (
-        <DeviceList isDesktop={isDesktop} canChoose={canChoose} onChoose={choose} />
+        <>
+          <DeviceList isDesktop={isDesktop} canChoose={canChoose} onChoose={choose} />
+          <DeviceQuestion />
+        </>
       )}
-      <DeviceQuestion />
       {/* No `accept`: Android hides RAW files when it is set. */}
       <input
         ref={input}

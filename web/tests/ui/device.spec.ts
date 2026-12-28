@@ -84,12 +84,12 @@ test('a photo and its steps are still there after a reload, in one tab at a time
   expect((await historyOf(page)).current).toBe(2);
 
   // The same content is the same photo.
-  await page.getByRole('button', { name: '回到照片清單' }).click();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
   await choose(page, 'white-xy.dng');
   await expect(page.getByText('這張修過，接著上次的步驟')).toBeVisible();
   expect((await historyOf(page)).current).toBe(2);
 
-  await page.getByRole('button', { name: '回到照片清單' }).click();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
 
   // Only the build has a list of its files, which is stored in the background.
   if (process.env.ANTHOTYPE_TEST_BUILD) {
@@ -112,7 +112,7 @@ test('a photo and its steps are still there after a reload, in one tab at a time
     await downloading;
     await page.getByRole('dialog').getByRole('button', { name: '完成' }).click();
     await context.setOffline(false);
-    await page.getByRole('button', { name: '回到照片清單' }).click();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
     await page.getByRole('button', { name: '選取' }).click();
     await page.getByRole('button', { name: 'neutral.dng' }).click();
     await page.getByRole('button', { name: '刪除' }).click();
