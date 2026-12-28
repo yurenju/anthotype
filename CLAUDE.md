@@ -42,7 +42,7 @@
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器和雜湊。
 - `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版和縮圖，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
-- `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。
+- `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
 - `web/src/device`：修圖頁存在裝置上的照片和步驟，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
 - `web/edit.html`：修圖頁，在 GitHub Pages 是首頁（`pnpm build:pages`）。`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。
