@@ -17,10 +17,10 @@ const TIFF = words('tif tiff');
 const RAW = words(
   '3fr ari arw bay cap cr2 cr3 crw dcr dcs dng erf fff gpr iiq k25 kdc mef mos mrw nef nrw orf ori pef ptx raf raw rw2 rwl sr2 srf srw x3f',
 );
-/** Browsers draw them. */
-const COMMON = words('png webp gif avif bmp');
+/** Browsers draw them, and our own decoder the HEIC. */
+const COMMON = words('png webp gif avif bmp heic heif hif');
 /** Backed up, but this app cannot draw them. */
-const UNDRAWABLE = words('heic heif hif jxl jp2 psd psb');
+const UNDRAWABLE = words('jxl jp2 psd psb');
 const VIDEO = words('mp4 mov m4v avi mts m2ts mpg mpeg mkv webm 3gp 3g2 wmv insv lrv crm braw mxf');
 
 const SYSTEM_NAME =

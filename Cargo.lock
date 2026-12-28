@@ -109,6 +109,7 @@ version = "0.1.0"
 dependencies = [
  "anthotype-engine",
  "anthotype-frame",
+ "anthotype-heic",
  "anthotype-photo",
  "anthotype-raw",
  "anthotype-samples",
@@ -164,6 +165,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "anthotype-heic"
+version = "0.1.0"
+dependencies = [
+ "anthotype-engine",
+ "anthotype-frame",
+ "anthotype-photo",
+ "anthotype-samples",
+ "bytemuck",
+ "heic-rs",
+ "pollster",
+]
+
+[[package]]
 name = "anthotype-photo"
 version = "0.1.0"
 dependencies = [
@@ -213,8 +227,8 @@ dependencies = [
  "anthotype-frame",
  "anthotype-photo",
  "anthotype-raw",
+ "anthotype-web-photo",
  "console_error_panic_hook",
- "js-sys",
  "serde_json",
  "wasm-bindgen",
 ]
@@ -240,6 +254,26 @@ name = "anthotype-web-hash"
 version = "0.1.0"
 dependencies = [
  "sha2",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "anthotype-web-heic"
+version = "0.1.0"
+dependencies = [
+ "anthotype-heic",
+ "anthotype-web-photo",
+ "console_error_panic_hook",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "anthotype-web-photo"
+version = "0.1.0"
+dependencies = [
+ "anthotype-frame",
+ "js-sys",
+ "serde_json",
  "wasm-bindgen",
 ]
 
@@ -801,6 +835,12 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "heic-rs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "545f30bc5ab60c8736ec3acaa706f9c54115098af0875a61be083473132b1edd"
 
 [[package]]
 name = "hex"

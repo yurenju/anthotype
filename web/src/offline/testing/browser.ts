@@ -19,7 +19,11 @@ export const versionOf = (id: string): Version => ({
   pages: ['edit', 'edit.html'],
   named: [`assets/edit-${id}.js`],
   files: [`assets/edit-${id}.js`, `assets/decoder-${id}.js`, 'assets/engine.wasm'],
+  heic: `assets/heic-${id}.wasm`,
 });
+
+/** The smallest one for WebAssembly. */
+export const PROGRAM = '\0asm\u{1}\0\0\0';
 
 export class FakeHost {
   isOffline = false;
@@ -38,6 +42,7 @@ export class FakeHost {
     this.files.clear();
     this.files.set('', 'library').set('api/photos', 'photos');
     this.files.set('edit', `page ${id}: assets/edit-${id}.js`);
+    this.files.set(this.version.heic, PROGRAM);
     for (const file of this.version.files) this.files.set(file, `content of ${file}`);
   }
 
@@ -50,7 +55,7 @@ export class FakeHost {
   };
 }
 
-export class FakeCache implements Pick<Cache, 'match' | 'put'> {
+export class FakeCache implements Pick<Cache, 'match' | 'put' | 'keys' | 'delete'> {
   isFull = false;
   readonly #entries = new Map<string, Response>();
   match = async (address: RequestInfo | URL) => this.#entries.get(address as string)?.clone();
@@ -58,6 +63,9 @@ export class FakeCache implements Pick<Cache, 'match' | 'put'> {
     if (this.isFull) throw new Error('full');
     this.#entries.set(address as string, response);
   };
+  keys = async () => [...this.#entries.keys()].map((url) => new Request(url));
+  delete = async (request: RequestInfo | URL) =>
+    this.#entries.delete(typeof request === 'string' ? request : (request as Request).url);
 }
 
 interface Worker extends OfflineWorker {

@@ -32,6 +32,12 @@ function checkOffline(offline: string) {
   );
   parts.push(...['web-engine', 'web-decoder', 'web-hash'].map((name) => `assets/${name}_bg`));
   for (const part of parts) assert.ok(offline.includes(part), `${part} is missing`);
+  // Only for those who open a HEIC, so it is named, but not in the list for everyone.
+  // A list, or one text that is split, whichever is shorter.
+  const [files = ''] = /files:\s*(\[[^\]]*\]|`[^`]*`)/.exec(offline) ?? [];
+  assert.ok(files.includes('web-engine_bg'));
+  assert.ok(!files.includes('web-heic'));
+  assert.match(offline, /heic:\s*.assets\/web-heic_bg-/);
   // Browsers without modules in service workers could not start it.
   assert.doesNotMatch(offline, /^import|\bimport\(/m);
   // The library always comes from the server.

@@ -1,5 +1,5 @@
 // Makes the thumbnail and the preview of a photo that is on this device. RAW
-// files look like in the editor before any edit. The decoder and the engine
+// files and HEIC look like in the editor before any edit. The decoder and the engine
 // only load for the first file that needs them.
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
 import type { FileKind } from '../../../shared/library.ts';

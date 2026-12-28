@@ -40,7 +40,7 @@ async function inOrder(steps: Step[]) {
 
 const workerConfig = 'worker/wrangler.jsonc';
 const clippy = ['clippy', '--quiet'];
-const wasmPackages = ['engine', 'decoder', 'hash'].flatMap((name) => [
+const wasmPackages = ['engine', 'decoder', 'heic', 'photo', 'hash'].flatMap((name) => [
   '-p',
   `anthotype-web-${name}`,
 ]);

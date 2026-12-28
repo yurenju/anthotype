@@ -1,12 +1,16 @@
 //! Opens any photo that can be edited: RAW files with anthotype-raw, and images,
 //! whose colors are settled, right here. The content decides, not the name.
+//!
+//! HEIC is the exception: crates/heic decodes it, so that only those who need that
+//! decoder get it. What all formats have in common is public for that reason.
 
 mod avif;
+pub mod container;
 mod format;
 mod jpeg;
-mod pixels;
+pub mod pixels;
 mod png;
-mod profile;
+pub mod profile;
 mod tiff;
 mod webp;
 
@@ -32,6 +36,10 @@ pub fn open(file: Vec<u8>) -> Result<PhotoFrame> {
         Some(Format::Webp) => webp::decode(&file),
         Some(Format::Avif) => {
             let message = "AVIF can only be opened on the page, because the browser decodes it";
+            Err(Error::new(ErrorCode::ImageUnsupported, STAGE, message))
+        }
+        Some(Format::Heic) => {
+            let message = "HEIC needs the decoder in crates/heic";
             Err(Error::new(ErrorCode::ImageUnsupported, STAGE, message))
         }
         Some(other) => Err(not_yet(other.name())),

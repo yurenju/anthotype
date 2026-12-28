@@ -25,6 +25,9 @@ const FOLDERS = /^(assets|edit-workers)\//;
 const namedIn = (text: string, files: Files): string[] =>
   Object.keys(files).filter((name) => FOLDERS.test(name) && text.includes(path.basename(name)));
 
+/** Most people never open a HEIC, so its decoder is not for everyone. */
+const HEIC = /^assets\/web-heic_bg-/;
+
 /**
  * Follows the names from the page through everything it loads, which also finds
  * the workers and what they load. The library is not part of it.
@@ -33,7 +36,7 @@ function findFiles(page: string, files: Files): string[] {
   const found = new Set(namedIn(page, files));
   // Grows while it is read.
   for (const name of found) for (const next of namedIn(textOf(files[name]), files)) found.add(next);
-  return [...found].toSorted();
+  return [...found].filter((name) => !HEIC.test(name)).toSorted();
 }
 
 /** One script without imports, which every browser with service workers understands. */
@@ -82,7 +85,9 @@ export const offlineEditPage = (isStartPage: boolean): Plugin => {
       if (!page) return this.error(`${PAGE} is missing`);
       const list = findFiles(page, files);
       const id = createHash('sha256').update(page).update(list.join()).digest('hex').slice(0, 16);
-      const version = { id, pages, named: namedIn(page, files), files: list };
+      const heic = Object.keys(files).find((name) => HEIC.test(name));
+      if (!heic) return this.error('the decoder for HEIC is missing');
+      const version = { id, pages, named: namedIn(page, files), files: list, heic };
       this.emitFile({
         type: 'asset',
         fileName: 'offline.js',

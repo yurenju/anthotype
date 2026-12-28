@@ -6,7 +6,8 @@ impl Random {
         Self(seed)
     }
 
-    fn uniform(&mut self) -> f64 {
+    /// From 0 to 1.
+    pub fn uniform(&mut self) -> f64 {
         // SplitMix64.
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;

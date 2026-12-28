@@ -166,6 +166,7 @@ fn pictures_can_be_inspected_and_rendered() {
         ("photo.tif", picture.to_tiff()),
         ("photo.png", picture.to_png()),
         ("photo.webp", picture.to_webp()),
+        ("photo.heic", anthotype_samples::heic::TILES.to_vec()),
     ] {
         let photo = temp(name);
         std::fs::write(&photo, file).unwrap();
@@ -177,6 +178,8 @@ fn pictures_can_be_inspected_and_rendered() {
         let render = anthotype(&["render", &photo, "--out", &out]);
         assert!(render.status.success(), "{render:?}");
         // The file is on its side.
-        assert_eq!(image::image_dimensions(&out).unwrap(), (64, 96), "{name}");
+        let times = if name == "photo.heic" { 2 } else { 1 };
+        let size = image::image_dimensions(&out).unwrap();
+        assert_eq!(size, (64 * times, 96 * times), "{name}");
     }
 }

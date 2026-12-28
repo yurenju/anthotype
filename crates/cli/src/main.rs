@@ -289,7 +289,12 @@ fn write_stage(folder: &Path, image: &StageImage) -> CliResult<PathBuf> {
 }
 
 fn open(path: &Path) -> CliResult<PhotoFrame> {
-    Ok(anthotype_photo::open(read_file(path)?)?)
+    let file = read_file(path)?;
+    Ok(if anthotype_photo::format_name(&file) == Some("HEIC") {
+        anthotype_heic::decode(&file)?
+    } else {
+        anthotype_photo::open(file)?
+    })
 }
 
 fn read_file(path: &Path) -> CliResult<Vec<u8>> {

@@ -174,7 +174,7 @@ test('bad files and an impossible white balance show a reason and a way on', asy
   expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
 });
 
-test('a JPG and an AVIF look like their files, and can be edited and exported', async ({
+test('a JPG, an AVIF and a HEIC look like their files, and can be edited and exported', async ({
   page,
 }) => {
   await open(page);
@@ -188,8 +188,9 @@ test('a JPG and an AVIF look like their files, and can be edited and exported', 
     [160, 160, 160],
     [214, 126, 44],
   ];
-  const check = async () => {
-    const found = (await readColors(page, places)).flat();
+  const check = async (times = 1) => {
+    const larger = places.map(([x, y]): [number, number] => [x * times, y * times]);
+    const found = (await readColors(page, larger)).flat();
     colors.flat().forEach((value, i) => {
       expect(Math.abs(value - (found[i] as number)), found.join()).toBeLessThanOrEqual(2);
     });
@@ -198,6 +199,21 @@ test('a JPG and an AVIF look like their files, and can be edited and exported', 
   const avif = await choose(page, 'photo.avif');
   expect(avif.photo).toMatchObject({ kind: 'image', orientation: 1, make: 'anthotype' });
   await check();
+  // Its decoder only comes now. When the file cannot load, the page says why.
+  const decoder = /web-heic_bg[^?]*\.wasm$/;
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.route(decoder, (route) => route.abort());
+  const { error } = await choose(page, 'photo.heic');
+  expect(error?.code).toBe('DECODER_NOT_LOADED');
+  await page.unroute(decoder);
+  for (let i = 0; i < 2; i++) {
+    const heic = await choose(page, 'photo.heic');
+    expect(heic.photo).toMatchObject({ kind: 'image', orientation: 6, make: 'anthotype' });
+    await check(2);
+  }
+  // Once without success, and once for good.
+  expect(requests.filter((url) => decoder.test(url))).toHaveLength(2);
   const { photo } = await choose(page, 'photo.jpg');
   expect(photo).toMatchObject({ kind: 'image', orientation: 6, warnings: [] });
   await check();

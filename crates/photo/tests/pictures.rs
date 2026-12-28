@@ -4,11 +4,11 @@
 mod common;
 
 use anthotype_engine::Params;
-use anthotype_frame::{ErrorCode, ImageInfo, PhotoFrame, PhotoInfo, SampleData};
+use anthotype_frame::{ErrorCode, PhotoFrame, PhotoInfo, SampleData};
 use anthotype_samples::{
     Alpha, Compression, HEIGHT, Ink, OPACITY, PATCH, PATCHES, Picture, Profile, Sample, Tiff, WIDTH,
 };
-use common::{assert_columns, assert_patches, engine, pixel};
+use common::{assert_columns, assert_patches, engine, info, pixel, render};
 use pollster::block_on;
 
 type Write = fn(&Picture) -> Vec<u8>;
@@ -20,17 +20,6 @@ const FORMATS: [(&str, Write); 3] = [
 
 fn open(file: Vec<u8>) -> PhotoFrame {
     anthotype_photo::open(file).unwrap()
-}
-
-fn info(photo: &PhotoFrame) -> &ImageInfo {
-    let PhotoInfo::Image(info) = &photo.info else {
-        panic!("it is an image");
-    };
-    info
-}
-
-fn render(photo: &PhotoFrame) -> anthotype_engine::Rgba8Image {
-    block_on(engine(photo, Params::default()).read_pixels()).unwrap()
 }
 
 /// The first sample of each patch in the upper row, and the ones after it.
