@@ -1,0 +1,54 @@
+// The service worker of the edit page. vite.config.ts builds it as one file
+// that starts with the list of the files.
+import { OfflineProgram, type Message, type Version } from './program.ts';
+
+declare const __VERSION__: Version;
+
+// TypeScript cannot use the types of a page and of a worker together.
+interface WaitingEvent extends Event {
+  waitUntil(work: Promise<unknown>): void;
+}
+interface WorkerEvents {
+  install: WaitingEvent;
+  activate: WaitingEvent;
+  message: WaitingEvent & MessageEvent<Message>;
+  fetch: WaitingEvent & { request: Request; respondWith(answer: Promise<Response>): void };
+}
+interface WorkerScope {
+  registration: ServiceWorkerRegistration;
+  clients: {
+    matchAll(options: { type: 'window'; includeUncontrolled: true }): Promise<{ url: string }[]>;
+    claim(): Promise<void>;
+  };
+  skipWaiting(): Promise<void>;
+  addEventListener<K extends keyof WorkerEvents>(
+    type: K,
+    listener: (event: WorkerEvents[K]) => void,
+  ): void;
+}
+const scope = self as unknown as WorkerScope;
+
+const program = new OfflineProgram(__VERSION__, {
+  address: location.href,
+  scope: scope.registration.scope,
+  caches,
+  fetch: (address, options) => fetch(address, options),
+  listPages: async () => {
+    const pages = await scope.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return pages.map(({ url }) => url);
+  },
+  // Only the active worker may.
+  claimPages: () => scope.clients.claim().catch((thrown) => console.warn(thrown)),
+  skipWaiting: () => scope.skipWaiting(),
+});
+
+scope.addEventListener('install', (event) => event.waitUntil(program.store()));
+scope.addEventListener('activate', (event) => event.waitUntil(program.start()));
+scope.addEventListener('fetch', (event) => {
+  const answer = program.answer(event.request);
+  if (answer) event.respondWith(answer);
+});
+scope.addEventListener('message', (event) => {
+  const answer = program.reply(event.data);
+  event.waitUntil(answer.then((isDone) => event.ports[0]?.postMessage(isDone)));
+});

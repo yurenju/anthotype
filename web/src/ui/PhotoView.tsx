@@ -1,7 +1,16 @@
 import { CircleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import type { ErrorCode } from '../../../shared/errors.ts';
-import { device, editor, exporter, useCanEdit, useDevice, useEditor, useToast } from '../app.ts';
+import {
+  device,
+  editor,
+  exporter,
+  offline,
+  useCanEdit,
+  useDevice,
+  useEditor,
+  useToast,
+} from '../app.ts';
 import { isCropping } from '../crop-editing.ts';
 import { ERROR_TEXTS } from '../errors.ts';
 import { pullTarget, usePulling } from '../pulling.ts';
@@ -136,7 +145,7 @@ function DeviceAction({ problem, onChoose }: { problem: ErrorCode; onChoose: () 
   const id = useDevice((state) => state.open?.id ?? '');
   const [label, act] = (() => {
     if (problem === 'EDITED_ELSEWHERE') return ['在這裡修', () => device.takeOver(id)] as const;
-    if (problem === 'EDITS_TOO_NEW') return ['重新整理', () => location.reload()] as const;
+    if (problem === 'EDITS_TOO_NEW') return ['重新整理', () => offline.reopenWithUpdate()] as const;
     if (problem === 'DEVICE_FILE_MISSING') return ['選擇 RAW', onChoose] as const;
     return ['再試一次', () => device.open(id)] as const;
   })();

@@ -1,6 +1,6 @@
 import { Check, CircleCheck, Image as ImageIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { device, useDevice } from '../app.ts';
+import { device, useDevice, useOffline } from '../app.ts';
 import { bytesOf, groupPhotos } from '../device/list.ts';
 import type { ListedPhoto } from '../device/records.ts';
 import { describeBytes } from '../library/details.ts';
@@ -98,6 +98,7 @@ function ChooseButton({ canChoose, onChoose }: Omit<Props, 'isDesktop'>) {
 
 function Empty(props: Omit<Props, 'isDesktop'>) {
   const hasProblem = useDevice((state) => state.storageProblem !== null);
+  const isOfflineReady = useOffline((state) => state.files === 'ready');
   if (hasProblem) {
     return (
       <main className={styles.empty}>
@@ -115,7 +116,10 @@ function Empty(props: Omit<Props, 'isDesktop'>) {
   return (
     <main className={styles.empty}>
       <h2>選一張 RAW 開始</h2>
-      <p>照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修。</p>
+      <p>
+        照片和調整會存在這台裝置的瀏覽器裡，下次打開可以接著修{isOfflineReady && '，沒有網路也可以'}
+        。
+      </p>
       <ChooseButton {...props} />
     </main>
   );

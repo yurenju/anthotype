@@ -2,12 +2,13 @@ import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { closeOverlay } from './actions.ts';
-import { device, editor, showToast, soak } from './app.ts';
+import { device, editor, offline, showToast, soak } from './app.ts';
 import { finishWheel } from './crop-editing.ts';
 import { tryDecodeRaw } from './decoder.ts';
 import { browser } from './device/surroundings.ts';
 import { createDiagnostics } from './diagnostics.ts';
 import { type Backend, curveOutputs, Screen } from './engine.ts';
+import { browser as offlineBrowser } from './offline/surroundings.ts';
 import { completeParams } from './params.ts';
 import { App } from './ui/App.tsx';
 import { CrashGuard } from './ui/CrashGuard.tsx';
@@ -17,6 +18,11 @@ editor.connect({
   tryDecodeRaw: (file) => tryDecodeRaw(file),
   curveOutputs,
 });
+
+offline.connect(offlineBrowser);
+// Not later, because then there may be something to lose. Nothing else starts
+// in a page that is about to be loaded again.
+if (await offline.switchToNewVersion()) await new Promise(() => {});
 
 /** For browser tests and `pnpm debug:browser`. */
 const api = {
@@ -37,6 +43,7 @@ const api = {
   readPixels: () => editor.readPixels(),
   simulateDeviceLoss: () => editor.simulateDeviceLoss(),
   runSoak: (durationMs?: number) => soak.start(durationMs),
+  isOfflineReady: () => offline.state.files === 'ready',
   getDiagnostics: () => createDiagnostics(editor.state, soak.store.get().result),
 };
 declare global {
@@ -76,3 +83,5 @@ void device.start({
   },
 });
 await started;
+// It would compete with the engine for the network.
+await offline.prepare();

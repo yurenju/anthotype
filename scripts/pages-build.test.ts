@@ -14,6 +14,8 @@ async function build(...mode: string[]) {
   const result = {
     pages: readdirSync(folder).filter((name) => name.endsWith('.html')),
     start: read('index.html'),
+    manifest: JSON.parse(read('edit.webmanifest')),
+    offline: read('offline.js'),
     code: readdirSync(path.join(folder, 'assets'))
       .filter((name) => name.endsWith('.js'))
       .map((name) => read(`assets/${name}`))
@@ -23,19 +25,38 @@ async function build(...mode: string[]) {
   return result;
 }
 
+/** The page of a photo needs all of this, and it only loads when someone opens one. */
+function checkOffline(offline: string) {
+  const parts = ['decoder.worker', 'save.worker', 'space.worker'].map(
+    (name) => `edit-workers/${name}`,
+  );
+  parts.push(...['web-engine', 'web-decoder', 'web-hash'].map((name) => `assets/${name}_bg`));
+  for (const part of parts) assert.ok(offline.includes(part), `${part} is missing`);
+  // Browsers without modules in service workers could not start it.
+  assert.doesNotMatch(offline, /^import|\bimport\(/m);
+  // The library always comes from the server.
+  assert.doesNotMatch(offline, /assets\/(index|library|importer)-|images\.worker|scan\.worker/);
+}
+
 test('GitHub Pages gets the edit page as its start page, without a way to the library', async () => {
-  const { pages, start, code } = await build('--mode', 'pages');
+  const { pages, start, code, manifest, offline } = await build('--mode', 'pages');
   assert.deepEqual(pages.toSorted(), ['folder-test.html', 'index.html']);
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
   assert.match(code, /選擇 RAW/);
   assert.doesNotMatch(code, /回到圖庫/);
   assert.doesNotMatch(code, /\/api\//);
+  checkOffline(offline);
+  assert.deepEqual([manifest.start_url, manifest.scope], ['./', './']);
 });
 
 test('the Worker gets the library as its start page', async () => {
-  const { pages, start, code } = await build();
+  const { pages, start, code, manifest, offline } = await build();
   assert.deepEqual(pages.toSorted(), ['edit.html', 'folder-test.html', 'index.html']);
   assert.match(start, /\/api\/photos/);
   assert.match(code, /回到圖庫/);
+  checkOffline(offline);
+  assert.deepEqual([manifest.start_url, manifest.scope], ['./edit', './edit']);
+  // The library is not the page that gets installed or stored.
+  assert.doesNotMatch(start, /manifest/);
 });

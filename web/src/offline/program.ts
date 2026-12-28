@@ -1,0 +1,155 @@
+// What runs in the service worker of the edit page, so that the page opens
+// without a network. The events are connected in worker.ts.
+//
+// - Every version of the page has its own cache. A version is only used when
+//   all of its files are there.
+// - A new version is stored while the old one is in use. The browser starts it
+//   when no page uses the old one anymore, and then the old files go.
+// - Everything else, such as the library and the API, is not touched.
+
+/** One build of the edit page. Addresses are relative to the folder of the worker. */
+export interface Version {
+  id: string;
+  /** Where the page can be opened. The first one is where it is loaded from. */
+  pages: string[];
+  /** Files that the page names itself. Without them, it is the page of another version. */
+  named: string[];
+  /** Everything that the page may load. The names change with the content. */
+  files: string[];
+}
+
+/** From the page. The answer is whether it worked. */
+export type Message =
+  /** Store what is missing, and take care of the pages that are open. */
+  | 'prepare'
+  /** Start now instead of waiting, unless another page still needs the old version. */
+  | 'switch';
+
+export interface ProgramSurroundings {
+  /** Where the worker is. */
+  address: string;
+  /** All pages below are pages of this worker. */
+  scope: string;
+  caches: Pick<CacheStorage, 'open' | 'keys' | 'delete' | 'match'>;
+  fetch: (address: string, options?: RequestInit) => Promise<Response>;
+  /** Addresses of all open pages, with those of other workers. */
+  listPages: () => Promise<string[]>;
+  claimPages: () => Promise<void>;
+  skipWaiting: () => Promise<void>;
+}
+
+/** Other pages on the same host may have caches, too. */
+const PREFIX = 'anthotype-edit-';
+/** Some servers say that a file depends on headers. The names are enough. */
+const ANY_HEADERS = { ignoreVary: true };
+
+export class OfflineProgram {
+  readonly #around: ProgramSurroundings;
+  readonly #cache: string;
+  readonly #page: string;
+  readonly #pages: Set<string>;
+  readonly #files: Set<string>;
+  readonly #named: string[];
+
+  constructor(version: Version, around: ProgramSurroundings) {
+    const locate = (file: string) => new URL(file, around.address).href;
+    this.#around = around;
+    this.#cache = PREFIX + version.id;
+    this.#page = locate(version.pages[0] ?? '');
+    this.#pages = new Set(version.pages.map(locate));
+    this.#files = new Set(version.files.map(locate));
+    this.#named = version.named;
+  }
+
+  /** Stores what is missing. Throws when something could not be stored. */
+  async store(): Promise<void> {
+    const cache = await this.#around.caches.open(this.#cache);
+    await Promise.all(
+      [this.#page, ...this.#files].map(async (address) => {
+        if (await cache.match(address, ANY_HEADERS)) return;
+        await cache.put(address, await this.#load(address));
+      }),
+    );
+  }
+
+  async #load(address: string): Promise<Response> {
+    const { caches, fetch } = this.#around;
+    if (this.#files.has(address)) {
+      // The large ones rarely change, and the version before may have them.
+      const known = await caches.match(address, ANY_HEADERS);
+      return known ?? this.#check(address, await fetch(address));
+    }
+    const page = this.#check(address, await fetch(address, { cache: 'no-store' }));
+    const text = await page.clone().text();
+    if (this.#named.every((file) => text.includes(file))) return page;
+    throw new Error('the page belongs to another version');
+  }
+
+  #check(address: string, response: Response): Response {
+    // Browsers refuse to open a page with an answer from somewhere else.
+    if (response.ok && !response.redirected) return response;
+    throw new Error(`${address} answered with ${response.status}`);
+  }
+
+  async #isComplete(): Promise<boolean> {
+    const cache = await this.#around.caches.open(this.#cache);
+    const found = await Promise.all(
+      [this.#page, ...this.#files].map((address) => cache.match(address, ANY_HEADERS)),
+    );
+    return found.every(Boolean);
+  }
+
+  /** Nothing uses the older versions anymore. */
+  async start(): Promise<void> {
+    const { caches, claimPages } = this.#around;
+    const names = await caches.keys();
+    const old = names.filter((name) => name.startsWith(PREFIX) && name !== this.#cache);
+    await Promise.all(old.map((name) => caches.delete(name)));
+    // The first page was opened without this worker. From now on it loads the
+    // rest of its files from here.
+    await claimPages();
+  }
+
+  /** Null leaves the request to the browser. */
+  answer({
+    url,
+    method,
+    mode,
+  }: Pick<Request, 'url' | 'method' | 'mode'>): Promise<Response> | null {
+    if (method !== 'GET') return null;
+    const { origin, pathname } = new URL(url);
+    const address = origin + pathname;
+    if (mode === 'navigate') return this.#pages.has(address) ? this.#read(this.#page, url) : null;
+    return this.#files.has(address) ? this.#read(address, url) : null;
+  }
+
+  async #read(address: string, url: string): Promise<Response> {
+    const { caches, fetch } = this.#around;
+    const cache = await caches.open(this.#cache);
+    // The browser or someone may have cleared it.
+    return (await cache.match(address, ANY_HEADERS)) ?? fetch(url);
+  }
+
+  async reply(message: Message): Promise<boolean> {
+    switch (message) {
+      case 'prepare':
+        await this.#around.claimPages();
+        if (await this.#isComplete()) return true;
+        try {
+          await this.store();
+          return true;
+        } catch (thrown) {
+          console.warn(thrown);
+          return false;
+        }
+      case 'switch': {
+        const pages = await this.#around.listPages();
+        const mine = pages.filter((page) => page.startsWith(this.#around.scope));
+        // The one that asks has only just been opened.
+        if (mine.length > 1) return false;
+        await this.#around.skipWaiting();
+        return true;
+      }
+    }
+  }
+}

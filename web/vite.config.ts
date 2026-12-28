@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { offlineEditPage } from './offline-build.ts';
 
 function commit(): string {
   try {
@@ -36,13 +37,19 @@ export default defineConfig(({ mode }) => {
       __COMMIT__: JSON.stringify(commit()),
       __HAS_LIBRARY__: JSON.stringify(!isPages),
     },
-    plugins: isPages ? [editPageFirst()] : [],
+    // It has to see the page before that is renamed.
+    plugins: [offlineEditPage(isPages), ...(isPages ? [editPageFirst()] : [])],
     build: {
       target: 'es2023',
       rolldownOptions: {
         input: pages.map((page) => fileURLToPath(new URL(page, import.meta.url))),
       },
     },
-    worker: { format: 'es' },
+    worker: {
+      format: 'es',
+      // A service worker only takes care of the workers whose own address starts
+      // with its scope, which is `./edit`, see src/offline/surroundings.ts.
+      rolldownOptions: { output: { entryFileNames: 'edit-workers/[name]-[hash].js' } },
+    },
   };
 });

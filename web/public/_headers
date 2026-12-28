@@ -11,3 +11,5 @@
 # Their names change with their content, so nobody has to ask for them again.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+/edit-workers/*
+  Cache-Control: public, max-age=31536000, immutable

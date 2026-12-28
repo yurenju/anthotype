@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { FakeBrowser, FakeCache, type Page, settle } from './testing/browser.ts';
+
+beforeEach((t) => {
+  if ('mock' in t) t.mock.method(console, 'warn', () => {});
+});
+
+const filesOf = (page: Page) => page.offline.state.files;
+
+test('after the first visit, the page opens and loads its files without a network', async () => {
+  const browser = new FakeBrowser();
+  const first = await browser.open();
+  assert.equal(filesOf(first), 'ready');
+  browser.host.isOffline = true;
+  // The page that is open did not have the decoder yet.
+  assert.equal(await first.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
+
+  await browser.close(first);
+  for (const address of ['edit', 'edit?backend=webgl2', 'edit.html']) {
+    const page = await browser.open(address);
+    assert.match(page.text, /^page 1/);
+    assert.equal(await page.load('assets/engine.wasm'), 'content of assets/engine.wasm');
+    assert.equal(filesOf(page), 'ready');
+  }
+});
+
+test('the page only says that it works offline when every file is stored', async () => {
+  const browser = new FakeBrowser();
+  browser.host.files.delete('assets/engine.wasm');
+  const page = await browser.open();
+  assert.equal(filesOf(page), 'unavailable');
+
+  // The next time that there is a network, it tries again.
+  browser.host.deploy('1');
+  page.online();
+  assert.equal(filesOf(page), 'preparing');
+  await settle();
+  assert.equal(filesOf(page), 'ready');
+});
+
+test('without room or in a browser that cannot do it, the page says so', async () => {
+  const full = new FakeBrowser();
+  full.isFull = true;
+  assert.equal(filesOf(await full.open()), 'unavailable');
+  const old = new FakeBrowser();
+  old.isOld = true;
+  assert.equal(filesOf(await old.open()), 'unavailable');
+});
+
+test('files that someone has cleared are stored again', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  browser.caches.clear();
+  const page = await browser.open();
+  assert.match(page.text, /^page 1/);
+  assert.equal(filesOf(page), 'ready');
+  browser.host.isOffline = true;
+  assert.match((await browser.reload(page)).text, /^page 1/);
+});
+
+test('files that are cleared after a new version was published come from that one', async () => {
+  const browser = new FakeBrowser();
+  const page = await browser.open();
+  browser.caches.clear();
+  browser.host.deploy('2');
+  const next = await browser.reload(page);
+  // The server has no files of version 1 anymore, but the next visit has all of 2.
+  assert.equal(filesOf(next), 'ready');
+  await browser.close(next);
+  browser.host.isOffline = true;
+  assert.match((await browser.open()).text, /^page 2/);
+});
+
+test('a new version waits until the page is opened again', async () => {
+  const browser = new FakeBrowser();
+  await browser.close(await browser.open());
+  browser.host.deploy('2');
+  browser.host.requests = [];
+  const page = await browser.open();
+  // Shows what it has, and loads the new version in the background.
+  assert.match(page.text, /^page 1/);
+  assert.deepEqual(browser.cacheNames, ['anthotype-edit-1', 'anthotype-edit-2']);
+  assert.equal(await page.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
+  assert.equal(page.reloads, 0);
+  // What did not change is not loaded again.
+  assert.ok(!browser.host.requests.includes('assets/engine.wasm'));
+
+  await browser.close(page);
+  assert.deepEqual(browser.cacheNames, ['anthotype-edit-2']);
+  browser.host.isOffline = true;
+  const next = await browser.open();
+  assert.match(next.text, /^page 2/);
+  assert.equal(await next.load('assets/decoder-2.js'), 'content of assets/decoder-2.js');
+});
+
+test('a reload also brings the new version, but not while another tab has the old one', async () => {
+  const browser = new FakeBrowser();
+  let page = await browser.open();
+  const other = await browser.open();
+  browser.host.deploy('2');
+  page = await browser.reload(page);
+  page = await browser.reload(page);
+  assert.match(page.text, /^page 1/);
+  assert.equal(page.reloads, 0);
+  assert.equal(await other.load('assets/decoder-1.js'), 'content of assets/decoder-1.js');
+
+  await browser.close(other);
+  page = await browser.reload(page);
+  assert.equal(page.reloads, 1);
+  page = await browser.reload(page);
+  assert.match(page.text, /^page 2/);
+  assert.equal(page.reloads, 0);
+  assert.deepEqual(browser.cacheNames, ['anthotype-edit-2']);
+});
+
+test('a page of another version is not stored', async () => {
+  const browser = new FakeBrowser();
+  // In the middle of a deployment, the server still has the old page.
+  browser.host.files.set('edit', 'page 0: assets/edit-0.js');
+  const page = await browser.open();
+  assert.equal(filesOf(page), 'unavailable');
+  assert.equal(browser.active, null);
+});
+
+test('someone who needs the new version gets it, or at least a reload', async () => {
+  const browser = new FakeBrowser();
+  const page = await browser.open();
+  browser.host.deploy('2');
+  await page.offline.reopenWithUpdate();
+  assert.equal(page.reloads, 1);
+  const switched = await browser.reload(page);
+  assert.match((await browser.reload(switched)).text, /^page 2/);
+
+  browser.host.isOffline = true;
+  const last = await browser.open();
+  await last.offline.reopenWithUpdate();
+  assert.equal(last.reloads, 1);
+});
+
+test('the library, the API and caches of other pages are left alone', async () => {
+  const browser = new FakeBrowser();
+  const other = 'something-else';
+  browser.caches.set(other, new FakeCache());
+  const page = await browser.open();
+  const program = browser.active?.program;
+  const ask = (url: string, method = 'GET', mode: RequestMode = 'cors') =>
+    program?.answer({ url, method, mode });
+  assert.equal(ask('https://photos.test/api/photos'), null);
+  assert.equal(ask('https://photos.test/', 'GET', 'navigate'), null);
+  assert.equal(ask('https://photos.test/licenses.txt', 'GET', 'navigate'), null);
+  assert.equal(ask('https://photos.test/edit', 'HEAD'), null);
+  assert.equal(ask('https://elsewhere.test/assets/engine.wasm'), null);
+
+  browser.host.deploy('2');
+  await browser.close(await browser.reload(page));
+  assert.deepEqual(browser.cacheNames, [other, 'anthotype-edit-2']);
+  // The library is new at once, and does not keep the edit page on the old version.
+  assert.equal((await browser.open('')).text, 'library');
+});
+
+test('it can be installed once the browser offers it, and until it is', async () => {
+  const page = await new FakeBrowser().open();
+  assert.equal(page.offline.state.canInstall, false);
+  let asked = 0;
+  const offer = () =>
+    page.makeInstallable(async () => {
+      asked++;
+    });
+  offer();
+  assert.equal(page.offline.state.canInstall, true);
+  await page.offline.install();
+  // The same offer cannot be used twice.
+  assert.deepEqual([asked, page.offline.state.canInstall], [1, false]);
+  offer();
+  page.installed();
+  assert.equal(page.offline.state.canInstall, false);
+});
