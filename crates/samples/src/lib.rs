@@ -14,7 +14,8 @@ use dng::Value;
 pub use picture::{Alpha, Ink, OPACITY, Picture, Profile};
 pub use random::Random;
 pub use special::{
-    animated_png, animated_webp, crc, deep_png, deep_tiff, png_chunk, png_of, tiff_with_sensor,
+    animated_png, animated_webp, crc, deep_png, deep_tiff, lossy_webp, png_chunk, png_of,
+    tiff_with_sensor,
 };
 pub use tiff::{Compression, Tiff};
 

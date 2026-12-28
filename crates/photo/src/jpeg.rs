@@ -1,4 +1,4 @@
-use crate::pixels::{Picture, check_size, corrupt, read_exif, zeros};
+use crate::pixels::{Picture, check_size, corrupt, is_cmyk, read_exif, zeros};
 use crate::profile::image_color;
 use crate::{STAGE, not_yet};
 use anthotype_frame::{Error, ErrorCode, PhotoFrame, Result};
@@ -68,9 +68,7 @@ fn decode_as(file: &[u8]) -> std::result::Result<PhotoFrame, Problem> {
     decoder.set_options(options.set_strict_mode(true));
     let input = decoder.input_colorspace();
     if matches!(input, Some(ColorSpace::CMYK | ColorSpace::YCCK)) {
-        let message = "the picture is in CMYK, the colors of printers";
-        let error = Error::new(ErrorCode::ImageColorsUnsupported, STAGE, message);
-        return Err(Problem::Final(error));
+        return Err(Problem::Final(is_cmyk()));
     }
     let (width, height) = decoder.dimensions().unwrap_or_default();
     let (width, height) = (width as u32, height as u32);

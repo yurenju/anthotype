@@ -44,7 +44,7 @@ fn a_damaged_file_has_no_shot() {
     let file = picture().to_avif();
     for length in 0..file.len() {
         let shot = read_avif(&file[..length]).unwrap();
-        assert!(length > file.len() - 100 || shot.make.is_none(), "{length}");
+        assert!(shot.make.is_none(), "{length}");
     }
 }
 

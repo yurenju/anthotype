@@ -2,12 +2,12 @@
 //! here instead of with the crate `tiff`: that one mixes up additional channels, and
 //! fails for some tiles with LZW.
 
+use crate::not_yet;
 use crate::pixels::{
-    Alpha, MAX_BYTES, Picture, Sample, check_size, corrupt, keep_rgb, too_large, zeros,
+    Alpha, MAX_BYTES, Picture, Sample, check_size, corrupt, is_cmyk, keep_rgb, too_large, zeros,
 };
 use crate::profile::image_color;
-use crate::{STAGE, not_yet};
-use anthotype_frame::{Error, ErrorCode, PhotoFrame, Result};
+use anthotype_frame::{PhotoFrame, Result};
 use anthotype_raw::Directory;
 use flate2::read::ZlibDecoder;
 use std::io::Read;
@@ -19,6 +19,8 @@ const HEIGHT: u16 = 257;
 const BITS_PER_SAMPLE: u16 = 258;
 const COMPRESSION: u16 = 259;
 const PHOTOMETRIC: u16 = 262;
+const FILL_ORDER: u16 = 266;
+const MAKE: u16 = 271;
 const STRIP_OFFSETS: u16 = 273;
 const SAMPLES_PER_PIXEL: u16 = 277;
 const ROWS_PER_STRIP: u16 = 278;
@@ -51,8 +53,7 @@ const LINEAR_RAW: u32 = 34_892;
 /// Whether the main content is a finished picture, not a RAW. The make does not
 /// tell: scanners and editors write the ones of cameras.
 pub fn is_picture(file: &[u8]) -> bool {
-    // Phase One has a mark of its own in front of the directory.
-    if matches!(file.get(8..12), Some(b"IIII" | b"MMMM")) {
+    if is_phase_one(file) {
         return false;
     }
     let Some(first) = Directory::first(file) else {
@@ -63,13 +64,40 @@ pub fn is_picture(file: &[u8]) -> bool {
             || directory.entry(CFA_PATTERN).is_some()
             || directory.entry(DNG_VERSION).is_some()
     };
+    // One of several pages is a picture as well. A smaller version is not, and
+    // neither is a mask.
+    const SMALLER_OR_MASK: u32 = 1 | 4;
     // Cameras often start with a small picture and keep the sensor data in here.
     let inner = first.numbers(SUB_DIRECTORIES);
     let mut inner = inner.iter().filter_map(|at| first.at(*at as usize));
-    first.number(NEW_SUBFILE_TYPE).unwrap_or(0) == 0
+    first.number(NEW_SUBFILE_TYPE).unwrap_or(0) & SMALLER_OR_MASK == 0
         && first.number(PHOTOMETRIC).is_some_and(|v| v <= LAST_PICTURE)
         && !is_raw(&first)
         && !inner.any(|directory| is_raw(&directory))
+        && !is_camera_thumbnail(&first, file.len())
+}
+
+/// The first Canon EOS-1D models only say in their own notes where the sensor data
+/// is. What gives them away is a small picture in a file that is much larger.
+fn is_camera_thumbnail(first: &Directory, file_length: usize) -> bool {
+    const LARGEST: u64 = 1_000_000;
+    let size = |tag| u64::from(first.number(tag).unwrap_or(0));
+    let pixels = size(WIDTH).saturating_mul(size(HEIGHT));
+    // Three samples with 16 bits, and a lot of room for profiles and previews.
+    let most = pixels.saturating_mul(6 * 4) + 500_000;
+    first.entry(MAKE).is_some() && pixels < LARGEST && file_length as u64 > most
+}
+
+/// Whether it starts like a TIFF, or a RAW with that form, and ends before the
+/// directory. Many programs write that last, so a part of the file has none.
+pub fn has_no_directory(file: &[u8]) -> bool {
+    let is_tiff = file.starts_with(b"II*\0") || file.starts_with(b"MM\0*");
+    is_tiff && !is_phase_one(file) && Directory::first(file).is_none()
+}
+
+/// They have a mark of their own in front of the directory.
+fn is_phase_one(file: &[u8]) -> bool {
+    matches!(file.get(8..12), Some(b"IIII" | b"MMMM"))
 }
 
 enum Colors {
@@ -154,6 +182,9 @@ fn read_header(directory: &Directory) -> Result<Header> {
         let message = format!("TIFF with {bits}-bit samples that are not whole numbers");
         return Err(not_yet(&message));
     }
+    if number(FILL_ORDER, 1) != 1 {
+        return Err(not_yet("TIFF with the bits of each byte turned around"));
+    }
     let compression = match number(COMPRESSION, 1) {
         1 => Compression::None,
         5 => Compression::Lzw,
@@ -162,19 +193,12 @@ fn read_header(directory: &Directory) -> Result<Header> {
         7 => return Err(not_yet("TIFF with JPEG compression")),
         other => return Err(not_yet(&format!("TIFF with compression {other}"))),
     };
-    let (colors, needed) = match number(PHOTOMETRIC, BLACK_IS_ZERO) {
+    let (colors, needed) = match number(PHOTOMETRIC, u32::MAX) {
         WHITE_IS_ZERO => (Colors::InvertedGray, 1),
         BLACK_IS_ZERO => (Colors::Gray, 1),
         RGB => (Colors::Rgb, 3),
         PALETTE => (Colors::Palette(read_palette(directory, bits)?), 1),
-        CMYK => {
-            let message = "the picture is in CMYK, the colors of printers";
-            return Err(Error::new(
-                ErrorCode::ImageColorsUnsupported,
-                STAGE,
-                message,
-            ));
-        }
+        CMYK => return Err(is_cmyk()),
         6 => return Err(not_yet("TIFF in YCbCr")),
         8..=10 => return Err(not_yet("TIFF in Lab")),
         other => return Err(not_yet(&format!("TIFF with colors of kind {other}"))),
@@ -210,7 +234,9 @@ fn read_header(directory: &Directory) -> Result<Header> {
         is_planar: channels > 1 && number(PLANAR, 1) == 2,
         is_little: directory.is_little(),
         compression,
-        has_differences: number(PREDICTOR, 1) == 2,
+        // Belongs to these two. Other programs ignore it elsewhere.
+        has_differences: number(PREDICTOR, 1) == 2
+            && matches!(compression, Compression::Lzw | Compression::Deflate),
         pieces: read_pieces(directory, width as usize, height as usize)?,
     })
 }
@@ -265,7 +291,8 @@ fn read_samples<S: Sample>(file: &[u8], header: &Header) -> Result<Vec<S>> {
     } else {
         (1, header.channels)
     };
-    if pieces.offsets.len() < planes * per_plane {
+    let needed = planes.checked_mul(per_plane);
+    if needed.is_none_or(|needed| pieces.offsets.len() < needed) {
         return Err(corrupt("some pieces are missing"));
     }
     let row_length = |columns: usize| {

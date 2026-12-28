@@ -91,8 +91,9 @@ impl Writer {
         let entries = directory.entries().filter_map(|entry| {
             let is_other = [EXIF, PLACE].contains(&entry.tag) || NOT_COPIED.contains(&entry.tag);
             let value = entry.value().filter(|_| !is_other)?;
+            let value = (value.len() <= MAX_VALUE).then_some(value)?;
             left = left.checked_sub(value.len() + 12)?;
-            (value.len() <= MAX_VALUE).then_some((entry, value))
+            Some((entry, value))
         });
         let entries: Vec<_> = entries.collect();
 

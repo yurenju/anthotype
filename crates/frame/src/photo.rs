@@ -64,6 +64,18 @@ impl Transfer {
         f: 0.0,
     };
 
+    pub const fn power(gamma: f64) -> Self {
+        Self::Formula {
+            gamma,
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
     pub fn at(&self, x: f64) -> f64 {
         let light = match self {
             Self::Formula {

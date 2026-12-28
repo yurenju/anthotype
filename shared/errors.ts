@@ -12,6 +12,8 @@ export type ErrorCode =
   /** A picture in colors for printing. */
   | 'IMAGE_COLORS_UNSUPPORTED'
   | 'IMAGE_CORRUPT'
+  /** The browser decodes this format, and could not. It does not say why. */
+  | 'IMAGE_NOT_DECODED'
   | 'GPU_UNAVAILABLE'
   | 'GPU_DEVICE_LOST'
   | 'GPU_OUT_OF_MEMORY'

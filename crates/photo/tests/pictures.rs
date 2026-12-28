@@ -197,6 +197,7 @@ fn other_channels_of_a_tiff_do_not_matter() {
         (true, [WIDTH, 10]),
     ] {
         let tiff = Tiff {
+            compression: Compression::Deflate,
             predictor,
             piece,
             ..Default::default()
@@ -245,6 +246,10 @@ fn every_way_to_store_a_tiff() {
                             piece,
                             planar,
                         };
+                        // Has no meaning for the others.
+                        if predictor && !matches!(compression, Lzw | Deflate) {
+                            continue;
+                        }
                         let photo = anthotype_photo::open(picture.to_tiff_with(&tiff, Vec::new()));
                         let photo = photo.unwrap_or_else(|e| panic!("{tiff:?}: {e}"));
                         assert!(photo == plain, "{tiff:?}, {} bits", picture.bits);
@@ -491,6 +496,17 @@ fn only_the_first_picture_of_an_animation() {
     assert_eq!(open(anthotype_samples::animated_webp()), plain);
     let pages = Picture::default().to_tiff();
     assert_eq!(open(two_pages(pages, other.to_tiff())), plain);
+    // Marked as one of several pages.
+    let page = Picture::default().to_tiff_with(&Tiff::default(), vec![(254, vec![2])]);
+    assert_eq!(open(two_pages(page, other.to_tiff())), plain);
+}
+
+#[test]
+fn a_webp_with_losses() {
+    let plain = open(anthotype_samples::lossy_webp(None));
+    assert_patches(&render(&plain), "lossy", |rgb| rgb, |x, y| (x, y));
+    // Says that it has a profile, opacity, EXIF and XMP, and has none of them.
+    assert_eq!(open(anthotype_samples::lossy_webp(Some(0x3c))), plain);
 }
 
 /// Puts the second file behind the first, and its directory after the other one.
@@ -541,6 +557,23 @@ fn raw_files_with_the_form_of_a_tiff_stay_raw() {
     }
 }
 
+/// The first EOS-1D: an ordinary small picture, and a lot of data that only the
+/// notes of the camera explain.
+#[test]
+fn a_small_picture_in_a_large_file_of_a_camera_is_not_the_photo() {
+    let with_rest = |shot| {
+        let picture = Picture {
+            shot,
+            ..Default::default()
+        };
+        [picture.to_tiff(), vec![0; 1_000_000]].concat()
+    };
+    let error = anthotype_photo::open(with_rest(true)).unwrap_err();
+    assert!(format!("{:?}", error.code).starts_with("Raw"), "{error}");
+    // Without the name of a camera, it is something of an editor.
+    assert!(matches!(open(with_rest(false)).info, PhotoInfo::Image(_)));
+}
+
 fn error(file: Vec<u8>) -> ErrorCode {
     anthotype_photo::open(file).unwrap_err().code
 }
@@ -564,6 +597,7 @@ fn tiff_files_that_cannot_be_edited() {
         ("Lab", with(262, 8), ImageUnsupported),
         ("JPEG inside", with(259, 7), ImageUnsupported),
         ("fax", with(259, 4), ImageUnsupported),
+        ("bits turned around", with(266, 2), ImageUnsupported),
         ("BigTIFF", b"II+\0\x08\0\0\0".to_vec(), ImageUnsupported),
         ("too few channels", with(277, 1), ImageCorrupt),
         ("no width", with(256, 0), ImageCorrupt),
@@ -581,6 +615,9 @@ fn damaged_files_are_not_shown_in_part() {
             assert_eq!(code, ErrorCode::ImageCorrupt, "{format}, {length} bytes");
         }
     }
+    // The directory comes last in many files.
+    let cut = [&b"II*\0"[..], &100_000_u32.to_le_bytes(), &[7; 1000]].concat();
+    assert_eq!(error(cut), ErrorCode::ImageCorrupt);
     for compression in [Compression::Lzw, Compression::Deflate] {
         let tiff = Tiff {
             compression,

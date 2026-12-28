@@ -82,6 +82,29 @@ pub fn animated_png() -> Vec<u8> {
     file
 }
 
+/// `PATCHES` with losses, made once by Pillow 13 with `quality=100, method=6`,
+/// because the encoder for tests only writes without. With `flags`, it gets the
+/// header that names other parts, which are not there.
+pub fn lossy_webp(flags: Option<u8>) -> Vec<u8> {
+    let file = include_bytes!("patches.webp");
+    let Some(flags) = flags else {
+        return file.to_vec();
+    };
+    let size = |v: u32| (v - 1).to_le_bytes();
+    let [w, h] = [size(WIDTH), size(HEIGHT)];
+    let header = [flags, 0, 0, 0, w[0], w[1], w[2], h[0], h[1], h[2]];
+    let length = file.len() as u32 - 8 + 18;
+    [
+        b"RIFF",
+        &length.to_le_bytes()[..],
+        b"WEBPVP8X",
+        &(header.len() as u32).to_le_bytes(),
+        &header,
+        &file[12..],
+    ]
+    .concat()
+}
+
 /// `PATCHES`, and then the same with other colors.
 pub fn animated_webp() -> Vec<u8> {
     let chunk = |name: &[u8; 4], data: &[u8]| {

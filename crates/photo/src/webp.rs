@@ -4,6 +4,7 @@ use crate::pixels::{
 use crate::profile::image_color;
 use anthotype_frame::{Error, PhotoFrame, Result};
 use image_webp::{DecodingError, WebPDecoder};
+use std::borrow::Cow;
 use std::io::Cursor;
 
 fn map_error(error: DecodingError) -> Error {
@@ -15,7 +16,42 @@ fn map_error(error: DecodingError) -> Error {
     }
 }
 
+/// The header of the longer form says which parts there are. Some programs remove a
+/// part and leave the header, which the decoder takes for a damaged file.
+fn with_true_header(file: &[u8]) -> Cow<'_, [u8]> {
+    const FLAGS: usize = 20;
+    let has_header = file.get(12..16) == Some(b"VP8X");
+    let Some(flags) = file.get(FLAGS).filter(|_| has_header) else {
+        return Cow::Borrowed(file);
+    };
+    let mut missing = 0x20 | 0x10 | 0x08 | 0x04;
+    let mut at = 12_usize;
+    while let Some([name @ .., a, b, c, d]) = file.get(at..).and_then(|v| v.first_chunk::<8>()) {
+        missing &= !match name {
+            b"ICCP" => 0x20,
+            // The lossless form and animations have the opacity inside.
+            b"ALPH" | b"VP8L" | b"ANMF" => 0x10,
+            b"EXIF" => 0x08,
+            b"XMP " => 0x04,
+            _ => 0,
+        };
+        let length = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+        let next = length
+            .checked_next_multiple_of(2)
+            .and_then(|v| v.checked_add(at + 8));
+        let Some(next) = next else { break };
+        at = next;
+    }
+    if flags & missing == 0 {
+        return Cow::Borrowed(file);
+    }
+    let mut file = file.to_vec();
+    file[FLAGS] &= !missing;
+    Cow::Owned(file)
+}
+
 pub fn decode(file: &[u8]) -> Result<PhotoFrame> {
+    let file = &*with_true_header(file);
     let mut decoder = WebPDecoder::new(Cursor::new(file)).map_err(map_error)?;
     // For the parts besides the picture, which cannot be longer than the file.
     decoder.set_memory_limit(file.len());

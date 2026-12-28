@@ -17,6 +17,11 @@ pub fn corrupt(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::ImageCorrupt, STAGE, message)
 }
 
+pub fn is_cmyk() -> Error {
+    let message = "the picture is in CMYK, the colors of printers";
+    Error::new(ErrorCode::ImageColorsUnsupported, STAGE, message)
+}
+
 pub fn too_large(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::ImageTooLarge, STAGE, message)
 }

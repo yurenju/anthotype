@@ -10,7 +10,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
   IMAGE_UNSUPPORTED: {
     title: '還不能修這種圖檔',
-    text: '目前可以修 RAW、JPG、PNG、WebP、AVIF，以及 8 或 16 位元的 RGB 或灰階 TIFF。',
+    text: '目前可以修 RAW，以及大部分的 JPG、TIFF、PNG、WebP 和 AVIF。',
   },
   IMAGE_COLORS_UNSUPPORTED: {
     title: '不能修 CMYK 的照片',
@@ -19,6 +19,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   IMAGE_CORRUPT: {
     title: '讀不出照片',
     text: '檔案內容損壞。請重新複製一份，或選別的照片。',
+  },
+  IMAGE_NOT_DECODED: {
+    title: '瀏覽器打不開這張照片',
+    text: '這個瀏覽器可能不支援 AVIF，或檔案損壞了。請換一個瀏覽器，或重新複製檔案。',
   },
   IMAGE_TOO_LARGE: {
     title: '照片太大',

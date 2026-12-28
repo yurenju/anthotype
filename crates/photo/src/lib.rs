@@ -35,6 +35,9 @@ pub fn open(file: Vec<u8>) -> Result<PhotoFrame> {
             Err(Error::new(ErrorCode::ImageUnsupported, STAGE, message))
         }
         Some(other) => Err(not_yet(other.name())),
+        None if tiff::has_no_directory(&file) => {
+            Err(pixels::corrupt("the file ends before its directory"))
+        }
         None => anthotype_raw::decode(file).map(PhotoFrame::from),
     }
 }

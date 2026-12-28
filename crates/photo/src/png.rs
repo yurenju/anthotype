@@ -104,18 +104,6 @@ fn put<S: Sample>(out: &mut [S], pixel: &[u8], is_gray: bool) {
     });
 }
 
-fn power(gamma: f64) -> Transfer {
-    Transfer::Formula {
-        gamma,
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 0.0,
-        e: 0.0,
-        f: 0.0,
-    }
-}
-
 /// There are four ways to say what the numbers mean. The order is the one of the
 /// PNG specification, third edition.
 fn color_of(info: &Info, is_gray: bool, file: &[u8], warnings: &mut Vec<String>) -> ImageColor {
@@ -152,7 +140,13 @@ fn color_of(info: &Info, is_gray: bool, file: &[u8], warnings: &mut Vec<String>)
         }
         None => (color::SRGB_PRIMARIES, D65),
     };
-    named_color("from gAMA and cHRM", power(1.0 / gamma), &primaries, white).unwrap_or_else(|| {
+    named_color(
+        "from gAMA and cHRM",
+        Transfer::power(1.0 / gamma),
+        &primaries,
+        white,
+    )
+    .unwrap_or_else(|| {
         warnings.push("color description not used: it is damaged".to_owned());
         ImageColor::srgb()
     })
@@ -190,9 +184,9 @@ fn coded_color(primaries: u8, transfer: u8) -> Option<ImageColor> {
             e: 0.0,
             f: 0.0,
         },
-        4 => power(2.2),
-        5 => power(2.8),
-        8 => power(1.0),
+        4 => Transfer::power(2.2),
+        5 => Transfer::power(2.8),
+        8 => Transfer::power(1.0),
         13 => Transfer::SRGB,
         _ => return None,
     };
