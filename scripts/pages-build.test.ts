@@ -43,7 +43,7 @@ test('GitHub Pages gets the edit page as its start page, without a way to the li
   assert.deepEqual(pages.toSorted(), ['folder-test.html', 'index.html']);
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
-  assert.match(code, /選擇 RAW/);
+  assert.match(code, /選一張照片開始/);
   assert.doesNotMatch(code, /回到圖庫/);
   assert.doesNotMatch(code, /\/api\//);
   checkOffline(offline);

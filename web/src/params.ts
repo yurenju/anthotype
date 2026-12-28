@@ -134,7 +134,13 @@ export interface Params {
   version: 1;
   /** Stops. */
   exposure: number;
-  whiteBalance: { mode: 'asShot' } | { mode: 'custom'; temperature: number; tint: number };
+  /**
+   * `custom` is in kelvin and only for RAW. `relative` is from -100 to 100 and only
+   * for images. The engine refuses the other one.
+   */
+  whiteBalance:
+    | { mode: 'asShot' }
+    | { mode: 'custom' | 'relative'; temperature: number; tint: number };
   // From -100 to 100. The engine takes a missing one as 0.
   contrast: number;
   highlights: number;
@@ -159,6 +165,9 @@ export interface Params {
   crop: Crop | null;
 }
 
+/** An image is a file whose colors are settled, such as a JPEG. */
+export type PhotoKind = 'raw' | 'image';
+
 /** Color of the light in a photo. */
 export interface Light {
   temperature: number;
@@ -171,14 +180,22 @@ export const usableLight = ({ temperature, tint }: Light): Light => ({
   tint: clamp(tint, -150, 150),
 });
 
+/** Where the white balance of a photo starts. Images have no light, so it is 0. */
+export interface AsShot extends Light {
+  kind: PhotoKind;
+}
+
 /**
  * Where the white balance sliders start. The light of a shot, such as a
  * candle, can be outside of what the engine accepts as a parameter.
  */
-export const customLight = (params: Params, asShot: Light): Light =>
-  params.whiteBalance.mode === 'custom'
-    ? { temperature: params.whiteBalance.temperature, tint: params.whiteBalance.tint }
-    : usableLight(asShot);
+export function customLight({ whiteBalance }: Params, asShot: AsShot): Light {
+  if (whiteBalance.mode !== 'asShot') {
+    return { temperature: whiteBalance.temperature, tint: whiteBalance.tint };
+  }
+  const { kind, temperature, tint } = asShot;
+  return kind === 'raw' ? usableLight(asShot) : { temperature, tint };
+}
 
 /** With every field, always in the same order. */
 export const completeMix = (mix: { [color in MixColor]?: Partial<ColorEdit> } = {}): ColorMix => {
@@ -246,6 +263,10 @@ export const defaultParams = (): Params => ({
   crop: null,
 });
 
+/** Those of a photo that was just opened. An image looks like its file. */
+export const initialParams = (kind: PhotoKind): Params =>
+  kind === 'raw' ? defaultParams() : { ...defaultParams(), sharpen: 0 };
+
 const WHOLE: Frame = { x: 0.5, y: 0.5, width: 1, height: 1 };
 /** What the engine takes for missing fields of a crop. */
 export const DEFAULT_CROP: Crop = {
@@ -282,9 +303,13 @@ export const completeParams = (params: PartialParams): Params => {
     sharpen: 0,
     ...params,
     whiteBalance:
-      whiteBalance.mode === 'custom'
-        ? { mode: 'custom', temperature: whiteBalance.temperature, tint: whiteBalance.tint }
-        : { mode: 'asShot' },
+      whiteBalance.mode === 'asShot'
+        ? { mode: 'asShot' }
+        : {
+            mode: whiteBalance.mode,
+            temperature: whiteBalance.temperature,
+            tint: whiteBalance.tint,
+          },
     colorMix: completeMix(params.colorMix),
     curve: { ...defaults.curve, ...params.curve },
     masks: (params.masks ?? []).map(completeMask),
@@ -306,7 +331,11 @@ const example = () => ({
   crop: DEFAULT_CROP,
 });
 // As objects, so that the compiler misses a new one.
-const MODES: Record<Params['whiteBalance']['mode'], true> = { asShot: true, custom: true };
+const MODES: Record<Params['whiteBalance']['mode'], true> = {
+  asShot: true,
+  custom: true,
+  relative: true,
+};
 const RATIOS: Record<Crop['ratio'], true> = {
   ...{ original: true, free: true },
   ...{ '1:1': true, '5:4': true, '4:3': true, '3:2': true, '16:9': true },
@@ -362,6 +391,6 @@ export function knowsParams(params: unknown): params is PartialParams {
   );
 }
 
-/** Both must start from `defaultParams`, so that the fields have one order. */
+/** Both must start from `defaultParams` or `initialParams`, so that the fields have one order. */
 export const sameParams = (a: Params, b: Params): boolean =>
   a === b || JSON.stringify(a) === JSON.stringify(b);

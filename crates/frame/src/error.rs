@@ -11,11 +11,16 @@ pub enum ErrorCode {
     /// The file decodes, but its sensor is not Bayer (X-Trans, linear RGB, ...).
     RawSensorUnsupported,
     RawCorrupt,
+    /// A picture in a format that cannot be edited, or not yet.
+    ImageUnsupported,
+    /// A picture in colors for printing (CMYK).
+    ImageColorsUnsupported,
+    ImageCorrupt,
     GpuUnavailable,
     GpuDeviceLost,
     GpuOutOfMemory,
     GpuFailed,
-    /// The photo is larger than this device's textures allow.
+    /// The photo is larger than this device's textures or the decoder allow.
     ImageTooLarge,
     /// Not enough memory outside of the GPU.
     OutOfMemory,

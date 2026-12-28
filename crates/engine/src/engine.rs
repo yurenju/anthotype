@@ -9,14 +9,16 @@ use crate::full_size::{FullSize, FullSizeTextures, Plan};
 use crate::gpu::{DeviceHandle, Gpu, GpuInfo, Readback};
 use crate::haze::Haze;
 use crate::histogram::{self, Histogram, Tones};
-use crate::masks::GpuMasks;
+use crate::masks::{self, GpuMasks};
 use crate::noise::Noise;
 use crate::params::{Params, WhiteBalance};
-use crate::prepare::{Prepare, Prepared, SensorRows, check_samples, scale, scaled_size};
+use crate::prepare::{
+    Prepare, Prepared, SampleRows, check_rows, check_samples, scale, scaled_size,
+};
 use crate::stages::{Stage, StageImage, StageSink};
 use crate::surroundings::{self, Surroundings};
 use anthotype_frame::color::{self, Vec3};
-use anthotype_frame::{Error, ErrorCode, RawInfo, Rect, Result, temperature};
+use anthotype_frame::{Error, ErrorCode, PhotoInfo, Rect, Result, Samples, temperature};
 use half::f16;
 use std::ops::Range;
 use wgpu::{TextureFormat, TextureUsages};
@@ -44,7 +46,7 @@ struct Photo {
     preview: wgpu::Texture,
     fine: wgpu::Texture,
     /// `None` for the chart, which is linear Rec.2020 already.
-    raw: Option<RawInfo>,
+    info: Option<PhotoInfo>,
     look: LookTextures,
     surroundings: Surroundings,
     details: Details,
@@ -78,8 +80,11 @@ impl Photo {
 
     /// Size of the stored photo with all its pixels, and its EXIF orientation.
     fn stored(&self) -> ((u32, u32), u8) {
-        match &self.raw {
-            Some(raw) => ((raw.crop.width, raw.crop.height), raw.orientation),
+        match &self.info {
+            Some(info) => {
+                let crop = info.crop();
+                ((crop.width, crop.height), info.orientation())
+            }
             None => ((self.preview.width(), self.preview.height()), 1),
         }
     }
@@ -91,11 +96,11 @@ impl Photo {
     }
 
     /// The finished picture with all pixels of the photo.
-    fn full_picture(&self, crop: Option<&Crop>) -> Result<(Picture, &RawInfo)> {
-        let raw = self.raw.as_ref().ok_or_else(no_samples)?;
-        let photo = (raw.crop.width, raw.crop.height);
-        let picture = Picture::new(photo, photo, raw.orientation, crop, Framing::Crop)?;
-        Ok((picture, raw))
+    fn full_picture(&self, crop: Option<&Crop>) -> Result<(Picture, &PhotoInfo)> {
+        let info = self.info.as_ref().ok_or_else(no_samples)?;
+        let (photo, orientation) = self.stored();
+        let picture = Picture::new(photo, photo, orientation, crop, Framing::Crop)?;
+        Ok((picture, info))
     }
 
     fn settings(&self, params: &Params, framing: Framing) -> Result<DevelopSettings> {
@@ -106,21 +111,37 @@ impl Photo {
     fn settings_for(&self, params: &Params, picture: Picture) -> Result<DevelopSettings> {
         let (size, orientation) = self.stored();
         let masks = GpuMasks::new(&params.masks, size, orientation);
-        let Some(raw) = &self.raw else {
-            return Ok(DevelopSettings {
-                rebalance: [1.0; 3],
-                to_rec2020: color::diagonal([1.0; 3]),
-                picture,
-                baseline_exposure: 0.0,
+        // Already linear Rec.2020, and shown as it is.
+        let settled = |rebalance, params| DevelopSettings {
+            rebalance,
+            to_rec2020: color::diagonal([1.0; 3]),
+            picture,
+            baseline_exposure: 0.0,
+            params,
+            masks: masks.clone(),
+            has_tone_curve: false,
+        };
+        let raw = match &self.info {
+            None => {
                 // The chart is neither noisy nor blurred.
-                params: Params {
+                let params = Params {
                     denoise: 0.0,
                     sharpen: 0.0,
                     ..params.clone()
-                },
-                masks,
-                has_tone_curve: false,
-            });
+                };
+                return Ok(settled([1.0; 3], params));
+            }
+            Some(PhotoInfo::Image(_)) => {
+                let balance = match params.white_balance {
+                    WhiteBalance::AsShot => [1.0; 3],
+                    WhiteBalance::Relative { temperature, tint } => {
+                        masks::relative_balance(temperature, tint)
+                    }
+                    WhiteBalance::Custom { .. } => return Err(wrong_mode("custom", "a RAW")),
+                };
+                return Ok(settled(balance, params.clone()));
+            }
+            Some(PhotoInfo::Raw(raw)) => raw,
         };
         let as_shot = &raw.as_shot;
         let (white_xy, neutral) = match params.white_balance {
@@ -129,6 +150,7 @@ impl Photo {
                 let xy = temperature::to_xy(temperature, tint);
                 (Some(xy), raw.color.neutral(xy))
             }
+            WhiteBalance::Relative { .. } => return Err(wrong_mode("relative", "an image")),
         };
         let settings = white_xy.zip(neutral).and_then(|(xy, neutral)| {
             Some(DevelopSettings {
@@ -146,6 +168,11 @@ impl Photo {
             Error::new(ErrorCode::ParamsInvalid, "white-balance", message)
         })
     }
+}
+
+fn wrong_mode(mode: &str, kind: &str) -> Error {
+    let message = format!("whiteBalance.mode is {mode}, which is only for {kind}");
+    Error::new(ErrorCode::ParamsInvalid, "white-balance", message)
 }
 
 fn ratio(a: Vec3, b: Vec3) -> Vec3 {
@@ -246,7 +273,7 @@ impl Engine {
             fine: self
                 .gpu
                 .texture("no-fine", (1, 1), TextureFormat::Rg16Float, usage)?,
-            raw: None,
+            info: None,
             look,
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
@@ -258,27 +285,30 @@ impl Engine {
         self.gpu.check()
     }
 
-    /// Prepares a RAW for drawing. `long_edge` limits the size of the result;
+    /// Prepares a photo for drawing. `long_edge` limits the size of the result;
     /// `None` keeps every pixel. Returns when the GPU has the picture ready.
-    pub async fn load_raw(
+    pub async fn load(
         &mut self,
-        info: RawInfo,
-        samples: &[u16],
+        info: impl Into<PhotoInfo>,
+        samples: impl Into<Samples<'_>>,
         long_edge: Option<u32>,
     ) -> Result<()> {
-        self.load(info, samples, long_edge, None).await
+        self.prepare(info.into(), samples.into(), long_edge, None)
+            .await
     }
 
-    /// Like `load_raw`, and returns the result of every processing step with
+    /// Like `load`, and returns the result of every processing step with
     /// the current parameters.
     pub async fn dump_stages(
         &mut self,
-        info: RawInfo,
-        samples: &[u16],
+        info: impl Into<PhotoInfo>,
+        samples: impl Into<Samples<'_>>,
         long_edge: Option<u32>,
     ) -> Result<Vec<StageImage>> {
-        let mut sink = StageSink::new(info.crop);
-        self.load(info, samples, long_edge, Some(&mut sink)).await?;
+        let info = info.into();
+        let mut sink = StageSink::new(info.crop());
+        self.prepare(info, samples.into(), long_edge, Some(&mut sink))
+            .await?;
         for stage in [
             Stage::Rec2020,
             Stage::Denoise,
@@ -303,10 +333,10 @@ impl Engine {
         Ok(sink.images)
     }
 
-    async fn load(
+    async fn prepare(
         &mut self,
-        info: RawInfo,
-        samples: &[u16],
+        info: PhotoInfo,
+        samples: Samples<'_>,
         long_edge: Option<u32>,
         sink: Option<&mut StageSink>,
     ) -> Result<()> {
@@ -323,11 +353,14 @@ impl Engine {
             .prepare
             .run(&self.gpu, &info, samples, long_edge, sink)
             .await?;
-        let look = LookTextures::new(&self.gpu, &info)?;
+        let look = match &info {
+            PhotoInfo::Raw(raw) => LookTextures::new(&self.gpu, raw)?,
+            PhotoInfo::Image(_) => LookTextures::none(&self.gpu)?,
+        };
         let mut photo = Photo {
             preview,
             fine,
-            raw: Some(info),
+            info: Some(info),
             look,
             surroundings: Surroundings::none(&self.gpu)?,
             details: Details::none(&self.gpu)?,
@@ -403,9 +436,12 @@ impl Engine {
         Ok(target)
     }
 
-    /// Temperature and tint of the shot, to start custom white balance from.
+    /// Temperature and tint of the shot, to start custom white balance from. Only
+    /// a RAW has them.
     pub fn as_shot_light(&self) -> Option<(f64, f64)> {
-        let raw = self.photo.as_ref()?.raw.as_ref()?;
+        let Some(PhotoInfo::Raw(raw)) = &self.photo.as_ref()?.info else {
+            return None;
+        };
         Some(temperature::from_xy(raw.as_shot.white_xy))
     }
 
@@ -480,9 +516,9 @@ impl Engine {
 
     fn draw_view(&mut self, view: View, target: &wgpu::Texture) -> Result<()> {
         let photo = self.photo.as_ref().ok_or_else(no_image)?;
-        let (whole, info) = photo.full_picture(self.params.crop.as_ref())?;
+        let (whole, _) = photo.full_picture(self.params.crop.as_ref())?;
         let picture = view.on(&whole);
-        let size = (info.crop.width, info.crop.height);
+        let (size, _) = photo.stored();
         let (width, height) = view.size;
         let area = [0.0, 0.0, width as f32, height as f32];
         let mut draw = |preview, fine, part: Part, is_layer: bool| {
@@ -525,20 +561,20 @@ impl Engine {
         self.gpu.check()?;
         let photo = self.photo.as_mut().ok_or_else(no_image)?;
         let last = photo.closeup.take();
-        let (whole, info) = photo.full_picture(self.params.crop.as_ref())?;
-        let size = (info.crop.width, info.crop.height);
+        let (whole, _) = photo.full_picture(self.params.crop.as_ref())?;
+        let (size, _) = photo.stored();
         let picture = view.on(&whole);
         let closeup = Closeup::new(&self.gpu, &mut self.prepare, &picture, size, last)?;
         photo.closeup = Some(closeup);
         self.gpu.check()
     }
 
-    /// Rows of the sensor that `compute_closeup` needs for the next piece. None
+    /// Rows of the samples that `compute_closeup` needs for the next piece. None
     /// of them while the GPU still works on the last one, and `None` when
     /// everything is there.
     pub fn next_closeup(&mut self) -> Result<Option<Range<u32>>> {
         let photo = self.photo.as_mut().ok_or_else(no_image)?;
-        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.raw) else {
+        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.info) else {
             return Ok(None);
         };
         Ok(match closeup.next(&self.gpu, info)? {
@@ -550,22 +586,20 @@ impl Engine {
 
     /// Computes one piece. `samples` start with the first of the rows that
     /// `next_closeup` has asked for. Does not wait for the GPU.
-    pub fn compute_closeup(&mut self, samples: &[u16]) -> Result<()> {
+    pub fn compute_closeup<'a>(&mut self, samples: impl Into<Samples<'a>>) -> Result<()> {
+        let samples = samples.into();
         let Some(rows) = self.next_closeup()? else {
             return Ok(());
         };
         let photo = self.photo.as_mut().ok_or_else(no_image)?;
-        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.raw) else {
+        let (Some(closeup), Some(info)) = (&mut photo.closeup, &photo.info) else {
             return Ok(());
         };
-        if samples.len() < rows.len() * info.width as usize {
-            let message = "the samples have too few rows";
-            return Err(Error::new(ErrorCode::RawCorrupt, "closeup", message));
-        }
         if rows.is_empty() {
             return Ok(());
         }
-        let rows = SensorRows {
+        check_rows(info, samples, rows.len())?;
+        let rows = SampleRows {
             first: rows.start,
             samples,
         };
@@ -623,23 +657,24 @@ impl Engine {
     /// Computes a part of the finished picture from all pixels of the photo, and
     /// nothing around it. `samples` are those that the photo was loaded from.
     /// Highlights, haze and everything else that looks at the whole photo use
-    /// what `load_raw` measured, so parts fit together and look like the preview,
+    /// what `load` measured, so parts fit together and look like the preview,
     /// as long as the parameters stay the same.
     ///
     /// Keeps its textures for the next part, until `free_full_size`.
     pub async fn read_full_size(
         &mut self,
-        samples: &[u16],
+        samples: impl Into<Samples<'_>>,
         options: FullSize,
         area: Rect,
     ) -> Result<Rgba8Image> {
+        let samples = samples.into();
         self.gpu.check()?;
         let photo = self.photo.as_mut().ok_or_else(no_image)?;
         let kept = photo.full_size.take();
         let (picture, info) = photo.full_picture(self.params.crop.as_ref())?;
         check_samples(info, samples)?;
         check_area(area, options.size(picture.size))?;
-        let size = (info.crop.width, info.crop.height);
+        let (size, _) = photo.stored();
         let plan = Plan::new(&picture, size, options, area);
 
         let textures = match kept.filter(|kept| kept.fit(&plan)) {
@@ -647,17 +682,18 @@ impl Engine {
             None => FullSizeTextures::new(&self.gpu, info, photo.noise, &plan)?,
         };
         self.gpu.check()?;
-        let on_sensor = Rect {
-            x: info.crop.x + plan.source.x,
-            y: info.crop.y + plan.source.y,
+        let crop = info.crop();
+        let in_samples = Rect {
+            x: crop.x + plan.source.x,
+            y: crop.y + plan.source.y,
             ..plan.source
         };
         let start = self.prepare.draw_tile(
             &self.gpu,
             info,
-            SensorRows::all(samples),
+            SampleRows::all(samples),
             &textures.tiles,
-            on_sensor,
+            in_samples,
         );
 
         let settings = photo.settings_for(&self.params, plan.picture)?;
@@ -710,9 +746,10 @@ impl Engine {
     /// whole, and not on the GPU.
     pub async fn read_whole_full_size(
         &mut self,
-        samples: &[u16],
+        samples: impl Into<Samples<'_>>,
         options: FullSize,
     ) -> Result<Rgba8Image> {
+        let samples = samples.into();
         let (width, height) = self.full_size(options)?;
         let row = width as usize * 4;
         let mut pixels = vec![0; row * height as usize];

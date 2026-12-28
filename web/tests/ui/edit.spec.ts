@@ -126,7 +126,7 @@ const CRASHING_FILE = [
   ...[0, 0, 0, 0],
 ];
 
-test('bad files show a reason and the next file still works', async ({ page }) => {
+test('bad files and an impossible white balance show a reason and a way on', async ({ page }) => {
   await open(page);
   for (const [name, code, text] of [
     ['damaged.dng', 'RAW_CORRUPT', '損壞'],
@@ -136,7 +136,7 @@ test('bad files show a reason and the next file still works', async ({ page }) =
     const state = await choose(page, name);
     expect(state.error).toMatchObject({ code, stage: 'decode' });
     await expect(page.getByRole('alert')).toContainText(text);
-    await expect(page.getByRole('alert').getByRole('button')).toHaveText('選擇 RAW');
+    await expect(page.getByRole('alert').getByRole('button')).toHaveText('選擇照片');
   }
   const crash = await page.evaluate(async (bytes) => {
     await window.__anthotype.loadFile(new Blob([new Uint8Array(bytes)]));
@@ -155,11 +155,7 @@ test('bad files show a reason and the next file still works', async ({ page }) =
   const { photo, params: kept } = await getState(page);
   expect(photo?.model).toBe('Synthetic');
   expect(kept.exposure).toBe(0.05);
-});
 
-test('an impossible white balance explains itself until it is changed', async ({ page }) => {
-  await open(page);
-  await choose(page, 'neutral.dng');
   const impossible = () =>
     page.evaluate(() => {
       const { getState, setParams } = window.__anthotype;
@@ -176,6 +172,46 @@ test('an impossible white balance explains itself until it is changed', async ({
   await page.getByRole('button', { name: '改回照片的白平衡' }).click();
   await expect(page.getByRole('alert')).toBeHidden();
   expect(await params(page)).toMatchObject({ exposure: 1, whiteBalance: { mode: 'asShot' } });
+});
+
+test('a JPG looks like its file, on both backends, and can be edited and exported', async ({
+  page,
+}) => {
+  await open(page);
+  // In Display P3, and turned to the right: the gray patch 160 and the orange one.
+  const { photo } = await choose(page, 'photo.jpg');
+  expect(photo).toMatchObject({ kind: 'image', orientation: 6, warnings: [] });
+  const places: [number, number][] = [
+    [63 - 56, 40],
+    [63 - 24, 8],
+  ];
+  const colors = [
+    [160, 160, 160],
+    [214, 126, 44],
+  ];
+  const check = async () => {
+    const found = (await readColors(page, places)).flat();
+    colors.flat().forEach((value, i) => {
+      expect(Math.abs(value - (found[i] as number)), found.join()).toBeLessThanOrEqual(2);
+    });
+  };
+  await check();
+  await page.evaluate(() => window.__anthotype.switchBackend('webgl2'));
+  expect((await getState(page)).error).toBeNull();
+  await check();
+
+  const warmth = await slider(page, '色溫');
+  await warmth.focus();
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight');
+  await expect(warmth).toHaveAttribute('aria-valuetext', '+20');
+  const [red = 0, , blue = 0] = (await readColors(page, places))[0] ?? [];
+  expect(red).toBeGreaterThan(blue + 5);
+
+  await page.getByRole('button', { name: '匯出' }).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: '匯出' }).click();
+  // Not the name of the original.
+  expect((await downloading).suggestedFilename()).toBe('photo-edited.jpg');
 });
 
 test('when a backend cannot show the photo or none is left, the page can try again', async ({

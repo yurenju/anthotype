@@ -62,8 +62,14 @@ pub struct Params {
 #[serde(rename_all = "camelCase", tag = "mode", deny_unknown_fields)]
 pub enum WhiteBalance {
     AsShot,
-    /// `temperature` in kelvin. Positive `tint` makes the photo more magenta.
+    /// Only for RAW. `temperature` in kelvin. Positive `tint` makes the photo more magenta.
     Custom {
+        temperature: f64,
+        tint: f64,
+    },
+    /// Only for images, whose light nobody knows. Both from -100 to 100, like in
+    /// masks: positive makes the photo warmer and more magenta.
+    Relative {
         temperature: f64,
         tint: f64,
     },
@@ -119,9 +125,16 @@ impl Params {
             )));
         }
         check("exposure", params.exposure, &EXPOSURE_RANGE)?;
-        if let WhiteBalance::Custom { temperature, tint } = params.white_balance {
-            check("temperature", temperature, &TEMPERATURE_RANGE)?;
-            check("tint", tint, &TINT_RANGE)?;
+        match params.white_balance {
+            WhiteBalance::AsShot => {}
+            WhiteBalance::Custom { temperature, tint } => {
+                check("whiteBalance.temperature", temperature, &TEMPERATURE_RANGE)?;
+                check("whiteBalance.tint", tint, &TINT_RANGE)?;
+            }
+            WhiteBalance::Relative { temperature, tint } => {
+                check("whiteBalance.temperature", temperature, &AMOUNT_RANGE)?;
+                check("whiteBalance.tint", tint, &AMOUNT_RANGE)?;
+            }
         }
         for (name, amount) in [
             ("contrast", params.contrast),
@@ -259,6 +272,14 @@ mod tests {
             (
                 r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"asShot"},"colorMix":{"cyan":{}}}"#,
                 "cyan",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"relative","temperature":0,"tint":101}}"#,
+                "whiteBalance.tint",
+            ),
+            (
+                r#"{"version":1,"exposure":0,"whiteBalance":{"mode":"relative","temperature":-5000,"tint":0}}"#,
+                "whiteBalance.temperature",
             ),
             (r#"{"version":1,"exposure":0}"#, "whiteBalance"),
         ] {

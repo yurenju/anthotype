@@ -406,6 +406,17 @@ impl MaskShape {
     }
 }
 
+/// Factors for linear Rec.2020 that make a whole photo warmer and more magenta, by
+/// amounts from -100 to 100. Gray keeps its brightness. Same as in develop.wgsl.
+pub(crate) fn relative_balance(temperature: f64, tint: f64) -> Vec3 {
+    let [warmer, more_magenta] = balance_for_gpu().map(|v| v.map(f64::from));
+    let balance =
+        [0, 1, 2].map(|i| ((temperature * warmer[i] + tint * more_magenta[i]) / 100.0).exp2());
+    let shares = color::rec2020_luminance();
+    let brightness: f64 = (0..3).map(|i| shares[i] * balance[i]).sum();
+    balance.map(|v| v / brightness)
+}
+
 /// Exponents of 2 for linear Rec.2020 that make a photo warmer and more magenta.
 /// Gray gets as much brighter or darker, which the shader takes back.
 pub(crate) fn balance_for_gpu() -> [[f32; 4]; 2] {

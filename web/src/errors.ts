@@ -2,13 +2,25 @@ import type { ErrorCode } from '../../shared/errors.ts';
 
 /** What the page shows for each error: what happened, and what to do now. */
 export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
-  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選相機或手機拍的 RAW。' },
+  RAW_UNSUPPORTED: { title: '不支援這個檔案', text: '請選相機或手機拍的 RAW 或 JPG。' },
   RAW_SENSOR_UNSUPPORTED: {
     title: '還不支援這種感光元件',
     text: '例如 Fujifilm 的 X-Trans。請選其他相機拍的 RAW。',
   },
-  RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的 RAW。' },
-  IMAGE_TOO_LARGE: { title: '照片太大', text: '照片超過這台裝置能處理的大小。' },
+  RAW_CORRUPT: { title: '讀不出照片', text: '檔案內容損壞。請重新複製一份，或選別的照片。' },
+  IMAGE_UNSUPPORTED: { title: '還不能修這種圖檔', text: '目前可以修 RAW 和大部分的 JPG。' },
+  IMAGE_COLORS_UNSUPPORTED: {
+    title: '不能修 CMYK 的照片',
+    text: '這是印刷用的色彩。請先用其他軟體轉成 RGB，再打開。',
+  },
+  IMAGE_CORRUPT: {
+    title: '讀不出照片',
+    text: '檔案內容損壞。請重新複製一份，或選別的照片。',
+  },
+  IMAGE_TOO_LARGE: {
+    title: '照片太大',
+    text: '照片超過能處理的大小。可以先用其他軟體縮小，再打開。',
+  },
   GPU_UNAVAILABLE: {
     title: '不能用這個後端',
     text: '這台裝置或瀏覽器不支援。可以從選單換另一個後端。',
@@ -28,7 +40,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     text: '這台相機算不出這種光線，畫面停在上一組。',
   },
   GPU_FAILED: { title: '算圖失敗', text: '調整還在，可以再試一次。' },
-  NO_IMAGE: { title: '沒有照片', text: '請選一張 RAW。' },
+  NO_IMAGE: { title: '沒有照片', text: '請選一張照片。' },
   NOT_FOUND: { title: '找不到', text: '可能已經換了位置。請重新整理再試一次。' },
   DATABASE_FAILED: {
     title: '雲端資料庫沒有回應',

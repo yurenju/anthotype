@@ -2,7 +2,7 @@ import { AppError, type ErrorInfo, toAppError } from '../../shared/errors.ts';
 import { failed, ok, type Result } from '../../shared/result.ts';
 import type { Author } from './author.ts';
 import { Closeup } from './closeup.ts';
-import type { Raw, RawInfo } from './decoder.ts';
+import type { Decoded, ImageInfo, RawInfo } from './decoder.ts';
 import type { Backend, GpuInfo, Screen } from './engine.ts';
 import { addStep, currentParams, goTo, type History, newHistory } from './history.ts';
 import { UpdateMeter, type UpdateRate } from './meter.ts';
@@ -10,9 +10,11 @@ import {
   type Channel,
   type CurvePoint,
   defaultParams,
+  initialParams,
   MIX_COLORS,
   type MixColor,
   type Params,
+  type PhotoKind,
   sameParams,
 } from './params.ts';
 import { Store } from './store.ts';
@@ -24,7 +26,7 @@ const PREVIEW_LONG_EDGE = 2560;
 const RELAPSE_MS = 10_000;
 const KEPT_ERRORS = 10;
 
-export type Photo = RawInfo & { asShotTemperature: number; asShotTint: number };
+export type Photo = (RawInfo & { asShotTemperature: number; asShotTint: number }) | ImageInfo;
 
 export interface Timings {
   decodeMs: number;
@@ -88,7 +90,7 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
     | 'freeCloseup'
     | 'fullSize'
     | 'loadChart'
-    | 'loadRaw'
+    | 'loadPhoto'
     | 'nextCloseup'
     | 'outputSize'
     | 'present'
@@ -110,7 +112,7 @@ export type EngineScreen = Pick<Screen, 'canvas' | 'gpu' | 'loseDevice' | 'close
 /** The parts that need WebAssembly. Unit tests replace them. */
 export interface EditorSurroundings {
   openScreen(backend: Backend): Promise<EngineScreen>;
-  tryDecodeRaw(file: Blob): Promise<Result<Raw>>;
+  tryDecodePhoto(file: Blob): Promise<Result<Decoded>>;
   /** Outputs of a curve, like the engine draws it. */
   curveOutputs(points: readonly CurvePoint[], inputs: number[]): number[];
 }
@@ -133,10 +135,15 @@ export interface Beginning {
   history: History;
 }
 /** Without anything from before. */
-export const asNew = (file: Blob): Beginning => ({
+export const asNew = (file: Blob, kind: PhotoKind): Beginning => ({
   name: file instanceof File ? file.name : '',
-  history: newHistory(defaultParams()),
+  history: newHistory(initialParams(kind)),
 });
+
+/** Without a photo, everything is as for a RAW. */
+/** While the photo is still being read, the edits may show it. */
+export const kindOf = ({ photo, params }: Pick<State, 'photo' | 'params'>): PhotoKind =>
+  photo?.kind ?? (params.whiteBalance.mode === 'relative' ? 'image' : 'raw');
 
 const sameSize = (a: Size | null, b: Size | null): boolean =>
   a?.width === b?.width && a?.height === b?.height;
@@ -172,7 +179,7 @@ export class Editor {
   #around: EditorSurroundings | null = null;
   #screen: EngineScreen | null = null;
   /** Kept to load again on another device. */
-  #source: Raw | 'chart' | null = null;
+  #source: Decoded | 'chart' | null = null;
   /** Of the opened file. Not in the state, which bug reports are made from. */
   #fileName = '';
   /** Whether the engine holds the source. */
@@ -253,14 +260,14 @@ export class Editor {
    */
   loadFile(
     file: Blob,
-    begin: () => Promise<Beginning | null> = async () => asNew(file),
+    begin: (kind: PhotoKind) => Promise<Beginning | null> = async (kind) => asNew(file, kind),
   ): Promise<void> {
     return this.#run('load', async () => {
       const start = performance.now();
-      const raw = await this.around.tryDecodeRaw(file);
-      if (!raw.ok) throw raw.error;
+      const photo = await this.around.tryDecodePhoto(file);
+      if (!photo.ok) throw photo.error;
       const decoded = performance.now();
-      const beginning = await begin();
+      const beginning = await begin(photo.value.info.kind);
       if (!beginning) return;
       const { name, history } = beginning;
       this.#fileName = name;
@@ -275,7 +282,7 @@ export class Editor {
       this.#meter = new UpdateMeter();
       this.#closeup.allow();
       const begun = performance.now();
-      await this.#replaceSource(raw.value);
+      await this.#replaceSource(photo.value);
       const timings = {
         decodeMs: Math.round(decoded - start),
         prepareMs: Math.round(performance.now() - begun),
@@ -663,7 +670,7 @@ export class Editor {
     if (this.#source) await this.#loadSource();
   }
 
-  async #replaceSource(source: Raw | 'chart'): Promise<void> {
+  async #replaceSource(source: Decoded | 'chart'): Promise<void> {
     this.#source = source;
     try {
       await this.#loadSource();
@@ -691,14 +698,16 @@ export class Editor {
     if (source === 'chart') {
       engine.loadChart();
     } else if (source) {
+      const { info, infoJson, samples } = source;
       try {
-        await engine.loadRaw(source.infoJson, source.samples, this.#previewLongEdge);
+        await engine.loadPhoto(info.kind, infoJson, samples, this.#previewLongEdge);
       } catch (thrown) {
         await this.#throwLoss(engine);
         throw thrown;
       }
       const [asShotTemperature = 0, asShotTint = 0] = engine.asShotLight() ?? [];
-      this.store.set({ photo: { ...source.info, asShotTemperature, asShotTint } });
+      const photo = info.kind === 'raw' ? { ...info, asShotTemperature, asShotTint } : info;
+      this.store.set({ photo });
     }
     this.#loaded = true;
     try {
@@ -743,7 +752,7 @@ export class Editor {
     const { engine } = this.#requireScreen();
     const { comparing, cropping, photo } = this.state;
     const { crop } = this.state.params;
-    const params = comparing ? { ...defaultParams(), crop } : this.state.params;
+    const params = comparing ? { ...initialParams(kindOf(this.state)), crop } : this.state.params;
     engine.setParams(JSON.stringify(params));
     const shown = params.masks.findIndex(({ id }) => id === this.#shownMask);
     engine.showMask(shown < 0 ? undefined : shown);
@@ -793,7 +802,8 @@ export class Editor {
     } else if (source && source !== 'chart') {
       const crop = JSON.stringify(params.crop);
       const { samples, info } = source;
-      this.#closeup.show({ engine, section, crop, samples, rowLength: info.width });
+      const rowLength = info.width * (info.kind === 'raw' ? 1 : 3);
+      this.#closeup.show({ engine, section, crop, samples, rowLength });
     }
   }
 

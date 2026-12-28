@@ -6,8 +6,8 @@ use crate::crop::Picture;
 use crate::develop::Part;
 use crate::gpu::{Gpu, Readback};
 use crate::noise::Noise;
-use crate::prepare::{Prepare, SensorRows, TileTextures, covered, scale, sensor_rows};
-use anthotype_frame::{RawInfo, Rect, Result};
+use crate::prepare::{Prepare, SampleRows, TileTextures, covered, sample_rows, scale};
+use anthotype_frame::{PhotoInfo, Rect, Result};
 use std::ops::Range;
 use wgpu::{Texture, TextureFormat, TextureUsages};
 
@@ -60,7 +60,7 @@ pub(crate) struct Closeup {
 pub(crate) enum Next {
     /// The GPU still works on the last piece.
     Wait,
-    /// Computing needs these rows of the sensor.
+    /// Computing needs these rows of the samples.
     Rows(Range<u32>),
     Done,
 }
@@ -158,7 +158,7 @@ impl Closeup {
     }
 
     /// Has to be asked before each piece.
-    pub fn next(&mut self, gpu: &Gpu, info: &RawInfo) -> Result<Next> {
+    pub fn next(&mut self, gpu: &Gpu, info: &PhotoInfo) -> Result<Next> {
         if let Some(running) = &mut self.running {
             if gpu.try_finish_read::<u8>(running)?.is_none() {
                 return Ok(Next::Wait);
@@ -170,20 +170,21 @@ impl Closeup {
             self.before = None;
             return Ok(Next::Done);
         };
-        Ok(Next::Rows(sensor_rows(
+        Ok(Next::Rows(sample_rows(
             info,
-            self.on_sensor(info, *piece),
+            self.in_samples(info, *piece),
             PIECE,
         )))
     }
 
-    /// The pixels of the sensor that a piece covers.
-    fn on_sensor(&self, info: &RawInfo, piece: Rect) -> Rect {
-        let photo = (info.crop.width, info.crop.height);
+    /// The part of the samples that a piece covers.
+    fn in_samples(&self, info: &PhotoInfo, piece: Rect) -> Rect {
+        let crop = info.crop();
+        let photo = (crop.width, crop.height);
         let covered = covered(piece, scale(photo, self.grid), photo);
         Rect {
-            x: info.crop.x + covered.x,
-            y: info.crop.y + covered.y,
+            x: crop.x + covered.x,
+            y: crop.y + covered.y,
             ..covered
         }
     }
@@ -193,25 +194,26 @@ impl Closeup {
         &mut self,
         gpu: &Gpu,
         prepare: &mut Prepare,
-        info: &RawInfo,
+        info: &PhotoInfo,
         noise: Noise,
-        rows: SensorRows,
+        rows: SampleRows,
     ) -> Result<()> {
         let Some(piece) = self.waiting.last().copied() else {
             return Ok(());
         };
-        let scale = scale((info.crop.width, info.crop.height), self.grid);
-        let sensor = self.on_sensor(info, piece);
+        let crop = info.crop();
+        let scale = scale((crop.width, crop.height), self.grid);
+        let place = self.in_samples(info, piece);
         let tiles = match self.tiles.take() {
             Some(tiles) => tiles,
             None => TileTextures::new(gpu, info, noise, (PIECE, PIECE))?,
         };
-        let start = prepare.draw_tile(gpu, info, rows, &tiles, sensor);
+        let start = prepare.draw_tile(gpu, info, rows, &tiles, place);
         let corner = [
-            f64::from(info.crop.x) + f64::from(self.area.x) * scale[0],
-            f64::from(info.crop.y) + f64::from(self.area.y) * scale[1],
+            f64::from(crop.x) + f64::from(self.area.x) * scale[0],
+            f64::from(crop.y) + f64::from(self.area.y) * scale[1],
         ];
-        let source = [sensor.x as i32 - start[0], sensor.y as i32 - start[1]];
+        let source = [place.x as i32 - start[0], place.y as i32 - start[1]];
         let region = within(piece, self.area);
         for (from, to) in [(&tiles.clean, &self.clean), (&tiles.fine.fine, &self.fine)] {
             prepare.shrink_tile(gpu, from, source, corner, scale, to, region);

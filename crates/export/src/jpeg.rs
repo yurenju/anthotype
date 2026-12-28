@@ -6,8 +6,7 @@
 //! the same tables.
 
 use crate::reserve;
-use crate::srgb;
-use anthotype_frame::{Error, ErrorCode, Result};
+use anthotype_frame::{Error, ErrorCode, Result, Transfer, icc};
 use jpeg_encoder::{ColorType, Encoder, EncodingError, SamplingFactor};
 
 /// Side of a block.
@@ -114,7 +113,9 @@ impl JpegWriter {
         encoder.set_restart_interval(self.width.div_ceil(BLOCK as u16));
         if is_first {
             encoder.add_exif_metadata(&self.exif)?;
-            encoder.add_icc_profile(&srgb::icc_profile())?;
+            // Without one, some programs guess, and show other colors on
+            // screens with more of them.
+            encoder.add_icc_profile(&icc::profile("sRGB", &icc::SRGB, &Transfer::SRGB))?;
         }
         encoder.encode(rows, self.width, height, ColorType::Rgba)
     }

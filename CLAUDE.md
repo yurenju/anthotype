@@ -37,8 +37,9 @@
 - `crates/frame`：解碼器和引擎共用的型別、色彩計算、錯誤代碼。
 - `crates/engine`：引擎和 WGSL 著色器。不依賴瀏覽器，也不讀檔案。
 - `crates/export`：用引擎把照片一塊一塊算完，寫成 JPEG，加上拍攝資料。
+- `crates/photo`：看內容判斷是哪種檔案再打開。JPG 在這裡解碼並讀色彩描述檔，其他的交給 `crates/raw`。做法見 `docs/tech-stack.md` 的「一般圖檔」。
 - `crates/raw`：把 RAW 檔變成引擎要的資料，用 rawler 解碼，再補上它沒讀的 DNG 欄位。
-- `crates/samples`：產生合成 RAW。
+- `crates/samples`：產生合成 RAW 和 JPG。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器和雜湊。
 - `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版和縮圖，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。

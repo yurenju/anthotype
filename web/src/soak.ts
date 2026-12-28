@@ -1,4 +1,4 @@
-import type { Editor } from './editor.ts';
+import { type Editor, kindOf } from './editor.ts';
 import type { Backend } from './engine.ts';
 import { newLinear, newRadial } from './masks.ts';
 import { UpdateMeter } from './meter.ts';
@@ -9,6 +9,8 @@ import {
   type Mask,
   MOST_MASKS,
   MOST_SHAPES,
+  type Params,
+  type PhotoKind,
 } from './params.ts';
 import { Store } from './store.ts';
 
@@ -72,6 +74,46 @@ const manyMasks = (wave: (speed: number) => number): Mask[] =>
       }),
     };
   });
+
+/** Every slider in motion. Images have no light in kelvin. */
+export function wavingParams(kind: PhotoKind, seconds: number): Omit<Params, 'crop'> {
+  // Slow waves with different periods, so the combinations keep changing.
+  const wave = (speed: number) => Math.sin(seconds * speed);
+  const tint = 50 * wave(0.7);
+  return {
+    version: 1,
+    exposure: 2 * wave(1.3),
+    whiteBalance:
+      kind === 'raw'
+        ? { mode: 'custom', temperature: 6000 + 3000 * wave(0.9), tint }
+        : { mode: 'relative', temperature: 50 * wave(0.9), tint },
+    // Whole numbers, like the sliders. All of them are rarely 0.
+    contrast: Math.round(60 * wave(1.1)),
+    highlights: Math.round(100 * wave(0.8)),
+    shadows: Math.round(100 * wave(0.6)),
+    whites: Math.round(80 * wave(1.2)),
+    blacks: Math.round(80 * wave(1.4)),
+    texture: Math.round(100 * wave(0.75)),
+    clarity: Math.round(100 * wave(0.65)),
+    dehaze: Math.round(100 * wave(0.55)),
+    sharpen: Math.round(50 + 50 * wave(0.95)),
+    denoise: Math.round(50 + 50 * wave(0.85)),
+    vibrance: Math.round(60 * wave(0.5)),
+    saturation: Math.round(40 * wave(1)),
+    colorMix: completeMix({
+      orange: { saturation: Math.round(80 * wave(0.72)) },
+      green: { hue: Math.round(100 * wave(0.62)) },
+      blue: { luminance: Math.round(80 * wave(0.52)) },
+    }),
+    curve: {
+      all: bent(0.15 * wave(0.4)),
+      red: bent(0.05 * wave(0.3)),
+      green: bent(0.05 * wave(0.35)),
+      blue: bent(0.05 * wave(0.45)),
+    },
+    masks: manyMasks(wave),
+  };
+}
 
 /** Changes the parameters on every frame and saves the progress. */
 async function runSoak(
@@ -137,42 +179,8 @@ async function runSoak(
       lastDraw = now;
       part.record(now);
     }
-    // Slow waves with different periods, so the combinations keep changing.
-    const seconds = result.elapsedMs / 1000;
-    const wave = (speed: number) => Math.sin(seconds * speed);
     editor.setParams({
-      version: 1,
-      exposure: 2 * wave(1.3),
-      whiteBalance: {
-        mode: 'custom',
-        temperature: 6000 + 3000 * wave(0.9),
-        tint: 50 * wave(0.7),
-      },
-      // Whole numbers, like the sliders. All of them are rarely 0.
-      contrast: Math.round(60 * wave(1.1)),
-      highlights: Math.round(100 * wave(0.8)),
-      shadows: Math.round(100 * wave(0.6)),
-      whites: Math.round(80 * wave(1.2)),
-      blacks: Math.round(80 * wave(1.4)),
-      texture: Math.round(100 * wave(0.75)),
-      clarity: Math.round(100 * wave(0.65)),
-      dehaze: Math.round(100 * wave(0.55)),
-      sharpen: Math.round(50 + 50 * wave(0.95)),
-      denoise: Math.round(50 + 50 * wave(0.85)),
-      vibrance: Math.round(60 * wave(0.5)),
-      saturation: Math.round(40 * wave(1)),
-      colorMix: completeMix({
-        orange: { saturation: Math.round(80 * wave(0.72)) },
-        green: { hue: Math.round(100 * wave(0.62)) },
-        blue: { luminance: Math.round(80 * wave(0.52)) },
-      }),
-      curve: {
-        all: bent(0.15 * wave(0.4)),
-        red: bent(0.05 * wave(0.3)),
-        green: bent(0.05 * wave(0.35)),
-        blue: bent(0.05 * wave(0.45)),
-      },
-      masks: manyMasks(wave),
+      ...wavingParams(kindOf(before), result.elapsedMs / 1000),
       crop: before.params.crop,
     });
     if (now - partStart >= WINDOW_MS) {

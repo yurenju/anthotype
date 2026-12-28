@@ -29,6 +29,11 @@ export interface DevicePhoto {
   owner: string;
   /** The position of the step that is shown. Older versions did not write it. */
   current?: number;
+  /**
+   * Missing for a RAW. In the cloud, the steps belong to the whole photo, which
+   * is edited as RAW. So those of an image stay on this device.
+   */
+  kind?: 'image';
   /** Missing when it was never compared with the cloud. */
   sync?: SyncState;
 }

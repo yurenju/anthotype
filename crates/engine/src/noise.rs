@@ -1,16 +1,20 @@
-//! How noisy the sensor samples of a photo are. Removing noise needs to know
+//! How noisy the samples of a photo are. Removing noise needs to know
 //! which differences are noise and which are part of the picture.
 //!
 //! The noise of a sensor follows a line: the light itself adds a variance that
 //! grows with the brightness, and reading the sensor adds a fixed one. Both are
 //! measured in the photo, in the many small squares that show something even.
+//!
+//! In images the camera has already changed the noise, so the line is only close.
 
 use std::array;
 
-use anthotype_frame::RawInfo;
+use crate::image::{self, Curves};
+use anthotype_frame::{ImageInfo, RawInfo, Samples};
 
 /// Variance of a sample as `shot * sample + read`. Samples go from 0 at black
-/// to 1 at white, before lens shading and white balance.
+/// to 1 at white, before lens shading and white balance. For images it is that of
+/// the brightness in linear light.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Noise {
     pub shot: f64,
@@ -49,6 +53,26 @@ struct Square {
     variance: f64,
 }
 
+impl Square {
+    fn new(samples: &[[f64; SQUARE]; SQUARE]) -> Self {
+        // Slopes cancel out in this difference of four neighbors, whose
+        // variance is that of four samples.
+        let mut squares = 0.0;
+        for lines in samples.windows(2) {
+            for column in 0..SQUARE - 1 {
+                let difference = lines[0][column] + lines[1][column + 1]
+                    - lines[0][column + 1]
+                    - lines[1][column];
+                squares += difference * difference;
+            }
+        }
+        Self {
+            mean: samples.iter().flatten().sum::<f64>() / (SQUARE * SQUARE) as f64,
+            variance: squares / (4 * (SQUARE - 1) * (SQUARE - 1)) as f64,
+        }
+    }
+}
+
 struct Group {
     mean: f64,
     variance: f64,
@@ -57,7 +81,14 @@ struct Group {
 
 impl Noise {
     pub fn measure(info: &RawInfo, samples: &[u16]) -> Self {
-        let squares = squares(info, samples);
+        Self::of(squares(info, samples))
+    }
+
+    pub fn measure_image(info: &ImageInfo, samples: Samples) -> Self {
+        Self::of(image_squares(info, samples))
+    }
+
+    fn of(squares: Vec<Square>) -> Self {
         let mut groups: Vec<Vec<Square>> = Vec::new();
         for square in squares {
             let stops = (square.mean.max(DARKEST) / DARKEST).log2();
@@ -174,21 +205,36 @@ fn squares(info: &RawInfo, samples: &[u16]) -> Vec<Square> {
         if all().any(|sample| scaled(*sample) > BRIGHTEST) {
             continue;
         }
-        // Slopes cancel out in this difference of four neighbors, whose
-        // variance is that of four samples.
-        let mut squares = 0.0;
-        for lines in square.windows(2) {
-            for column in 0..SQUARE - 1 {
-                let difference = scaled(lines[0][column]) + scaled(lines[1][column + 1])
-                    - scaled(lines[0][column + 1])
-                    - scaled(lines[1][column]);
-                squares += difference * difference;
-            }
-        }
-        out.push(Square {
-            mean: all().map(|sample| scaled(*sample)).sum::<f64>() / (SQUARE * SQUARE) as f64,
-            variance: squares / (4 * (SQUARE - 1) * (SQUARE - 1)) as f64,
+        out.push(Square::new(&square.map(|line| line.map(scaled))));
+    }
+    out
+}
+
+/// The same for the brightness of an image. The pixels are two apart here as
+/// well, because the camera mixed each with the ones next to it.
+fn image_squares(info: &ImageInfo, samples: Samples) -> Vec<Square> {
+    let side = 2 * SQUARE;
+    let (width, height) = (info.width as usize, info.height as usize);
+    let (columns, rows) = (width / side, height / side);
+    let step = (columns * rows / SQUARES).max(1);
+    let curves = Curves::new(&info.color);
+    let shares = image::luminance(&info.color);
+    let mut out = Vec::new();
+    for index in (0..columns * rows).step_by(step) {
+        let (x, y) = (index % columns * side, index / columns * side);
+        let mut cut_off = 0;
+        let square: [[f64; SQUARE]; SQUARE] = array::from_fn(|line| {
+            array::from_fn(|column| {
+                let at = ((y + 2 * line) * width + x + 2 * column) * 3;
+                let light = curves.light(samples, at).map(|v| v.to_f64());
+                cut_off += usize::from(light.iter().any(|v| *v <= 0.0 || *v >= 1.0));
+                (0..3).map(|c| shares[c] * light[c]).sum()
+            })
         });
+        let is_bright = square.iter().flatten().any(|v| *v > BRIGHTEST);
+        if cut_off <= CUT_OFF && !is_bright {
+            out.push(Square::new(&square));
+        }
     }
     out
 }
@@ -259,6 +305,42 @@ mod tests {
     #[test]
     fn finds_the_noise_of_a_photo() {
         assert_close(measure(REAL, steps, [-1.0, 1.0]));
+    }
+
+    /// Images keep the brightness in a curve, so the noise there is not the one that
+    /// was added until the curve is undone.
+    #[test]
+    fn finds_the_noise_of_an_image() {
+        let info = ImageInfo {
+            make: String::new(),
+            model: String::new(),
+            width: SIDE,
+            height: SIDE,
+            orientation: 1,
+            color: anthotype_frame::ImageColor::srgb(),
+            warnings: Vec::new(),
+        };
+        let encode = |v: f64| {
+            if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let mut random = anthotype_samples::Random::new(1);
+        let mut samples = Vec::new();
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let light = 0.01 + steps(x, y);
+                // The same for all colors, so it is that of the brightness.
+                let value = light + random.normal() * (REAL.shot * light + REAL.read).sqrt();
+                let sample = encode(value.clamp(0.0, 1.0)) * 65_535.0;
+                samples.extend([sample.round() as u16; 3]);
+            }
+        }
+        assert_close(Noise::measure_image(&info, Samples::Sixteen(&samples)));
+        let bytes: Vec<u8> = samples.iter().map(|v| (v / 257) as u8).collect();
+        assert_close(Noise::measure_image(&info, Samples::Eight(&bytes)));
     }
 
     /// Sensors may be full below the white level, and some cameras cut off
