@@ -17,5 +17,12 @@
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "anthotype" }],
   "preview_urls": false,
-  "observability": { "enabled": true },
+  // The log is only in the account of whoever deploys this. Cloudflare writes
+  // every request into it, also those of strangers, which helps after an attack.
+  // What we add is in src/diagnostics.ts.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "invocation_logs": true },
+  },
 }

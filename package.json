@@ -21,6 +21,7 @@
     "test:browser": "node scripts/build-wasm.ts && playwright test --trace off",
     "measure:scrolling": "node scripts/build-wasm.ts && playwright test --config playwright.measure.config.ts --trace off",
     "debug:browser": "node scripts/debug-browser.ts",
+    "diagnostics": "NODE_USE_ENV_PROXY=1 node scripts/diagnostics.ts",
     "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
   },
   "devDependencies": {

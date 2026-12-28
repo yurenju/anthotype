@@ -178,6 +178,19 @@ GitHub Actions 用它代表你部署。
 
 一天大約能匯入 3,300 張照片（同時有 JPG 和 DNG），這是免費方案的 D1 寫入上限。超過之後網站會顯示資料庫沒有回應，UTC 0 點之後可以繼續。
 
+## 網站會記下什麼
+
+為了出問題時找得到原因，網站會寫紀錄。全部只在自己的 Cloudflare 帳號裡，在「Workers & Pages」→ `anthotype` →「Observability」看得到，沒有送給其他人。
+
+- **診斷紀錄**：登入的裝置和伺服器做了什麼，例如匯入幾張、同步花多久、錯誤代碼。沒有檔名、地點、照片內容和調整的數值，也不記沒登入的人。
+- **Cloudflare 自己記的請求**：每個送到 Worker 的請求，包括沒登入的人，可能有網址、IP 和瀏覽器的種類。網站被攻擊時可以用來查。
+
+兩種共用同一份額度。照 [Workers Logs 的價格](https://developers.cloudflare.com/observability/pricing/)（2026-12 查的），免費方案每天 0.5 GB，留 7 天，由帳號裡所有的 Worker 一起用。用完之後，到 UTC 0 點以前的紀錄都不會留下來，網站照常可以用。被大量攻擊時額度可能很快用完，之後的診斷紀錄就會漏掉。
+
+登出時，裝置上還沒送出的紀錄會刪掉。不想留紀錄時，把 `worker/wrangler.jsonc` 的 `observability` 關掉再部署。
+
+要讓 agent 幫忙查問題，見 [`docs/agents/diagnostics.md`](agents/diagnostics.md)。
+
 ## 還原資料庫
 
 D1 的 Time Travel 可以把資料庫還原到過去某個時間，免費方案最多七天前。先關掉所有裝置上的網站，再照[從自己的電腦部署](#從自己的電腦部署)準備好環境和密鑰，在 repo 的根目錄執行：

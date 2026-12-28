@@ -2,9 +2,12 @@ import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { tryLogOut } from '../../cloud/session.ts';
+import { createLibraryDiagnostics } from '../../diagnostics.ts';
+import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { countUnsynced, useSyncing } from '../../sync/status.ts';
+import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
 import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
@@ -74,6 +77,9 @@ export function LibraryMenu({ size, onSize }: Props) {
           新增裝置
         </button>
         <LogOut />
+        <div className={menuStyles.section}>
+          <CopyDiagnostics create={async () => createLibraryDiagnostics(await collectRecent())} />
+        </div>
       </Popup>
       <AddDevice open={adding} onClose={() => setAdding(false)} />
     </>
@@ -89,8 +95,9 @@ function LogOut() {
   const logOut = async () => {
     if (isWaiting && !asked) return setAsked(true);
     const result = await tryLogOut();
-    if (result.ok) await library.clear();
-    else setError(result.error);
+    if (!result.ok) return setError(result.error);
+    await library.clear();
+    await recorder.look();
   };
   return (
     <>

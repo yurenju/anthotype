@@ -30,7 +30,8 @@ import {
   type Upload,
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { json } from '../cloud/api.ts';
+import { json, withOperation } from '../cloud/api.ts';
+import { type Begin, finish, type Operation } from '../diagnostics/operation.ts';
 import type { Clock } from '../page.ts';
 import { ratioOf } from './chosen.ts';
 import type { Images, ImagesRequest } from './images.worker.ts';
@@ -93,6 +94,8 @@ export interface UploaderSurroundings {
   /** The network is back. */
   onOnline(work: () => void): void;
   clock: Clock;
+  /** For the diagnostic records. */
+  begin: Begin;
 }
 
 /** What this tab knows about a file that has failed. */
@@ -262,6 +265,11 @@ export class Uploader {
     });
   }
 
+  /** So that the records of the Worker can be found with those of this device. */
+  #ask<T>({ id }: Operation, path: string, init: RequestInit): Promise<Result<T>> {
+    return this.#around.tryApi<T>(path, withOperation(id, init));
+  }
+
   // -- Is it there already? --
 
   /** Like `#sendNext`. */
@@ -278,14 +286,18 @@ export class Uploader {
 
   async #check(files: readonly QueuedFile[]): Promise<void> {
     this.#isChecking = true;
+    const attempt = this.#failedChecks + 1;
+    const operation = this.#around.begin('upload-check', { files: files.length, attempt });
     try {
       const { signal } = this.#stop;
       const request: CheckFiles = {
         files: files.map(({ hash, name, capturedAt }) => ({ hash, name, capturedAt })),
       };
       const init = { ...json(request), signal };
-      const checked = await this.#around.tryApi<CheckedFiles>('/api/files/check', init);
+      operation.step('request');
+      const checked = await this.#ask<CheckedFiles>(operation, '/api/files/check', init);
       if (signal.aborted) return;
+      if (!checked.ok) operation.fail(checked.error);
       if (!checked.ok && CLOUD_TROUBLE.has(checked.error.code)) {
         const wait = Math.min(LONGEST_WAIT, CHECK_PAUSE * 2 ** this.#failedChecks++);
         this.#checkFrom = this.#around.clock.now() + wait;
@@ -296,9 +308,12 @@ export class Uploader {
       // The announcement says the same later, so an odd answer is not a problem.
       if (!checked.ok) console.warn(checked.error);
       const answer = checked.ok ? checked.value : null;
-      report(await this.#tryNote(files, answer));
+      const noted = await this.#tryNote(files, answer);
+      report(noted);
       for (const { id } of files) await this.#dropCopy(id);
+      finish(operation, noted);
     } finally {
+      operation.end('cancelled');
       this.#isChecking = false;
       this.#changed();
     }
@@ -382,12 +397,19 @@ export class Uploader {
     if (file.imageTries >= MAX_IMAGE_TRIES) {
       return this.#tryUpdate(file.id, { needsImages: false });
     }
+    const { hash, size, imageTries } = file;
+    const attempt = imageTries + 1;
+    const operation = this.#around.begin('images', { hash, bytes: size, attempt });
     const made = await this.#whileNoticed(file.id, async () => {
       const counted = await this.#tryUpdate(file.id, { imageTries: file.imageTries + 1 });
-      if (!counted.ok) return null;
+      if (!counted.ok) {
+        operation.fail(counted.error);
+        return null;
+      }
       const copy = await this.#around.tryOpenCopy(file.id);
       return copy.ok ? this.#around.tryMakeImages({ kind: file.kind, file: copy.value }) : copy;
     });
+    if (made) finish(operation, made);
     // Without the count, a file that crashes the page would do it forever.
     if (!made) return this.#tryUpdate(file.id, { needsImages: false });
     if (!made.ok) {
@@ -458,17 +480,21 @@ export class Uploader {
     if (!first) return;
     for (const { id } of files) this.#busy.add(id);
     this.#isAnnouncing = true;
+    const attempt = (this.#troubles.get(first.id)?.attempts ?? 0) + 1;
+    const operation = this.#around.begin('upload-add', { files: files.length, attempt });
     try {
       const { signal } = this.#stop;
       const request: AddFiles = { importId: first.importId, files: files.map(toNewFile) };
-      const added = await this.#around.tryApi<AddedFiles>('/api/files', {
-        ...json(request),
-        signal,
-      });
+      operation.step('request');
+      const init = { ...json(request), signal };
+      const added = await this.#ask<AddedFiles>(operation, '/api/files', init);
       if (signal.aborted) return;
+      if (!added.ok) operation.fail(added.error);
       if (added.ok) {
         this.#succeeded();
+        operation.step('device');
         const written = await this.#tryAccept(files, added.value.files);
+        finish(operation, written);
         if (!written.ok) for (const { id } of files) await this.#failed(id, written.error);
       } else if (files.length > 1 && !CLOUD_TROUBLE.has(added.error.code)) {
         // One of them is strange. The others must not wait for it.
@@ -477,6 +503,7 @@ export class Uploader {
         for (const { id } of files) await this.#failed(id, added.error);
       }
     } finally {
+      operation.end('cancelled');
       this.#isAnnouncing = false;
       for (const { id } of files) this.#busy.delete(id);
       this.#changed();
@@ -515,11 +542,18 @@ export class Uploader {
     this.#busy.add(id);
     this.#sending++;
     const { signal } = this.#stop;
+    const { hash, size } = this.#around.queue.files.get(id) ?? {};
+    const operation = this.#around.begin('upload', {
+      ...(hash && { hash }),
+      ...(size !== undefined && { bytes: size }),
+      attempt: (this.#troubles.get(id)?.attempts ?? 0) + 1,
+    });
     try {
-      const sent = await this.#trySendAll(id, signal).catch((thrown) =>
+      const sent = await this.#trySendAll(id, signal, operation).catch((thrown) =>
         failed(toAppError(thrown, 'upload')),
       );
       if (signal.aborted) return;
+      finish(operation, sent);
       if (sent.ok) {
         this.#troubles.delete(id);
         this.#succeeded();
@@ -527,18 +561,19 @@ export class Uploader {
         await this.#failed(id, sent.error);
       }
     } finally {
+      operation.end('cancelled');
       this.#busy.delete(id);
       this.#sending--;
       this.#changed();
     }
   }
 
-  async #trySendAll(id: string, signal: AbortSignal): Promise<Result<null>> {
-    const thumbnail = await this.#trySendImage(id, 'thumbnail', signal);
+  async #trySendAll(id: string, signal: AbortSignal, operation: Operation): Promise<Result<null>> {
+    const thumbnail = await this.#trySendImage(id, 'thumbnail', signal, operation);
     if (signal.aborted) return thumbnail;
-    const original = await this.#trySendOriginal(id, signal);
+    const original = await this.#trySendOriginal(id, signal, operation);
     if (!original.ok || !thumbnail.ok) return original.ok ? thumbnail : original;
-    return this.#trySendImage(id, 'preview', signal);
+    return this.#trySendImage(id, 'preview', signal, operation);
   }
 
   /** From memory, so that a failed request can only mean the network. */
@@ -557,9 +592,11 @@ export class Uploader {
     id: string,
     kind: 'thumbnail' | 'preview',
     signal: AbortSignal,
+    operation: Operation,
   ): Promise<Result<null>> {
     const file = this.#around.queue.files.get(id);
     if (!file?.imagesToSend.includes(kind)) return ok(null);
+    operation.step(kind);
     const image = this.#around.queue.images.get(id)?.[kind];
     const read = image && (await this.#tryReadImage(image));
     if (read && !read.ok) console.warn(read.error);
@@ -574,7 +611,7 @@ export class Uploader {
       query.set('ratio', String(file.ratio));
       query.set('color', String(file.color));
     }
-    const stored = await this.#around.tryApi(`/api/photos/${file.photoId}/${kind}?${query}`, {
+    const stored = await this.#ask(operation, `/api/photos/${file.photoId}/${kind}?${query}`, {
       method: 'PUT',
       headers: { 'content-type': image.type },
       body: bytes,
@@ -589,19 +626,24 @@ export class Uploader {
     });
   }
 
-  async #trySendOriginal(id: string, signal: AbortSignal): Promise<Result<null>> {
+  async #trySendOriginal(
+    id: string,
+    signal: AbortSignal,
+    operation: Operation,
+  ): Promise<Result<null>> {
     const file = this.#around.queue.files.get(id);
     if (!file || file.stored) return ok(null);
+    operation.step('original');
     const copy = await this.#around.tryOpenCopy(id);
     let uploaded: Result<null> = copy.ok
       ? file.size <= PART_SIZE
-        ? await this.#trySendWhole(file, copy.value, signal)
-        : await this.#trySendParts(file, copy.value, signal)
+        ? await this.#trySendWhole(file, copy.value, signal, operation)
+        : await this.#trySendParts(file, copy.value, signal, operation)
       : copy;
     let duplicate = false;
     if (!uploaded.ok && uploaded.error.code === 'DEVICE_FILE_MISSING') {
       // Another device may have sent the same content.
-      const there = await this.#tryFind(file.hash, signal);
+      const there = await this.#tryFind(file.hash, signal, operation);
       if (!there.ok) return there;
       duplicate = there.value;
       if (duplicate) uploaded = ok(null);
@@ -625,9 +667,13 @@ export class Uploader {
     return written;
   }
 
-  async #tryFind(hash: string, signal: AbortSignal): Promise<Result<boolean>> {
+  async #tryFind(
+    hash: string,
+    signal: AbortSignal,
+    operation: Operation,
+  ): Promise<Result<boolean>> {
     const request: CheckFiles = { files: [{ hash }] };
-    const checked = await this.#around.tryApi<CheckedFiles>('/api/files/check', {
+    const checked = await this.#ask<CheckedFiles>(operation, '/api/files/check', {
       ...json(request),
       signal,
     });
@@ -638,8 +684,10 @@ export class Uploader {
     { hash, size }: QueuedFile,
     copy: File,
     signal: AbortSignal,
+    operation: Operation,
   ): Promise<Result<null>> {
-    const sent = await this.#around.tryApi<Upload>(`/api/files/${hash}`, {
+    operation.touch(size);
+    const sent = await this.#ask<Upload>(operation, `/api/files/${hash}`, {
       method: 'PUT',
       body: copy,
       signal,
@@ -653,6 +701,7 @@ export class Uploader {
     { id, hash, size, uploadId }: QueuedFile,
     copy: File,
     signal: AbortSignal,
+    operation: Operation,
   ): Promise<Result<null>> {
     const upload = uploadId ?? crypto.randomUUID();
     if (!uploadId) {
@@ -660,7 +709,7 @@ export class Uploader {
       if (!written.ok) return written;
     }
     const path = `/api/uploads/${upload}`;
-    const state = await this.#around.tryApi<Upload>(path, {
+    const state = await this.#ask<Upload>(operation, path, {
       ...json({ hash }),
       method: 'PUT',
       signal,
@@ -672,10 +721,12 @@ export class Uploader {
       const start = (number - 1) * PART_SIZE;
       const part = copy.slice(start, start + PART_SIZE);
       if (!there.has(number)) {
+        operation.touch(part.size);
         const init = { method: 'PUT', body: part, signal };
-        const sent = await this.#around.tryApi(`${path}/parts/${number}`, init);
+        const sent = await this.#ask(operation, `${path}/parts/${number}`, init);
         if (!sent.ok) return this.#tryExplain(sent.error, copy, signal);
         this.#count(part.size);
+        operation.touch();
         // The network works, only slowly or with gaps. What is wrong with the
         // whole file is counted in its record.
         this.#troubles.delete(id);
@@ -684,7 +735,10 @@ export class Uploader {
       this.#partly.set(id, start + part.size);
       this.#onChange();
     }
-    const done = await this.#around.tryApi<Upload>(`${path}/complete`, { method: 'POST', signal });
+    const done = await this.#ask<Upload>(operation, `${path}/complete`, {
+      method: 'POST',
+      signal,
+    });
     return done.ok ? isStored(done.value) : done;
   }
 

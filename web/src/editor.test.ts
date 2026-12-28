@@ -3,6 +3,7 @@
 import './testing/browser.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { AppError } from '../../shared/errors.ts';
 import { reset } from './actions.ts';
 import { canEdit, editor, soak } from './app.ts';
 import { wholeCrop } from './crop.ts';
@@ -223,7 +224,9 @@ test('diagnostics have no private data', async () => {
   Object.assign(globalThis, { __COMMIT__: 'test', screen: {}, devicePixelRatio: 1 });
   // Every field that describes the photo. Adding one means checking that it
   // tells nothing about the picture, the place or the file.
-  const { photo, ...others } = createDiagnostics(editor.state, soak.store.get().result);
+  const { photo, ...others } = createDiagnostics(editor.state, soak.store.get().result, {
+    ...{ records: [], sync: null },
+  });
   assert.deepEqual(Object.keys(photo ?? {}).toSorted(), [
     'baselineExposure',
     'height',
@@ -235,7 +238,7 @@ test('diagnostics have no private data', async () => {
     'width',
   ]);
   await openPhoto('photo.jpg', 1, 'image');
-  assert.deepEqual(createDiagnostics(editor.state, null).photo, {
+  assert.deepEqual(createDiagnostics(editor.state, null, { records: [], sync: null }).photo, {
     ...{ kind: 'image', make: 'Test', model: 'Synthetic', width: 96, height: 64 },
     ...{ colorProfile: 'Display P3', warnings: [] },
   });
@@ -247,9 +250,21 @@ test('diagnostics have no private data', async () => {
     'gpu',
     'params',
     'recentErrors',
+    'records',
     'screen',
     'soak',
+    'sync',
     'timings',
     'updateRate',
   ]);
+});
+
+test('diagnostics leave out messages that could come from anywhere', async () => {
+  await openPhoto();
+  editor.recordBug(new Error('cannot load https://example.com/IMG_1.JPG'));
+  editor.recordBug(new AppError({ code: 'RAW_CORRUPT', stage: 'decode', message: 'no strips' }));
+  const { recentErrors } = createDiagnostics(editor.state, null, { records: [], sync: null });
+  const [own, other] = recentErrors.map((error) => ({ ...error, at: '' }));
+  assert.deepEqual(own, { code: 'RAW_CORRUPT', stage: 'decode', message: 'no strips', at: '' });
+  assert.deepEqual(other, { code: 'INTERNAL', stage: 'page', at: '' });
 });

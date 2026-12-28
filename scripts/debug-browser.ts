@@ -5,9 +5,9 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { chromium, devices } from '@playwright/test';
 import { createServer } from 'vite';
-import type { Diagnostics } from '../web/src/diagnostics.ts';
 import type { Params } from '../web/src/params.ts';
 import { chromiumOptions, requireChromium } from './chromium.ts';
+import { readCopied } from './copied-diagnostics.ts';
 import { root, runOrExit } from './tools.ts';
 
 const usage = `pnpm debug:browser [options]
@@ -35,16 +35,13 @@ if (values.help) {
 
 const readJson = (argument: string) =>
   JSON.parse(argument.trimStart().startsWith('{') ? argument : readFileSync(argument, 'utf8'));
-const diagnostics: Partial<Diagnostics> = values.diagnostics ? readJson(values.diagnostics) : {};
-const backend = values.backend ?? diagnostics.gpu?.backend ?? 'webgpu';
-const params: Params | undefined = values.params ? readJson(values.params) : diagnostics.params;
-if (diagnostics.photo && !values.file) {
-  console.warn(`These diagnostics are about a ${diagnostics.photo.model} photo. Add --file.`);
+const copied = values.diagnostics ? readCopied(readJson(values.diagnostics)) : null;
+const backend = values.backend ?? copied?.backend ?? 'webgpu';
+const params: Params | undefined = values.params ? readJson(values.params) : copied?.params;
+if (copied?.model && !values.file) {
+  console.warn(`These diagnostics are about a ${copied.model} photo. Add --file.`);
 }
-
-if (diagnostics.gpu === null && !values.backend) {
-  console.warn('No backend worked where these diagnostics are from. Using webgpu.');
-}
+if (copied?.problem && !values.backend) console.warn(`${copied.problem} Using webgpu.`);
 
 requireChromium();
 await runOrExit('node', ['scripts/build-wasm.ts']);

@@ -399,3 +399,19 @@ test('without capture times, files of different folders stay apart', async () =>
     ['P1.JPG', 'P1.ORF'],
   ]);
 });
+
+// -- Diagnostic records --
+
+test('an import says how much arrived, and why the rest did not', async () => {
+  page.gone.add('P2.JPG');
+  await importAll(page.file('P1.JPG', 'one', EVENING), page.file('P2.JPG', 'two and more', LATER));
+  const [start, end, ...others] = device.records.filter(
+    (record) => 'work' in record && record.work === 'import',
+  );
+  assert.ok(start?.is === 'start' && end?.is === 'end');
+  assert.deepEqual(others, []);
+  assert.deepEqual([start.files, start.photos, start.bytes], [2, 2, 15]);
+  assert.deepEqual([end.result, end.code], ['failed', 'FILE_UNREADABLE']);
+  assert.deepEqual([end.files, end.photos, end.bytes, end.missed], [1, 1, 3, 1]);
+  assert.doesNotMatch(JSON.stringify(device.records), /JPG/);
+});
