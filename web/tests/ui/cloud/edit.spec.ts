@@ -200,15 +200,15 @@ test(
     await expect(thumbnail(page)).toHaveAttribute('src', original);
     await context.close();
 
-    // The originals can go, and come back with all steps.
+    // The originals of the two RAWs and the JPG can go, and come back with all steps.
     const menu = page.getByRole('dialog', { name: '選單' });
     const kept = menu.getByRole('button', { name: /^留在這台裝置的原檔/ });
     await openMenu(page);
-    await expect(kept).toHaveText(/2 張，\d+ KB$/);
+    await expect(kept).toHaveText(/3 張，\d+ KB$/);
     await kept.click();
     await page.getByRole('button', { name: '清掉', exact: true }).click();
-    await expect(page.getByText(/^清掉 2 張，空出 \d+ KB$/)).toBeVisible();
-    expect(await keptOn(page)).toMatchObject({ files: 0, records: 2 });
+    await expect(page.getByText(/^清掉 3 張，空出 \d+ KB$/)).toBeVisible();
+    expect(await keptOn(page)).toMatchObject({ files: 0, records: 3 });
     const downloads = originals.length;
     await thumbnail(page).click();
     await edit.click();
