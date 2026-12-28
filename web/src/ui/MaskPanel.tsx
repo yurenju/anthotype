@@ -4,17 +4,23 @@ import {
   ChevronLeft,
   CircleDashed,
   CircleDot,
+  CircleMinus,
+  CirclePlus,
   Contrast,
+  Copy,
+  Diff,
   Droplet,
   Eye,
   EyeOff,
   Highlighter,
+  type LucideIcon,
   PanelTopDashed,
   Plus,
   Sun,
   Trash2,
 } from 'lucide-react';
 import {
+  type ComponentProps,
   type PointerEvent,
   type ReactNode,
   type RefObject,
@@ -25,18 +31,31 @@ import {
 } from 'react';
 import { useCanEdit, useEditor } from '../app.ts';
 import {
+  addPart,
   addShape,
-  deleteMask,
+  deleteShape,
+  duplicateMask,
   hasRoom,
-  invertMask,
+  invertShape,
   isMasking,
+  NEW_PART,
+  partOf,
   selectMask,
   setTuning,
   toggleMask,
   toggleShowing,
   useMaskEditing,
 } from '../mask-editing.ts';
-import { findMask, KINDS, maskAdjustments, maskName, softnessAdjustment } from '../masks.ts';
+import {
+  findMask,
+  KINDS,
+  maskAdjustments,
+  maskName,
+  OPS,
+  partName,
+  shapeName,
+  softnessAdjustment,
+} from '../masks.ts';
 import type { Mask, MaskShape } from '../params.ts';
 import { Group } from './Group.tsx';
 import { ICON } from './icon.ts';
@@ -50,6 +69,8 @@ import styles from './MaskPanel.module.css';
 const EMPTY = '只調整照片的一部分。線性適合天空和地面，圓形適合人或主體。';
 const KIND_ICONS = { linear: PanelTopDashed, radial: CircleDot };
 const ALL_KINDS: MaskShape['kind'][] = ['linear', 'radial'];
+const OP_ICONS = { add: CirclePlus, subtract: CircleMinus };
+const ALL_OPS: MaskShape['op'][] = ['add', 'subtract'];
 
 function useSelectedMask(): Mask | undefined {
   const id = useMaskEditing((state) => state.selected);
@@ -62,15 +83,35 @@ export function useIsInMask(): boolean {
   return useEditor(isMasking) && mask !== undefined;
 }
 
-const isRadial = ({ shapes: [shape] }: Mask): boolean => shape?.kind === 'radial';
+const usePart = (mask: Mask): number => useMaskEditing((editing) => partOf(mask, editing));
+
+/** Short, to fit on a card. */
+const offLabel = ({ shapes }: Mask): string =>
+  shapes.length > 1 ? `已關掉 ±${shapes.length - 1}` : '已關掉';
+
+/** Says how many shapes a mask has besides its first one. */
+const partCount = ({ shapes }: Mask): string | null =>
+  shapes.length > 1 ? `加減 ${shapes.length - 1} 塊` : null;
+
+/** Keeps the focus here when the button that was pressed is gone. */
+function useFocusWhenLost(isOn = true): RefObject<HTMLButtonElement | null> {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isOn && document.activeElement === document.body)
+      button.current?.focus({ preventScroll: true });
+  }, [isOn]);
+  return button;
+}
 
 /** One button for each shape that a mask can have. */
 function Kinds({
   verb = '',
   first,
+  onPick,
 }: {
   verb?: string;
-  first?: RefObject<HTMLButtonElement | null>;
+  first?: RefObject<HTMLButtonElement | null> | undefined;
+  onPick: (kind: MaskShape['kind']) => void;
 }) {
   const disabled = !useCanEdit();
   return (
@@ -84,7 +125,7 @@ function Kinds({
             type="button"
             className={styles.add}
             disabled={disabled}
-            onClick={() => addShape(kind)}
+            onClick={() => onPick(kind)}
           >
             <Icon {...ICON} />
             {verb}
@@ -100,15 +141,18 @@ function Kinds({
 function useAdjustments(mask: Mask) {
   const { id } = mask;
   const name = maskName(mask);
-  return useMemo(
+  const part = usePart(mask);
+  const softName = shapeName(mask, part);
+  const softness = useMemo(() => softnessAdjustment(id, softName, part), [id, softName, part]);
+  const adjustments = useMemo(
     () => ({
       light: maskAdjustments(id, name, 'light'),
       color: maskAdjustments(id, name, 'color'),
       effects: maskAdjustments(id, name, 'effects'),
-      softness: softnessAdjustment(id, name),
     }),
     [id, name],
   );
+  return { ...adjustments, softness };
 }
 
 /** In the panel of a wide screen. */
@@ -118,58 +162,84 @@ export function DesktopMaskPanel() {
   return (
     <>
       {masks.length === 0 && <p className={styles.hint}>{EMPTY}</p>}
-      <Kinds verb="新增" />
+      <Kinds verb="新增" onPick={addShape} />
       <ul className={styles.list} aria-label="遮罩清單">
         {masks.map((mask) => (
-          <Row key={mask.id} mask={mask} isSelected={mask === selected} />
+          <Row key={mask.id} mask={mask} isOpen={mask === selected} />
         ))}
       </ul>
-      {selected && <SelectedMask key={selected.id} mask={selected} />}
+      {selected && <SelectedMask mask={selected} />}
     </>
   );
 }
 
-function Row({ mask, isSelected }: { mask: Mask; isSelected: boolean }) {
+/** One mask of the list. All of its shapes are in one frame, while it is open. */
+function Row({ mask, isOpen }: { mask: Mask; isOpen: boolean }) {
   const disabled = !useCanEdit();
+  const part = usePart(mask);
   const name = maskName(mask);
   const label = mask.enabled ? '關掉' : '打開';
   const Icon = mask.enabled ? Eye : EyeOff;
+  const isGroup = mask.shapes.length > 1;
   return (
-    <li className={styles.row}>
-      <button
-        type="button"
-        className={mask.enabled ? '' : styles.off}
-        aria-pressed={isSelected}
-        disabled={disabled}
-        onClick={() => selectMask(mask.id)}
-      >
-        <MaskThumbnail mask={mask} size={34} />
-        {name}
-      </button>
-      <button
-        type="button"
-        aria-label={`${label}${name}`}
-        title={label}
-        disabled={disabled}
-        onClick={() => toggleMask(mask.id)}
-      >
-        <Icon {...ICON} />
-      </button>
+    <li className={isGroup && isOpen ? styles.group : ''}>
+      <div className={styles.row}>
+        <button
+          type="button"
+          className={mask.enabled ? '' : styles.off}
+          aria-pressed={isOpen && part === 0}
+          disabled={disabled}
+          onClick={() => selectMask(mask.id)}
+        >
+          <MaskThumbnail mask={mask} size={34} />
+          {name}
+          {!isOpen && <small>{partCount(mask)}</small>}
+        </button>
+        <button
+          type="button"
+          aria-label={`${label}${name}`}
+          title={label}
+          disabled={disabled}
+          onClick={() => toggleMask(mask.id)}
+        >
+          <Icon {...ICON} />
+        </button>
+      </div>
+      {isOpen && isGroup && (
+        <ul aria-label={`${name}加減的部分`}>
+          {mask.shapes.slice(1).map((shape, i) => {
+            const Icon = OP_ICONS[shape.op];
+            return (
+              <li key={i} className={`${styles.row} ${styles.part}`}>
+                <button
+                  type="button"
+                  aria-pressed={part === i + 1}
+                  disabled={disabled}
+                  onClick={() => selectMask(mask.id, i + 1)}
+                >
+                  <Icon {...ICON} />
+                  {partName(shape)}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </li>
   );
 }
 
 function SelectedMask({ mask }: { mask: Mask }) {
   const { light, color, effects, softness } = useAdjustments(mask);
+  const part = usePart(mask);
+  const shape = mask.shapes[part];
   return (
     <>
-      <div className={styles.tools}>
+      <Tools mask={mask}>
         <ShowButton className={styles.tool} />
-        <InvertButton mask={mask} />
-        <DeleteButton mask={mask} />
-      </div>
-      {isRadial(mask) && <Slider adjustment={softness} />}
-      <Tuning>
+      </Tools>
+      {shape?.kind === 'radial' && <Slider key={`${mask.id} ${part}`} adjustment={softness} />}
+      <Tuning key={mask.id}>
         <Group title="亮度">
           {light.map((adjustment) => (
             <Slider key={adjustment.id} adjustment={adjustment} />
@@ -197,15 +267,6 @@ const TABS = [
   { id: 'effects', label: '效果', Icon: Aperture },
 ];
 
-/** Keeps the focus here when the button that was pressed is gone. */
-function useFocusWhenLost(): RefObject<HTMLButtonElement | null> {
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (document.activeElement === document.body) button.current?.focus({ preventScroll: true });
-  }, []);
-  return button;
-}
-
 /** On a phone: a list first, and then one mask with its own tabs. */
 export function PhoneMaskPanel() {
   const mask = useSelectedMask();
@@ -225,7 +286,7 @@ function Choice({ text, onCancel }: { text: string; onCancel?: () => void }) {
   return (
     <div className={styles.empty}>
       <p>{text}</p>
-      <Kinds first={first} />
+      <Kinds first={first} onPick={addShape} />
       {onCancel && (
         <button type="button" onClick={onCancel}>
           取消
@@ -261,7 +322,7 @@ function List({ masks, onAdd }: { masks: readonly Mask[]; onAdd: () => void }) {
             >
               <MaskThumbnail mask={mask} size={52} />
               {maskName(mask)}
-              {!mask.enabled && <small>已關掉</small>}
+              <small>{mask.enabled ? partCount(mask) : offLabel(mask)}</small>
             </button>
           </li>
         ))}
@@ -274,6 +335,8 @@ function OneMask({ mask }: { mask: Mask }) {
   const { light, color, effects, softness } = useAdjustments(mask);
   const back = useFocusWhenLost();
   const disabled = !useCanEdit();
+  const part = usePart(mask);
+  const shape = mask.shapes[part];
   const Icon = mask.enabled ? Eye : EyeOff;
   return (
     <Tabs.Root defaultValue="range" aria-label={maskName(mask)} className={styles.mask}>
@@ -282,12 +345,27 @@ function OneMask({ mask }: { mask: Mask }) {
           <ChevronLeft {...ICON} />
           遮罩
         </button>
-        <MaskThumbnail mask={mask} size={34} />
-        <h2>{maskName(mask)}</h2>
+        {mask.shapes.length > 1 ? (
+          <Shapes mask={mask} />
+        ) : (
+          <>
+            <MaskThumbnail mask={mask} size={34} />
+            <h2>{maskName(mask)}</h2>
+          </>
+        )}
         <ShowButton className={styles.show} />
       </div>
       <Tabs.Panel value="range" className={styles.range}>
-        <div className={styles.tools}>
+        <Tools
+          mask={mask}
+          below={
+            shape?.kind === 'radial' ? (
+              <Ruler key={`${mask.id} ${part}`} adjustment={softness} isAlone />
+            ) : (
+              <p>拖照片上的白點，改位置、方向和漸變的寬度</p>
+            )
+          }
+        >
           <button
             type="button"
             className={styles.tool}
@@ -297,14 +375,7 @@ function OneMask({ mask }: { mask: Mask }) {
             <Icon {...ICON} />
             {mask.enabled ? '關掉' : '打開'}
           </button>
-          <InvertButton mask={mask} />
-          <DeleteButton mask={mask} />
-        </div>
-        {isRadial(mask) ? (
-          <Ruler adjustment={softness} isAlone />
-        ) : (
-          <p>拖照片上的白點，改位置、方向和漸變的寬度</p>
-        )}
+        </Tools>
       </Tabs.Panel>
       <Tuning>
         <Tabs.Panel value="light" keepMounted>
@@ -341,35 +412,124 @@ function ShowButton({ className }: { className: string | undefined }) {
   );
 }
 
-function InvertButton({ mask }: { mask: Mask }) {
+/** On a phone, the shapes of a mask in one frame, joined by dots. */
+function Shapes({ mask }: { mask: Mask }) {
   const disabled = !useCanEdit();
+  const part = usePart(mask);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.children[part]?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [part]);
   return (
-    <button
-      type="button"
-      className={styles.tool}
-      title="改成套用在範圍以外"
-      aria-pressed={mask.shapes[0]?.invert}
-      disabled={disabled}
-      onClick={() => invertMask(mask.id)}
-    >
-      <Contrast {...ICON} />
-      反轉
+    <div ref={list} className={styles.shapes} role="group" aria-label={`${maskName(mask)}的範圍`}>
+      {mask.shapes.map((shape, i) => {
+        const Icon = OP_ICONS[shape.op];
+        return (
+          <button
+            key={i}
+            type="button"
+            aria-label={i > 0 ? partName(shape) : maskName(mask)}
+            aria-pressed={i === part}
+            disabled={disabled}
+            onClick={() => selectMask(mask.id, i)}
+          >
+            {i > 0 ? <Icon {...ICON} /> : <MaskThumbnail mask={mask} size={34} />}
+            {i > 0 ? KINDS[shape.kind] : maskName(mask)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What can be done with the selected shape. `below` gives way to a choice. */
+function Tools({ mask, children, below }: { mask: Mask; children: ReactNode; below?: ReactNode }) {
+  // Not yet known before the first choice.
+  const [isAdding, setAdding] = useState<boolean>();
+  const [chosenFor, setChosenFor] = useState(mask.id);
+  if (chosenFor !== mask.id) {
+    setChosenFor(mask.id);
+    setAdding(undefined);
+  }
+  const more = useFocusWhenLost(isAdding === false);
+  const part = usePart(mask);
+  const disabled = !useCanEdit();
+  const shape = mask.shapes[part];
+  if (isAdding) return <PartChoice mask={mask} onDone={() => setAdding(false)} />;
+  return (
+    <>
+      <div className={styles.tools}>
+        {children}
+        <Tool
+          Icon={Contrast}
+          title="改成套用在範圍以外"
+          aria-pressed={shape?.invert ?? false}
+          disabled={disabled}
+          onClick={() => invertShape(mask.id, part)}
+        >
+          反轉
+        </Tool>
+        <Tool
+          ref={more}
+          Icon={Diff}
+          title="在同一個遮罩增加或減去一塊"
+          disabled={disabled}
+          onClick={() => setAdding(hasRoom(NEW_PART))}
+        >
+          加減
+        </Tool>
+        <Tool
+          Icon={Copy}
+          title="複製整個遮罩"
+          disabled={disabled}
+          onClick={() => duplicateMask(mask.id)}
+        >
+          複製
+        </Tool>
+        <Tool
+          Icon={Trash2}
+          title={part > 0 ? '只刪除這一塊' : '刪除整個遮罩'}
+          disabled={disabled}
+          onClick={() => deleteShape(mask.id, part)}
+        >
+          {part > 0 ? '刪這塊' : '刪除'}
+        </Tool>
+      </div>
+      {below}
+    </>
+  );
+}
+
+function Tool({ Icon, children, ...props }: ComponentProps<'button'> & { Icon: LucideIcon }) {
+  return (
+    <button type="button" className={styles.tool} {...props}>
+      <Icon {...ICON} />
+      {children}
     </button>
   );
 }
 
-function DeleteButton({ mask }: { mask: Mask }) {
-  const disabled = !useCanEdit();
+/** Which shape to add to a mask, or to take away from it. */
+function PartChoice({ mask, onDone }: { mask: Mask; onDone: () => void }) {
+  const first = useFocusWhenLost();
   return (
-    <button
-      type="button"
-      className={styles.tool}
-      disabled={disabled}
-      onClick={() => deleteMask(mask.id)}
-    >
-      <Trash2 {...ICON} />
-      刪除
-    </button>
+    <div className={styles.choice}>
+      {ALL_OPS.map((op, i) => (
+        <div key={op} role="group" aria-label={OPS[op]}>
+          <span>{OPS[op]}</span>
+          <Kinds
+            first={i === 0 ? first : undefined}
+            onPick={(kind) => {
+              addPart(mask.id, op, kind);
+              onDone();
+            }}
+          />
+        </div>
+      ))}
+      <button type="button" onClick={onDone}>
+        取消
+      </button>
+    </div>
   );
 }
 

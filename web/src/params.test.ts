@@ -126,20 +126,26 @@ test('masks that only a newer version understands are noticed', () => {
   assert.ok(knows());
   assert.ok(knows(...completeParams({ masks: [mask] }).masks));
   assert.ok(knows(...Array.from({ length: 16 }, () => mask)));
+  const less = { ...shape, op: 'subtract' };
+  assert.ok(knows({ ...mask, shapes: [shape, ...Array.from({ length: 31 }, () => less)] }));
   for (const newer of [
     { ...mask, name: 'sky' },
     { ...mask, amounts: { ...mask.amounts, vibrance: 1 } },
     { ...mask, shapes: [] },
-    { ...mask, shapes: [shape, shape] },
     { ...mask, shapes: [{ ...shape, kind: 'star' }] },
     { ...mask, shapes: [{ ...shape, kind: 'radial' }] },
     { ...mask, shapes: [{ ...shape, op: 'subtract' }] },
+    { ...mask, shapes: [shape, { ...shape, op: 'cut' }] },
+    { ...mask, shapes: Array.from({ length: 33 }, () => shape) },
     { ...mask, shapes: [{ ...shape, softness: 50 }] },
     null,
   ]) {
     assert.ok(!knows(newer), JSON.stringify(newer));
   }
   assert.ok(!knows(...Array.from({ length: 17 }, () => mask)));
+  // Too many only together.
+  const many = { ...mask, shapes: Array.from({ length: 17 }, () => shape) };
+  assert.ok(knows(many) && !knows(many, many));
 });
 
 test('a mix from outside gets its missing colors and values, in the usual order', () => {

@@ -321,6 +321,9 @@ mod tests {
         let mask = |shapes: &str, amounts: &str| {
             format!(r#"{{"id":"a","number":1,"shapes":[{shapes}],"amounts":{amounts}}}"#)
         };
+        let subtracted = circle.replace(r#""center""#, r#""op":"subtract","center""#);
+        let many = vec![subtracted.as_str(); 31].join(",");
+        assert!(with_masks(&format!("[{}]", mask(&format!("{line},{many}"), "{}"))).is_ok());
         let good = mask(line, "{}");
         assert!(with_masks(&format!("[{}]", vec![good.as_str(); 16].join(","))).is_ok());
         for (masks, field) in [
@@ -332,7 +335,15 @@ mod tests {
             (mask(line, r#"{"tint":-101}"#), "masks[0].amounts.tint"),
             (mask(line, r#"{"vibrance":1}"#), "vibrance"),
             (mask("", "{}"), "masks[0].shapes"),
-            (mask(&format!("{line},{line}"), "{}"), "masks[0].shapes"),
+            (
+                mask(&format!("{},{line}", subtracted), "{}"),
+                "masks[0].shapes[0].op",
+            ),
+            (
+                mask(&format!("{line},{}", circle.replace("70", "101")), "{}"),
+                "masks[0].shapes[1].softness",
+            ),
+            (mask(&vec![line; 33].join(","), "{}"), "masks has 33 shapes"),
             (
                 mask(&line.replace("0.6", "11"), "{}"),
                 "masks[0].shapes[0].to[1]",

@@ -85,8 +85,8 @@ export type MaskAmounts = Record<MaskAmount, number>;
 export type Place = readonly [x: number, y: number];
 
 interface AnyShape {
-  /** For more than one shape, which is not possible yet. */
-  op: 'add';
+  /** What it does to the shapes before it. The first one is always added. */
+  op: 'add' | 'subtract';
   /** Applies where it would not, and the other way round. */
   invert: boolean;
 }
@@ -118,7 +118,7 @@ export interface Mask {
   /** Part of the name. */
   number: number;
   enabled: boolean;
-  /** Exactly one, for now. */
+  /** At least one. */
   shapes: readonly MaskShape[];
   /** On top of the edits of the whole photo. */
   amounts: MaskAmounts;
@@ -126,6 +126,8 @@ export interface Mask {
 
 /** The engine has room for as many. Fewer would break photos that were stored. */
 export const MOST_MASKS = 16;
+/** In all masks together. */
+export const MOST_SHAPES = 32;
 
 /** Same format as `Params` in crates/engine/src/params.rs, which checks it. */
 export interface Params {
@@ -333,13 +335,13 @@ function knowsMask(mask: unknown): boolean {
   if (!isObject(mask) || !hasOnly(EXAMPLE_MASK, mask)) return false;
   const { shapes = [] } = mask as PartialMask;
   return (
-    shapes.length === 1 &&
+    shapes.length > 0 &&
     shapes.every(
-      (shape) =>
+      (shape, i) =>
         isObject(shape) &&
         Object.hasOwn(EXAMPLE_SHAPES, String(shape.kind)) &&
         hasOnly(EXAMPLE_SHAPES[shape.kind as MaskShape['kind']], shape) &&
-        (shape.op ?? 'add') === 'add',
+        ((shape.op ?? 'add') === 'add' || (i > 0 && shape.op === 'subtract')),
     )
   );
 }
@@ -355,6 +357,7 @@ export function knowsParams(params: unknown): params is PartialParams {
     (whiteBalance === undefined || Object.hasOwn(MODES, whiteBalance.mode)) &&
     masks.length <= MOST_MASKS &&
     masks.every(knowsMask) &&
+    masks.reduce((sum, { shapes = [] }) => sum + shapes.length, 0) <= MOST_SHAPES &&
     (crop?.ratio === undefined || Object.hasOwn(RATIOS, crop.ratio))
   );
 }

@@ -6,12 +6,14 @@ import {
   dragRadial,
   ellipseAngle,
   firstLinear,
+  firstPart,
   firstRadial,
   hitLinear,
   hitRadial,
   lineAngle,
   type LinearHandle,
   middleOf,
+  movedAside,
   onEllipse,
   placing,
   type RadialHandle,
@@ -286,4 +288,52 @@ test('every handle of an ellipse stays under the finger in a turned picture', ()
       );
     }
   }
+});
+
+test('a new part lies beside its mask, except for a circle to take away from a circle', () => {
+  const circleAt = (center: Place) => newRadial({ center, radius: [0.2, 0.2], angle: 0 });
+  const middle = (op: 'add' | 'subtract', main: Parameters<typeof firstPart>[2]) => {
+    const part = firstPart('radial', op, main, whole, photo);
+    assert.ok(part.kind === 'radial');
+    assert.equal(part.op, op);
+    // 48 of 300 pixels, as a share of the long side.
+    assert.deepEqual(
+      part.radius.map((radius) => Math.round(radius * 1000)),
+      [120, 120],
+    );
+    return place.toStage(part.center);
+  };
+  nearPoint(middle('subtract', circleAt([0.25, 0.5])), -100, 0);
+  nearPoint(middle('add', circleAt([0.25, 0.5])), -100 + 84, 0);
+  nearPoint(middle('add', circleAt([0.75, 0.5])), 100 - 84, 0);
+  // Still in the photo when the mask is not.
+  nearPoint(middle('subtract', circleAt([-1, 0.5])), -200, 0);
+  nearPoint(middle('subtract', shape), 84, -45);
+  const line = firstPart('linear', 'subtract', shape, whole, photo);
+  assert.ok(line.kind === 'linear' && line.op === 'subtract');
+  nearPoint(place.toStage(line.from), 84, -108);
+  nearPoint(place.toStage(line.to), 84, 36);
+});
+
+test('a copy goes aside by the same distance in both directions, and stays in the picture', () => {
+  const moved = (center: Place, crop = whole) => {
+    const circle = newRadial({ center, radius: [0.1, 0.1], angle: 0 });
+    const [first, second] = movedAside([circle, shape], crop, photo);
+    assert.ok(first?.kind === 'radial' && second?.kind === 'linear');
+    const from = place.toStage(center);
+    const to = place.toStage(first.center);
+    const by = { x: to.x - from.x, y: to.y - from.y };
+    // All shapes go the same way.
+    const [start] = ends(second);
+    const [before] = ends(shape);
+    nearPoint({ x: start.x - before.x, y: start.y - before.y }, by.x, by.y);
+    return by;
+  };
+  nearPoint(moved([0.5, 0.5]), 15, 15);
+  nearPoint(moved([0.95, 0.5]), -15, 15);
+  nearPoint(moved([0.5, 0.95]), 15, -15);
+  // The left half of the photo, which is 200 x 300 on the stage.
+  const half = { ...whole, frame: { x: 0.25, y: 0.5, width: 0.5, height: 1 } };
+  nearPoint(moved([0.25, 0.5], half), 10, 10);
+  nearPoint(moved([0.48, 0.5], half), -10, 10);
 });

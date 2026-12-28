@@ -66,6 +66,18 @@ test(
     await expect(page.getByRole('slider', { name: '柔邊' })).toBeInViewport({ ratio: 1 });
     expect(await width()).toBeLessThanOrEqual(360);
     await expectLargeControls();
+    await page.getByRole('button', { name: '加減' }).click();
+    await expect(page.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
+    await expectLargeControls();
+    const less = page.getByRole('group', { name: '減去' });
+    await less.getByRole('button', { name: '圓形' }).click();
+    for (const name of ['關掉', '反轉', '加減', '複製', '刪這塊', '看範圍']) {
+      await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    }
+    // Scrolled into view, which can leave out a part of a pixel.
+    await expect(page.getByRole('button', { name: '減去圓形' })).toBeInViewport({ ratio: 0.98 });
+    expect(await width()).toBeLessThanOrEqual(360);
+    await expectLargeControls();
     await page.getByRole('button', { name: '回到遮罩清單' }).click();
     await expect(page.getByRole('button', { name: '圓形 1' })).toBeInViewport({ ratio: 1 });
     await expectLargeControls();
