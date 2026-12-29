@@ -18,6 +18,7 @@ import {
 } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
+import { clock } from '../page.ts';
 import { Store, useStore } from '../store.ts';
 import { nameOf, type ShownLook } from '../sync/look.ts';
 import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
@@ -45,6 +46,11 @@ export interface LocalPhoto {
 export interface Position {
   library: string;
   change: number;
+  /**
+   * On the clock of this device: when the list was begun, or when the server
+   * has said this. The only order between databases, when one was put back.
+   */
+  time: number;
 }
 /**
  * What this device has changed and a list at this position does not have yet,
@@ -105,6 +111,7 @@ export interface LibrarySurroundings {
   onReturn(work: () => void): void;
   /** The network is back. */
   onOnline(work: () => void): void;
+  now(): number;
 }
 
 const browser: LibrarySurroundings = {
@@ -127,10 +134,12 @@ const browser: LibrarySurroundings = {
     });
   },
   onOnline: (work) => addEventListener('online', work),
+  now: () => clock.now(),
 };
 
-const copyOf = (first: FirstBatch): SavedLibrary => ({
+const copyOf = (first: FirstBatch, now: number): SavedLibrary => ({
   copy: crypto.randomUUID(),
+  since: now,
   library: first.library,
   change: first.change,
   next: first.next,
@@ -138,9 +147,9 @@ const copyOf = (first: FirstBatch): SavedLibrary => ({
   list: PhotoList.empty.with(first.photos).save(),
 });
 
-const positionOf = ({ library, change, list }: SavedLibrary): Position | null =>
+const positionOf = ({ library, change, since, list }: SavedLibrary): Position | null =>
   // An older page has left out some of what it was told.
-  PhotoList.hasAllFields(list) ? { library, change } : null;
+  PhotoList.hasAllFields(list) ? { library, change, time: since } : null;
 
 function shownIn(saved: SavedList, id: string): Shown | null {
   const list = PhotoList.restore(saved);
@@ -272,7 +281,7 @@ export class Library {
     const first = await tryApi<FirstBatch>('/api/photos');
     if (!first.ok) return first;
     if (visit !== this.#visit) return ok(null);
-    this.#show(copyOf(first.value));
+    this.#show(copyOf(first.value, this.#around.now()));
     await this.#save(true);
     return this.#tryCatchUp(visit);
   }

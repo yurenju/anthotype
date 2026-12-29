@@ -114,9 +114,9 @@ export class Previews {
 
   #describeRow(id: string): string {
     const { library } = this.#around;
-    const { list, local } = library.state;
-    const index = list?.indexOf(id) ?? -1;
-    const row = index >= 0 && list?.at(index);
+    const { local } = library.state;
+    // The marks say nothing about the image or the files.
+    const { flag: _, stars: __, ...row } = this.#findRow(id) ?? {};
     return JSON.stringify([row, local.has(id), library.revisionOf(id)]);
   }
 

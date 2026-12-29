@@ -213,19 +213,16 @@ export function OnePhoto({ id }: { id: string }) {
     </div>
   );
   const marks = marksOf(list, id);
+  const hasState = isOnItsWay && !isEditing;
   const editState = (
-    <>
+    <div className={styles.states} data-stacked={hasState || undefined}>
       <EditState id={id} />
-      {/* What was asked for comes first, and it is in the same place. */}
-      {!(isOnItsWay && !isEditing) && (
-        <div className={styles.states}>
-          <div className={styles.hints}>
-            {!isEditing && <MarkHint />}
-            <UpdateHint />
-          </div>
-        </div>
-      )}
-    </>
+      <div className={styles.hints}>
+        {!isEditing && <MarkHint />}
+        {/* What was asked for comes first. */}
+        {!hasState && <UpdateHint />}
+      </div>
+    </div>
   );
   if (isEditing) {
     return (
@@ -334,7 +331,7 @@ function EditState({ id }: { id: string }) {
   const error = isShown && status.step === 'idle' ? status.error : null;
   const isDownloading = status.step === 'downloading';
   return (
-    <div className={styles.states}>
+    <>
       {text && (
         <div key={status.step} className={`${styles.state} ${styles.wait}`} data-step={status.step}>
           <p role={isDownloading ? undefined : 'status'}>{text}</p>
@@ -353,7 +350,7 @@ function EditState({ id }: { id: string }) {
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

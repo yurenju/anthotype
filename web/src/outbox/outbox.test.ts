@@ -268,6 +268,49 @@ test('when the device cannot store it, it says so once and sends it all the same
   assert.deepEqual([tab.isHeld, tab.marksOf(1)], [false, [1, 2]]);
 });
 
+test('a mark in a database that was put back is not in the list from before', async () => {
+  const [tab, other] = [await phone.open(), await phone.open()];
+  cloud.libraryId = 'older copy';
+  tab.mark({ stars: 5 }, 2);
+  await phone.pass(SECOND);
+  assert.deepEqual(cloud.marksOf(2), [0, 5]);
+  await other.library.refreshAgain();
+  await tab.library.refreshAgain();
+  await settle();
+  assert.deepEqual(
+    [tab.seen.get(2), other.seen.get(2)],
+    [
+      ['0 0', '0 5'],
+      ['0 0', '0 5'],
+    ],
+  );
+  assert.equal(phone.records.size, 0);
+});
+
+test('nor after a reload, while the new list is not there yet', async () => {
+  const before = await phone.open();
+  cloud.libraryId = 'older copy';
+  const stop = cloud.override(/changes/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  before.mark({ stars: 5 }, 2);
+  await phone.pass(SECOND);
+  const after = await phone.reload(before);
+  assert.deepEqual(after.seen.get(2), ['0 5']);
+  stop();
+  await after.library.refreshAgain();
+  await settle();
+  assert.deepEqual([after.seen.get(2), phone.records.size], [['0 5'], 0]);
+});
+
+test('without anything to lose, nobody hears that the device cannot be read', async () => {
+  phone.isUnreadable = true;
+  const tab = await phone.open();
+  await phone.pass(MINUTE);
+  assert.equal(tab.warnings, 0);
+  tab.mark({ flag: 1 }, 1);
+  await settle();
+  assert.deepEqual([tab.warnings, tab.isHeld], [1, true]);
+});
+
 // ---- Photos on their way to the cloud
 
 const queued = (number: number, change: Partial<QueuedFile> = {}): QueuedFile =>
@@ -317,4 +360,50 @@ test('a mark goes along when the photo turns out to be one of the library', asyn
   tab.comeBack();
   await settle();
   assert.deepEqual(cloud.updates, [[{ id: idOf(2), stars: 3, flag: -1 }]]);
+});
+
+test('a mark on the import is newer than one that the cloud has for that photo', async () => {
+  const tab = await phone.open([queued(8)]);
+  tab.setLocal(idOf(8));
+  // The cloud has it, but no list yet.
+  const stop = cloud.override(/changes/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  tab.mark({ stars: 2, flag: -1 }, 2);
+  await phone.pass(SECOND);
+  assert.deepEqual(cloud.marksOf(2), [-1, 2]);
+  tab.mark({ stars: 4 }, 8);
+  tab.changeFiles(queued(8, { photoId: idOf(2) }));
+  assert.deepEqual(tab.marksOf(2), [-1, 4]);
+  stop();
+  await phone.pass(SECOND);
+  assert.deepEqual(cloud.marksOf(2), [-1, 4]);
+  assert.equal(phone.records.size, 0);
+});
+
+test('a mark from a tab that only knows the old id goes along as well', async () => {
+  const other = await phone.open([queued(8)]);
+  const tab = await phone.open([queued(8, { photoId: idOf(2) })]);
+  other.setLocal(idOf(8));
+  tab.changeFiles();
+  other.mark({ stars: 4 }, 8);
+  await phone.pass(SECOND);
+  assert.deepEqual(cloud.updates, [[{ id: idOf(2), stars: 4 }]]);
+  assert.deepEqual(tab.seen.get(2), ['0 0', '0 4']);
+  assert.equal(phone.records.size, 0);
+});
+
+test('nor is it lost when the device can only be read after the queue', async () => {
+  const before = await phone.open([queued(8)]);
+  before.setLocal(idOf(8));
+  cloud.isOnline = false;
+  before.mark({ stars: 4 }, 8);
+  await settle();
+  phone.close(before);
+  phone.isUnreadable = true;
+  const tab = await phone.open([queued(8, { photoId: idOf(2) })]);
+  tab.changeFiles();
+  cloud.isOnline = true;
+  phone.isUnreadable = false;
+  await phone.pass(MINUTE);
+  assert.deepEqual(cloud.updates, [[{ id: idOf(2), stars: 4 }]]);
+  assert.deepEqual([cloud.marksOf(2), phone.records.size], [[0, 4], 0]);
 });

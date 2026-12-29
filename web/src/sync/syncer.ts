@@ -44,11 +44,9 @@ import { type Received, tryReceive, versionOf } from './receive.ts';
 import type { CloudEdits } from './reconcile.ts';
 import { isSynced, NOTHING_KNOWN, type SyncState } from './state.ts';
 import type { SyncedPhoto, SyncStatus } from './status.ts';
+import { LONGEST_WAIT, NO_WAIT, type Wait, waitAfter } from './waits.ts';
 
 const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-/** The free plan of Cloudflare may be used up until the next day. */
-const LONGEST_WAIT = 30 * MINUTE;
 /** Someone wants to edit now, and the steps on this device are fine too. */
 const PATIENCE_MS = 4 * SECOND;
 /** Of different photos in a row. The rest does not have to try it too. */
@@ -124,11 +122,6 @@ const describe = (photo: DevicePhoto): SyncedPhoto => ({
   bytes: photo.file ? photo.size : 0,
 });
 
-interface Wait {
-  tries: number;
-  until: number;
-}
-
 export class Syncer {
   readonly #around: SyncSurroundings;
   #edits: OpenEdits | null = null;
@@ -140,17 +133,17 @@ export class Syncer {
   readonly #waits = new Map<string, Wait>();
   readonly #problems = new Map<string, ErrorCode>();
   #trouble: ErrorCode | null = null;
-  #allWait: Wait = { tries: 0, until: 0 };
+  #allWait: Wait = NO_WAIT;
   /** Whether photos are in the library, as the cloud has said it last. */
   readonly #inLibrary = new Map<string, boolean>();
-  #checkWait: Wait = { tries: 0, until: 0 };
+  #checkWait: Wait = NO_WAIT;
   #cancelTimer: () => void = () => {};
   #isSending = false;
   #hasNewPicture = false;
   /** With 0 tries, it waits until someone rests, and otherwise after a failure. */
   readonly #pictureWaits = new Map<string, Wait>();
   /** After a failure that concerns all pictures. The steps do not wait for it. */
-  #allPicturesWait: Wait = { tries: 0, until: 0 };
+  #allPicturesWait: Wait = NO_WAIT;
   #cancelPictureTimer: () => void = () => {};
   #lastLook = 0;
   /** Since when steps wait without any of them getting to the cloud. Null when none do. */
@@ -178,7 +171,7 @@ export class Syncer {
     pictures.onWrite(() => void this.#sendPictures());
     onHide(() => {
       this.#pictureWaits.clear();
-      this.#allPicturesWait = { tries: 0, until: 0 };
+      this.#allPicturesWait = NO_WAIT;
       void this.#sendPictures();
     });
     channel.listen((message) => this.#hear(message));
@@ -195,7 +188,7 @@ export class Syncer {
 
   /** Photos may have come to the library that were not there before. */
   lookAgain(): void {
-    this.#checkWait = { tries: 0, until: 0 };
+    this.#checkWait = NO_WAIT;
     void this.#run();
   }
 
@@ -212,9 +205,9 @@ export class Syncer {
   #wake(): void {
     this.#waits.clear();
     this.#pictureWaits.clear();
-    this.#allPicturesWait = { tries: 0, until: 0 };
-    this.#allWait = { tries: 0, until: 0 };
-    this.#checkWait = { tries: 0, until: 0 };
+    this.#allPicturesWait = NO_WAIT;
+    this.#allWait = NO_WAIT;
+    this.#checkWait = NO_WAIT;
     void this.#run();
   }
 
@@ -367,7 +360,7 @@ export class Syncer {
         // The other file of that photo was edited, which says nothing about the rest.
         if (sent.error.code !== 'EDITS_OF_OTHER_FILE') failures++;
         // Probably not because of these photos.
-        if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait, 2 * SECOND);
+        if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait);
       }
       this.#publish();
     }
@@ -403,21 +396,19 @@ export class Syncer {
       else this.#problems.set(hash, 'FILE_UNKNOWN');
     }
     // An import may be about to add them.
-    if (mayAskAgain) this.#checkWait = this.#after(this.#checkWait, 5 * SECOND);
+    if (mayAskAgain) this.#checkWait = this.#after(this.#checkWait, undefined, 5 * SECOND);
   }
 
   /** For the diagnostic records. */
   #attemptAfter = (own: Wait | undefined, all: Wait): number =>
     Math.max(own?.tries ?? 0, all.tries) + 1;
 
-  #after({ tries }: Wait, first: number, longest = LONGEST_WAIT): Wait {
-    const until = this.#around.clock.now() + Math.min(longest, first * 2 ** tries);
-    return { tries: tries + 1, until };
-  }
+  #after = (wait: Wait, code?: ErrorCode, first?: number): Wait =>
+    waitAfter(wait, this.#around.clock.now(), code, first);
 
   #succeeded(): void {
     this.#trouble = null;
-    this.#allWait = { tries: 0, until: 0 };
+    this.#allWait = NO_WAIT;
   }
 
   /** Without `id`, it is about all of them. */
@@ -426,18 +417,14 @@ export class Syncer {
     const { code } = error;
     if (!id || TROUBLE.has(code)) {
       this.#trouble = code;
-      this.#allWait = this.#after(
-        this.#allWait,
-        2 * SECOND,
-        code === 'OFFLINE' ? MINUTE : LONGEST_WAIT,
-      );
+      this.#allWait = this.#after(this.#allWait, code);
     } else if (code === 'EDITS_OF_OTHER_FILE') {
       this.#problems.set(id, code);
       // It stays like that, unless someone deletes the other file.
       this.#waits.set(id, { tries: 0, until: this.#around.clock.now() + LONGEST_WAIT });
     } else {
       this.#problems.set(id, code);
-      this.#waits.set(id, this.#after(this.#waits.get(id) ?? { tries: 0, until: 0 }, 2 * SECOND));
+      this.#waits.set(id, this.#after(this.#waits.get(id) ?? NO_WAIT));
       // It was in the library, but may be deleted.
       if (code === 'FILE_UNKNOWN') this.#inLibrary.delete(id);
     }
@@ -536,7 +523,7 @@ export class Syncer {
       const sent = await trySendPicture(this.#sendFor(operation), id, picture.value);
       finish(operation, sent);
       if (sent.ok) {
-        this.#allPicturesWait = { tries: 0, until: 0 };
+        this.#allPicturesWait = NO_WAIT;
         const known = await records.tryChange(id, 'photo', ({ photo }) =>
           photo?.sync
             ? {
@@ -559,11 +546,11 @@ export class Syncer {
       isWaiting = true;
       if (TROUBLE.has(code)) {
         console.warn(sent.error);
-        this.#allPicturesWait = this.#after(this.#allPicturesWait, 2 * SECOND);
+        this.#allPicturesWait = this.#after(this.#allPicturesWait);
         return true;
       }
       console.warn(sent.error);
-      this.#pictureWaits.set(id, this.#after(wait ?? { tries: 0, until: 0 }, 2 * SECOND));
+      this.#pictureWaits.set(id, this.#after(wait ?? NO_WAIT));
       // Another device has gone on. Its steps come with the next look.
       if (code === 'EDITS_CONFLICT') await this.pull(id);
     }

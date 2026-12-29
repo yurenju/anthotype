@@ -69,14 +69,22 @@ function readId(id: string): [number, number, number, number] | null {
   const part = (start: number) => Number.parseInt(digits.slice(start, start + 8), 16);
   return [part(0), part(8), part(16), part(24)];
 }
-/** For looking up many photos in one pass. The rest of the id has to be compared. */
-const byStart = <T>(entries: Iterable<readonly [string, T]>) => {
+/** For looking up many photos in one pass. */
+const lookUpIn = <T>(entries: Iterable<readonly [string, T]>) => {
   const all: { id: [number, number, number, number]; value: T }[] = [];
   for (const [text, value] of entries) {
     const id = readId(text);
     if (id) all.push({ id, value });
   }
-  return Map.groupBy(all, ({ id }) => id[0]);
+  const groups = Map.groupBy(all, ({ id }) => id[0]);
+  /** For the photo at this index of a list. */
+  return (ids: Uint32Array, index: number): T | undefined => {
+    const at = index * 4;
+    return groups
+      .get(ids[at] ?? 0)
+      ?.find(({ id: [, b, c, d] }) => ids[at + 1] === b && ids[at + 2] === c && ids[at + 3] === d)
+      ?.value;
+  };
 };
 const hex = (value: number | undefined) => (value ?? 0).toString(16).padStart(8, '0');
 
@@ -155,17 +163,12 @@ export class PhotoList {
     if (values.size === 0) return this;
     const { ids } = this.#columns;
     const marks = this.#columns.marks.slice();
-    const wanted = byStart(values);
+    const find = lookUpIn(values);
     for (let index = 0; index < this.length; index++) {
-      const at = index * 4;
-      const found = wanted
-        .get(ids[at] ?? 0)
-        ?.find(
-          ({ id: [, b, c, d] }) => ids[at + 1] === b && ids[at + 2] === c && ids[at + 3] === d,
-        );
-      if (!found) continue;
+      const own = find(ids, index);
+      if (!own) continue;
       const now = marks[index] ?? 0;
-      const { flag = flagIn(now), stars = starsIn(now) } = found.value;
+      const { flag = flagIn(now), stars = starsIn(now) } = own;
       marks[index] = pack(flag, stars);
     }
     return new PhotoList({ ...this.#columns, marks });
@@ -205,14 +208,10 @@ export class PhotoList {
     // Later rows are newer.
     const latest = new Map(rows.map((row) => [row[0], row]));
     const added: Row[] = [];
-    const changed = new Map<number, [number, number, number, number][]>();
     for (const row of latest.values()) {
       const id = readId(row[0]);
       if (!id) continue;
       names.delete(row[0]);
-      const alike = changed.get(id[0]);
-      if (alike) alike.push(id);
-      else changed.set(id[0], [id]);
       if (isDeleted(row)) continue;
       added.push({ row, id });
       if (row[6] !== undefined) names.set(row[0], row[6]);
@@ -221,15 +220,7 @@ export class PhotoList {
 
     const old = this.#columns;
     const next = createColumns(this.length + added.length, names);
-    const isChanged = (index: number): boolean => {
-      const at = index * 4;
-      const alike = changed.get(old.ids[at] ?? 0);
-      return (
-        alike?.some(
-          ([, b, c, d]) => old.ids[at + 1] === b && old.ids[at + 2] === c && old.ids[at + 3] === d,
-        ) ?? false
-      );
-    };
+    const findChanged = lookUpIn(latest);
     const isNewer = ({ row, id }: Row, index: number): boolean => {
       const time = old.takenAt[index] ?? 0;
       if (row[1] !== time) return row[1] > time;
@@ -271,7 +262,7 @@ export class PhotoList {
     };
     let position = 0;
     for (; from < this.length; from++) {
-      if (isChanged(from)) continue;
+      if (findChanged(old.ids, from)) continue;
       for (; position < added.length; position++) {
         const row = added[position] as Row;
         if (!isNewer(row, from)) break;

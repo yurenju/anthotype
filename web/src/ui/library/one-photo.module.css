@@ -216,6 +216,24 @@
   pointer-events: auto;
 }
 
+/* However high the state is, the hints are above it. */
+.states[data-stacked] {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 16px;
+}
+
+.states[data-stacked] > * {
+  position: static;
+  transform: none;
+}
+
+.states[data-stacked] > .hints {
+  align-self: stretch;
+}
+
 /* The way of the original to the editor. It hides what is said about the preview. */
 .wait {
   flex-wrap: wrap;
@@ -318,7 +336,7 @@
   }
 }
 
-/* -- What can be done with it. Deleting comes here later. -- */
+/* -- What can be done with it -- */
 
 .actions {
   grid-area: actions;

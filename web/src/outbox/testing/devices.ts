@@ -99,6 +99,8 @@ export class Machine {
   records: Records = new Map();
   /** Nothing can be written. */
   isBroken = false;
+  /** Nothing can be read. */
+  isUnreadable = false;
   list: SavedLibrary | null = null;
   tabs: MarkingTab[] = [];
   #writes = 0;
@@ -167,6 +169,7 @@ export class MarkingTab {
           return ok(true);
         }),
       tryRemove: async () => ok(null),
+      now: clock.now,
       ...{ isKept: () => true, setKept: () => {}, onReturn: () => {}, onOnline: () => {} },
     });
     const broken = () =>
@@ -174,7 +177,8 @@ export class MarkingTab {
     this.outbox = new Outbox({
       ...{ library: this.library, queue: this.#queue, clock, newWrite: machine.newWrite },
       store: {
-        tryRead: () => whileOpen(() => ok(structuredClone(machine.records))),
+        tryRead: () =>
+          whileOpen(() => (machine.isUnreadable ? broken() : ok(structuredClone(machine.records)))),
         tryChange: (ids, change) =>
           whileOpen(() => {
             if (machine.isBroken) return broken();

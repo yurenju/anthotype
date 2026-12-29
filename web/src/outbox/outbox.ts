@@ -37,7 +37,7 @@ export interface OutboxSurroundings {
   };
   /** Whether the browser asks before it closes the page. */
   holdPage: (isHeld: boolean) => void;
-  /** For the first time since something was stored. */
+  /** Something can be lost. For the first time since something was stored. */
   onStorageFailed: () => void;
   newWrite: () => string;
   clock: Clock;
@@ -78,9 +78,15 @@ function changeEach(
   }
 }
 
-/** A list from a database that was put back never gets there. */
+/**
+ * When a database was put back, the numbers of the two have nothing to do with
+ * each other. A list that was begun later has what is left, and one from before
+ * has nothing of it.
+ */
 const isIn = (at: Position | null, { sent }: OwnValue): boolean =>
-  at !== null && sent !== null && (at.library !== sent.library || at.change >= sent.change);
+  at !== null &&
+  sent !== null &&
+  (at.library === sent.library ? at.change >= sent.change : at.time >= sent.time);
 
 const hasUnsent = (values: OwnValues) => entriesOf(values).some(([, { sent }]) => !sent);
 
@@ -102,7 +108,7 @@ export class Outbox {
   /** The store has something that this tab does not know. */
   #isStale = true;
   #isBusy = false;
-  #hasFailed = false;
+  #hasWarned = false;
   #cancelRetry: () => void = () => {};
   readonly #listeners = new Set<() => void>();
 
@@ -118,7 +124,10 @@ export class Outbox {
       this.#isStale = true;
       void this.#store();
     });
-    queue.subscribe(() => this.#followIds());
+    queue.subscribe(() => {
+      // Something may be announced now, and can be sent.
+      if (!this.#followIds() && this.#records.size > 0) this.#tellListeners();
+    });
     library.layOver(this.#valuesAfter);
     library.store.subscribe(() => this.#clean());
     await this.#store();
@@ -224,6 +233,9 @@ export class Outbox {
 
   #tell(): void {
     this.#around.library.showOwnValues();
+    this.#tellListeners();
+  }
+  #tellListeners(): void {
     for (const listener of this.#listeners) listener();
   }
 
@@ -244,26 +256,26 @@ export class Outbox {
     this.#change({ ids, apply, covered: savedAt }, false);
   }
 
-  #followIds(): void {
-    const moved: [string, string][] = [];
-    for (const [before, id] of newIds(this.#around.queue)) {
-      this.#newIds.set(before, id);
-      if (this.#records.has(before)) moved.push([before, id]);
-    }
-    if (moved.length > 0) {
-      this.#change({
-        ids: moved.flat(),
-        apply: (records) => {
-          for (const [before, id] of moved) {
-            const values = records.get(before);
-            if (values) records.set(id, { ...values, ...records.get(id) });
-            records.delete(before);
-          }
-        },
-      });
-    } else if (this.#records.size > 0) {
-      for (const listener of this.#listeners) listener();
-    }
+  /** Moves what was said about an import. Returns whether there was something. */
+  #followIds(): boolean {
+    for (const [before, id] of newIds(this.#around.queue)) this.#newIds.set(before, id);
+    const moved = [...this.#newIds].filter(([before]) => this.#records.has(before));
+    if (moved.length === 0) return false;
+    this.#change({
+      ids: moved.flat(),
+      apply: (records) => {
+        for (const [before, id] of moved) {
+          const values = entriesOf(records.get(before) ?? {});
+          const own = records.get(id) ?? {};
+          // What the cloud has already is older than what still waits.
+          const wins = ([field, { sent }]: [Field, OwnValue]) =>
+            !own[field] || (own[field].sent && !sent);
+          put(records, id, [...entriesOf(own), ...values.filter(wins)]);
+          records.delete(before);
+        }
+      },
+    });
+    return true;
   }
 
   /** Reads what is new and writes what is not stored yet, one after the other. */
@@ -297,9 +309,13 @@ export class Outbox {
   #check(result: Result<unknown>): boolean {
     if (!result.ok) {
       console.warn(result.error);
-      if (!this.#hasFailed) this.#around.onStorageFailed();
+      if (this.isHeld && !this.#hasWarned) {
+        this.#hasWarned = true;
+        this.#around.onStorageFailed();
+      }
+    } else {
+      this.#hasWarned = false;
     }
-    this.#hasFailed = !result.ok;
     return result.ok;
   }
 
@@ -329,6 +345,7 @@ export class Outbox {
       }));
     }
     this.#records = stored;
-    this.#tell();
+    // Another tab may not know the new ids yet.
+    if (!this.#followIds()) this.#tell();
   }
 }

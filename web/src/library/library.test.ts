@@ -78,6 +78,7 @@ function visit(): Library {
     setKept: () => {},
     onReturn: (work) => (back = work),
     onOnline: (work) => (online = work),
+    now: () => 1000,
   });
   library.firstScreenShown();
   return library;
@@ -334,7 +335,7 @@ test('own marks lie over the list until it has them', async () => {
   const seen: number[] = [];
   library.store.subscribe(() => seen.push(library.state.list?.at(1).stars ?? 0));
   await library.start();
-  const at = { library: 'first', change: 5 };
+  const at = { library: 'first', change: 5, time: 1000 };
   assert.deepEqual([library.shownAt, library.savedAt], [at, at]);
 
   // An edited photo keeps its marks, although the page makes up its row.
