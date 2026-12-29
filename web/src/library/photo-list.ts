@@ -61,6 +61,18 @@ const createColumns = (length: number, names = new Map<string, string>()): Colum
   names,
 });
 
+function copyPhoto(old: Columns, from: number, next: Columns, to: number): void {
+  for (let part = 0; part < 4; part++) {
+    next.ids[to * 4 + part] = old.ids[from * 4 + part] ?? 0;
+  }
+  next.takenAt[to] = old.takenAt[from] ?? 0;
+  next.ratios[to] = old.ratios[from] ?? 0;
+  next.colors[to] = old.colors[from] ?? 0;
+  next.thumbnails[to] = old.thumbnails[from] ?? 0;
+  next.flags[to] = old.flags[from] ?? 0;
+  next.marks[to] = old.marks[from] ?? 0;
+}
+
 const HEX = /^[0-9a-f]{32}$/;
 /** Null when it is not an id at all, for example from an address someone has typed. */
 function readId(id: string): [number, number, number, number] | null {
@@ -174,6 +186,82 @@ export class PhotoList {
     return new PhotoList({ ...this.#columns, marks });
   }
 
+  /** 1 for each photo with marks that `isWanted`, for `pick`. */
+  maskOf(isWanted: (marks: PhotoFields) => boolean): Uint8Array {
+    // There are only a few different ones.
+    const answers = Uint8Array.from({ length: ALL_MARKS + 1 }, (_, marks) =>
+      Number(isWanted({ flag: flagIn(marks), stars: starsIn(marks) })),
+    );
+    return this.#columns.marks.map((marks) => answers[marks] ?? 0);
+  }
+
+  /** Only the photos with a 1. */
+  pick(mask: Uint8Array): PhotoList {
+    const old = this.#columns;
+    const picked = createColumns(
+      mask.reduce((sum, isPicked) => sum + isPicked, 0),
+      old.names,
+    );
+    let to = 0;
+    for (let from = 0; from < this.length; from++)
+      if (mask[from]) copyPhoto(old, from, picked, to++);
+    return new PhotoList(picked);
+  }
+
+  /** How many photos have each flag. */
+  countFlags(): Record<Flag, number> {
+    const amounts = { 1: 0, 0: 0, [-1]: 0 };
+    for (const marks of this.#columns.marks) amounts[flagIn(marks)]++;
+    return amounts;
+  }
+
+  /** For each photo, its index in another list, or -1. */
+  placesIn(other: PhotoList): Int32Array {
+    const { ids } = this.#columns;
+    const { ids: others } = other.#columns;
+    // Written out, because it runs for every photo.
+    const isSame = (index: number, place: number) => {
+      const [a, b] = [index * 4, place * 4];
+      return (
+        ids[a] === others[b] &&
+        ids[a + 1] === others[b + 1] &&
+        ids[a + 2] === others[b + 2] &&
+        ids[a + 3] === others[b + 3]
+      );
+    };
+    let byStart: Map<number, number[]> | null = null;
+    const search = (index: number) => {
+      const all = () => Array.from({ length: other.length }, (_, place) => place);
+      byStart ??= Map.groupBy(all(), (place) => others[place * 4] ?? 0);
+      return byStart.get(ids[index * 4] ?? 0)?.find((place) => isSame(index, place)) ?? -1;
+    };
+    let last = -1;
+    return Int32Array.from({ length: this.length }, (_, index) => {
+      // Most of them still follow each other.
+      const place = last + 1 < other.length && isSame(index, last + 1) ? last + 1 : search(index);
+      if (place >= 0) last = place;
+      return place;
+    });
+  }
+
+  /** Like `indexOf`, for many photos in one pass. */
+  indexesOf(wanted: readonly string[]): number[] {
+    const { ids } = this.#columns;
+    const indexes = wanted.map(() => -1);
+    const find = lookUpIn(wanted.map((id, position) => [id, position] as const));
+    for (let index = 0; index < this.length; index++) {
+      const position = find(ids, index);
+      if (position !== undefined) indexes[position] = index;
+    }
+    return indexes;
+  }
+
+  /** The photo itself, or the one that is where it was. -1 without any photos. */
+  closestTo(id: string, takenAt: number): number {
+    const index = this.indexOf(id);
+    return index < 0 ? Math.min(this.firstAtOrBefore(takenAt), this.length - 1) : index;
+  }
+
   /** -1 when there is no such photo. */
   indexOf(id: string): number {
     const parts = readId(id);
@@ -249,15 +337,7 @@ export class PhotoList {
       to++;
     };
     const keep = () => {
-      for (let part = 0; part < 4; part++) {
-        next.ids[to * 4 + part] = old.ids[from * 4 + part] ?? 0;
-      }
-      next.takenAt[to] = old.takenAt[from] ?? 0;
-      next.ratios[to] = old.ratios[from] ?? 0;
-      next.colors[to] = old.colors[from] ?? 0;
-      next.thumbnails[to] = old.thumbnails[from] ?? 0;
-      next.flags[to] = old.flags[from] ?? 0;
-      next.marks[to] = old.marks[from] ?? 0;
+      copyPhoto(old, from, next, to);
       to++;
     };
     let position = 0;

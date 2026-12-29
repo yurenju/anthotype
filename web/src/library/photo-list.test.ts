@@ -163,6 +163,39 @@ test('a list from before the marks can be shown, and says that it lacks them', (
   assert.deepEqual([flag, stars, takenAt], [0, 0, 30]);
 });
 
+test('picks some of the photos, with everything about them', () => {
+  const list = PhotoList.empty.with([
+    row('1', 30, 8),
+    [id('2'), 20, null, null, null, 3 + 16, 'IMG_0001.HEIC'],
+    row('3', 10, 5 * 32),
+  ]);
+  const picked = list.pick(list.maskOf(({ flag, stars }) => flag < 0 || stars > 4));
+  assert.deepEqual(idsOf(picked), [id('2'), id('3')]);
+  assert.deepEqual([picked.at(0), picked.at(1)], [list.at(1), list.at(2)]);
+  assert.deepEqual(list.countFlags(), { 1: 1, 0: 1, [-1]: 1 });
+});
+
+test('finds where its photos were in another list', () => {
+  // The first part of the first two is the same.
+  const twin = `${id('1').slice(0, 8)}-9999-4abc-9def-000000000001`;
+  const before = PhotoList.empty.with([
+    row('1', 30),
+    [twin, 25, null, null, null, 0],
+    row('2', 20),
+  ]);
+  const now = before.with([[id('2')], row('3', 40), row('1', 5)]);
+  assert.deepEqual(idsOf(now), [id('3'), twin, id('1')]);
+  assert.deepEqual([...now.placesIn(before)], [-1, 1, 0]);
+});
+
+test('a photo that is not there leads to the one that followed it, or the last', () => {
+  const list = PhotoList.empty.with([row('1', 30), row('2', 20), row('3', 10)]);
+  assert.equal(list.closestTo(id('3'), 99), 2);
+  assert.equal(list.closestTo(id('9'), 25), 1);
+  assert.equal(list.closestTo(id('9'), 5), 2);
+  assert.equal(PhotoList.empty.closestTo(id('9'), 5), -1);
+});
+
 test('finds the place of a time', () => {
   const list = PhotoList.empty.with([row('1', 30), row('2', 20), row('3', 10)]);
   assert.equal(list.firstAtOrBefore(31), 0);

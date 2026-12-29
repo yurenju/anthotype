@@ -63,6 +63,8 @@ interface State {
   list: PhotoList | null;
   /** The months whose photos have not arrived yet. */
   missing: Months;
+  /** Every photo is in the list, with its marks. Otherwise, counting some of them says little. */
+  isComplete: boolean;
   /** Why the last attempt to get photos or changes has failed. */
   error: AppError | null;
   /**
@@ -78,7 +80,8 @@ interface State {
 }
 
 const NOTHING: State = {
-  ...{ list: null, missing: [], error: null, confirmed: false },
+  ...{ list: null, missing: [], isComplete: false },
+  ...{ error: null, confirmed: false },
   ...{ local: new Map(), looks: new Map(), waitingElsewhere: 0 },
 };
 
@@ -368,6 +371,7 @@ export class Library {
       list: all.with(this.#rowsWithLooks(all)).withFields(this.#ownValues(positionOf(this.#saved))),
       looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
+      isComplete: next === null && PhotoList.hasAllFields(list),
       local,
       waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
     });

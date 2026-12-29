@@ -5,6 +5,7 @@ import type { ListedPhoto } from '../../../shared/library.ts';
 import { Store } from '../store.ts';
 import { describeAmount, describeDay, describeMonth, describeTime } from './dates.ts';
 import {
+  type Anchor,
   anchorAt,
   HEADER,
   type Layout,
@@ -105,6 +106,8 @@ export class Grid {
   readonly #resizes: ResizeObserver;
   readonly #scrollListeners = new Set<() => void>();
   #content: Content | null = null;
+  /** Where someone was, also while a filter leaves no photo. */
+  #anchor: Anchor | null = null;
   /** By the index of their photo. */
   #tiles = new Map<number, Tile>();
   /** Headers and months, by their row. */
@@ -159,12 +162,13 @@ export class Grid {
     this.#content = content;
     const shape = this.#shape();
     if (!shape) return;
-    const anchor = layout && list && anchorAt(layout, list, scrollTop);
+    if (layout && list?.length) this.#anchor = anchorAt(layout, list, scrollTop);
     const next = layOut(content.list, content.missing, shape);
     // The size of the scrolled element first, or the position is cut off.
     this.#canvas.style.height = `${next.height}px`;
     this.store.set({ layout: next, list: content.list });
     this.#takeOver(content.list);
+    const anchor = this.#anchor;
     if (anchor) this.#moveTo(positionOf(next, content.list, anchor));
     this.#draw(true);
   }

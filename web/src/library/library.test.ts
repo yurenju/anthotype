@@ -111,6 +111,7 @@ test('a second visit goes on where the first list was interrupted', async () => 
   assert.deepEqual(idsOf(first), [5, 4, 3]);
   assert.deepEqual([first.state.error?.code, first.state.confirmed], ['OFFLINE', false]);
   assert.deepEqual(first.state.missing, [[202612, 2]]);
+  assert.equal(first.state.isComplete, false);
 
   cloud.isOnline = true;
   cloud.requests.length = 0;
@@ -118,6 +119,7 @@ test('a second visit goes on where the first list was interrupted', async () => 
   await second.start();
   assert.deepEqual(idsOf(second), [5, 4, 3, 2, 1]);
   assert.deepEqual([second.state.missing, second.state.confirmed], [[], true]);
+  assert.equal(second.state.isComplete, true);
   assert.equal(cloud.count(/photos$/), 0);
 });
 
@@ -315,6 +317,8 @@ test('a list from before the marks is downloaded once more, and shown until then
   const offline = visit();
   await offline.start();
   assert.deepEqual(idsOf(offline), [5, 4, 3, 2, 1]);
+  // Nobody can say how many photos have which marks.
+  assert.equal(offline.state.isComplete, false);
 
   cloud.isOnline = true;
   const library = visit();

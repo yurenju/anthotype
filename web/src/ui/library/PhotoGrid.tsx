@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { openPhoto, useOpenPhoto } from '../../library/address.ts';
+import { isFiltering } from '../../library/filter.ts';
 import { Grid } from '../../library/grid.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { useShown } from '../../library/showing.ts';
 import { GridIcons } from './GridIcons.tsx';
 import { YearRail } from './YearRail.tsx';
+import filterStyles from './filter.module.css';
 import styles from './library.module.css';
 
 interface Props {
@@ -12,15 +15,18 @@ interface Props {
   isDesktop: boolean;
   /** By something that hides it completely, such as one photo. */
   isCovered: boolean;
+  onClearFilter: () => void;
 }
 
-/** All photos by day. `Grid` draws them, this only tells it when something is new. */
-export function PhotoGrid({ size, isDesktop, isCovered }: Props) {
+/** The shown photos by day. `Grid` draws them, this only tells it when something is new. */
+export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
-  const list = useLibrary((state) => state.list);
-  const missing = useLibrary((state) => state.missing);
+  const list = useShown((state) => state.list);
+  const missing = useShown((state) => state.missing);
+  const isFiltered = useShown(({ filter }) => isFiltering(filter));
+  const isEmpty = isFiltered && list?.length === 0;
   const local = useLibrary((state) => state.local);
   const error = useLibrary((state) => state.error);
 
@@ -51,26 +57,52 @@ export function PhotoGrid({ size, isDesktop, isCovered }: Props) {
 
   // Whichever photo was open last, it is where someone wants to go on.
   const open = useOpenPhoto();
-  const last = useRef<{ id: string; index: number } | null>(null);
+  const last = useRef<{ id: string; takenAt: number } | null>(null);
+  const clear = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const index = open === null ? -1 : (list?.indexOf(open) ?? -1);
     if (open) {
-      // Where it was, when someone has deleted it in the meantime.
-      last.current = { id: open, index: index < 0 ? (last.current?.index ?? 0) : index };
-    } else if (last.current && list?.length) {
-      const { id, index } = last.current;
+      // Until when it was there, if someone has deleted it in the meantime.
+      const takenAt = list?.takenAt[index] ?? last.current?.takenAt ?? Number.POSITIVE_INFINITY;
+      last.current = { id: open, takenAt };
+    } else if (last.current && list) {
+      const { id, takenAt } = last.current;
       last.current = null;
-      grid?.reveal(list.indexOf(id) < 0 ? list.id(Math.min(index, list.length - 1)) : id);
+      // It may not match the filter anymore.
+      const index = list.closestTo(id, takenAt);
+      if (index >= 0) grid?.reveal(list.id(index));
+      else clear.current?.focus();
     }
   }, [grid, open, list]);
 
   return (
     <div className={styles.photos} inert={isCovered}>
       <GridIcons />
-      <main ref={scroller} className={styles.scroller} aria-label="所有照片">
+      <main
+        ref={scroller}
+        className={styles.scroller}
+        aria-label={isFiltered ? '符合過濾的照片' : '所有照片'}
+      >
         <div ref={canvas} className={styles.canvas} />
       </main>
+      {isEmpty && <NoMatches button={clear} onClear={onClearFilter} />}
       {grid && <YearRail grid={grid} isDesktop={isDesktop} />}
     </div>
+  );
+}
+
+/** Instead of the photos, of which there are some. */
+function NoMatches(props: { button: RefObject<HTMLButtonElement | null>; onClear: () => void }) {
+  const isComplete = useShown((state) => state.isComplete);
+  return (
+    <section className={`${styles.message} ${filterStyles.nothing}`} aria-label="沒有照片">
+      <h2>{isComplete ? '沒有符合的照片' : '還沒有找到符合的照片'}</h2>
+      <p>
+        {isComplete ? '圖庫裡的照片都不符合現在的過濾。' : '清單還沒下載完，其他的照片可能符合。'}
+      </p>
+      <button ref={props.button} type="button" className={styles.primary} onClick={props.onClear}>
+        清除過濾
+      </button>
+    </section>
   );
 }

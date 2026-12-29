@@ -1,0 +1,133 @@
+// The photos that are shown: all of the library, or those that match a filter.
+// Whatever counts photos or goes through them uses this list, and not the one
+// of the library: the grid, the rail, and the photos before and after.
+//
+// While a photo is open, a mark takes no photo away and adds none, or the open
+// one would be gone right after its mark. So for each photo it is decided only
+// once whether it belongs to them: when the first photo was opened, or when the
+// photo arrived after that. Back in the library, the filter applies again.
+import { Store } from '../store.ts';
+import { isFiltering, matches, NO_FILTER, type PhotoFilter, readFilter } from './filter.ts';
+import type { Months } from './layout.ts';
+import type { PhotoList } from './photo-list.ts';
+
+interface State {
+  filter: PhotoFilter;
+  /** Null until there is something to show. */
+  list: PhotoList | null;
+  /** The months to leave room for. None with a filter: nobody knows how many of them match. */
+  missing: Months;
+  /** Otherwise there may be more photos than in `list`. */
+  isComplete: boolean;
+}
+
+type Source<T extends object> = Pick<Store<T>, 'get' | 'set' | 'subscribe'>;
+
+/** Everything around it that a test replaces. */
+export interface ShownSurroundings {
+  library: Source<Pick<State, 'list' | 'missing' | 'isComplete'>>;
+  address: Source<{ photo: string | null }>;
+  /** For the next time this page is loaded. */
+  storage: { get(): string | null; set(text: string): void };
+  /** The id that an imported photo has by now. */
+  idOf: (id: string) => string;
+}
+
+/** What is decided while a photo is open. */
+interface Look {
+  /** All photos. */
+  list: PhotoList;
+  /** 1 for those that belong to the shown ones. */
+  mask: Uint8Array;
+  /** Those that belong to them, but have left the list, perhaps to come back with another id. */
+  gone: ReadonlySet<string>;
+}
+
+const NO_MONTHS: Months = [];
+
+export class ShownPhotos {
+  readonly store: Store<State>;
+  readonly #around: ShownSurroundings;
+  #look: Look | null = null;
+  /** What the shown list was made of. */
+  #made: { all: PhotoList | null; open: string | null } | null = null;
+
+  constructor(around: ShownSurroundings) {
+    this.#around = around;
+    this.store = new Store<State>({
+      ...{ filter: readFilter(around.storage.get()), list: null, missing: [], isComplete: false },
+    });
+    around.library.subscribe(this.#update);
+    around.address.subscribe(this.#update);
+    this.#update();
+  }
+
+  get state(): State {
+    return this.store.get();
+  }
+
+  setFilter = (filter: PhotoFilter): void => {
+    this.#around.storage.set(JSON.stringify(filter));
+    this.#look = null;
+    this.#show(filter);
+  };
+  clearFilter = (): void => this.setFilter(NO_FILTER);
+
+  readonly #update = (): void => this.#show(this.state.filter);
+
+  #show(filter: PhotoFilter): void {
+    const { library, address } = this.#around;
+    const { list: all, missing: months, isComplete } = library.get();
+    const { photo: open } = address.get();
+    const isFiltered = isFiltering(filter);
+    const missing = isFiltered ? NO_MONTHS : months;
+    const [now, made] = [this.state, this.#made];
+    const isSame = made?.all === all && made?.open === open && now.filter === filter;
+    if (isSame && now.missing === missing && now.isComplete === isComplete) return;
+    this.#made = { all, open };
+    if (!isFiltered || !all) this.#look = null;
+    let list = all;
+    if (isSame) ({ list } = now);
+    else if (isFiltered && all) list = this.#filter(all, filter, open);
+    this.store.set({ filter, list, missing, isComplete });
+  }
+
+  #filter(all: PhotoList, filter: PhotoFilter, open: string | null): PhotoList {
+    const { list: shown } = this.state;
+    const last = this.#look;
+    const mask = all.maskOf((marks) => matches(filter, marks));
+    if (open === null) {
+      this.#look = null;
+      return all.pick(mask);
+    }
+    const gone = new Set(last?.gone);
+    if (last && last.list !== all) {
+      const wasThere = new Uint8Array(last.list.length);
+      for (const [index, before] of all.placesIn(last.list).entries()) {
+        if (before < 0) continue;
+        mask[index] = last.mask[before] ?? 0;
+        wasThere[before] = 1;
+      }
+      for (const [before, isShown] of last.mask.entries()) {
+        if (isShown && !wasThere[before]) gone.add(last.list.id(before));
+      }
+      if (gone.size > 0) {
+        const ids = [...gone];
+        const places = all.indexesOf(ids.map((id) => this.#around.idOf(id)));
+        for (const [i, index] of places.entries()) {
+          if (index < 0) continue;
+          mask[index] = 1;
+          gone.delete(ids[i] as string);
+        }
+      }
+    } else if (last) {
+      mask.set(last.mask);
+    }
+    const index = all.indexOf(open);
+    const isNew = index >= 0 && !mask[index];
+    if (isNew) mask[index] = 1;
+    this.#look = { list: all, mask, gone };
+    // Another photo of the same ones is open.
+    return last?.list === all && !isNew && shown ? shown : all.pick(mask);
+  }
+}

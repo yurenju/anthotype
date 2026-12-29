@@ -19,12 +19,14 @@ import { describeDay, describeTime } from '../../library/dates.ts';
 import { tryDownload } from '../../library/download.ts';
 import { describeEditing, describeObstacle, useEditing } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
+import { isFiltering } from '../../library/filter.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { marksForKey } from '../../library/marking.ts';
 import { isTyping, marking, marksOf } from '../../library/marks.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
+import { shown, useShown } from '../../library/showing.ts';
 import { useStore } from '../../store.ts';
 import { ICON } from '../icon.ts';
 import { Later } from '../Later.tsx';
@@ -62,7 +64,7 @@ function fromDetails({ photo }: Opened): StagePhoto | null {
 
 /** By the id, because the list may change at any moment. */
 function switchBy(direction: -1 | 1): void {
-  const { list } = library.state;
+  const { list } = shown.state;
   const index = list?.indexOf(address.get().photo ?? '') ?? -1;
   if (!list || index < 0 || index + direction < 0 || index + direction >= list.length) return;
   switchPhoto(list.id(index + direction));
@@ -77,7 +79,9 @@ function markWith(key: string): void {
 
 /** One photo over the grid, which stays as it is. */
 export function OnePhoto({ id }: { id: string }) {
-  const list = useLibrary((state) => state.list);
+  const list = useShown((state) => state.list);
+  // Otherwise nobody knows out of how many.
+  const isCounted = useShown(({ filter, isComplete }) => isFiltering(filter) && isComplete);
   // Its thumbnails may change without the list.
   const local = useLibrary((state) => state.local);
   const allOpened = useOpened();
@@ -266,6 +270,9 @@ export function OnePhoto({ id }: { id: string }) {
         </button>
         <h1 className={libraryStyles.title} aria-live="polite">
           {takenAt === null ? '照片' : describe(takenAt)}
+          {isCounted && list && index >= 0 && (
+            <small>{`${(index + 1).toLocaleString('en-US')} / ${list.length.toLocaleString('en-US')}`}</small>
+          )}
         </h1>
       </header>
       <PhotoStage

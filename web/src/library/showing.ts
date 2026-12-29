@@ -1,0 +1,23 @@
+// The photos that this page shows.
+import { outbox } from '../outbox/this-page.ts';
+import { useStore } from '../store.ts';
+import { address } from './address.ts';
+import { library } from './library.ts';
+import { ShownPhotos } from './shown.ts';
+
+// Not for the next visit: days later, a library with only some of its photos
+// would be a surprise. But a phone may load the page again at any moment.
+const FILTER = 'library-filter';
+
+/** There is one for the page. */
+export const shown = new ShownPhotos({
+  library: library.store,
+  address,
+  storage: {
+    get: () => sessionStorage.getItem(FILTER),
+    set: (text) => sessionStorage.setItem(FILTER, text),
+  },
+  idOf: outbox.idOf,
+});
+export const useShown = <S>(select: (state: ShownPhotos['state']) => S): S =>
+  useStore(shown.store, select);

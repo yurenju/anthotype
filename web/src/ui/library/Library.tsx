@@ -1,5 +1,5 @@
 import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
@@ -7,9 +7,11 @@ import { withImporter } from '../../import/load.ts';
 import { useImports } from '../../import/status.ts';
 import { address, useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
+import { isFiltering } from '../../library/filter.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { isTyping, marking } from '../../library/marks.ts';
+import { shown, useShown } from '../../library/showing.ts';
 import { useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
@@ -19,6 +21,8 @@ import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { versions } from '../VersionRow.tsx';
+import { FilterBar } from './FilterBar.tsx';
+import { FilterButton } from './FilterButton.tsx';
 import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
@@ -52,6 +56,7 @@ export function Library() {
   const photos = useLibrary(({ list, missing }) =>
     list ? missing.reduce((sum, [, amount]) => sum + amount, list.length) : null,
   );
+  const isFiltered = useShown(({ filter }) => isFiltering(filter));
   const open = useOpenPhoto();
   const isConfirming = useImports((status) => status.confirming);
   // Photos may wait on this device. Until that is known, it only looks empty.
@@ -76,6 +81,13 @@ export function Library() {
     return () => removeEventListener('keydown', onKeyDown);
   }, [isConfirming]);
 
+  const filterPlace = useRef<HTMLSpanElement>(null);
+  const clearFilter = useCallback(() => {
+    shown.clearFilter();
+    // What was pressed goes away.
+    filterPlace.current?.querySelector('button')?.focus();
+  }, []);
+
   const menuButton = (
     <button
       type="button"
@@ -89,34 +101,39 @@ export function Library() {
   );
   return (
     <div className={styles.library}>
-      <header className={barStyles.bar} inert={isCovered}>
-        <h1 className={styles.title}>
-          圖庫
-          {photos ? <small>{describeAmount(photos)}</small> : null}
-        </h1>
-        <span className={barStyles.gap} />
-        <Problem />
-        <CloudButton />
-        <ImportButton />
-        {wantsMenu ? (
-          <Later
-            part={LibraryMenu}
-            props={{
-              size,
-              onSize: (size) => {
-                localStorage.setItem(SIZE, size);
-                setSize(size);
-              },
-            }}
-            fallback={menuButton}
-            onClose={() => setWantsMenu(false)}
-          />
-        ) : (
-          menuButton
-        )}
-      </header>
+      <div inert={isCovered}>
+        <header className={barStyles.bar}>
+          <h1 className={styles.title}>
+            圖庫
+            {/* The line below says how many match. */}
+            {photos && !isFiltered ? <small>{describeAmount(photos)}</small> : null}
+          </h1>
+          <span className={barStyles.gap} />
+          <Problem />
+          {photos ? <FilterButton place={filterPlace} /> : null}
+          <CloudButton />
+          <ImportButton />
+          {wantsMenu ? (
+            <Later
+              part={LibraryMenu}
+              props={{
+                size,
+                onSize: (size) => {
+                  localStorage.setItem(SIZE, size);
+                  setSize(size);
+                },
+              }}
+              fallback={menuButton}
+              onClose={() => setWantsMenu(false)}
+            />
+          ) : (
+            menuButton
+          )}
+        </header>
+        {photos ? <FilterBar onClear={clearFilter} /> : null}
+      </div>
       {photos ? (
-        <PhotoGrid size={size} isDesktop={isDesktop} isCovered={isCovered} />
+        <PhotoGrid {...{ size, isDesktop, isCovered }} onClearFilter={clearFilter} />
       ) : (
         <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
