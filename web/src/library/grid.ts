@@ -273,8 +273,8 @@ export class Grid {
   #focusDay(day: string): void {
     const header = [...this.#headers.values()].find((header) => labelOf(header) === day);
     if (header) header.querySelector('button')?.focus({ preventScroll: true });
-    // Its photos are gone.
-    else this.focus(Math.min(this.#active, (this.store.get().list?.length ?? 0) - 1));
+    // It is far away, or its photos are gone. Nothing has to move because of that.
+    else this.#tiles.get(this.#active)?.button.focus({ preventScroll: true });
   }
 
   /** Does not count as scrolling. */

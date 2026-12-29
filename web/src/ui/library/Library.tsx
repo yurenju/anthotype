@@ -54,7 +54,6 @@ const readSize = (): ThumbnailSize => {
 export function Library() {
   const isDesktop = useIsDesktop();
   const [size, setSize] = useState(readSize);
-  const [wantsMenu, setWantsMenu] = useState(false);
   const photos = useLibrary(({ list, missing }) =>
     list ? missing.reduce((sum, [, amount]) => sum + amount, list.length) : null,
   );
@@ -88,7 +87,8 @@ export function Library() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (cloud.get().expired || event.defaultPrevented || isTyping(event) || isCovered) return;
+      if (cloud.get().expired || event.defaultPrevented || isTyping(event)) return;
+      if (isCovered || asksForVersion) return;
       if (event.altKey || event.shiftKey || event.repeat) return;
       const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
       const { mask, amount } = selection.state;
@@ -106,7 +106,7 @@ export function Library() {
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
-  }, [isCovered]);
+  }, [isCovered, asksForVersion]);
 
   const top = useRef<HTMLDivElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -127,17 +127,6 @@ export function Library() {
     (filterPlace.current ?? top.current)?.querySelector('button')?.focus();
   }, []);
 
-  const menuButton = (
-    <button
-      type="button"
-      className={barStyles.button}
-      aria-haspopup="dialog"
-      onClick={() => setWantsMenu(true)}
-    >
-      <MenuIcon {...ICON} />
-      選單
-    </button>
-  );
   return (
     <div className={styles.library}>
       <div ref={top} inert={isCovered}>
@@ -167,22 +156,13 @@ export function Library() {
             ) : null}
             <CloudButton />
             <ImportButton />
-            {wantsMenu ? (
-              <Later
-                part={LibraryMenu}
-                props={{
-                  size,
-                  onSize: (size) => {
-                    localStorage.setItem(SIZE, size);
-                    setSize(size);
-                  },
-                }}
-                fallback={menuButton}
-                onClose={() => setWantsMenu(false)}
-              />
-            ) : (
-              menuButton
-            )}
+            <MenuButton
+              size={size}
+              onSize={(size) => {
+                localStorage.setItem(SIZE, size);
+                setSize(size);
+              }}
+            />
           </header>
         )}
         {photos ? <FilterBar onClear={clearFilter} /> : null}
@@ -211,6 +191,26 @@ export function Library() {
   );
 }
 
+/** It forgets that someone wanted the menu when it leaves together with the bar. */
+function MenuButton(props: { size: ThumbnailSize; onSize: (size: ThumbnailSize) => void }) {
+  const [wanted, setWanted] = useState(false);
+  const button = (
+    <button
+      type="button"
+      className={barStyles.button}
+      aria-haspopup="dialog"
+      onClick={() => setWanted(true)}
+    >
+      <MenuIcon {...ICON} />
+      選單
+    </button>
+  );
+  if (!wanted) return button;
+  return (
+    <Later part={LibraryMenu} props={props} fallback={button} onClose={() => setWanted(false)} />
+  );
+}
+
 /** What has just been done, for a moment. */
 function Message() {
   const message = useImports(({ message, confirming }) => (confirming ? null : message));
@@ -225,7 +225,11 @@ function Message() {
 function Problem() {
   const error = useLibrary((state) => (state.list?.length ? state.error : null));
   // Always there, or screen readers would not say what appears in it.
-  return <div role="status">{error && <TryAgain error={error} />}</div>;
+  return (
+    <div role="status" className={styles.problem}>
+      {error && <TryAgain error={error} />}
+    </div>
+  );
 }
 
 function TryAgain({ error }: { error: AppError }) {

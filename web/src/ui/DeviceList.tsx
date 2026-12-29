@@ -197,6 +197,7 @@ function Photo({ photo, height }: { photo: ListedPhoto; height: number }) {
       aria-pressed={isPicked}
       title={name}
       onPointerDown={(event) => press.down(event, isPicked === undefined)}
+      onPointerMove={press.move}
       onPointerUp={press.cancel}
       onPointerCancel={press.cancel}
       onPointerLeave={press.cancel}

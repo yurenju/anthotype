@@ -75,6 +75,8 @@ export function SelectionFoot() {
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   const { flag, stars } = useMemo(() => selection.commonMarks, [mask, list]);
   const [wantsStars, setWantsStars] = useState(false);
+  // Or it would open again with the next photo.
+  if (wantsStars && isNothing) setWantsStars(false);
   const starButton = (
     <button
       type="button"
@@ -108,7 +110,7 @@ export function SelectionFoot() {
         <Flag {...ICON} fill={flag === 1 ? 'currentColor' : 'none'} />
         保留
       </button>
-      {wantsStars && !isNothing ? (
+      {wantsStars ? (
         <Later
           part={StarPanel}
           props={{ trigger: STARS, stars }}

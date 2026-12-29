@@ -29,12 +29,10 @@ export const pressMark = (pressed: Marks): void => {
   mark(pressed.stars === 0 ? pressed : toggled(now, pressed));
 };
 
-/** Returns whether the key means something. */
-export function markWithKey(key: string): boolean {
+/** Does nothing with other keys. */
+export function markWithKey(key: string): void {
   const { commonMarks: now, state } = selection;
   const marks = state.amount > 0 ? marksForKey(key, now) : null;
   // `U` and `0` may have nothing to take away.
-  if (!marks || hasAll(now, marks)) return false;
-  mark(marks);
-  return true;
+  if (marks && !hasAll(now, marks)) mark(marks);
 }

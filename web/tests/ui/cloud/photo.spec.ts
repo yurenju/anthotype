@@ -370,6 +370,13 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await expect(tiles).toHaveCount(5);
   await expect(page.getByRole('button', { name: '過濾', exact: true })).toBeFocused();
 
+  // What was open before a selection does not open again after it.
+  const menu = page.getByRole('dialog', { name: '選單' });
+  await page.getByRole('button', { name: '選單' }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
   // The circle appears below the mouse, and Shift adds everything up to another one.
   const title = page.locator('header h1');
   const flags = async () => {
@@ -384,6 +391,7 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await page.keyboard.press('x');
   await expect(title).toContainText('圖庫');
   expect(await flags()).toEqual(['保留', '淘汰', '淘汰', '淘汰', '']);
+  await expect(menu).toBeHidden();
   await page.getByRole('button', { name: '復原' }).click();
   expect(await flags()).toEqual(['保留', '', '保留', '', '']);
 
@@ -399,6 +407,10 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: '星等' })).toBeHidden();
   await expect(title).toHaveText('選了 3 張');
+  await page.getByRole('button', { name: '全部不選' }).click();
+  await page.getByRole('button', { name: '全選' }).click();
+  await expect(title).toHaveText('選了 3 張');
+  await expect(page.getByRole('dialog', { name: '星等' })).toBeHidden();
   await page.getByRole('button', { name: '淘汰' }).click();
   await expect(tiles).toHaveCount(0);
   await page.getByRole('button', { name: '復原' }).click();
