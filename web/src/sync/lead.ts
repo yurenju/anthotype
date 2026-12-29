@@ -1,24 +1,28 @@
-// One tab of this browser syncs. The last one that someone has used takes the
-// lock, because the browser may freeze the others.
+// One tab of this browser does some kinds of work for all of them, such as the
+// sync. The last one that someone has used takes the lock, because the browser
+// may freeze the others.
 
 /** What the page needs from `navigator.locks`. */
 export type Locks = {
   request(name: string, options: LockOptions, work: () => Promise<never>): Promise<unknown>;
 };
 
-const NAME = 'anthotype-syncing';
-
 /**
- * Returns how to take the lock. `onLost`: another tab has it now. After that,
+ * Returns how to take the lock with this name. `onLost`: another tab has it now. After that,
  * this tab waits for its turn, because the other one may be closed.
  */
-export function createLead(locks: Locks, work: () => void, onLost: () => void): () => void {
+export function createLead(
+  locks: Locks,
+  name: string,
+  work: () => void,
+  onLost: () => void,
+): () => void {
   let isTaking = false;
   let isLeading = false;
   let isWaiting = false;
   const request = async (options: LockOptions) => {
     try {
-      await locks.request(NAME, options, () => {
+      await locks.request(name, options, () => {
         isTaking = false;
         isWaiting = false;
         isLeading = true;

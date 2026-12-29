@@ -13,6 +13,7 @@ import { tryReadImage, tryStoreImage } from './images.ts';
 import { tryReadOriginal } from './original.ts';
 import { tryReadPhoto } from './photo.ts';
 import type { ImageKind } from './storage.ts';
+import { tryUpdatePhotos } from './update.ts';
 import {
   tryCancelUpload,
   tryCompleteUpload,
@@ -107,6 +108,9 @@ library.get('/api/photos', async (c) => {
     ? c.body(await listFirst(c.env.DB), 200, { 'content-type': 'application/json' })
     : answerJson(c, await tryListMore(c.env.DB, before));
 });
+library.patch('/api/photos', limited, async (c) =>
+  answer(c, await tryUpdatePhotos(c.env.DB, await readJson(c))),
+);
 // Before the route with an id.
 library.get('/api/photos/changes', async (c) =>
   answerJson(c, await tryListChanges(c.env.DB, c.req.query())),

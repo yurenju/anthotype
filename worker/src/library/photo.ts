@@ -1,4 +1,4 @@
-import type { FileDetails, FileKind, Photo } from '../../../shared/library.ts';
+import type { FileDetails, FileKind, Flag, Photo, Stars } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { IS_EDITED, PHOTOS_WITH_EDITS } from './changes.ts';
 import { failure } from './failure.ts';
@@ -11,6 +11,8 @@ interface PhotoRow {
   ratio: number | null;
   thumbnail: string | null;
   preview: string | null;
+  flag: Flag;
+  stars: Stars;
   /** 1: `ratio` and the images show the edits. */
   edited: 0 | 1;
   file: string | null;
@@ -36,7 +38,7 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
   if (!isId(id)) return missing;
   const [photos, files] = await DB.batch([
     DB.prepare(
-      `SELECT taken_at, taken_by_camera, utc_offset, file, revision, current,
+      `SELECT taken_at, taken_by_camera, utc_offset, flag, stars, file, revision, current,
               ${IS_EDITED} AS edited,
               iif(${IS_EDITED}, edited_ratio, ratio) AS ratio,
               iif(${IS_EDITED}, edited_thumbnail, thumbnail) AS thumbnail,
@@ -60,6 +62,8 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
     ratio: photo.ratio && photo.ratio / 1000,
     thumbnail: photo.thumbnail,
     preview: photo.preview,
+    flag: photo.flag,
+    stars: photo.stars,
     files: ((files?.results ?? []) as FileRow[]).map((file) => ({
       hash: file.hash,
       name: file.name,

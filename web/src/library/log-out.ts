@@ -17,6 +17,8 @@ export interface LogOutSurroundings {
 export interface Staying extends Omit<Leaving, 'ids'> {
   /** Photos of an import that are not in the cloud. */
   unsent: number;
+  /** Photos with marks that are not in the cloud. */
+  unsentMarks: number;
   /** Nobody can say what is in the cloud, so everything stays. */
   isUnsure: boolean;
 }
@@ -27,7 +29,7 @@ export interface Staying extends Omit<Leaving, 'ids'> {
  */
 export async function tryLeave(
   { kept, problems, tryLogOut, clear }: LogOutSurroundings,
-  unsent: number,
+  waiting: Pick<Staying, 'unsent' | 'unsentMarks'>,
   isTold: boolean,
 ): Promise<Result<Staying | null>> {
   const planned = await kept.tryPlanLeaving(problems());
@@ -36,8 +38,10 @@ export async function tryLeave(
   if (!planned.ok) console.warn(planned.error);
   const nothing: Leaving = { ids: [], unsynced: 0, apart: 0, notStored: 0 };
   const { ids, ...left } = planned.ok ? planned.value : nothing;
-  const staying = { ...left, unsent, isUnsure: !planned.ok };
-  const isAnything = left.unsynced + left.apart + left.notStored + unsent > 0 || staying.isUnsure;
+  const staying = { ...left, ...waiting, isUnsure: !planned.ok };
+  const { unsent, unsentMarks, isUnsure } = staying;
+  const isAnything =
+    left.unsynced + left.apart + left.notStored + unsent + unsentMarks > 0 || isUnsure;
   if (isAnything && !isTold) return ok(staying);
   // First, because the page may be closed right after the logout.
   await kept.forget(ids);

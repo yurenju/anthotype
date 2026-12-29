@@ -16,6 +16,7 @@ import { holdings } from './offline/holding.ts';
 import { browser as offlineBrowser } from './offline/surroundings.ts';
 import { offline } from './offline/this-page.ts';
 import { updater } from './offline/updates.ts';
+import { describeOutboxHolding, outbox } from './outbox/this-page.ts';
 import { openPictures } from './sync/pictures.ts';
 import { syncing } from './sync/status.ts';
 import { CrashGuard } from './ui/CrashGuard.tsx';
@@ -105,16 +106,22 @@ void whenReady
       wasBusy = isBusy;
     });
   }, console.warn);
+// The same goes for marks.
+void whenReady
+  .then(() => import('./outbox/send.ts'))
+  .then(({ sender }) => sender.start(), console.warn);
 // Several MB for the next visit without a network, which nobody waits for.
 void whenReady.then(() => offline.prepare()).then(() => updater.start());
 holdings.add(() => describeImportHolding(imports.get()));
+holdings.add(describeOutboxHolding);
 updater.listen();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 followAddress();
 startDiagnostics('library');
-void library.start();
+// Marks that are only on this device belong to the first list that is shown.
+void library.start(outbox.start());
 createRoot(root).render(
   <StrictMode>
     <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={recordBug}>

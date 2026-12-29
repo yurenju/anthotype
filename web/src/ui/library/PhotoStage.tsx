@@ -1,8 +1,18 @@
-import { ChevronLeft, ChevronRight, Image as ImageIcon, ImageOff } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Flag as FlagIcon,
+  FlagOff,
+  Image as ImageIcon,
+  ImageOff,
+  Minus,
+} from 'lucide-react';
 import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
-import type { ListedPhoto } from '../../../../shared/library.ts';
+import type { Flag, ListedPhoto } from '../../../../shared/library.ts';
+import { FLAG_NAMES } from '../../library/marking.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { Stage } from '../../library/stage.ts';
+import { FLAGS } from '../../library/swipe.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';
 
@@ -19,19 +29,35 @@ interface Props {
   next: StagePhoto | null;
   opened: ReadonlyMap<string, Opened>;
   onSwitch: (direction: -1 | 1) => void;
+  /** Of the photo in the middle. Null while nobody knows it. */
+  flag: Flag | null;
+  onFlag: (flag: Flag) => void;
   /** The address of a thumbnail that cannot be loaded. */
   onBroken: (thumbnail: string) => void;
 }
 
 /** The photo in the middle, and the ones next to it outside of the screen. */
-export function PhotoStage({ photo, previous, next, opened, onSwitch, onBroken }: Props) {
+export function PhotoStage(props: Props) {
+  const { photo, previous, next, opened, flag, onSwitch, onFlag, onBroken } = props;
   const stageRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
 
+  const [choice, setChoice] = useState<Flag | null>(null);
+  // The stage asks for them in the middle of a gesture.
+  const latest = useRef({ flag, onFlag });
+  useLayoutEffect(() => {
+    latest.current = { flag, onFlag };
+  });
+
   useLayoutEffect(() => {
     if (!stageRef.current || !trackRef.current) return;
-    stage.current = new Stage(stageRef.current, trackRef.current, onSwitch);
+    stage.current = new Stage(stageRef.current, trackRef.current, {
+      onSwitch,
+      flagOf: () => latest.current.flag,
+      onChoose: setChoice,
+      onFlag: (flag) => latest.current.onFlag(flag),
+    });
     return () => stage.current?.destroy();
   }, [onSwitch]);
   const [id, hasPrevious, hasNext] = [photo?.id, previous !== null, next !== null];
@@ -62,8 +88,29 @@ export function PhotoStage({ photo, previous, next, opened, onSwitch, onBroken }
           )}
         </div>
       </div>
+      {choice !== null && <FlagChoice now={flag} choice={choice} />}
       <SwitchButton direction={-1} isLast={!hasPrevious} onSwitch={onSwitch} />
       <SwitchButton direction={1} isLast={!hasNext} onSwitch={onSwitch} />
+    </div>
+  );
+}
+
+const FLAG_ICONS = { 1: FlagIcon, 0: Minus, [-1]: FlagOff };
+
+/** Under a finger that goes up or down. The buttons do the same without it. */
+function FlagChoice({ now, choice }: { now: Flag | null; choice: Flag }) {
+  return (
+    <div className={styles.choice} aria-hidden="true">
+      {FLAGS.map((flag) => {
+        const Icon = FLAG_ICONS[flag];
+        return (
+          <div key={flag} data-chosen={flag === choice || undefined}>
+            <Icon {...ICON} fill={flag === 1 ? 'currentColor' : 'none'} />
+            {FLAG_NAMES[flag]}
+            {flag === now && <small>現在</small>}
+          </div>
+        );
+      })}
     </div>
   );
 }

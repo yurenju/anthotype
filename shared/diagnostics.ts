@@ -76,6 +76,8 @@ const isWork = isOneOf([
   'open',
   /** The large image of an open photo, or of one next to it. Only when it was slow or has failed. */
   'preview',
+  /** What someone has said about photos, such as stars. Only when it was slow or has failed. */
+  'photo-update',
 ]);
 const isStep = isOneOf([
   'begin',

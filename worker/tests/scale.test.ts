@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { CheckedFiles, FirstBatch, PhotoBatch } from '../../shared/library.ts';
-import { PART_SIZE } from '../../shared/library.ts';
+import { MAX_PHOTOS_PER_UPDATE, PART_SIZE } from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { createLoggedIn } from './client.ts';
 import { fillLibrary } from './fill.ts';
@@ -176,4 +176,38 @@ test('importing a photo writes few enough rows for thousands a day', async () =>
   report.push(`a JPEG and a DNG of 24 MB: ${pair} rows written, ${Math.floor(1e5 / pair)} a day`);
   console.log(`rows of an import\n${report.join('\n')}`);
   expect(pair).toBeLessThan(50);
+});
+
+test('marking 1,000 photos is one request, and cheap enough for a day', async () => {
+  const meter = createMeter();
+  const device = createDevice(await createLoggedIn({ DB: meter.DB }));
+  const library = createFakeLibrary({ photos: PHOTOS });
+  await fillLibrary(library);
+  const some = library.photos.slice(5000, 5000 + MAX_PHOTOS_PER_UPDATE).map(({ id }) => id);
+  const send = (fields: object) =>
+    device.request('/api/photos', {
+      method: 'PATCH',
+      body: JSON.stringify({ photos: some.map((id) => ({ id, ...fields })) }),
+    });
+  const report: string[] = [];
+  const measure = async (name: string, fields: object) => {
+    const start = performance.now();
+    const [response, usage] = await meter.measure(() => send(fields));
+    await read(response);
+    const ms = Math.round(performance.now() - start);
+    report.push(
+      `${name}: ${usage.written} rows written, ${usage.read} read, ${usage.queries} queries, ${ms} ms`,
+    );
+    return usage;
+  };
+  const both = await measure('flag and stars of 1,000 photos', { flag: 1, stars: 3 });
+  const again = await measure('the same again', { flag: 1, stars: 3 });
+  console.log(`marks\n${report.join('\n')}`);
+  // The photo, its place in the index of the change numbers, and the last number once.
+  // That leaves room for more than 40,000 photos in a day.
+  expect(both.written).toBeLessThanOrEqual(2 * MAX_PHOTOS_PER_UPDATE + 1);
+  expect(both.queries).toBeLessThan(10);
+  // Not the whole library, however large it is.
+  expect(both.read).toBeLessThan(PHOTOS);
+  expect(again.written).toBe(0);
 });

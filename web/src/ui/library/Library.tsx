@@ -1,13 +1,15 @@
 import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
+import { cloud } from '../../cloud/api.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
 import { withImporter } from '../../import/load.ts';
 import { useImports } from '../../import/status.ts';
-import { useOpenPhoto } from '../../library/address.ts';
+import { address, useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { isTyping, marking } from '../../library/marks.ts';
 import { useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
@@ -17,6 +19,7 @@ import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { versions } from '../VersionRow.tsx';
+import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
@@ -60,6 +63,18 @@ export function Library() {
   useEffect(() => {
     void library.afterFirstScreen.then(LibraryMenu.load);
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey)) return;
+      if (event.shiftKey || event.altKey || event.defaultPrevented || isTyping(event)) return;
+      // The question for the passkey is over everything, and steps have their own undo.
+      if (cloud.get().expired || address.get().panel === 'edit' || isConfirming) return;
+      if (marking.undo()) event.preventDefault();
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, [isConfirming]);
 
   const menuButton = (
     <button
@@ -108,6 +123,7 @@ export function Library() {
       {!isCovered && (
         <div className={styles.notes}>
           {hasUnknown && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
+          <MarkHint className={styles.update} />
           <UpdateHint className={styles.update} />
         </div>
       )}

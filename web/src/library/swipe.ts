@@ -1,4 +1,35 @@
-// What a finger that moves sideways means for the photos next to each other.
+// What a finger that moves over the open photo means: sideways goes to the photos
+// next to it, up and down chooses a flag.
+import type { Flag } from '../../../shared/library.ts';
+
+interface Start {
+  /** Pixels since the finger landed. */
+  dx: number;
+  dy: number;
+  isZoomed: boolean;
+  isMouse: boolean;
+}
+/** Decided once, when the finger has moved far enough to say it. Null: nothing. */
+export function gestureFor({ dx, dy, isZoomed, isMouse }: Start): 'pan' | 'swipe' | 'flag' | null {
+  if (isZoomed) return 'pan';
+  if (isMouse) return null;
+  return Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'flag';
+}
+
+/** From top to bottom, like on the screen. */
+export const FLAGS: readonly Flag[] = [1, 0, -1];
+/** One row of the choice. The same as in one-photo.module.css. */
+const ROW = 56;
+/** The first one is nearer, because the finger has to be sure of its direction only once. */
+const FIRST_ROW = 40;
+
+/** Which row a finger has reached that began at `now`. `dy`: pixels down. */
+export function flagAt(now: Flag, dy: number): Flag {
+  const steps = Math.floor((Math.abs(dy) + ROW - FIRST_ROW) / ROW) * Math.sign(dy);
+  const row = FLAGS.indexOf(now) + steps;
+  return FLAGS[Math.max(0, Math.min(FLAGS.length - 1, row))] ?? now;
+}
+
 interface Swipe {
   /** Pixels since the finger landed. To the left is negative and leads to the next photo. */
   dx: number;

@@ -16,6 +16,8 @@ import { Library, type LocalPhoto } from './library.ts';
 const BATCH = 3;
 /** The flag of a photo that is not backed up. */
 const WAITING = 1;
+/** The flag of a photo that someone wants to keep. */
+const KEPT = 8;
 const idOf = (number: number) => `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
 const row = (number: number, waiting = false): PhotoRow => [
   ...([idOf(number), EVENING + number * MINUTE, 1500, 0, 'aabbccdd'] as const),
@@ -299,4 +301,50 @@ test('when the first list cannot be loaded it says so, and trying again helps', 
   await library.refresh();
   assert.equal(library.state.error, null);
   assert.deepEqual(idsOf(library), [5, 4, 3, 2, 1]);
+});
+
+test('a list from before the marks is downloaded once more, and shown until then', async () => {
+  await visit().start();
+  cloud.requests.length = 0;
+  // What an older page has saved, and what has been marked since then.
+  delete kept?.list.marks;
+  photos = [row(5), row(4), row(3), row(2), [...row(1).slice(0, 5), KEPT] as unknown as PhotoRow];
+
+  cloud.isOnline = false;
+  const offline = visit();
+  await offline.start();
+  assert.deepEqual(idsOf(offline), [5, 4, 3, 2, 1]);
+
+  cloud.isOnline = true;
+  const library = visit();
+  await library.start();
+  assert.equal(library.state.list?.at(4).flag, 1);
+  assert.equal(cloud.count(/photos$/), 1);
+  await visit().start();
+  assert.equal(cloud.count(/photos$/), 1);
+});
+
+test('own marks lie over the list until it has them', async () => {
+  const library = visit();
+  // Sent, and the cloud has said that it was the change with this number.
+  const own = { at: 6 };
+  library.layOver((at) =>
+    at && at.change < own.at ? new Map([[idOf(4), { stars: 3 as const }]]) : new Map(),
+  );
+  const seen: number[] = [];
+  library.store.subscribe(() => seen.push(library.state.list?.at(1).stars ?? 0));
+  await library.start();
+  const at = { library: 'first', change: 5 };
+  assert.deepEqual([library.shownAt, library.savedAt], [at, at]);
+
+  // An edited photo keeps its marks, although the page makes up its row.
+  library.showLook(idOf(4), { ...lookOf(1), isOriginal: false });
+  // Another device was later than this one, so its value comes with the same answer.
+  changes = {
+    ...{ library: 'first', change: 7, more: false },
+    photos: [[...row(4).slice(0, 5), 5 * 32] as unknown as PhotoRow],
+  } as Changes;
+  await library.refreshAgain();
+  assert.deepEqual([...new Set(seen)], [3, 5]);
+  assert.equal(library.savedAt?.change, 7);
 });

@@ -22,6 +22,11 @@
   object-fit: cover;
 }
 
+.tile[data-rejected] img,
+.tile[data-rejected] .file {
+  opacity: 0.35;
+}
+
 /* Browsers draw a frame around an image without an address. */
 .tile img:not([src]) {
   visibility: hidden;
@@ -29,7 +34,9 @@
 
 .tile img[hidden],
 .file[hidden],
-.badge[hidden] {
+.badge[hidden],
+.marks[hidden],
+.marks [hidden] {
   display: none;
 }
 
@@ -46,15 +53,46 @@
   outline: none;
 }
 
-.badge {
+/* When a photo is too narrow for both, the right one goes above the left one. */
+.badges {
   position: absolute;
   right: 4px;
   bottom: 4px;
+  left: 4px;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: 4px;
+}
+
+.badge {
+  margin-left: auto;
   width: 24px;
   height: 24px;
   padding: 4px;
   border-radius: var(--radius);
   background: var(--color-overlay);
+}
+
+.marks {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius);
+  background: var(--color-overlay);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.marks svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The number and its star are one thing. */
+.marks span + svg {
+  margin-left: -2px;
 }
 
 .file {

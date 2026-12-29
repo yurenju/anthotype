@@ -39,7 +39,7 @@ export const surroundings: SyncSurroundings = {
     const signal = AbortSignal.timeout(body ? SENDING_MS + size / SLOWEST : PATIENCE_MS);
     return trySend(path, { ...init, signal });
   },
-  lead: (work, onLost) => createLead(navigator.locks, work, onLost),
+  lead: (work, onLost) => createLead(navigator.locks, 'anthotype-syncing', work, onLost),
   channel: {
     post: (message) => channel.postMessage(message),
     listen: (work) => channel.addEventListener('message', ({ data }) => work(data as SyncMessage)),
