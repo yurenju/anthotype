@@ -158,7 +158,7 @@ function describeStaying(staying: Staying): string[] {
   }
   if (unsentMarks > 0) {
     texts.push(
-      `還有 ${unsentMarks} 張照片的標記沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
+      `還有 ${unsentMarks} 張照片的標記或刪除沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
     );
   }
   if (apart > 0) {

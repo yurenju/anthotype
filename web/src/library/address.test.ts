@@ -4,8 +4,10 @@ import {
   address,
   closeNext,
   closePhoto,
+  closeTrash,
   openPanel,
   openPhoto,
+  openTrash,
   startSelecting,
   stopSelecting,
   switchPhoto,
@@ -120,4 +122,39 @@ test('a page that is loaded again while someone selects can still go back', asyn
   stopSelecting();
   await settle();
   assert.equal(history.at, 0);
+});
+
+test('the trash is a place of its own, with the back button and after a reload', async () => {
+  const history = visit();
+  const isInTrash = () => address.get().isInTrash;
+  openTrash();
+  openTrash();
+  assert.deepEqual([isInTrash(), history.at, history.location.hash], [true, 1, '#trash']);
+  openPhoto(A);
+  switchPhoto(B);
+  history.dispatchEvent(new Event('pagehide'));
+  assert.equal(history.location.hash, `#trash/photo=${B}`);
+  closePhoto();
+  await settle();
+  assert.deepEqual([isInTrash(), history.at, address.get().photo], [true, 1, null]);
+  assert.equal(startSelecting(), true);
+  assert.deepEqual([isInTrash(), history.location.hash], [true, '#trash']);
+  stopSelecting();
+  await settle();
+  closeTrash();
+  closeTrash();
+  await settle();
+  assert.deepEqual([isInTrash(), history.at, history.location.hash], [false, 0, '']);
+});
+
+test('a page that was opened in the trash has the library behind it', async () => {
+  const history = visit(`#trash/photo=${A}`);
+  assert.deepEqual([address.get().isInTrash, address.get().photo], [true, A]);
+  closePhoto();
+  await settle();
+  assert.deepEqual([address.get().isInTrash, address.get().photo], [true, null]);
+  assert.equal(history.location.hash, '#trash');
+  closeTrash();
+  await settle();
+  assert.deepEqual([address.get().isInTrash, history.location.hash], [false, '']);
 });

@@ -29,8 +29,13 @@ test('a mark is on the screen at once, and then on the device and in the cloud',
   assert.equal(tab.isHeld, false);
   assert.equal(phone.records.size, 1);
   assert.equal(tab.outbox.countUnsent(), 1);
+  assert.deepEqual(
+    [tab.outbox.hasUnsent([idOf(1), idOf(2)]), tab.outbox.hasUnsent([idOf(1)])],
+    [true, false],
+  );
 
   await phone.pass(SECOND);
+  assert.equal(tab.outbox.hasUnsent([idOf(2)]), false);
   assert.deepEqual(cloud.marksOf(2), [1, 0]);
   assert.deepEqual(cloud.updates, [[{ id: idOf(2), flag: 1 }]]);
   assert.equal(tab.outbox.countUnsent(), 0);

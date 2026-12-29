@@ -35,8 +35,11 @@ beforeEach(() => {
     missing: [],
     isComplete: true,
     hasMarks: true,
+    ...{ trash: PhotoList.empty.with([row(9, -1), row(8)]), isTrashKnown: true },
   });
-  address = new Store<ReturnType<typeof address.get>>({ photo: null, isSelecting: false });
+  address = new Store<ReturnType<typeof address.get>>({
+    ...{ photo: null, isSelecting: false, isInTrash: false },
+  });
   kept = null;
   newIds = new Map();
   shown = start();
@@ -216,4 +219,28 @@ test('22,000 photos are filtered fast enough for a press of a button', () => {
   const all = list.withFields(new Map([[list.id(500), { flag: -1, stars: 0 }]]));
   timed('marked while one is open', () => library.set({ list: all }));
   timed('gone back', () => address.set({ photo: null }));
+});
+
+test('in the trash, all of it is shown, and the filter is still there after that', () => {
+  shown.setFilter({ flags: [1], stars: 0 });
+  library.set({ missing: [[202611, 40]], isComplete: false });
+  address.set({ isInTrash: true });
+  assert.deepEqual(numbers(), [9, 8]);
+  const { filter, missing, isComplete } = shown.state;
+  assert.deepEqual([filter, missing, isComplete], [{ flags: [], stars: 0 }, [], true]);
+  open(9);
+  assert.deepEqual(numbers(), [9, 8]);
+  library.set({ isTrashKnown: false });
+  assert.equal(shown.state.isComplete, false);
+  address.set({ photo: null, isInTrash: false });
+  assert.deepEqual([numbers(), shown.state.filter.flags], [[5], [1]]);
+});
+
+test('a photo that comes back while someone looks belongs to the shown ones again', () => {
+  shown.setFilter({ flags: [0, -1], stars: 0 });
+  open(4);
+  change([idOf(2)]);
+  assert.deepEqual(numbers(), [6, 4, 3, 1]);
+  change(row(2, 1));
+  assert.deepEqual(numbers(), [6, 4, 3, 2, 1]);
 });

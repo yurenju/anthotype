@@ -1,5 +1,6 @@
 // What someone says about photos, one or many at once, and taking it back.
-import type { Flag, PhotoMarks, Stars } from '../../../shared/library.ts';
+// Putting them into the trash and giving them back is part of it.
+import type { Flag, PhotoFields, PhotoMarks, Stars } from '../../../shared/library.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import { describeAmount } from './dates.ts';
@@ -9,7 +10,7 @@ const HINT_MS = 5000;
 /** Nothing is left to do with that. */
 const UNDONE_MS = 2200;
 
-export type Marks = Partial<PhotoMarks>;
+export type Marks = Partial<PhotoFields>;
 
 /**
  * Pressing the same again takes it away. Of many photos, `now` is what all of
@@ -23,7 +24,7 @@ export function toggled(now: Marks, pressed: Marks): Marks {
   };
 }
 
-const fieldsOf = (marks: Marks) => Object.keys(marks) as (keyof PhotoMarks)[];
+const fieldsOf = (marks: Marks) => Object.keys(marks) as (keyof PhotoFields)[];
 export const hasAll = (now: Marks, wanted: Marks): boolean =>
   fieldsOf(wanted).every((field) => wanted[field] === now[field]);
 
@@ -50,7 +51,8 @@ export const describeMarks = ({ flag, stars }: PhotoMarks): string[] => [
   ...(stars ? [describeStars(stars)] : []),
 ];
 /** `flags`: those that were there before. */
-function describeChange(flags: ReadonlySet<Flag>, { flag, stars }: Marks): string {
+function describeChange(flags: ReadonlySet<Flag>, { flag, stars, trashed }: Marks): string {
+  if (trashed !== undefined) return trashed ? '已移到垃圾桶' : '已救回';
   if (flag) return FLAG_NAMES[flag];
   // Of different ones, neither has to be named.
   const [before = 0] = flags;
@@ -61,8 +63,8 @@ function describeChange(flags: ReadonlySet<Flag>, { flag, stars }: Marks): strin
 export interface MarkingSurroundings {
   outbox: { set(values: ReadonlyMap<string, Marks>): void; idOf(id: string): string };
   /** What someone sees, without those that nobody knows. */
-  marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoMarks>;
-  /** If a photo is open, this one is from now on. */
+  marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoFields>;
+  /** If a photo is open, this one is from now on, unless it is somewhere else. */
   goTo: (id: string) => void;
   clock: Clock;
 }
@@ -118,6 +120,16 @@ export class Marking {
     this.#say({ text: '已復原', canUndo: false }, UNDONE_MS);
     return true;
   };
+
+  /** These have been deleted for good. */
+  forget(ids: readonly string[]): void {
+    if (!this.#last) return;
+    const erased = new Set(ids);
+    const before = new Map([...this.#last.before].filter(([id]) => !erased.has(id)));
+    if (before.size === this.#last.before.size) return;
+    this.#last = before.size > 0 ? { ...this.#last, before } : null;
+    if (!this.#last) this.#say({ text: null, canUndo: false }, 0);
+  }
 
   #say(hint: Hint, ms: number): void {
     this.#cancelTimer();

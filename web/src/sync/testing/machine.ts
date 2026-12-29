@@ -84,6 +84,7 @@ export class SyncedTab {
       ...{ send, records: machine.records(tab), pictures: machine.picturesFor(tab) },
       ...{ tryHold: machine.holdFor(tab), takeOver: machine.takeOverFor(tab) },
       originals: machine.originalsFor(tab),
+      askForLibrary: async () => (cloud.isOnline ? cloud.libraryId : null),
     });
     tab.makeRoom = this.kept.makeRoom;
     this.syncer.connect(tab.photos);

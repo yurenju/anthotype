@@ -141,6 +141,10 @@ export class Outbox {
   /** The photos about which the cloud has not heard everything. */
   countUnsent = (): number => [...this.#records.values()].filter(hasUnsent).length;
 
+  /** Whether the cloud has not heard everything about these. */
+  hasUnsent = (ids: readonly string[]): boolean =>
+    ids.some((id) => hasUnsent(this.#records.get(this.idOf(id)) ?? {}));
+
   /** The id that a photo has by now. */
   idOf = (id: string): string => this.#newIds.get(id) ?? id;
 

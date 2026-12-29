@@ -6,7 +6,7 @@ import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
-import { type ChosenFile, type ChosenPhoto, filesToImport, ratioOf } from './chosen.ts';
+import { type ChosenFile, type ChosenPhoto, filesToImport, placeOf, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
 import type { Changes, QueuedFile } from './queue.ts';
 import { Saver, type SaveWorker } from './saver.ts';
@@ -48,6 +48,8 @@ interface Job {
     hasPicture: boolean;
     /** Of the first copied file that has one. */
     capturedAt: number | null;
+    /** It is in the trash, and someone has chosen it all the same. */
+    giveBack: boolean;
   };
 }
 
@@ -134,6 +136,7 @@ export class Copier {
         left: files.length,
         capturedAt: null,
         hasPicture: chosen.files.some((file) => file.known && file.displayable),
+        giveBack: placeOf(chosen) === 'trash',
       };
       return files.map((file): Job => {
         const importId = importIds.get(file.folder) ?? crypto.randomUUID();
@@ -156,7 +159,7 @@ export class Copier {
     if (capturedAt === null) return photo;
     const second = startOfSecond(capturedAt);
     const isOther = photo.capturedAt !== null && startOfSecond(photo.capturedAt) !== second;
-    const own = isOther ? { ...photo, id: null, importId: null, hasPicture: false } : photo;
+    const own = isOther ? { ...photo, id: null, importId: null, hasPicture: false, giveBack: false } : photo;
     own.capturedAt = capturedAt;
     // The other file of a photo may still be waiting from an earlier import.
     own.id ??=
@@ -281,7 +284,11 @@ export class Copier {
     if (same && !isReplaced) {
       await this.#around.removeCopy(id);
       this.duplicates.push({ name: file.name, hash });
-      return ok(null);
+      if (!photo.giveBack) return ok(null);
+      // The cloud has to hear of it once more.
+      const { photoId, joins } = same;
+      const again = { ...same, giveBack: true, photoId: null, joins: photoId ?? joins };
+      return this.#around.queue.tryChange({ put: [again] });
     }
     const record: QueuedFile = {
       ...recordOf(file),
@@ -289,6 +296,7 @@ export class Copier {
       importId: photo.importId ?? importId,
       hash,
       photo: photo.id ?? id,
+      ...(photo.giveBack && { giveBack: true }),
       // Its images are made again, because the old ones are gone with the record.
       ...(same && { photo: same.photo, photoId: same.photoId, importId: same.importId }),
     };

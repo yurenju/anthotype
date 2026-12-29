@@ -107,6 +107,7 @@ export class Device {
       bytesPerSecond: uploader.bytesPerSecond,
       cannotDraw: uploader.cannotDraw,
       duplicates: [],
+      isInTrash: (photo) => this.cloud.trashed.has(photo),
       trouble: uploader.trouble,
     });
 

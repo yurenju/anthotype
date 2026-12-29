@@ -12,6 +12,7 @@ import {
   type NewFile,
   partCount,
   partSize,
+  type StartUpload,
 } from '../../../../shared/library.ts';
 import { findPhoto, nameOf, shotOf, startOfSecond } from '../../../../shared/photos.ts';
 
@@ -63,8 +64,13 @@ export class FakeCloud {
   readonly photos = new Map<string, CloudPhoto>();
   /** By the photo, like the real one. */
   readonly edits = new Map<string, CloudEdits>();
+  /** The ids of photos in the trash. */
+  readonly trashed = new Set<string>();
+  /** Someone has deleted these for good. */
+  readonly #erased = new Set<string>();
   /** Another one after an older copy of the database was put back. */
   libraryId = 'library';
+  change = 0;
   readonly #previews = new Map<string, string>();
   readonly #uploads = new Map<string, { hash: string; parts: Map<number, Uint8Array> }>();
   /** `PUT /api/files/…`, in the order in which they arrived. */
@@ -91,6 +97,13 @@ export class FakeCloud {
   /** The names of files whose original is safe. */
   get stored(): string[] {
     return [...this.files.values()].filter(({ stored }) => stored).map(({ name }) => name);
+  }
+  /** All of it is gone at once. */
+  erase(photoId: string): void {
+    this.#erased.add(photoId);
+    this.trashed.delete(photoId);
+    this.photos.delete(photoId);
+    for (const [hash, file] of this.files) if (file.photoId === photoId) this.files.delete(hash);
   }
   photoOf(name: string): CloudPhoto | undefined {
     const file = [...this.files.values()].find((file) => file.name === name);
@@ -144,9 +157,18 @@ export class FakeCloud {
       const known = searchParams.get('known')?.split(',') ?? [];
       return this.#readEdits(id, Number(searchParams.get('from')), known);
     }
-    if (kind === 'files') return this.#store(id, body);
+    if (kind === 'files') return this.#store(id, body, searchParams.get('photo'));
+    if (kind === 'trash') {
+      const change = Number(searchParams.get('after') ?? this.change);
+      const nothing = {
+        ...{ library: this.libraryId, change, photos: [] },
+        next: null,
+        more: false,
+      };
+      return Response.json(nothing);
+    }
     if (kind === 'photos') return this.#setImage(id, action ?? '', searchParams, init, body);
-    if (kind === 'uploads' && !action) return this.#start(id, json<{ hash: string }>().hash);
+    if (kind === 'uploads' && !action) return this.#start(id, json<StartUpload>());
     if (kind === 'uploads') return this.#continue(id, Number(number), body);
     return refusal('NOT_FOUND', 404);
   }
@@ -175,7 +197,17 @@ export class FakeCloud {
     const states = known.map((file): FileState =>
       file ? (file.stored ? 'stored' : 'waiting') : 'new',
     );
-    return Response.json({ files: states, photos });
+    // The same shot is enough to say that a photo is in the trash.
+    const trashed = files.map((file, index) => {
+      const { name = '', capturedAt = null } = file;
+      const partner = [...this.files.values()].find(
+        (other) =>
+          shotOf(other.name) === shotOf(name) && isSameSecond(other.capturedAt, capturedAt),
+      );
+      const { photoId = '' } = known[index] ?? partner ?? {};
+      return this.trashed.has(photoId) ? photoId : null;
+    });
+    return Response.json({ files: states, photos, trashed });
   }
 
   /** The steps are for a RAW and this is none, or the other way round. */
@@ -265,15 +297,23 @@ export class FakeCloud {
 
   announce(file: NewFile, importId = 'import'): AddedFile {
     const { hash, name, size, kind, capturedAt, displayable } = file;
+    if (this.#erased.has(file.photoId)) {
+      const nothing = { stored: false, thumbnail: false, preview: false };
+      return { hash, photoId: file.photoId, ...nothing, erased: true };
+    }
     const before = this.files.get(hash);
     const photoId = before?.photoId ?? this.#partnerOf(file, importId) ?? file.photoId;
     const stored = before?.stored ?? false;
-    this.files.set(hash, { photoId, name, size, kind, capturedAt, displayable, stored, importId });
+    // Like the real one, which only takes over whether it can be drawn.
+    const first = before ?? { name, size, kind, capturedAt };
+    this.files.set(hash, { ...first, photoId, displayable, stored, importId });
     const photo = this.photos.get(photoId) ?? { thumbnail: null, preview: null };
+    if (file.giveBack) this.trashed.delete(photoId);
     this.photos.set(photoId, photo);
     return {
       ...{ hash, photoId, stored },
       ...{ thumbnail: photo.thumbnail !== null, preview: photo.preview !== null },
+      ...(this.trashed.has(photoId) && { trashed: true }),
     };
   }
 
@@ -289,17 +329,20 @@ export class FakeCloud {
     return findPhoto(file, photos)?.photoId;
   }
 
-  #store(hash: string, content: Uint8Array): Response {
+  #unknown = (photo: string | null | undefined): Response =>
+    this.#erased.has(photo ?? '') ? refusal('PHOTO_ERASED', 410) : refusal('FILE_UNKNOWN', 404);
+
+  #store(hash: string, content: Uint8Array, photo: string | null = null): Response {
     const file = this.files.get(hash);
-    if (!file) return refusal('FILE_UNKNOWN', 404);
+    if (!file) return this.#unknown(photo);
     if (sha256(content) !== hash) return refusal('UPLOAD_CORRUPT', 422);
     file.stored = true;
     return Response.json({ state: 'stored' });
   }
 
-  #start(id: string, hash: string): Response {
+  #start(id: string, { hash, photo: photoId }: StartUpload): Response {
     const file = this.files.get(hash);
-    if (!file) return refusal('FILE_UNKNOWN', 404);
+    if (!file) return this.#unknown(photoId);
     if (file.stored) return Response.json({ state: 'stored' });
     const upload = this.#uploads.get(id) ?? { hash, parts: new Map<number, Uint8Array>() };
     this.#uploads.set(id, upload);
@@ -333,6 +376,7 @@ export class FakeCloud {
     content: Uint8Array<ArrayBuffer>,
   ): Response {
     const photo = this.photos.get(id);
+    if (this.#erased.has(id)) return refusal('PHOTO_ERASED', 410);
     if (!photo) return refusal('NOT_FOUND', 404);
     const type = new Headers(headers).get('content-type') ?? '';
     const isComplete = kind === 'preview' || Number(query.get('ratio')) > 0;

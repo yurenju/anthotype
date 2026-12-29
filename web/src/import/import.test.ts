@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { bytesNeeded, choice } from './chooser.ts';
-import { filesToImport } from './chosen.ts';
+import { filesToImport, placeOf } from './chosen.ts';
 import { measureWithClearable } from './space.ts';
 import { imports } from './status.ts';
 import { Device, EVENING, MINUTE } from './testing/device.ts';
@@ -549,4 +549,68 @@ test('a choice while the screen closes is not recorded as cancelled', async () =
     ['cancelled', undefined],
     ['done', undefined],
   ]);
+});
+
+// -- The trash --
+
+/** The library has this file, and its photo is in the trash. */
+function deleted(name: string, content: string, capturedAt: number): void {
+  const file = device.add(name, content, { capturedAt });
+  device.cloud.announce({ ...file, photoId: `photo of ${name}` });
+  (device.cloud.files.get(file.hash) ?? assert.fail()).stored = true;
+  device.cloud.trashed.add(`photo of ${name}`);
+  device.change({ remove: [file.id] });
+  device.copies.clear();
+}
+
+test('a photo of the trash is shown as that, and comes back when someone takes it', async () => {
+  deleted('P1.dng', 'raw 1', EVENING);
+  deleted('P2.dng', 'raw 2', LATER);
+  await page.chooser.choose([
+    page.file('P1.dng', 'raw 1', EVENING),
+    // Another file of a photo there.
+    page.file('P2.JPG', 'jpeg 2', LATER),
+    page.file('P3.JPG', 'new', LATER + MINUTE),
+  ]);
+  await device.settle();
+  const { photos } = chosen();
+  assert.deepEqual(
+    photos.map((photo) => [photo.files[0]?.name, placeOf(photo)]),
+    [
+      ['P3.JPG', 'new'],
+      ['P2.JPG', 'trash'],
+      ['P1.dng', 'trash'],
+    ],
+  );
+  page.chooser.take(photos);
+  page.copier.add(photos);
+  await device.settle();
+  await device.open();
+  await device.until(() => device.copies.size === 0);
+  await device.settle();
+  assert.equal(device.cloud.trashed.size, 0);
+  assert.deepEqual([...device.cloud.photos.keys()].slice(0, 2), [
+    'photo of P1.dng',
+    'photo of P2.dng',
+  ]);
+  assert.equal(device.cloud.photos.size, 3);
+});
+
+test('someone who takes it after this device has met it here before gets it as well', async () => {
+  deleted('P1.dng', 'raw 1', EVENING);
+  // Under another name, nobody could know.
+  await importAll(page.file('scan.dng', 'raw 1', null));
+  await device.open();
+  await device.until(() => device.record('scan.dng').photoId !== null);
+  assert.equal(device.cloud.trashed.size, 1);
+  await importAll(page.file('P1.dng', 'raw 1', EVENING));
+  await device.until(() => device.cloud.trashed.size === 0);
+  assert.equal(device.files.size, 1);
+});
+
+test('an older cloud that says nothing about a trash is no problem', async () => {
+  device.cloud.override(/files\/check/, () => Response.json({ files: ['stored'], photos: [null] }));
+  await page.chooser.choose([page.file('P1.JPG', 'photo', EVENING)]);
+  await device.settle();
+  assert.deepEqual(chosen().photos.map(placeOf), ['library']);
 });

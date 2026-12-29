@@ -19,9 +19,9 @@ export const outbox = new Outbox({
       channel.addEventListener('message', ({ data }) => work(data as OutboxMessage)),
   },
   holdPage: createHold(),
-  onStorageFailed: () => announce('這台裝置存不了標記，先不要關掉這個頁面'),
+  onStorageFailed: () => announce('這台裝置存不了剛才做的事，先不要關掉這個頁面'),
   newWrite: () => crypto.randomUUID(),
 });
 
 export const describeOutboxHolding = (): Holding | null =>
-  outbox.isHeld ? { text: '正在存好標記', isStuck: false } : null;
+  outbox.isHeld ? { text: '正在存好標記和刪除', isStuck: false } : null;

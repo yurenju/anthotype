@@ -34,7 +34,7 @@ export interface Opened {
 /** Everything around it that a test replaces. The real one is in previews.ts. */
 export interface PreviewSurroundings {
   library: Pick<Library, 'revisionOf'> & {
-    readonly state: Pick<Library['state'], 'list' | 'local' | 'looks'>;
+    readonly state: Pick<Library['state'], 'list' | 'trash' | 'local' | 'looks'>;
     readonly store: Pick<Library['store'], 'subscribe'>;
   };
   queue: Queued & { subscribe(listener: () => void): void };
@@ -122,9 +122,12 @@ export class Previews {
 
   /** What the list says. Null when it does not have the photo yet. */
   #findRow(id: string): ListedPhoto | null {
-    const { list } = this.#around.library.state;
-    const index = list?.indexOf(id) ?? -1;
-    return list && index >= 0 ? list.at(index) : null;
+    const { list, trash } = this.#around.library.state;
+    for (const photos of [list, trash]) {
+      const index = photos?.indexOf(id) ?? -1;
+      if (photos && index >= 0) return photos.at(index);
+    }
+    return null;
   }
   #lookOf(id: string): string | null {
     const row = this.#findRow(id);
@@ -415,10 +418,9 @@ export class Previews {
   /** As soon as the library calls it something else, so does the address. */
   #rename(entry: Entry): boolean {
     const { id } = entry;
-    const { list } = this.#around.library.state;
-    if (list && list.indexOf(id) >= 0) return false;
+    if (this.#findRow(id)) return false;
     const next = newIdOf(this.#around.queue, id);
-    if (!next || !list || list.indexOf(next) < 0) return false;
+    if (!next || !this.#findRow(next)) return false;
     this.#entries.delete(id);
     this.#entries.get(next)?.controller.abort();
     entry.id = next;

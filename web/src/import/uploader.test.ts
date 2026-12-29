@@ -572,3 +572,97 @@ test('the other steps of a backup are recorded too, with their problems', async 
   assert.deepEqual(ends('upload-add'), ['done']);
   assert.deepEqual(ends('upload'), ['done']);
 });
+
+// ---- The trash
+
+test('a photo in the trash goes on until its original is safe', async () => {
+  device.add('P1.JPG', 'photo');
+  const stop = device.cloud.override(/PUT \/api\/files/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  await device.open();
+  await device.until(() => device.record('P1.JPG').photoId !== null);
+  device.cloud.trashed.add(device.record('P1.JPG').photoId ?? '');
+  stop();
+  await device.until(nothingLeft);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+});
+
+test('a photo that was deleted for good is not sent again, however far it was', async () => {
+  const sizes = { small: 'photo', large: large() };
+  for (const content of Object.values(sizes)) {
+    device = new Device();
+    const { cloud } = device;
+    const file = device.add('P1.JPG', content);
+    const raw = device.add('P1.dng', 'raw', { photo: file.id });
+    device.add('P2.JPG', 'other', { capturedAt: EVENING + MINUTE });
+    const stop = cloud.override(new RegExp(`${file.hash}|${raw.hash}|uploads`), () =>
+      refusal('CLOUD_UNAVAILABLE', 503),
+    );
+    await device.open();
+    await device.until(() => device.record('P1.JPG').photoId !== null);
+    cloud.erase(device.record('P1.JPG').photoId ?? '');
+    stop();
+    const announced = cloud.count(/POST \/api\/files$/);
+    await device.pass(2 * HOUR);
+    assert.deepEqual(
+      [...device.files.values()].map(({ name }) => name),
+      ['P2.JPG'],
+    );
+    assert.equal(device.copies.size, 0);
+    assert.deepEqual(cloud.stored, ['P2.JPG']);
+    assert.equal(cloud.count(/POST \/api\/files$/), announced);
+  }
+});
+
+test('nor when only its pictures are missing, or the answer about it got lost', async () => {
+  const { cloud } = device;
+  const file = device.add('P1.JPG', 'photo');
+  // It was announced before, but the page has never heard of that.
+  cloud.announce({ ...file, photoId: file.id });
+  cloud.erase(file.id);
+  const pictures = cloud.override(/thumbnail|preview/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  device.add('P2.JPG', 'other', { capturedAt: EVENING + MINUTE });
+  await device.open();
+  await device.until(() => device.record('P2.JPG').stored);
+  cloud.erase(device.record('P2.JPG').photoId ?? '');
+  pictures();
+  await device.pass(HOUR);
+  assert.deepEqual([device.files.size, device.copies.size, cloud.files.size], [0, 0, 0]);
+});
+
+test('a file that is still being deleted in the cloud is sent once that is over', async () => {
+  device.add('P1.JPG', 'photo');
+  device.cloud.override(/POST \/api\/files$/, () => refusal('DATABASE_BUSY', 503), 4);
+  const tab = await device.open();
+  await device.pass(MINUTE / 60);
+  assert.equal(device.copies.size, 1);
+  await device.until(nothingLeft);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+  assert.deepEqual(device.summary(tab).failed, []);
+});
+
+test('the result says how many photos are still in the trash', async () => {
+  const { cloud } = device;
+  for (const [name, content] of [
+    ['P1.JPG', 'one'],
+    ['P2.JPG', 'two'],
+  ] as const) {
+    const before = device.add(name, content);
+    cloud.announce({ ...before, photoId: name });
+    (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
+    cloud.trashed.add(name);
+    device.change({ remove: [before.id] });
+    device.copies.clear();
+  }
+  // Their names say nothing. For one of them, someone knew that it was there.
+  device.add('renamed 1.JPG', 'one', { capturedAt: null });
+  device.add('renamed 2.JPG', 'two', { capturedAt: null, giveBack: true });
+  const tab = await device.open();
+  await device.until(() => [...device.files.values()].every(({ photoId }) => photoId !== null));
+  await device.settle();
+  assert.deepEqual([...cloud.trashed], ['P1.JPG']);
+  const { inTrash, duplicates } = device.summary(tab);
+  assert.deepEqual([inTrash, duplicates], [1, ['renamed 2.JPG']]);
+  // Someone has taken it out in the meantime.
+  cloud.trashed.clear();
+  assert.deepEqual(device.summary(tab).inTrash, 0);
+});

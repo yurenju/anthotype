@@ -14,6 +14,9 @@
 // stop during a pause. What is there leaves the device, and the others are
 // shown with the photo that they are going to belong to.
 //
+// A photo in the trash goes on like any other. When someone has deleted it for
+// good, the cloud says so, and then its files leave this device as well.
+//
 // Everything that is done is written down, so it goes on there after a reload.
 // See shared/library.ts for what the Worker expects.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
@@ -27,6 +30,7 @@ import {
   type NewFile,
   PART_SIZE,
   partCount,
+  type StartUpload,
   type Upload,
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
@@ -42,6 +46,7 @@ import {
   MAX_ATTEMPTS,
   needsCopy,
   nextAnnouncement,
+  photoIds,
   retried,
 } from './rules.ts';
 
@@ -515,7 +520,7 @@ export class Uploader {
     const accept = (id: string): QueuedFile[] => {
       const file = this.#around.queue.files.get(id);
       const answer = file && byHash.get(file.hash);
-      if (!answer) return [];
+      if (!answer || answer.erased) return [];
       const { photoId, stored } = answer;
       // This device may have sent it itself, and announces it again.
       const duplicate = file.duplicate || (stored && !file.stored);
@@ -525,8 +530,13 @@ export class Uploader {
       const imagesToSend = file.imagesToSend.filter(isWanted);
       const needsImages = file.needsImages && (isWanted('thumbnail') || isWanted('preview'));
       const answered = { photoId, joins: null, checked: true, stored, duplicate };
-      return [{ ...file, ...answered, imagesToSend, needsImages }];
+      // Only once, or it would come back after someone has deleted it again.
+      const { giveBack: _, ...rest } = file;
+      const trashed = answer.trashed ?? false;
+      return [{ ...rest, ...answered, trashed, imagesToSend, needsImages }];
     };
+    const erased = files.filter(({ hash }) => byHash.get(hash)?.erased);
+    for (const { id } of erased) report(await this.#forgetPhotoOf(id));
     if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
     const written = await this.#inTurn(() =>
       this.#around.queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
@@ -534,6 +544,21 @@ export class Uploader {
     if (!written.ok) return written;
     for (const { id } of files) await this.#dropCopy(id);
     return ok(null);
+  }
+
+  /** Someone has deleted it for good. Its other files on this device must not bring it back. */
+  #forgetPhotoOf(id: string): Promise<Result<null>> {
+    return this.#inTurn(async () => {
+      const { queue } = this.#around;
+      const files = [...queue.files.values()];
+      const file = queue.files.get(id);
+      if (!file) return ok(null);
+      const idOf = photoIds(files);
+      const remove = files.filter((other) => idOf(other) === idOf(file)).map(({ id }) => id);
+      const removed = await queue.tryChange({ remove });
+      if (removed.ok) for (const id of remove) await this.#around.removeCopy(id);
+      return removed;
+    });
   }
 
   // -- 3. The file --
@@ -557,6 +582,8 @@ export class Uploader {
       if (sent.ok) {
         this.#troubles.delete(id);
         this.#succeeded();
+      } else if (sent.error.code === 'PHOTO_ERASED') {
+        report(await this.#forgetPhotoOf(id));
       } else {
         await this.#failed(id, sent.error);
       }
@@ -681,13 +708,13 @@ export class Uploader {
   }
 
   async #trySendWhole(
-    { hash, size }: QueuedFile,
+    { hash, size, photoId }: QueuedFile,
     copy: File,
     signal: AbortSignal,
     operation: Operation,
   ): Promise<Result<null>> {
     operation.touch(size);
-    const sent = await this.#ask<Upload>(operation, `/api/files/${hash}`, {
+    const sent = await this.#ask<Upload>(operation, `/api/files/${hash}?photo=${photoId}`, {
       method: 'PUT',
       body: copy,
       signal,
@@ -698,7 +725,7 @@ export class Uploader {
   }
 
   async #trySendParts(
-    { id, hash, size, uploadId }: QueuedFile,
+    { id, hash, size, uploadId, photoId }: QueuedFile,
     copy: File,
     signal: AbortSignal,
     operation: Operation,
@@ -710,7 +737,7 @@ export class Uploader {
     }
     const path = `/api/uploads/${upload}`;
     const state = await this.#ask<Upload>(operation, path, {
-      ...json({ hash }),
+      ...json({ hash, ...(photoId && { photo: photoId }) } satisfies StartUpload),
       method: 'PUT',
       signal,
     });
@@ -830,4 +857,5 @@ const toNewFile = (file: QueuedFile): NewFile => ({
   utcOffset: file.utcOffset,
   ratio: file.ratio,
   details: file.details,
+  ...(file.giveBack && { giveBack: true }),
 });

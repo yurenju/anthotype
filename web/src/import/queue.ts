@@ -28,6 +28,10 @@ export interface QueuedFile {
    * or has to be announced once more. Null when nobody knows of one.
    */
   joins: string | null;
+  /** Someone knew that its photo is in the trash, and wants it back. Until the cloud has heard it. */
+  giveBack?: boolean;
+  /** The cloud has said that its photo is in the trash. Records of older pages have neither. */
+  trashed?: boolean;
   /** Whether the library was asked if it has this content. */
   checked: boolean;
   importId: string;

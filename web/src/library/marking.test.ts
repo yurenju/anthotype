@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import type { PhotoMarks } from '../../../shared/library.ts';
+import type { PhotoFields } from '../../../shared/library.ts';
 import { FakeClock } from '../testing/clock.ts';
 import { describeMarks, hasAll, Marking, marksForKey, toggled } from './marking.ts';
 
-let photos: Map<string, PhotoMarks>;
+const NONE: PhotoFields = { flag: 0, stars: 0, trashed: false };
+let photos: Map<string, PhotoFields>;
 let clock: FakeClock;
 let open: string | null;
 let writes: number;
 let marking: Marking;
 beforeEach(() => {
-  photos = new Map(['a', 'b'].map((id) => [id, { flag: 0, stars: 0 }]));
+  photos = new Map(['a', 'b'].map((id) => [id, NONE]));
   clock = new FakeClock(0);
   open = 'a';
   writes = 0;
@@ -21,7 +22,7 @@ beforeEach(() => {
       set: (values) => {
         writes++;
         for (const [id, marks] of values) {
-          photos.set(id, { flag: 0, stars: 0, ...photos.get(id), ...marks });
+          photos.set(id, { ...NONE, ...photos.get(id), ...marks });
         }
       },
       idOf: (id) => (id === 'before' ? 'after' : id),
@@ -54,7 +55,7 @@ test('the keys', () => {
 });
 
 test('says what was done, for a moment', () => {
-  const said = (marks: Partial<PhotoMarks>) => {
+  const said = (marks: Partial<PhotoFields>) => {
     marking.mark(['a'], marks);
     return marking.hint.get().text;
   };
@@ -78,21 +79,21 @@ test('what does not change anything is not written, and is nothing to undo', () 
 });
 
 test('undo brings back the last one, also when another photo is open', () => {
-  photos.set('a', { flag: -1, stars: 2 });
+  photos.set('a', { ...NONE, flag: -1, stars: 2 });
   marking.mark(['a'], { flag: 1 });
   marking.mark(['a'], { stars: 5 });
   open = 'b';
   // The hint is gone, but the keys still do it.
   clock.advance(5000);
   assert.equal(marking.undo(), true);
-  assert.deepEqual(photos.get('a'), { flag: 1, stars: 2 });
+  assert.deepEqual(photos.get('a'), { ...NONE, flag: 1, stars: 2 });
   assert.equal(open, 'a');
   assert.deepEqual(marking.hint.get(), { text: '已復原', canUndo: false });
   assert.equal(marking.undo(), false);
 });
 
 test('undo goes to the id that an imported photo has by now', () => {
-  photos.set('before', { flag: 0, stars: 0 });
+  photos.set('before', { ...NONE, flag: 0, stars: 0 });
   marking.mark(['before'], { flag: 1 });
   marking.undo();
   assert.equal(open, 'after');
@@ -111,10 +112,10 @@ test('many photos: only when all of them have it, pressing it takes it away', ()
 
 test('many photos are one change, and undo brings back what each of them had', () => {
   photos = new Map([
-    ['a', { flag: 1, stars: 3 }],
-    ['b', { flag: 0, stars: 5 }],
-    ['c', { flag: -1, stars: 0 }],
-    ['d', { flag: 0, stars: 0 }],
+    ['a', { ...NONE, flag: 1, stars: 3 }],
+    ['b', { ...NONE, flag: 0, stars: 5 }],
+    ['c', { ...NONE, flag: -1, stars: 0 }],
+    ['d', { ...NONE, flag: 0, stars: 0 }],
   ]);
   open = 'd';
   marking.mark(['a', 'b', 'c'], { flag: -1 });
@@ -126,7 +127,7 @@ test('many photos are one change, and undo brings back what each of them had', (
   // Also the one that had it before.
   assert.deepEqual(marking.hint.get(), { text: '淘汰 3 張', canUndo: true });
   // Something else that is said meanwhile stays.
-  photos.set('b', { flag: -1, stars: 1 });
+  photos.set('b', { ...NONE, flag: -1, stars: 1 });
   assert.equal(marking.undo(), true);
   assert.equal(writes, 2);
   assert.deepEqual(
@@ -144,14 +145,49 @@ test('many photos are one change, and undo brings back what each of them had', (
 });
 
 test('says what many photos do not have anymore', () => {
-  photos.set('a', { flag: 1, stars: 2 });
-  photos.set('b', { flag: 1, stars: 0 });
+  photos.set('a', { ...NONE, flag: 1, stars: 2 });
+  photos.set('b', { ...NONE, flag: 1, stars: 0 });
   marking.mark(['a', 'b'], { flag: 0 });
   assert.equal(marking.hint.get().text, '取消保留 2 張');
   marking.undo();
-  photos.set('b', { flag: -1, stars: 0 });
+  photos.set('b', { ...NONE, flag: -1, stars: 0 });
   marking.mark(['a', 'b'], { flag: 0 });
   assert.equal(marking.hint.get().text, '取消旗標 2 張');
   marking.mark(['a', 'b'], { stars: 0 });
   assert.equal(marking.hint.get().text, '取消星等 2 張');
+});
+
+test('deleting and giving back are steps like the others', () => {
+  const texts: (string | null)[] = [];
+  const mark = (ids: string[], trashed: boolean) => {
+    marking.mark(ids, { trashed });
+    texts.push(marking.hint.get().text);
+  };
+  photos.set('a', { ...NONE, flag: -1, stars: 2 });
+  mark(['a'], true);
+  open = 'b';
+  marking.undo();
+  assert.deepEqual([photos.get('a'), open], [{ ...NONE, flag: -1, stars: 2 }, 'a']);
+  mark(['a', 'b'], true);
+  mark(['a', 'b'], false);
+  mark(['a'], true);
+  mark(['a'], false);
+  assert.deepEqual(texts, [
+    '已移到垃圾桶',
+    '已移到垃圾桶 2 張',
+    '已救回 2 張',
+    '已移到垃圾桶',
+    '已救回',
+  ]);
+});
+
+test('nothing of an erased photo can be taken back', () => {
+  marking.mark(['a', 'b'], { trashed: true });
+  marking.forget(['b']);
+  assert.equal(marking.undo(), true);
+  assert.deepEqual([photos.get('a')?.trashed, photos.get('b')?.trashed], [false, true]);
+  marking.mark(['a'], { trashed: true });
+  marking.forget(['a']);
+  assert.deepEqual(marking.hint.get(), { text: null, canUndo: false });
+  assert.equal(marking.undo(), false);
 });

@@ -155,6 +155,18 @@ export class PhotoList {
     };
   }
 
+  /** For another list, which then has the photo as it is here. */
+  row(index: number): PhotoRow {
+    const { id, takenAt, ratio, color, thumbnail, name, ...photo } = this.at(index);
+    const flags =
+      (photo.backedUp ? 0 : WAITING) |
+      (photo.displayable ? 0 : UNDISPLAYABLE) |
+      (photo.edited ? EDITED_ROW : 0) |
+      rowFlagsOf(photo);
+    const row = [id, takenAt, ratio && Math.round(ratio * 1000), color, thumbnail, flags] as const;
+    return name === null ? [...row] : [...row, name];
+  }
+
   /** Photos with originals that are not in the cloud, without those that `isKnown`. */
   countWaiting(isKnown: (id: string) => boolean): number {
     return this.#columns.flags.reduce(
@@ -276,6 +288,13 @@ export class PhotoList {
     // The higher ids come first.
     while (this.takenAt[next] === takenAt && this.id(next) > id) next++;
     return Math.min(next, this.length - 1);
+  }
+
+  /** What to look at when this photo leaves the list. */
+  neighborOf(id: string): string | null {
+    const index = this.indexOf(id);
+    if (index < 0 || this.length === 1) return null;
+    return this.id(index + 1 < this.length ? index + 1 : index - 1);
   }
 
   /** -1 when there is no such photo. */

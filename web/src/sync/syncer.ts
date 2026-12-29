@@ -119,6 +119,7 @@ const describe = (photo: DevicePhoto): SyncedPhoto => ({
   current: photo.current ?? null,
   revision: photo.sync?.revision ?? 0,
   isSynced: isSynced(photo),
+  library: photo.sync?.library ?? null,
   bytes: photo.file ? photo.size : 0,
 });
 

@@ -190,6 +190,8 @@ interface Current {
   chosen: File | null;
   /** The hash of an original that can be downloaded again. */
   inLibrary: string | null;
+  /** The id of the library that has just said which steps it has. */
+  library: string | null;
   /** As it was decoded. A stored photo has it in its record. */
   kind: PhotoKind;
   photo: DevicePhoto | null;
@@ -773,7 +775,7 @@ export class DevicePhotos {
 
   #start(history: History, kind: PhotoKind, chosen: File | null = null): Current {
     return {
-      ...{ chosen, inLibrary: null, kind, photo: null, hold: null },
+      ...{ chosen, inLibrary: null, library: null, kind, photo: null, hold: null },
       ...{ saved: null, latest: history, arrived: null, saving: null, pictured: null },
       ...{ kept: Promise.resolve(), hasRetried: false, abandon: () => {} },
     };
@@ -827,6 +829,7 @@ export class DevicePhotos {
       isNew = true;
       const [history, arrived] = this.#beginWith(cloud, kind) ?? [asNew(file, kind).history, null];
       this.#current = { ...this.#start(history, kind, file), inLibrary: id, arrived };
+      this.#current.library = cloud?.library ?? null;
       const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
       this.store.set({
         open: { id, name: file.name, keeping, ...NO_PROBLEMS, unsaved },
@@ -1048,7 +1051,7 @@ export class DevicePhotos {
     const photo = withSteps(blank, history, arrived, now);
     // There is nothing to send.
     if (!arrived && history.steps.length === 1) {
-      photo.sync = { ...NOTHING_KNOWN, editedAt: photo.editedAt };
+      photo.sync = { ...NOTHING_KNOWN, library: current.library, editedAt: photo.editedAt };
     }
     const added =
       hold &&

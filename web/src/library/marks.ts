@@ -1,5 +1,5 @@
 // Marking on this page.
-import type { PhotoMarks } from '../../../shared/library.ts';
+import type { PhotoFields, PhotoMarks } from '../../../shared/library.ts';
 import { outbox } from '../outbox/this-page.ts';
 import { clock } from '../page.ts';
 import { useStore } from '../store.ts';
@@ -8,6 +8,7 @@ import { library } from './library.ts';
 import { Marking } from './marking.ts';
 import type { PhotoList } from './photo-list.ts';
 import { previews } from './previews.ts';
+import { shown } from './showing.ts';
 
 /** From the list, or from its details before the list has come that far. */
 export function marksOf(list: PhotoList | null, id: string): PhotoMarks | null {
@@ -22,19 +23,22 @@ export function marksOf(list: PhotoList | null, id: string): PhotoMarks | null {
 export const marking = new Marking({
   ...{ outbox, clock },
   marksOf: (ids) => {
-    const { list } = library.state;
-    const places = list?.indexesOf(ids) ?? [];
+    const { list, trash } = library.state;
+    const [places, inTrash] = [list?.indexesOf(ids) ?? [], trash.indexesOf(ids)];
     return new Map(
-      ids.flatMap((id, i) => {
-        const place = places[i] ?? -1;
+      ids.flatMap((id, i): [string, PhotoFields][] => {
+        const [place = -1, trashed = -1] = [places[i], inTrash[i]];
+        if (trashed >= 0) return [[id, { ...trash.at(trashed), trashed: true }]];
         const marks = list && place >= 0 ? list.at(place) : marksOf(null, id);
-        return marks ? [[id, marks]] : [];
+        return marks ? [[id, { ...marks, trashed: false }]] : [];
       }),
     );
   },
   goTo: (id) => {
     const { photo } = address.get();
-    if (photo !== null && photo !== id) switchPhoto(id);
+    // After a photo of the trash, someone may look at one of the library.
+    const isShown = (shown.state.list?.indexOf(id) ?? -1) >= 0;
+    if (photo !== null && photo !== id && isShown) switchPhoto(id);
   },
 });
 export const useMarkHint = () => useStore(marking.hint, (hint) => hint);

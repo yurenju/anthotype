@@ -9,6 +9,8 @@ export interface SyncedPhoto {
   /** Of the cloud, as far as this device knows. */
   revision: number;
   isSynced: boolean;
+  /** The id of the library that has said so. Null when none has. */
+  library: string | null;
   /** What its original takes on this device. 0 when only the steps are here. */
   bytes: number;
 }

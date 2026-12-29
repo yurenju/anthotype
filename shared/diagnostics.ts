@@ -80,6 +80,13 @@ const isWork = isOneOf([
   'preview',
   /** What someone has said about photos, such as stars. Only when it was slow or has failed. */
   'photo-update',
+  /** Photos of the trash that someone deletes for good. After it, none of them can come back. */
+  'erase',
+  /**
+   * Their files in the cloud, however many requests that takes. Without someone who has just
+   * asked for it, only when it was slow or has failed.
+   */
+  'erase-files',
 ]);
 const isStep = isOneOf([
   'begin',

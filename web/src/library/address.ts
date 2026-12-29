@@ -7,9 +7,12 @@
 // an older entry says.
 //
 // Selecting photos of the grid has an entry as well, with the same address.
+// The trash has a grid of its own, and its photos have addresses of their own.
 import { Store, useStore } from '../store.ts';
 
+const TRASH = '#trash';
 const PHOTO = '#photo=';
+const PHOTO_IN_TRASH = `${TRASH}/photo=`;
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is open next to the photo. `edit` takes the whole screen. */
@@ -20,6 +23,12 @@ interface Address {
   panel: Panel | null;
   /** Someone selects photos of the grid. Never together with an open photo. */
   isSelecting: boolean;
+  /** The trash is shown instead of the library. */
+  isInTrash: boolean;
+}
+/** What the history keeps when the library is behind the trash. */
+interface TrashEntry {
+  overLibrary: true;
 }
 /** What the history keeps while someone selects. */
 interface SelectionEntry {
@@ -34,7 +43,7 @@ interface Entry {
 }
 
 export const address = new Store<Address>({
-  ...{ photo: null, panel: null, isSelecting: false },
+  ...{ photo: null, panel: null, isSelecting: false, isInTrash: false },
 });
 export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
 export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
@@ -47,12 +56,18 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let isGoingBack = false;
 let isLeaving = false;
 
-const readEntry = () => history.state as Partial<Entry & SelectionEntry> | null;
+const readEntry = () => history.state as Partial<Entry & SelectionEntry & TrashEntry> | null;
 const readPhoto = () => {
-  const id = location.hash.startsWith(PHOTO) ? location.hash.slice(PHOTO.length) : '';
+  const { hash } = location;
+  const start = [PHOTO, PHOTO_IN_TRASH].find((start) => hash.startsWith(start));
+  const id = start ? hash.slice(start.length) : '';
   return ID.test(id) ? id : null;
 };
-const withoutPhoto = () => location.pathname + location.search;
+const isTrash = () => location.hash === TRASH || location.hash.startsWith(PHOTO_IN_TRASH);
+const pathOf = (photo: string) => (isTrash() ? PHOTO_IN_TRASH : PHOTO) + photo;
+const libraryPath = () => location.pathname + location.search;
+/** The grid that is shown. */
+const withoutPhoto = () => libraryPath() + (isTrash() ? TRASH : '');
 let look: string | undefined;
 
 function update(): void {
@@ -75,6 +90,7 @@ function update(): void {
     photo,
     panel: (photo && readEntry()?.panel) || null,
     isSelecting: !photo && readEntry()?.selecting === true,
+    isInTrash: isTrash(),
   });
   write();
 }
@@ -85,7 +101,7 @@ function write(): void {
   const { photo } = address.get();
   if (!photo || photo === readPhoto() || readEntry()?.look !== look) return;
   written = performance.now();
-  history.replaceState(history.state, '', PHOTO + photo);
+  history.replaceState(history.state, '', pathOf(photo));
 }
 
 /** Call it once, after the link for a new device has been taken out of the address. */
@@ -97,7 +113,7 @@ export function followAddress(): void {
 }
 
 function push(photo: string, entry: Entry): void {
-  history.pushState(entry, '', PHOTO + photo);
+  history.pushState(entry, '', pathOf(photo));
   ({ look } = entry);
   address.set({ photo, panel: entry.panel, isSelecting: false });
 }
@@ -144,6 +160,21 @@ export function stopSelecting(): void {
   goBack(1);
   // Not a moment later, because what comes next may depend on it.
   address.set({ isSelecting: false });
+}
+
+/** Over the library. Going back returns to it. */
+export function openTrash(): void {
+  const { photo, isSelecting, isInTrash } = address.get();
+  if (photo || isSelecting || isInTrash || isGoingBack) return;
+  history.pushState({ overLibrary: true } satisfies TrashEntry, '', libraryPath() + TRASH);
+  address.set({ isInTrash: true });
+}
+export function closeTrash(): void {
+  const { photo, isSelecting, isInTrash } = address.get();
+  if (photo || isSelecting || !isInTrash || isGoingBack) return;
+  if (readEntry()?.overLibrary) return goBack(1);
+  history.replaceState(null, '', libraryPath());
+  update();
 }
 
 /** Like the back button of the browser: first the panel, then the photo. */

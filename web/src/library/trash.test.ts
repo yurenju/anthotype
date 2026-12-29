@@ -1,0 +1,189 @@
+// Which photos are in the library and which are in the trash, on devices that
+// change them and also hear of each other.
+import '../testing/browser.ts';
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { cloud as login } from '../cloud/api.ts';
+import { refusal } from '../import/testing/cloud.ts';
+import { BYTES, idOf, Machine, MarkedCloud, settle } from '../outbox/testing/devices.ts';
+
+const SECOND = 1000;
+
+let cloud: MarkedCloud;
+let phone: Machine;
+beforeEach(() => {
+  cloud = new MarkedCloud(5);
+  phone = new Machine(cloud);
+  Object.assign(globalThis, { window: globalThis, fetch: cloud.fetch });
+  login.set({ state: 'logged-in', expired: false });
+});
+/** Someone else has done it. */
+const changeInCloud = (number: number, trashed: boolean): void => {
+  const id = idOf(number);
+  const marks = cloud.marks.get(id);
+  if (marks) cloud.marks.set(id, { ...marks, trashed, change: ++cloud.change });
+};
+
+test('a deleted photo moves to the trash at once, and to the cloud', async () => {
+  const tab = await phone.open();
+  assert.deepEqual(tab.places, { library: [5, 4, 3, 2, 1], trash: [] });
+  tab.mark({ stars: 3 }, 2);
+  tab.mark({ trashed: true }, 2, 4);
+  assert.deepEqual(tab.places, { library: [5, 3, 1], trash: [4, 2] });
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.places, { library: [5, 3, 1], trash: [4, 2] });
+  assert.equal(cloud.marks.get(idOf(2))?.trashed, true);
+  assert.equal(phone.records.size, 0);
+  const { trash, trashBytes } = tab.library.state;
+  assert.equal(trash.at(trash.indexOf(idOf(2))).stars, 3);
+  assert.equal(trashBytes.get(idOf(2)), BYTES);
+
+  tab.mark({ trashed: false }, 2);
+  assert.deepEqual(tab.places, { library: [5, 3, 2, 1], trash: [4] });
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.places, { library: [5, 3, 2, 1], trash: [4] });
+  assert.deepEqual([tab.marksOf(2), phone.records.size], [[0, 3], 0]);
+});
+
+test('without a network, the trash can be seen after a reload, and photos come back', async () => {
+  for (const number of [1, 2, 3]) changeInCloud(number, true);
+  const before = await phone.open();
+  assert.deepEqual(before.places, { library: [5, 4], trash: [3, 2, 1] });
+  cloud.isOnline = false;
+  before.mark({ trashed: false }, 2);
+  before.mark({ trashed: true }, 5);
+  await settle();
+  const after = await phone.reload(before);
+  assert.deepEqual(after.places, { library: [4, 2], trash: [5, 3, 1] });
+  assert.equal(after.library.state.isTrashKnown, true);
+  cloud.isOnline = true;
+  after.comeBack();
+  await settle();
+  assert.deepEqual(after.places, { library: [4, 2], trash: [5, 3, 1] });
+  assert.deepEqual(
+    [2, 5].map((number) => cloud.marks.get(idOf(number))?.trashed),
+    [false, true],
+  );
+});
+
+test('what other devices do is never half there', async () => {
+  const tab = await phone.open();
+  const places = new Set<string>();
+  tab.library.store.subscribe(() => places.add(JSON.stringify(tab.places)));
+  changeInCloud(2, true);
+  await tab.library.refreshAgain();
+  changeInCloud(2, false);
+  changeInCloud(3, true);
+  await tab.library.refreshAgain();
+  cloud.erase(idOf(3));
+  await tab.library.refreshAgain();
+  assert.deepEqual(
+    [...places].map((text) => JSON.parse(text)),
+    [
+      { library: [5, 4, 3, 2, 1], trash: [] },
+      { library: [5, 4, 3, 1], trash: [2] },
+      { library: [5, 4, 2, 1], trash: [3] },
+      { library: [5, 4, 2, 1], trash: [] },
+    ].slice(places.size === 4 ? 0 : 1),
+  );
+});
+
+test('the trash is only asked for when something of it has changed', async () => {
+  const tab = await phone.open();
+  const asked = () => cloud.count(/trash/);
+  assert.equal(asked(), 1);
+  tab.mark({ stars: 1 }, 1);
+  await phone.pass(SECOND);
+  assert.deepEqual([asked(), tab.marksOf(1)], [1, [0, 1]]);
+  const after = await phone.reload(tab);
+  assert.equal(asked(), 1);
+  assert.equal(after.library.state.isTrashKnown, true);
+});
+
+test('until the trash is known, that is said', async () => {
+  changeInCloud(1, true);
+  const stop = cloud.override(/trash/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  const tab = await phone.open();
+  assert.deepEqual(tab.places, { library: [5, 4, 3, 2], trash: [] });
+  assert.equal(tab.library.state.isTrashKnown, false);
+  tab.mark({ trashed: true }, 2);
+  assert.deepEqual(tab.places, { library: [5, 4, 3], trash: [2] });
+  stop();
+  await tab.library.refreshAgain();
+  assert.deepEqual(tab.places, { library: [5, 4, 3], trash: [2, 1] });
+  assert.equal(tab.library.state.isTrashKnown, true);
+});
+
+test('an older page that has gone on with the list has not lost what is in the trash', async () => {
+  const tab = await phone.open();
+  changeInCloud(1, true);
+  changeInCloud(2, true);
+  // It knows nothing of the trash, and keeps what it does not know.
+  const old = phone.list;
+  assert.ok(old);
+  await tab.library.refreshAgain();
+  const now = phone.list;
+  assert.ok(now);
+  phone.list = { ...now, ...(old.trash && { trash: old.trash }) };
+  const after = await phone.reload(tab);
+  assert.deepEqual(after.places, { library: [5, 4, 3], trash: [2, 1] });
+});
+
+test('a photo comes back after it was deleted again elsewhere', async () => {
+  const tab = await phone.open();
+  changeInCloud(2, true);
+  await tab.library.refreshAgain();
+  cloud.isOnline = false;
+  tab.mark({ trashed: false }, 2);
+  cloud.isOnline = true;
+  changeInCloud(2, true);
+  // The list is new, and what was said here is not in it.
+  await tab.library.refreshAgain();
+  assert.deepEqual(tab.places.trash, []);
+  tab.hide();
+  await settle();
+  assert.deepEqual(tab.places, { library: [5, 4, 3, 2, 1], trash: [] });
+});
+
+test('a photo on its way to the cloud can be deleted and comes back', async () => {
+  const tab = await phone.open();
+  tab.setLocal(idOf(8), idOf(3));
+  tab.mark({ trashed: true }, 8, 3);
+  assert.deepEqual(tab.places, { library: [5, 4, 2, 1], trash: [8, 3] });
+  cloud.addPhoto(idOf(8));
+  await tab.library.refreshAgain();
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.places, { library: [5, 4, 2, 1], trash: [8, 3] });
+  // Its files still wait here.
+  const { trash } = tab.library.state;
+  assert.equal(trash.at(0).backedUp, false);
+  tab.setLocal();
+  assert.equal(tab.library.state.trash.at(0).backedUp, true);
+  tab.mark({ trashed: false }, 8);
+  assert.deepEqual(tab.places, { library: [8, 5, 4, 2, 1], trash: [3] });
+});
+
+test('another copy of the database begins with another trash', async () => {
+  changeInCloud(1, true);
+  const tab = await phone.open();
+  assert.deepEqual(tab.places.trash, [1]);
+  cloud.libraryId = 'older copy';
+  changeInCloud(1, false);
+  changeInCloud(2, true);
+  await tab.library.refreshAgain();
+  assert.deepEqual(tab.places, { library: [5, 4, 3, 1], trash: [2] });
+});
+
+test('says which photos are gone for good, and not which are only in the trash', async () => {
+  const tab = await phone.open();
+  const gone: number[][] = [];
+  tab.library.onGone((ids) => gone.push(ids.map((id) => Number(id.slice(0, 8)))));
+  changeInCloud(1, true);
+  changeInCloud(2, true);
+  await tab.library.refreshAgain();
+  assert.deepEqual(gone, []);
+  // One of them was never seen in the trash.
+  cloud.erase(idOf(2), idOf(3));
+  await tab.library.refreshAgain();
+  assert.deepEqual(gone, [[2, 3]]);
+});

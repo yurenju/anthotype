@@ -34,6 +34,8 @@ export interface Uploading {
   duplicates: string[];
   /** The same, but the content only waits on this device. */
   waitingDuplicates: string[];
+  /** Photos that turned out to be in the trash, and are still there. */
+  inTrash: number;
   minutesLeft: number | null;
   /** Nothing gets through at the moment. It is tried again without being asked. */
   trouble: ErrorCode | null;

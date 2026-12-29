@@ -16,6 +16,8 @@ export interface ChosenFile {
   metadata: Metadata | null;
   /** The quick look has found it in the library, with its original. */
   known: boolean;
+  /** Its photo is in the trash. It may be another file of that photo. */
+  inTrash?: boolean;
 }
 
 export interface ChosenPhoto {
@@ -110,6 +112,12 @@ export const filesToImport = ({ files }: ChosenPhoto): ChosenFile[] =>
   files.some((file) => isNew(file) && file.metadata?.capturedAt == null)
     ? files
     : files.filter(isNew);
+
+/** In the trash, it has to be imported to come back. */
+export const placeOf = (photo: ChosenPhoto): 'new' | 'library' | 'trash' => {
+  if (photo.files.some(({ inTrash }) => inTrash)) return 'trash';
+  return filesToImport(photo).length > 0 ? 'new' : 'library';
+};
 
 /** The library refuses other values, and then the photo would not be backed up. */
 export function ratioOf(width: number | undefined, height: number | undefined): number | null {
