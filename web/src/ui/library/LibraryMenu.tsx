@@ -10,7 +10,6 @@ import { openTrash } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { kept } from '../../library/kept.ts';
 import { known } from '../../library/known.ts';
-import { lastPlace } from '../../library/last-place.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
@@ -139,7 +138,6 @@ function LogOut() {
       await library.clear();
       recentAlbums.set([]);
       startAtTop();
-      lastPlace.forget();
       await known.clear();
       // The records that nobody has sent go as well.
       await recorder.look();

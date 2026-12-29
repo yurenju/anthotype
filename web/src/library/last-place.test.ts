@@ -148,6 +148,23 @@ test('what makes no sense, in the address or on the device, does no harm', () =>
   assert.deepEqual([place(), history.location.hash], ['albums', '#albums']);
 });
 
+test('a logout also forgets where another tab was', () => {
+  let kept: string | null = null;
+  const storage = {
+    get: () => kept,
+    set: (place: string) => {
+      kept = place;
+    },
+  };
+  visit('#all');
+  const last = new LastPlace(storage);
+  last.start(new Set([TRIP]));
+  // The other tab has opened an album since.
+  storage.set(TRIP);
+  last.forget();
+  assert.equal(kept, 'all');
+});
+
 test('after a logout it begins with all photos, also for the next login in the same page', () => {
   const { open } = device();
   const { last, history } = open([TRIP], `#album=${TRIP}`);

@@ -52,6 +52,8 @@ export class LastPlace {
   /** After a logout. Whoever logs in next begins like on a new device. */
   forget(): void {
     openAtStart('all');
+    // Another tab may have kept something since.
+    this.#storage.set('all');
   }
 }
 

@@ -148,6 +148,13 @@ startDiagnostics('library');
 const own = Promise.all([outbox.start(), albumOutbox.start(), albums.start()]);
 // Where the page begins depends on the albums that this device knows.
 void library.start(own.then(() => lastPlace.start(albums.state.albums)));
+// The list only goes away with a logout, which may have been in another tab.
+let hadList = false;
+library.store.subscribe(() => {
+  const hasList = library.state.list !== null;
+  if (hadList && !hasList) lastPlace.forget();
+  hadList = hasList;
+});
 createRoot(root).render(
   <StrictMode>
     <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={recordBug}>
