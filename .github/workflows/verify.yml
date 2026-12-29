@@ -232,7 +232,7 @@ jobs:
 
   # Writes the tests that needed their retry into issues. In a job of its own, so
   # that nothing else may write issues, and only one job at a time opens them.
-  # It never fails, and the deployment does not wait for it. A pull request from
+  # It never fails, and the deployment in the same run does not wait for it. A pull request from
   # a fork may not write.
   flaky:
     needs: [code, browser]

@@ -89,12 +89,42 @@ test('an error can neither end its code block nor fill the issue', () => {
   assert.ok(action.body.length < 10_000);
 });
 
+test('a long error hides neither its line nor the errors after it', () => {
+  const long = Array.from({ length: 200 }, () => 'received something else').join('\n');
+  const errors = [
+    { message: long, at: 'a.spec.ts:21' },
+    { message: 'the second try', at: 'a.spec.ts:34' },
+  ];
+  const [action] = decide([retried({ errors })], run, [issue()]).actions;
+  assert.ok(action?.kind === 'comment');
+  for (const part of ['a.spec.ts:21', 'the second try', 'a.spec.ts:34']) {
+    assert.ok(action.body.includes(part), `${part} is missing`);
+  }
+});
+
+test('a run whose failed jobs are started again counts once', () => {
+  const body = (url: string) => {
+    const [action] = decide([retried()], { ...run, url }, [issue()]).actions;
+    return action?.kind === 'comment' ? action.body : '';
+  };
+  const comments = [body(run.url), body(run.url), body(`${run.url}8`)].map((text) => ({
+    created_at: '2026-12-29T10:00:00Z',
+    body: text,
+  }));
+  const [line] = rank([{ number: 1, title: 'a', comments }], new Date('2026-12-29T12:00:00Z'));
+  assert.deepEqual([line?.recent, line?.total], [2, 2]);
+});
+
 test('the list begins with what happened most in the last 14 days, and ignores what people write', () => {
   const now = new Date('2026-12-29T12:00:00Z');
   const record = decide([retried()], run, [issue()]).actions[0];
   const failure = decide([retried({ outcome: 'failed' })], run, [issue()]).actions[0];
   assert.ok(record?.kind === 'comment' && failure?.kind === 'comment');
-  const at = (day: string, body: string) => ({ created_at: `2026-12-${day}T12:00:00Z`, body });
+  const at = (day: string, body: string) => ({
+    created_at: `2026-12-${day}T12:00:00Z`,
+    // Each day has a run of its own.
+    body: body.replace('/runs/7', `/runs/${day}`),
+  });
   const lines = rank(
     [
       { number: 1, title: 'once', comments: [at('28', record.body), at('28', 'I saw it too')] },

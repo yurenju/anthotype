@@ -42,7 +42,7 @@ const recordMarker = (outcome: RetriedTest['outcome']) => `<!-- flaky-record: ${
 
 function short(text: string): string {
   const lines = text.split('\n').slice(0, 30);
-  return lines.join('\n').slice(0, 3000);
+  return lines.join('\n').slice(0, 1500);
 }
 
 function codeBlock(text: string): string {
@@ -52,9 +52,11 @@ function codeBlock(text: string): string {
 }
 
 function describeRecord(tests: RetriedTest[], outcome: RetriedTest['outcome'], run: Run): string {
-  const errors = tests.flatMap((test) =>
-    test.errors.map(({ message, at }) => (at ? `${message}\n  at ${at}` : message)),
-  );
+  // Each cut by itself, so that a long one hides no line and no other error.
+  const errors = tests
+    .flatMap((test) => test.errors)
+    .slice(0, 5)
+    .map(({ message, at }) => (at ? `${short(message)}\n  at ${at}` : short(message)));
   return [
     recordMarker(outcome),
     outcome === 'flaky' ? 'CI 遇到一次：重試後才通過。' : 'CI 遇到一次：重試後仍失敗。',
@@ -64,7 +66,7 @@ function describeRecord(tests: RetriedTest[], outcome: RetriedTest['outcome'], r
       `- commit：${run.commit}`,
       ...tests.map((test) => `- ${test.project}：${test.seconds.toFixed(1)} 秒（含重試）`),
     ].join('\n'),
-    codeBlock(short(errors.join('\n\n'))),
+    codeBlock(errors.join('\n\n')),
   ].join('\n\n');
 }
 
@@ -130,12 +132,20 @@ interface Listed {
   comments: { created_at: string; body: string }[];
 }
 
-/** Counts what CI has recorded, most often in the last 14 days first. */
+/**
+ * Counts the runs that CI has recorded, most often in the last 14 days first.
+ * Starting the failed jobs of a run again records the same results again.
+ */
 export function rank(issues: Listed[], now: Date) {
   const since = now.getTime() - 14 * 24 * 60 * 60 * 1000;
   return issues
     .map(({ number, title, comments }) => {
-      const records = comments.filter(({ body }) => body.startsWith('<!-- flaky-record: '));
+      const byRun = new Map(
+        comments
+          .filter(({ body }) => body.startsWith('<!-- flaky-record: '))
+          .map((comment) => [/\/runs\/\d+/.exec(comment.body)?.[0], comment]),
+      );
+      const records = [...byRun.values()];
       const recent = records.filter(({ created_at }) => Date.parse(created_at) >= since);
       const failed = recent.filter(({ body }) => body.startsWith(recordMarker('failed')));
       return {
