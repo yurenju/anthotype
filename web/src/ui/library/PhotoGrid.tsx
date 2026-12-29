@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { openPhoto, useOpenPhoto } from '../../library/address.ts';
 import { isFiltering } from '../../library/filter.ts';
 import { Grid } from '../../library/grid.ts';
-import type { ThumbnailSize } from '../../library/layout.ts';
+import type { Anchor, ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { selection, useSelection } from '../../library/selecting.ts';
 import { useShown } from '../../library/showing.ts';
@@ -16,11 +16,17 @@ interface Props {
   isDesktop: boolean;
   /** By something that hides it completely, such as one photo. */
   isCovered: boolean;
+  /** The trash has a grid of its own. */
+  isInTrash?: boolean;
   onClearFilter: () => void;
 }
 
+/** Where someone was in the library, for when they come back from the trash. */
+let place: Anchor | null = null;
+
 /** The shown photos by day. `Grid` draws them, this only tells it when something is new. */
-export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) {
+export function PhotoGrid(props: Props) {
+  const { size, isDesktop, isCovered, isInTrash = false, onClearFilter } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -35,6 +41,7 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
   useEffect(() => {
     if (!scroller.current || !canvas.current) return;
     const grid = new Grid(scroller.current, canvas.current, {
+      anchor: isInTrash ? null : place,
       thumbnailOf: (photo) => library.thumbnailOf(photo),
       hasFailed: (id) => library.state.local.get(id)?.state === 'failed',
       onOpen: openPhoto,
@@ -48,14 +55,17 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
         }),
     });
     setGrid(grid);
-    return () => grid.destroy();
-  }, []);
+    return () => {
+      const left = grid.destroy();
+      if (!isInTrash) place = left;
+    };
+  }, [isInTrash]);
 
   useEffect(() => {
-    if (list) grid?.show({ list, missing, size, isDesktop, picked });
+    if (list) grid?.show({ list, missing, size, isDesktop, picked, isInTrash });
     // Without a new list, only the circles are drawn again, see below.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [grid, list, missing, local, size, isDesktop]);
+  }, [grid, list, missing, local, size, isDesktop, isInTrash]);
 
   useEffect(() => grid?.pick(picked), [grid, picked]);
 
@@ -89,7 +99,7 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
       <main
         ref={scroller}
         className={styles.scroller}
-        aria-label={isFiltered ? '符合過濾的照片' : '所有照片'}
+        aria-label={isInTrash ? '垃圾桶裡的照片' : isFiltered ? '符合過濾的照片' : '所有照片'}
       >
         <div ref={canvas} className={styles.canvas} />
       </main>

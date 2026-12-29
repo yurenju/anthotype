@@ -47,3 +47,6 @@ export const useMarkHint = () => useStore(marking.hint, (hint) => hint);
 export const isTyping = ({ target }: Event): boolean =>
   target instanceof Element &&
   target.closest('input, textarea, select, [contenteditable]') !== null;
+
+/** A Mac has no other key for it on its small keyboards. */
+export const deletes = ({ key }: KeyboardEvent): boolean => key === 'Delete' || key === 'Backspace';

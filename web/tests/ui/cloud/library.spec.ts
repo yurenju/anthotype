@@ -280,6 +280,13 @@ test('going back from a photo returns to the same place', async ({ page }) => {
   await expect(one).toBeHidden();
   await expect(photo(page, id)).toBeFocused();
   expect(await topPhoto(page)).toEqual({ id, top, left: expect.any(Number) });
+  // The same goes for the trash.
+  await page.getByRole('button', { name: '選單' }).click();
+  await page.getByRole('button', { name: /^垃圾桶/ }).click();
+  await expect(photo(page, id)).toBeHidden();
+  await page.getByRole('button', { name: '回到圖庫' }).click();
+  await expect(photo(page, id)).toBeVisible();
+  expect(await topPhoto(page)).toEqual({ id, top, left: expect.any(Number) });
   // An address with a photo opens it, and the button closes it.
   await page.goto(`./#photo=${id}`);
   await page.reload();

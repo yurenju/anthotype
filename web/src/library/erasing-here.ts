@@ -1,6 +1,7 @@
 // Deleting for good on this page, and what this device does about photos that
 // someone has deleted for good anywhere. It loads after the first screen. No
 // decisions here, see erasing.ts and device/kept.ts.
+import type { Result } from '../../../shared/result.ts';
 import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
 import { begin } from '../diagnostics/diagnostics.ts';
@@ -8,10 +9,13 @@ import { queue } from '../import/queue.ts';
 import { photoIds } from '../import/rules.ts';
 import { outbox } from '../outbox/this-page.ts';
 import { clock } from '../page.ts';
-import { Erasing } from './erasing.ts';
+import { address, closePhoto, switchPhoto } from './address.ts';
+import { type Erased, Erasing } from './erasing.ts';
 import { kept } from './kept.ts';
 import { library } from './library.ts';
 import { marking } from './marks.ts';
+import { selection } from './selecting.ts';
+import { shown } from './showing.ts';
 
 /** Someone waits for it. Usually it takes a second, see outbox/sender.ts. */
 const LONGEST_WAIT = 10_000;
@@ -38,7 +42,7 @@ async function forgetQueued(ids: readonly string[]): Promise<void> {
   for (const id of remove) await uploads.remove(id);
 }
 
-export const erasing = new Erasing({
+const erasing = new Erasing({
   ...{ tryApi, begin, clock, whenSent },
   send: (path, init) => trySend(path, { ...init, signal: AbortSignal.timeout(PATIENCE_MS) }),
   onBegun: async (ids) => {
@@ -47,6 +51,20 @@ export const erasing = new Erasing({
     await library.refreshAgain();
   },
 });
+
+/** Those that someone has been asked about. After that, nothing on the screen is about them. */
+export async function tryErasePhotos(ids: readonly string[]): Promise<Result<Erased>> {
+  const { photo } = address.get();
+  const next = photo && shown.state.list?.neighborOf(photo);
+  const result = await erasing.tryErase(ids);
+  if (!result.ok || result.value.erased === 0) return result;
+  if (selection.state.mask) selection.stop();
+  if (photo && address.get().photo === photo) {
+    if (next) switchPhoto(next);
+    else closePhoto();
+  }
+  return result;
+}
 
 /** Call it once. */
 export function start(): void {

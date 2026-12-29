@@ -23,7 +23,9 @@ function mark(wanted: Marks): void {
   marking.mark(ids, wanted);
 }
 /** Into the trash, or out of it. */
-export const moveSelected = (trashed: boolean): void => mark({ trashed });
+export const moveSelected = (trashed: boolean): void => {
+  if (selection.state.amount > 0) mark({ trashed });
+};
 /** Only when all of them have it already, it takes it away. */
 export const pressMark = (pressed: Marks): void => {
   const { commonMarks: now } = selection;

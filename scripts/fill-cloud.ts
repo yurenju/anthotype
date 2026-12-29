@@ -31,7 +31,7 @@ if (existing && !values.replace) {
 const start = Date.now();
 withDatabase(DEV_STATE, (database) => {
   database.exec('PRAGMA foreign_keys = OFF');
-  for (const table of ['uploads', 'imports', 'files', 'photos', 'months']) {
+  for (const table of ['uploads', 'imports', 'files', 'photos', 'months', 'strays']) {
     database.exec(`DELETE FROM ${table}`);
   }
   // Pages that are open have to notice that this is another library.

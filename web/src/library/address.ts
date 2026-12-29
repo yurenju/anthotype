@@ -46,6 +46,7 @@ export const address = new Store<Address>({
   ...{ photo: null, panel: null, isSelecting: false, isInTrash: false },
 });
 export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
+export const useIsInTrash = () => useStore(address, ({ isInTrash }) => isInTrash);
 export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
 
 /** Safari allows 100 changes in 30 seconds. Someone who holds a key needs more. */
@@ -191,10 +192,16 @@ export const togglePanel = (panel: Panel): void =>
 /** Together with the panel. */
 export function closePhoto(): void {
   if (isGoingBack) return;
-  const panels = address.get().panel ? 1 : 0;
-  if (readEntry()?.overGrid) return goBack(panels + 1);
-  // A page that was opened with a photo has no grid behind it.
-  isLeaving = true;
-  if (panels) goBack(panels);
-  else update();
+  const { photo, panel } = address.get();
+  if (!photo) return;
+  const panels = panel ? 1 : 0;
+  if (readEntry()?.overGrid) goBack(panels + 1);
+  else {
+    // A page that was opened with a photo has no grid behind it.
+    isLeaving = true;
+    if (!panels) return update();
+    goBack(panels);
+  }
+  // Not a moment later, because the photo may be about to leave the list.
+  address.set({ photo: null, panel: null });
 }

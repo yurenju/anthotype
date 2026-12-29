@@ -125,6 +125,26 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
   expect(await copies(page)).toEqual([]);
   await page.getByRole('button', { name: '已備份' }).click();
   await expect(page.getByText('所有照片都備份好了')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Once more from the same card, after someone has deleted it.
+  await photos(page).click();
+  await page.getByRole('button', { name: '刪除', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '還沒有照片' })).toBeVisible();
+  await expect
+    .poll(() => withDatabase((database) => database.prepare('SELECT trashed_at FROM photos').get()))
+    .not.toEqual({ trashed_at: null });
+  await choose(page, info, files);
+  await expect(importNow(page)).toHaveText('匯入 0 張');
+  await confirm(page).getByRole('button', { name: '在垃圾桶 1' }).click();
+  const inTrash = confirm(page).getByRole('button', { name: /PXL_1/ });
+  await expect(inTrash).toHaveAttribute('aria-pressed', 'false');
+  await expect(inTrash).toContainText('在垃圾桶');
+  await inTrash.click();
+  await importNow(page).click();
+  await waitUntilSafe(page);
+  await expect(photos(page)).toHaveCount(1);
+  expect(stored()).toEqual(rows);
 });
 
 /** How the server shows a photo: sizes, and the colors at these places (0 to 1). */
