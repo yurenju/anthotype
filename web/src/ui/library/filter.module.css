@@ -1,0 +1,101 @@
+.bar[data-active] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 max(4px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  border-top: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
+.bar p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar b {
+  margin-right: 8px;
+  color: var(--color-text);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+/* On a narrow screen, it goes into the next line as a whole. */
+.bar b,
+.bar span {
+  display: inline-block;
+}
+
+.name {
+  margin: 0;
+  padding: 8px 12px 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+.choices {
+  display: flex;
+  gap: 4px;
+}
+
+.choices button {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  place-content: center;
+  justify-items: center;
+  min-height: 44px;
+  padding: 4px 0;
+}
+
+.choices small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.choices span {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.note {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.clear {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.clear[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.clear[aria-disabled='true']:hover {
+  background: none;
+}
+
+/* Over the grid, which keeps its place for the photos that come back. */
+.nothing {
+  position: absolute;
+  inset: 0;
+}
+
+/* In line with the title above it. */
+@media (max-width: 899.98px) {
+  .bar[data-active] {
+    padding-left: max(12px, env(safe-area-inset-left));
+  }
+}

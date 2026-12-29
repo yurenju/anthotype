@@ -12,6 +12,7 @@ import { showWaitingLooks } from './library/known-photos.ts';
 import { known } from './library/known.ts';
 import { library } from './library/library.ts';
 import { previews } from './library/previews.ts';
+import { shown } from './library/showing.ts';
 import { holdings } from './offline/holding.ts';
 import { browser as offlineBrowser } from './offline/surroundings.ts';
 import { offline } from './offline/this-page.ts';
@@ -35,6 +36,7 @@ const api = {
     const { list, missing, error, local } = library.state;
     return {
       photos: list?.length ?? null,
+      shown: shown.state.list?.length ?? null,
       missing: missing.reduce((sum, [, photos]) => sum + photos, 0),
       error: error?.toJSON() ?? null,
       local: local.size,

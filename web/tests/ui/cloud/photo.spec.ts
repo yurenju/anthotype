@@ -249,7 +249,9 @@ test(
   },
 );
 
-test('keys and buttons switch, up to both ends, and mark', async ({ page }) => {
+test('keys and buttons switch, up to both ends, and mark, and a filter shows some', async ({
+  page,
+}) => {
   const photos = await open(page, 5);
   await tile(page, photos[3]?.id).click();
   await page.keyboard.press('ArrowRight');
@@ -302,6 +304,44 @@ test('keys and buttons switch, up to both ends, and mark', async ({ page }) => {
     database.prepare('SELECT flag, stars FROM photos WHERE id = ?').get(photos[0]?.id ?? ''),
   );
   expect({ ...inCloud }).toEqual({ flag: 1, stars: 3 });
+
+  // The list on this device is enough for a filter.
+  await page.context().setOffline(true);
+  const filter = async (...choices: (string | RegExp)[]) => {
+    await page.getByRole('button', { name: '過濾', exact: true }).click();
+    const choicesOf = page.getByRole('dialog', { name: '過濾' });
+    for (const name of choices) await choicesOf.getByRole('button', { name }).click();
+    await page.keyboard.press('Escape');
+    await expect(choicesOf).toBeHidden();
+  };
+  const tiles = page.locator('main [data-photo]');
+  await filter(/^保留/, '3 顆星以上');
+  await expect(page.getByText('保留，3 顆星以上 1 張')).toBeVisible();
+  await expect(tiles).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(1);
+  await marked.click();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+
+  await filter(/^保留/, /^無標記/, '不限');
+  await expect(tiles).toHaveCount(4);
+  await tile(page, photos[2]?.id).click();
+  await page.keyboard.press('p');
+  await expect(markButton(page, '保留')).toHaveAttribute('aria-pressed', 'true');
+  await expect(one(page).getByText('2 / 4')).toBeVisible();
+  // It stays until someone goes back. Then the next one has the focus.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect(one(page).getByText('2 / 4')).toBeVisible();
+  await page.goBack();
+  await expect(tiles).toHaveCount(3);
+  await expect(tile(page, photos[3]?.id)).toBeFocused();
+
+  await filter(/^無標記/, /^淘汰/);
+  await expect(tiles).toHaveCount(0);
+  await page.getByRole('region', { name: '沒有照片' }).getByRole('button').click();
+  await expect(tiles).toHaveCount(5);
+  await expect(page.getByRole('button', { name: '過濾', exact: true })).toBeFocused();
 });
 
 test(

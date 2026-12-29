@@ -8,16 +8,21 @@ interface Props {
   className: string | undefined;
   title: string;
   align: 'start' | 'end';
+  /** What is behind the button has an effect now. */
+  isActive?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }
 
 /** A button in the top bar with a list below it. */
-export function Popup({ trigger, className, title, align, open, onOpenChange, children }: Props) {
+export function Popup(props: Props) {
+  const { trigger, className, title, align, isActive, open, onOpenChange, children } = props;
   return (
     <Popover.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
-      <Popover.Trigger className={className}>{trigger}</Popover.Trigger>
+      <Popover.Trigger className={className} aria-pressed={isActive}>
+        {trigger}
+      </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner align={align} sideOffset={4} collisionPadding={8}>
           <Popover.Popup className={styles.popup}>
