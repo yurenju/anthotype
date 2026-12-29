@@ -1,6 +1,8 @@
 import { Menu as MenuIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
+import { recentAlbums } from '../../albums/here.ts';
+import { albumOutbox } from '../../albums/this-page.ts';
 import { tryLogOut } from '../../cloud/session.ts';
 import { createLibraryDiagnostics } from '../../diagnostics.ts';
 import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
@@ -133,6 +135,7 @@ function LogOut() {
       await looks.clear();
       plain.clear();
       await library.clear();
+      recentAlbums.set([]);
       await known.clear();
       // The records that nobody has sent go as well.
       await recorder.look();
@@ -140,7 +143,7 @@ function LogOut() {
     const around = { kept, stop: stopViewing, tryLogOut, clear };
     const left = await tryLeave(
       around,
-      { unsent, unsentMarks: outbox.countUnsent() },
+      { unsent, unsentMarks: outbox.countUnsent(), unsentAlbums: albumOutbox.countUnsent() },
       staying !== null,
     );
     setRunning(false);
@@ -167,7 +170,7 @@ function LogOut() {
 }
 
 function describeStaying(staying: Staying): string[] {
-  const { unsent, unsentMarks, unsynced, notStored, isUnsure } = staying;
+  const { unsent, unsentMarks, unsentAlbums, unsynced, notStored, isUnsure } = staying;
   const texts = [];
   if (unsent > 0) {
     texts.push(`還有 ${unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。`);
@@ -181,6 +184,9 @@ function describeStaying(staying: Staying): string[] {
     texts.push(
       `還有 ${unsentMarks} 張照片的標記或刪除沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
     );
+  }
+  if (unsentAlbums > 0) {
+    texts.push('相簿的變動還沒有送到雲端。登出後會留在這台裝置，再登入才會接著送。');
   }
   if (notStored > 0) {
     texts.push(`有 ${notStored} 張修過的照片，原檔還沒有備份到雲端。登出後它們會留在這台裝置。`);

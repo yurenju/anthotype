@@ -16,17 +16,23 @@ interface Props {
   isDesktop: boolean;
   /** By something that hides it completely, such as one photo. */
   isCovered: boolean;
-  /** The trash has a grid of its own. */
+  /** The trash and each album have a grid of their own. */
   isInTrash?: boolean;
+  isInAlbum?: boolean;
   onClearFilter: () => void;
 }
 
 /** Where someone was in the library, for when they come back from the trash. */
 let place: Anchor | null = null;
+export const forgetPlace = (): void => {
+  place = null;
+};
 
 /** The shown photos by day. `Grid` draws them, this only tells it when something is new. */
 export function PhotoGrid(props: Props) {
-  const { size, isDesktop, isCovered, isInTrash = false, onClearFilter } = props;
+  const { size, isDesktop, isCovered, onClearFilter } = props;
+  const { isInTrash = false, isInAlbum = false } = props;
+  const isAll = !isInTrash && !isInAlbum;
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -41,7 +47,7 @@ export function PhotoGrid(props: Props) {
   useEffect(() => {
     if (!scroller.current || !canvas.current) return;
     const grid = new Grid(scroller.current, canvas.current, {
-      anchor: isInTrash ? null : place,
+      anchor: isAll ? place : null,
       thumbnailOf: (photo) => library.thumbnailOf(photo),
       hasFailed: (id) => library.state.local.get(id)?.state === 'failed',
       onOpen: openPhoto,
@@ -57,9 +63,9 @@ export function PhotoGrid(props: Props) {
     setGrid(grid);
     return () => {
       const left = grid.destroy();
-      if (!isInTrash) place = left;
+      if (isAll) place = left;
     };
-  }, [isInTrash]);
+  }, [isAll]);
 
   useEffect(() => {
     if (list) grid?.show({ list, missing, size, isDesktop, picked, isInTrash });
@@ -100,24 +106,38 @@ export function PhotoGrid(props: Props) {
       <main
         ref={scroller}
         className={styles.scroller}
-        aria-label={isInTrash ? '垃圾桶裡的照片' : isFiltered ? '符合過濾的照片' : '所有照片'}
+        aria-label={
+          isInTrash
+            ? '垃圾桶裡的照片'
+            : isFiltered
+              ? '符合過濾的照片'
+              : isInAlbum
+                ? '相簿裡的照片'
+                : '所有照片'
+        }
       >
         <div ref={canvas} className={styles.canvas} />
       </main>
-      {isEmpty && <NoMatches button={clear} onClear={onClearFilter} />}
+      {isEmpty && <NoMatches button={clear} isInAlbum={isInAlbum} onClear={onClearFilter} />}
       {grid && <YearRail grid={grid} isDesktop={isDesktop} />}
     </div>
   );
 }
 
 /** Instead of the photos, of which there are some. */
-function NoMatches(props: { button: RefObject<HTMLButtonElement | null>; onClear: () => void }) {
+function NoMatches(props: {
+  button: RefObject<HTMLButtonElement | null>;
+  isInAlbum: boolean;
+  onClear: () => void;
+}) {
   const isComplete = useShown((state) => state.isComplete);
   return (
     <section className={`${styles.message} ${filterStyles.nothing}`} aria-label="沒有照片">
       <h2>{isComplete ? '沒有符合的照片' : '還沒有找到符合的照片'}</h2>
       <p>
-        {isComplete ? '圖庫裡的照片都不符合現在的過濾。' : '清單還沒下載完，其他的照片可能符合。'}
+        {isComplete
+          ? `${props.isInAlbum ? '這本相簿' : '圖庫'}裡的照片都不符合現在的過濾。`
+          : '清單還沒下載完，其他的照片可能符合。'}
       </p>
       <button ref={props.button} type="button" className={styles.primary} onClick={props.onClear}>
         清除過濾

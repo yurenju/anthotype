@@ -14,6 +14,7 @@ import {
   switchPhoto,
   togglePanel,
   useIsInTrash,
+  useOpenAlbum,
   useOpenPanel,
 } from '../../library/address.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
@@ -210,7 +211,8 @@ export function OnePhoto({ id }: { id: string }) {
   const download = useDownload(id);
   const files = opened?.files;
   const only = files?.length === 1 && files[0]?.state === 'stored' ? files[0] : null;
-  const backName = panel ? '收起面板' : '回到圖庫';
+  const isInAlbum = useOpenAlbum() !== null;
+  const backName = panel ? '收起面板' : isInAlbum ? '回到相簿' : '回到圖庫';
   const obstacle = describeObstacle(opened);
   const actionButtons = (
     <div ref={actions} className={styles.actions} role="group" aria-label="這張照片">

@@ -10,11 +10,19 @@
   flex-wrap: wrap;
   column-gap: 8px;
   align-items: baseline;
+  min-width: 0;
   margin: 0;
   padding: 0 8px;
   font-size: var(--text-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .title small {

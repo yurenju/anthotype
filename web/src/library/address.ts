@@ -7,12 +7,19 @@
 // an older entry says.
 //
 // Selecting photos of the grid has an entry as well, with the same address.
-// The trash has a grid of its own, and its photos have addresses of their own.
+// All photos, each album and the trash have a grid of their own. They are over
+// the place where the page begins, so going back leads there.
 import { Store, useStore } from '../store.ts';
 
+const ALBUMS = '#albums';
+const ALL = '#all';
 const TRASH = '#trash';
+const ALBUM = '#album=';
+/** Where the page begins without any address. The only place that decides it. */
+const START: typeof ALBUMS | typeof ALL = ALBUMS;
+/** Links to photos are older than albums, so these say nothing of the place. */
 const PHOTO = '#photo=';
-const PHOTO_IN_TRASH = `${TRASH}/photo=`;
+const PHOTO_IN_PLACE = '/photo=';
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is open next to the photo. `edit` takes the whole screen. */
@@ -23,11 +30,16 @@ interface Address {
   panel: Panel | null;
   /** Someone selects photos of the grid. Never together with an open photo. */
   isSelecting: boolean;
-  /** The trash is shown instead of the library. */
+  // Where someone is, also while a photo is open. Without any of these, it is
+  // the grid of all photos.
   isInTrash: boolean;
+  /** The list of the albums. No photo can be open there. */
+  isInAlbums: boolean;
+  /** The id of the open album. */
+  album: string | null;
 }
-/** What the history keeps when the library is behind the trash. */
-interface TrashEntry {
+/** What the history keeps with a place that was opened from another one. */
+interface PlaceEntry {
   overLibrary: true;
 }
 /** What the history keeps while someone selects. */
@@ -43,10 +55,13 @@ interface Entry {
 }
 
 export const address = new Store<Address>({
-  ...{ photo: null, panel: null, isSelecting: false, isInTrash: false },
+  ...{ photo: null, panel: null, isSelecting: false },
+  ...{ isInTrash: false, isInAlbums: false, album: null },
 });
 export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
 export const useIsInTrash = () => useStore(address, ({ isInTrash }) => isInTrash);
+export const useIsInAlbums = () => useStore(address, ({ isInAlbums }) => isInAlbums);
+export const useOpenAlbum = () => useStore(address, ({ album }) => album);
 export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
 
 /** Safari allows 100 changes in 30 seconds. Someone who holds a key needs more. */
@@ -57,18 +72,29 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let isGoingBack = false;
 let isLeaving = false;
 
-const readEntry = () => history.state as Partial<Entry & SelectionEntry & TrashEntry> | null;
-const readPhoto = () => {
+const readEntry = () => history.state as Partial<Entry & SelectionEntry & PlaceEntry> | null;
+function readHash(): { place: string; photo: string | null; album: string | null } {
   const { hash } = location;
-  const start = [PHOTO, PHOTO_IN_TRASH].find((start) => hash.startsWith(start));
-  const id = start ? hash.slice(start.length) : '';
-  return ID.test(id) ? id : null;
+  const isPhoto = hash.startsWith(PHOTO);
+  const [start = '', id = ''] = isPhoto
+    ? [ALL, hash.slice(PHOTO.length)]
+    : hash.split(PHOTO_IN_PLACE);
+  const photo = ID.test(id) ? id : null;
+  const album = start.startsWith(ALBUM) ? start.slice(ALBUM.length) : '';
+  if (ID.test(album)) return { place: start, photo, album };
+  if (start === TRASH || start === ALL) return { place: start, photo, album: null };
+  return { place: start === ALBUMS ? ALBUMS : START, photo: null, album: null };
+}
+const pathOf = (photo: string): string => {
+  const { place } = readHash();
+  return place === TRASH || place.startsWith(ALBUM)
+    ? place + PHOTO_IN_PLACE + photo
+    : PHOTO + photo;
 };
-const isTrash = () => location.hash === TRASH || location.hash.startsWith(PHOTO_IN_TRASH);
-const pathOf = (photo: string) => (isTrash() ? PHOTO_IN_TRASH : PHOTO) + photo;
-const libraryPath = () => location.pathname + location.search;
+const pathTo = (place: string): string =>
+  location.pathname + location.search + (place === START ? '' : place);
 /** The grid that is shown. */
-const withoutPhoto = () => libraryPath() + (isTrash() ? TRASH : '');
+const withoutPhoto = () => pathTo(readHash().place);
 let look: string | undefined;
 
 function update(): void {
@@ -78,7 +104,8 @@ function update(): void {
     history.replaceState(null, '', withoutPhoto());
   }
   const entry = readEntry();
-  let photo = readPhoto();
+  const { place, album, photo: open } = readHash();
+  let photo = open;
   if (photo && !entry?.look) {
     // A link, or someone has changed the address by hand.
     const first: Entry = { look: crypto.randomUUID(), overGrid: false, panel: null };
@@ -91,7 +118,7 @@ function update(): void {
     photo,
     panel: (photo && readEntry()?.panel) || null,
     isSelecting: !photo && readEntry()?.selecting === true,
-    isInTrash: isTrash(),
+    ...{ isInTrash: place === TRASH, isInAlbums: place === ALBUMS, album },
   });
   write();
 }
@@ -100,7 +127,7 @@ function update(): void {
 function write(): void {
   clearTimeout(timer);
   const { photo } = address.get();
-  if (!photo || photo === readPhoto() || readEntry()?.look !== look) return;
+  if (!photo || photo === readHash().photo || readEntry()?.look !== look) return;
   written = performance.now();
   history.replaceState(history.state, '', pathOf(photo));
 }
@@ -150,8 +177,8 @@ function goBack(steps: number): void {
 
 /** Going back ends it. Returns false when that is not possible now. */
 export function startSelecting(): boolean {
-  const { photo, isSelecting } = address.get();
-  if (photo || isSelecting || isGoingBack) return false;
+  const { photo, isSelecting, isInAlbums } = address.get();
+  if (photo || isSelecting || isInAlbums || isGoingBack) return false;
   history.pushState({ selecting: true } satisfies SelectionEntry, '', withoutPhoto());
   address.set({ isSelecting: true });
   return true;
@@ -163,18 +190,22 @@ export function stopSelecting(): void {
   address.set({ isSelecting: false });
 }
 
-/** Over the library. Going back returns to it. */
-export function openTrash(): void {
-  const { photo, isSelecting, isInTrash } = address.get();
-  if (photo || isSelecting || isInTrash || isGoingBack) return;
-  history.pushState({ overLibrary: true } satisfies TrashEntry, '', libraryPath() + TRASH);
-  address.set({ isInTrash: true });
+/** Over the place where someone is. Going back returns to it. */
+function openPlace(place: string): void {
+  const { photo, isSelecting } = address.get();
+  if (photo || isSelecting || readHash().place === place || isGoingBack) return;
+  history.pushState({ overLibrary: true } satisfies PlaceEntry, '', pathTo(place));
+  update();
 }
-export function closeTrash(): void {
-  const { photo, isSelecting, isInTrash } = address.get();
-  if (photo || isSelecting || !isInTrash || isGoingBack) return;
+export const openAll = (): void => openPlace(ALL);
+export const openTrash = (): void => openPlace(TRASH);
+export const openAlbum = (id: string): void => openPlace(ALBUM + id);
+/** The button that goes back from there. */
+export function closePlace(): void {
+  const { photo, isSelecting } = address.get();
+  if (photo || isSelecting || readHash().place === START || isGoingBack) return;
   if (readEntry()?.overLibrary) return goBack(1);
-  history.replaceState(null, '', libraryPath());
+  history.replaceState(null, '', pathTo(START));
   update();
 }
 

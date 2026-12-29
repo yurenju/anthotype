@@ -4,8 +4,10 @@ import {
   address,
   closeNext,
   closePhoto,
-  closeTrash,
+  closePlace,
   openPanel,
+  openAlbum,
+  openAll,
   openPhoto,
   openTrash,
   startSelecting,
@@ -41,7 +43,7 @@ test('a page that was opened with a photo goes to the grid when it closes', asyn
   closePhoto();
   await settle();
   assert.deepEqual(openNow(), { photo: null, panel: null });
-  assert.equal(history.location.hash, '');
+  assert.equal(history.location.hash, '#all');
 });
 
 test('going back closes the panel first and then the photo, also when pressed twice', async () => {
@@ -89,11 +91,11 @@ test('editing takes the place of a panel, and going back only ends the editing',
 });
 
 test('going back ends a selection first, and only then leaves the library', async () => {
-  const history = visit();
+  const history = visit('#all');
   const isSelecting = () => address.get().isSelecting;
   assert.equal(startSelecting(), true);
   assert.equal(startSelecting(), false);
-  assert.deepEqual([isSelecting(), history.at, history.location.hash], [true, 1, '']);
+  assert.deepEqual([isSelecting(), history.at, history.location.hash], [true, 1, '#all']);
   history.go(-1);
   await settle();
   assert.deepEqual([isSelecting(), history.at], [false, 0]);
@@ -114,7 +116,7 @@ test('going back ends a selection first, and only then leaves the library', asyn
 });
 
 test('a page that is loaded again while someone selects can still go back', async () => {
-  const history = visit();
+  const history = visit('#all');
   startSelecting();
   address.set({ isSelecting: false });
   history.dispatchEvent(new Event('popstate'));
@@ -141,8 +143,8 @@ test('the trash is a place of its own, with the back button and after a reload',
   assert.deepEqual([isInTrash(), history.location.hash], [true, '#trash']);
   stopSelecting();
   await settle();
-  closeTrash();
-  closeTrash();
+  closePlace();
+  closePlace();
   await settle();
   assert.deepEqual([isInTrash(), history.at, history.location.hash], [false, 0, '']);
 });
@@ -154,7 +156,67 @@ test('a page that was opened in the trash has the library behind it', async () =
   await settle();
   assert.deepEqual([address.get().isInTrash, address.get().photo], [true, null]);
   assert.equal(history.location.hash, '#trash');
-  closeTrash();
+  closePlace();
   await settle();
   assert.deepEqual([address.get().isInTrash, history.location.hash], [false, '']);
+});
+
+/** Where someone is, without the photo. */
+const place = () => {
+  const { isInAlbums, album, isInTrash } = address.get();
+  return isInAlbums ? 'albums' : isInTrash ? 'trash' : (album ?? 'all');
+};
+
+test('it begins with the albums, and going back from any place leads there', async () => {
+  const history = visit();
+  assert.equal(place(), 'albums');
+  // There are no photos to select.
+  assert.equal(startSelecting(), false);
+  for (const [open, name, hash] of [
+    [openAll, 'all', '#all'],
+    [() => openAlbum(B), B, `#album=${B}`],
+  ] as const) {
+    open();
+    open();
+    assert.deepEqual([place(), history.at, history.location.hash], [name, 1, hash]);
+    openPhoto(A);
+    assert.deepEqual([place(), address.get().photo], [name, A]);
+    history.go(-2);
+    await settle();
+    assert.deepEqual([place(), history.at, address.get().photo], ['albums', 0, null]);
+    open();
+    closePlace();
+    closePlace();
+    await settle();
+    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+  }
+});
+
+test('an album and a photo in it are there again after a reload', async () => {
+  const history = visit(`#album=${B}/photo=${A}`);
+  assert.deepEqual([place(), address.get().photo], [B, A]);
+  switchPhoto(B);
+  history.dispatchEvent(new Event('pagehide'));
+  assert.equal(history.location.hash, `#album=${B}/photo=${B}`);
+  closePhoto();
+  await settle();
+  assert.deepEqual([place(), address.get().photo, history.location.hash], [B, null, `#album=${B}`]);
+  // Nothing is behind it, so the albums take its place.
+  closePlace();
+  await settle();
+  assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+});
+
+test('the trash leads back to where it was opened, and other addresses to the albums', async () => {
+  visit();
+  openAll();
+  openTrash();
+  assert.equal(place(), 'trash');
+  closePlace();
+  await settle();
+  assert.equal(place(), 'all');
+  for (const hash of ['#albums', '#album=something', '#something']) {
+    visit(hash);
+    assert.equal(place(), 'albums');
+  }
 });

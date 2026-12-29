@@ -3,6 +3,7 @@
 import './global.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { albumOutbox, albums, describeAlbumsHolding } from './albums/this-page.ts';
 import { recordBug, startDiagnostics } from './diagnostics/diagnostics.ts';
 import { withImporter } from './import/load.ts';
 import { imports } from './import/status.ts';
@@ -40,6 +41,9 @@ const api = {
       photos: list?.length ?? null,
       shown: shown.state.list?.length ?? null,
       trash: trash.length,
+      albums: albums.state.albums.size,
+      /** The cloud does not have everything that was done about them here. */
+      unsentAlbums: albumOutbox.countUnsent(),
       missing: missing.reduce((sum, [, photos]) => sum + photos, 0),
       error: error?.toJSON() ?? null,
       local: local.size,
@@ -119,6 +123,9 @@ void whenReady
 void whenReady
   .then(() => import('./outbox/send.ts'))
   .then(({ sender }) => sender.start(), console.warn);
+void whenReady
+  .then(() => import('./albums/send.ts'))
+  .then(({ sender }) => sender.start(), console.warn);
 // So does deleting for good, which may have stopped in the middle.
 void whenReady
   .then(() => import('./library/erasing-here.ts'))
@@ -127,14 +134,15 @@ void whenReady
 void whenReady.then(() => offline.prepare()).then(() => updater.start());
 holdings.add(() => describeImportHolding(imports.get()));
 holdings.add(describeOutboxHolding);
+holdings.add(describeAlbumsHolding);
 updater.listen();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing in index.html');
 followAddress();
 startDiagnostics('library');
-// Marks that are only on this device belong to the first list that is shown.
-void library.start(outbox.start());
+// What was only said on this device belongs to the first list that is shown.
+void library.start(Promise.all([outbox.start(), albumOutbox.start(), albums.start()]));
 createRoot(root).render(
   <StrictMode>
     <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={recordBug}>

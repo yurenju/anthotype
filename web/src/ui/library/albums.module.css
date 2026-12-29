@@ -1,0 +1,157 @@
+.page {
+  min-height: 0;
+  padding: 12px max(16px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 44%), 1fr));
+  gap: 16px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  width: 100%;
+  padding: 0;
+  border-radius: 0;
+  text-align: left;
+}
+
+.card:focus-visible {
+  outline: 3px solid var(--color-thumb);
+  outline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .card:hover {
+    background: none;
+  }
+}
+
+.card b,
+.card small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card b {
+  font-weight: 600;
+}
+
+.card small,
+.choice small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.cover {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  place-items: center;
+  background: var(--color-placeholder);
+  color: var(--color-text-muted);
+}
+
+.card .cover {
+  margin-bottom: 6px;
+}
+
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+}
+
+.note {
+  margin: 0;
+  padding: 48px 0;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+@media (min-width: 900px) {
+  .page {
+    padding: 16px 20px 40px;
+  }
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 20px 16px;
+  }
+}
+
+/* Around the field and the buttons of a dialog. */
+.form {
+  display: grid;
+  gap: 4px;
+}
+
+/* In the panel for the selected photos. */
+.action {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  text-align: left;
+}
+
+.choices {
+  max-height: min(320px, 42vh);
+  margin: 4px 0 0;
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 24px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 4px 12px;
+  text-align: left;
+}
+
+.choice b,
+.choice small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice b {
+  font-weight: 400;
+}
+
+.name {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 4px 0 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font: inherit;
+  user-select: text;
+}

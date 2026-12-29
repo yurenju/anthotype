@@ -26,7 +26,7 @@ test('an album says its month, or its years when there are several', () => {
 test('a long name is cut in a hint, and never through a character', () => {
   assert.equal(shorten('一二三四五六七八九十一二'), '一二三四五六七八九十一二');
   assert.equal(shorten('一二三四五六七八九十一二三'), '一二三四五六七八九十一…');
-  assert.equal(shorten('📷'.repeat(13)), `${'📷'.repeat(11)}…`);
+  assert.equal(shorten('👨‍👩‍👧'.repeat(13)), `${'👨‍👩‍👧'.repeat(11)}…`);
 });
 
 test('a name has no space around it, is not empty and has an end', () => {

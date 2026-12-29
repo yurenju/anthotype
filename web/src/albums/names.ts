@@ -22,9 +22,10 @@ export function describePeriod(first: number, last: number): string {
   return year === lastYear ? `${lastYear} 年 ${lastMonth} 月` : `${year} 到 ${lastYear} 年`;
 }
 
+const characters = new Intl.Segmenter('zh-TW');
 const LONGEST = 12;
 /** For a hint, which has one line. */
 export function shorten(name: string): string {
-  const characters = [...name];
-  return characters.length > LONGEST ? `${characters.slice(0, LONGEST - 1).join('')}…` : name;
+  const all = Array.from(characters.segment(name), ({ segment }) => segment);
+  return all.length > LONGEST ? `${all.slice(0, LONGEST - 1).join('')}…` : name;
 }

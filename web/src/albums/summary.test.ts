@@ -19,9 +19,10 @@ test('an album has the amount, the cover and the days of the photos that are the
   // Photo 9 is in the trash.
   const [summary] = summarize(mapOf(albumOf('trip', 2, 9, 5, 3)), list, true);
   assert.deepEqual(summary, {
-    ...{ id: 'trip', name: 'trip', amount: 3, cover: idOf(5), isKnown: true },
+    ...{ id: 'trip', name: 'trip', amount: 3, cover: list.at(1), isKnown: true },
     ...{ first: 2 * 86_400_000, last: 5 * 86_400_000 },
   });
+  assert.equal(summary?.cover?.id, idOf(5));
 });
 
 test('the album with the newest photo comes first, and one without photos before all', () => {

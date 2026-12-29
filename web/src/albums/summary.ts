@@ -1,5 +1,6 @@
 // What there is to say about albums, from the photos that this device knows.
 // So it is right without a network as well.
+import type { ListedPhoto } from '../../../shared/library.ts';
 import type { PhotoList } from '../library/photo-list.ts';
 import type { Album } from './albums.ts';
 
@@ -8,8 +9,8 @@ export interface Summary {
   name: string;
   /** Without photos in the trash. */
   amount: number;
-  /** The id of a photo. Null when there is none. */
-  cover: string | null;
+  /** Null when it has no photo. */
+  cover: ListedPhoto | null;
   /** Local times of the oldest and the newest photo, see shared/library.ts. */
   first: number;
   last: number;
@@ -46,7 +47,7 @@ export function summarize(
     const isEmpty = isComplete ? amount === 0 : photos.size === 0;
     const summary: Summary = {
       ...{ id, name, amount, isKnown: isComplete },
-      cover: amount > 0 ? list.id(newest) : null,
+      cover: amount > 0 ? list.at(newest) : null,
       first: list.takenAt[oldest] ?? 0,
       last: list.takenAt[newest] ?? 0,
     };

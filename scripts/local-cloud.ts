@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import type { FakeLibrary } from '../shared/testing/fake-library.ts';
 import {
   COUNT_MONTHS,
+  INSERT_ALBUM_PHOTOS,
+  INSERT_ALBUMS,
   INSERT_FILES,
   INSERT_PHOTOS,
   SET_LAST_CHANGE,
@@ -137,7 +139,10 @@ export async function fillLocalCloud(state: string, library: FakeLibrary): Promi
       database.prepare(INSERT_PHOTOS).run(JSON.stringify(photos));
       database.prepare(INSERT_FILES).run(JSON.stringify(library.files));
       database.prepare(COUNT_MONTHS).run(JSON.stringify(library.months));
-      database.prepare(SET_LAST_CHANGE).run(photos.length);
+      database.prepare(INSERT_ALBUMS).run(JSON.stringify(library.albums));
+      database.prepare(INSERT_ALBUM_PHOTOS).run(JSON.stringify(library.albumPhotos));
+      const { albums, albumPhotos } = library;
+      database.prepare(SET_LAST_CHANGE).run(photos.length + albums.length + albumPhotos.length);
     }),
   );
 }

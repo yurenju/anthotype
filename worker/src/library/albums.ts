@@ -148,12 +148,9 @@ export async function tryListAlbumChanges(
   ]);
   const now = check(library as D1Result);
   if (!now.ok) return now;
-  const { albums, photos, amount, last } = changes?.results[0] as {
-    albums: string;
-    photos: string;
-    amount: number;
-    last: number;
-  };
+  const { albums, photos, amount, last } = (
+    changes as D1Result<{ albums: string; photos: string; amount: number; last: number }>
+  ).results[0] as { albums: string; photos: string; amount: number; last: number };
   const more = amount === BATCH;
   const change = more ? last : now.value.last_change;
   return ok(

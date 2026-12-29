@@ -1,5 +1,6 @@
 // What someone says about photos, one or many at once, and taking it back.
-// Putting them into the trash and giving them back is part of it.
+// Putting them into the trash and giving them back is part of it. What is done
+// with albums is in albums/arranging.ts, and is taken back here as well.
 import type { Flag, PhotoFields, PhotoMarks, Stars } from '../../../shared/library.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
@@ -69,6 +70,13 @@ export interface MarkingSurroundings {
   clock: Clock;
 }
 
+/** What was done last. */
+interface Step {
+  undo: () => void;
+  /** The same without these photos. Null when nothing is left. */
+  without: (erased: ReadonlySet<string>) => Step | null;
+}
+
 interface Hint {
   /** What has just been done. */
   text: string | null;
@@ -78,7 +86,7 @@ interface Hint {
 export class Marking {
   readonly hint = new Store<Hint>({ text: null, canUndo: false });
   readonly #around: MarkingSurroundings;
-  #last: { ids: readonly string[]; before: ReadonlyMap<string, Marks> } | null = null;
+  #last: Step | null = null;
   #cancelTimer: () => void = () => {};
 
   constructor(around: MarkingSurroundings) {
@@ -101,22 +109,42 @@ export class Marking {
     }
     if (values.size === 0) return;
     this.#around.outbox.set(values);
-    this.#last = { ids, before };
+    this.#last = this.#stepBack(ids, before);
     const text = describeChange(flags, wanted);
     // Also those that had it already.
     const amount = ids.length > 1 ? ` ${describeAmount(ids.length)}` : '';
     this.#say({ text: text + amount, canUndo: true }, HINT_MS);
   }
 
+  #stepBack(ids: readonly string[], before: ReadonlyMap<string, Marks>): Step {
+    return {
+      undo: () => {
+        const { outbox, goTo } = this.#around;
+        outbox.set(before);
+        const [id] = ids;
+        // Many belong to the grid, and not to the photo that is open by now.
+        if (id && ids.length === 1) goTo(outbox.idOf(id));
+      },
+      without: (erased) => {
+        const left = new Map([...before].filter(([id]) => !erased.has(id)));
+        return left.size > 0 ? this.#stepBack(ids, left) : null;
+      },
+    };
+  }
+
+  /** Something else was done. */
+  did = (text: string, undo: () => void): void => {
+    const step: Step = { undo, without: () => step };
+    this.#last = step;
+    this.#say({ text, canUndo: true }, HINT_MS);
+  };
+
   /** Also after the hint is gone. Returns whether there was something. */
   undo = (): boolean => {
     if (!this.#last) return false;
-    const { ids, before } = this.#last;
+    const { undo } = this.#last;
     this.#last = null;
-    this.#around.outbox.set(before);
-    const [id] = ids;
-    // Many belong to the grid, and not to the photo that is open by now.
-    if (id && ids.length === 1) this.#around.goTo(this.#around.outbox.idOf(id));
+    undo();
     this.#say({ text: '已復原', canUndo: false }, UNDONE_MS);
     return true;
   };
@@ -124,10 +152,7 @@ export class Marking {
   /** These have been deleted for good. */
   forget(ids: readonly string[]): void {
     if (!this.#last) return;
-    const erased = new Set(ids);
-    const before = new Map([...this.#last.before].filter(([id]) => !erased.has(id)));
-    if (before.size === this.#last.before.size) return;
-    this.#last = before.size > 0 ? { ...this.#last, before } : null;
+    this.#last = this.#last.without(new Set(ids));
     if (!this.#last) this.#say({ text: null, canUndo: false }, 0);
   }
 

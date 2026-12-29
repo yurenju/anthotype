@@ -17,14 +17,14 @@ const row = (number: number, flag: Flag = 0, stars: Stars = 0): PhotoRow => [
 
 let library: ShownSurroundings['library'];
 let address: ShownSurroundings['address'];
+let albums: ShownSurroundings['albums'];
 let kept: string | null;
 let newIds: Map<string, string>;
 let shown: ShownPhotos;
 
 const start = () =>
   new ShownPhotos({
-    library,
-    address,
+    ...{ library, address, albums },
     storage: { get: () => kept, set: (text) => (kept = text) },
     idOf: (id) => newIds.get(id) ?? id,
   });
@@ -38,8 +38,9 @@ beforeEach(() => {
     ...{ trash: PhotoList.empty.with([row(9, -1), row(8)]), isTrashKnown: true },
   });
   address = new Store<ReturnType<typeof address.get>>({
-    ...{ photo: null, isSelecting: false, isInTrash: false },
+    ...{ photo: null, isSelecting: false, isInTrash: false, album: null },
   });
+  albums = new Store<ReturnType<typeof albums.get>>({ albums: new Map(), isComplete: true });
   kept = null;
   newIds = new Map();
   shown = start();
@@ -243,4 +244,57 @@ test('a photo that comes back while someone looks belongs to the shown ones agai
   assert.deepEqual(numbers(), [6, 4, 3, 1]);
   change(row(2, 1));
   assert.deepEqual(numbers(), [6, 4, 3, 2, 1]);
+});
+
+const TRIP = 'trip';
+const fillAlbum = (...photos: number[]) =>
+  albums.set({ albums: new Map([[TRIP, { photos: new Set(photos.map(idOf)) }]]) });
+
+test('an album shows its own photos, without those in the trash and with a filter of its own', () => {
+  fillAlbum(1, 2, 5, 9);
+  shown.setFilter({ flags: [1], stars: 0 });
+  assert.deepEqual(numbers(), [5]);
+  address.set({ album: TRIP });
+  assert.deepEqual([numbers(), shown.state.isComplete], [[5, 2, 1], true]);
+  // The same list as long as nothing changes, or the grid would be drawn again.
+  const { list } = shown.state;
+  library.set({ hasMarks: true });
+  assert.equal(shown.state.list, list);
+  showUnmarked();
+  assert.deepEqual([numbers(), numbers(shown.state.all)], [[1], [5, 2, 1]]);
+  // Neither the library nor the next look at the album has it.
+  assert.match(kept ?? '', /1/);
+  address.set({ album: null });
+  assert.deepEqual(numbers(), [5]);
+  address.set({ album: TRIP });
+  assert.deepEqual(numbers(), [5, 2, 1]);
+});
+
+test('an album follows what is put into it, also while a photo is open', () => {
+  fillAlbum(1, 2, 5);
+  address.set({ album: TRIP });
+  showUnmarked();
+  open(1);
+  change(row(1, 1));
+  // A mark does not take away the open photo, but leaving the album does.
+  assert.deepEqual(numbers(), [1]);
+  fillAlbum(1, 2, 3, 5);
+  assert.deepEqual(numbers(), [3, 1]);
+  fillAlbum(2, 3, 5);
+  assert.deepEqual(numbers(), [3]);
+});
+
+test('until all lists are there, nobody says how many photos an album has', () => {
+  albums.set({ isComplete: false });
+  address.set({ album: TRIP });
+  // It may still come.
+  assert.equal(shown.state.list, null);
+  fillAlbum(1, 2);
+  assert.deepEqual([numbers(), shown.state.isComplete], [[2, 1], false]);
+  albums.set({ isComplete: true });
+  library.set({ isComplete: false, missing: [[202611, 40]] });
+  assert.deepEqual([shown.state.isComplete, shown.state.missing], [false, []]);
+  // Someone has deleted it.
+  albums.set({ albums: new Map() });
+  assert.deepEqual(numbers(), []);
 });
