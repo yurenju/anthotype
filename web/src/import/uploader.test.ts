@@ -773,13 +773,19 @@ test('a photo comes back once, not with each of its files', async () => {
 });
 
 test('the copy of a photo from the trash stays until the cloud has given it back', async () => {
-  for (const giveBack of [true, false]) {
+  for (const [giveBack, isTrashed] of [
+    [true, true],
+    // Nobody knew it, because of another name.
+    [false, true],
+    // Another device has already taken it out, and may delete it again.
+    [true, false],
+  ]) {
     device = new Device();
     const { cloud } = device;
     const before = device.add('P1.JPG', 'photo');
     cloud.announce({ ...before, photoId: 'theirs' });
     (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
-    cloud.trashed.add('theirs');
+    if (isTrashed) cloud.trashed.add('theirs');
     device.files.clear();
     device.copies.clear();
     device.add('P1.JPG', 'photo', { ...(giveBack && { giveBack }) });

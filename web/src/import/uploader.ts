@@ -343,7 +343,8 @@ export class Uploader {
         const noted = { ...rest, checked: true, joins };
         // Someone may empty the trash before the announcement gets there, and
         // this may be the last copy. It stays until then.
-        if (isTrashed) return [{ ...noted, outlives: joins, ...(isThere && { trashed: true }) }];
+        if (isTrashed || file.giveBack)
+          return [{ ...noted, outlives: joins, ...(isThere && { trashed: true }) }];
         if (!isThere) return [noted];
         return [{ ...noted, stored: true, duplicate: true, uploadId: null, failure: null }];
       });
