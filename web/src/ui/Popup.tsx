@@ -7,7 +7,9 @@ interface Props {
   trigger: ReactNode;
   className: string | undefined;
   title: string;
-  align: 'start' | 'end';
+  align: 'start' | 'center' | 'end';
+  /** Of the button. */
+  side?: 'top' | 'bottom';
   /** What is behind the button has an effect now. */
   isActive?: boolean;
   open: boolean;
@@ -15,16 +17,26 @@ interface Props {
   children: ReactNode;
 }
 
-/** A button in the top bar with a list below it. */
+/** A button in a bar with a list next to it. */
 export function Popup(props: Props) {
-  const { trigger, className, title, align, isActive, open, onOpenChange, children } = props;
+  const {
+    trigger,
+    className,
+    title,
+    align,
+    side = 'bottom',
+    isActive,
+    open,
+    onOpenChange,
+    children,
+  } = props;
   return (
     <Popover.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <Popover.Trigger className={className} aria-pressed={isActive}>
         {trigger}
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner align={align} sideOffset={4} collisionPadding={8}>
+        <Popover.Positioner side={side} align={align} sideOffset={4} collisionPadding={8}>
           <Popover.Popup className={styles.popup}>
             <Popover.Title className={styles.title}>{title}</Popover.Title>
             {children}

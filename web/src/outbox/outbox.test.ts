@@ -6,7 +6,7 @@ import { MAX_PHOTOS_PER_UPDATE } from '../../../shared/library.ts';
 import { cloud as login } from '../cloud/api.ts';
 import type { QueuedFile } from '../import/queue.ts';
 import { refusal } from '../import/testing/cloud.ts';
-import { idOf, Machine, MarkedCloud, settle } from './testing/devices.ts';
+import { idOf, Machine, MarkedCloud, type MarkingTab, settle } from './testing/devices.ts';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -226,6 +226,54 @@ test('many photos are sent in several requests', async () => {
     [MAX_PHOTOS_PER_UPDATE, 500],
   );
   assert.equal(tab.outbox.countUnsent(), 0);
+});
+
+test('many photos go on after an interruption where it was, and so does taking them back', async () => {
+  const all = Array.from({ length: 2 * MAX_PHOTOS_PER_UPDATE + 500 }, (_, i) => i + 1);
+  cloud = new MarkedCloud(all.length);
+  Object.assign(globalThis, { fetch: cloud.fetch });
+  phone = new Machine(cloud);
+  const sizes = () => cloud.updates.splice(0).map(({ length }) => length);
+  const inCloud = () => Map.groupBy(all, (number) => String(cloud.marksOf(number)?.[0]));
+  /** The network is gone after the first request, and the page is closed. */
+  const interrupt = async (tab: MarkingTab) => {
+    const answer = Promise.withResolvers<void>();
+    cloud.delay = answer.promise;
+    tab.hide();
+    await settle();
+    cloud.isOnline = false;
+    cloud.delay = null;
+    answer.resolve();
+    await settle();
+    assert.deepEqual(sizes(), [MAX_PHOTOS_PER_UPDATE]);
+    const next = await phone.reload(tab);
+    assert.equal(next.outbox.countUnsent(), MAX_PHOTOS_PER_UPDATE + 500);
+    return next;
+  };
+  const goOn = async (tab: MarkingTab) => {
+    cloud.isOnline = true;
+    tab.comeBack();
+    await settle();
+    assert.deepEqual(sizes(), [MAX_PHOTOS_PER_UPDATE, 500]);
+    assert.deepEqual([tab.outbox.countUnsent(), phone.records.size], [0, 0]);
+  };
+
+  let tab = await phone.open();
+  tab.mark({ flag: -1 }, ...all);
+  tab = await interrupt(tab);
+  // All of them have it on the screen, however far the cloud is.
+  assert.ok(all.every((number) => tab.marksOf(number)?.[0] === -1));
+  await goOn(tab);
+  assert.equal(inCloud().get('-1')?.length, all.length);
+
+  // Every other one was kept before.
+  tab.outbox.set(new Map(all.map((number) => [idOf(number), { flag: number % 2 ? 1 : 0 }])));
+  tab = await interrupt(tab);
+  await goOn(tab);
+  assert.deepEqual(
+    [inCloud().get('1')?.length, inCloud().get('0')?.length],
+    [all.length / 2, all.length / 2],
+  );
 });
 
 test('a photo that the library does not have anymore is given up', async () => {

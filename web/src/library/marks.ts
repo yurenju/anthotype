@@ -21,7 +21,17 @@ export function marksOf(list: PhotoList | null, id: string): PhotoFields | null 
 /** There is one for the page. */
 export const marking = new Marking({
   ...{ outbox, clock },
-  marksOf: (id) => marksOf(library.state.list, id),
+  marksOf: (ids) => {
+    const { list } = library.state;
+    const places = list?.indexesOf(ids) ?? [];
+    return new Map(
+      ids.flatMap((id, i) => {
+        const place = places[i] ?? -1;
+        const marks = list && place >= 0 ? list.at(place) : marksOf(null, id);
+        return marks ? [[id, marks]] : [];
+      }),
+    );
+  },
   goTo: (id) => {
     const { photo } = address.get();
     if (photo !== null && photo !== id) switchPhoto(id);

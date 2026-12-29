@@ -5,6 +5,8 @@
 // history: the photo, and the photo with a panel. Both belong to one look at
 // the photos. While it lasts, the photo that was shown last counts, whatever
 // an older entry says.
+//
+// Selecting photos of the grid has an entry as well, with the same address.
 import { Store, useStore } from '../store.ts';
 
 const PHOTO = '#photo=';
@@ -16,6 +18,12 @@ interface Address {
   /** The id of the open photo. */
   photo: string | null;
   panel: Panel | null;
+  /** Someone selects photos of the grid. Never together with an open photo. */
+  isSelecting: boolean;
+}
+/** What the history keeps while someone selects. */
+interface SelectionEntry {
+  selecting: true;
 }
 /** What the history keeps with an open photo. */
 interface Entry {
@@ -25,7 +33,9 @@ interface Entry {
   panel: Panel | null;
 }
 
-export const address = new Store<Address>({ photo: null, panel: null });
+export const address = new Store<Address>({
+  ...{ photo: null, panel: null, isSelecting: false },
+});
 export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
 export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
 
@@ -37,7 +47,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let isGoingBack = false;
 let isLeaving = false;
 
-const readEntry = () => history.state as Partial<Entry> | null;
+const readEntry = () => history.state as Partial<Entry & SelectionEntry> | null;
 const readPhoto = () => {
   const id = location.hash.startsWith(PHOTO) ? location.hash.slice(PHOTO.length) : '';
   return ID.test(id) ? id : null;
@@ -61,7 +71,11 @@ function update(): void {
   const last = address.get().photo;
   if (photo && last && entry?.look === look) photo = last;
   look = photo ? readEntry()?.look : undefined;
-  address.set({ photo, panel: (photo && readEntry()?.panel) || null });
+  address.set({
+    photo,
+    panel: (photo && readEntry()?.panel) || null,
+    isSelecting: !photo && readEntry()?.selecting === true,
+  });
   write();
 }
 
@@ -85,11 +99,12 @@ export function followAddress(): void {
 function push(photo: string, entry: Entry): void {
   history.pushState(entry, '', PHOTO + photo);
   ({ look } = entry);
-  address.set({ photo, panel: entry.panel });
+  address.set({ photo, panel: entry.panel, isSelecting: false });
 }
 
 /** Over the grid. Going back returns to it. */
 export function openPhoto(id: string): void {
+  if (isGoingBack) return;
   push(id, { look: crypto.randomUUID(), overGrid: true, panel: null });
 }
 
@@ -114,6 +129,21 @@ export function openPanel(panel: Panel): void {
 function goBack(steps: number): void {
   isGoingBack = true;
   history.go(-steps);
+}
+
+/** Going back ends it. Returns false when that is not possible now. */
+export function startSelecting(): boolean {
+  const { photo, isSelecting } = address.get();
+  if (photo || isSelecting || isGoingBack) return false;
+  history.pushState({ selecting: true } satisfies SelectionEntry, '', withoutPhoto());
+  address.set({ isSelecting: true });
+  return true;
+}
+export function stopSelecting(): void {
+  if (!address.get().isSelecting || isGoingBack) return;
+  goBack(1);
+  // Not a moment later, because what comes next may depend on it.
+  address.set({ isSelecting: false });
 }
 
 /** Like the back button of the browser: first the panel, then the photo. */

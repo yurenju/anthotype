@@ -195,6 +195,18 @@ export class PhotoList {
     return this.#columns.marks.map((marks) => answers[marks] ?? 0);
   }
 
+  /** What all photos with a 1 have. */
+  commonMarks(mask: Uint8Array): Partial<PhotoFields> {
+    const { marks } = this.#columns;
+    const own = new Set(marks.filter((_, index) => mask[index]));
+    const flags = new Set([...own].map(flagIn));
+    const stars = new Set([...own].map(starsIn));
+    return {
+      ...(flags.size === 1 && { flag: [...flags][0] as Flag }),
+      ...(stars.size === 1 && { stars: [...stars][0] as Stars }),
+    };
+  }
+
   /** Only the photos with a 1. */
   pick(mask: Uint8Array): PhotoList {
     const old = this.#columns;

@@ -1,4 +1,4 @@
-import { CircleAlert, CloudOff, Menu as MenuIcon } from 'lucide-react';
+import { CircleAlert, CircleCheck, CloudOff, Menu as MenuIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { cloud } from '../../cloud/api.ts';
@@ -11,6 +11,7 @@ import { isFiltering } from '../../library/filter.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { isTyping, marking } from '../../library/marks.ts';
+import { markWithKey, selection, useSelection } from '../../library/selecting.ts';
 import { shown, useShown } from '../../library/showing.ts';
 import { useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
@@ -26,6 +27,7 @@ import { FilterButton } from './FilterButton.tsx';
 import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
+import { SelectionBar, SelectionFoot, SelectionStatus, StarPanel } from './Selecting.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
 import importStyles from '../import/import.module.css';
 import barStyles from '../TopBar.module.css';
@@ -57,6 +59,8 @@ export function Library() {
     list ? missing.reduce((sum, [, amount]) => sum + amount, list.length) : null,
   );
   const isFiltered = useShown(({ filter }) => isFiltering(filter));
+  const isEmpty = useShown(({ list }) => !list?.length);
+  const isSelecting = useSelection((state) => state.mask !== null);
   const open = useOpenPhoto();
   const isConfirming = useImports((status) => status.confirming);
   // Photos may wait on this device. Until that is known, it only looks empty.
@@ -67,6 +71,7 @@ export function Library() {
 
   useEffect(() => {
     void library.afterFirstScreen.then(LibraryMenu.load);
+    void library.afterFirstScreen.then(StarPanel.load);
   }, []);
 
   useEffect(() => {
@@ -81,11 +86,45 @@ export function Library() {
     return () => removeEventListener('keydown', onKeyDown);
   }, [isConfirming]);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (cloud.get().expired || event.defaultPrevented || isTyping(event) || isCovered) return;
+      if (event.altKey || event.shiftKey || event.repeat) return;
+      const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
+      const { mask, amount } = selection.state;
+      if (event.ctrlKey || event.metaKey) {
+        const photos = shown.state.list?.length ?? 0;
+        if (event.key.toLowerCase() !== 'a' || isInDialog || photos === 0) return;
+        event.preventDefault();
+        if (!mask) selection.start();
+        if (amount < photos) selection.pickAll();
+      } else if (event.key === 'Escape') {
+        if (mask && !isInDialog) selection.stop();
+      } else {
+        markWithKey(event.key);
+      }
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, [isCovered]);
+
+  const top = useRef<HTMLDivElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  // What was pressed may be gone, and a keyboard would start at the top again.
+  const wasSelecting = useRef(false);
+  useEffect(() => {
+    if (wasSelecting.current === isSelecting) return;
+    wasSelecting.current = isSelecting;
+    if (document.activeElement !== document.body) return;
+    const start = startButton.current;
+    (start && !start.disabled ? start : top.current?.querySelector('button'))?.focus();
+  }, [isSelecting]);
+
   const filterPlace = useRef<HTMLSpanElement>(null);
   const clearFilter = useCallback(() => {
     shown.clearFilter();
     // What was pressed goes away.
-    filterPlace.current?.querySelector('button')?.focus();
+    (filterPlace.current ?? top.current)?.querySelector('button')?.focus();
   }, []);
 
   const menuButton = (
@@ -101,35 +140,51 @@ export function Library() {
   );
   return (
     <div className={styles.library}>
-      <div inert={isCovered}>
-        <header className={barStyles.bar}>
-          <h1 className={styles.title}>
-            圖庫
-            {/* The line below says how many match. */}
-            {photos && !isFiltered ? <small>{describeAmount(photos)}</small> : null}
-          </h1>
-          <span className={barStyles.gap} />
-          <Problem />
-          {photos ? <FilterButton place={filterPlace} /> : null}
-          <CloudButton />
-          <ImportButton />
-          {wantsMenu ? (
-            <Later
-              part={LibraryMenu}
-              props={{
-                size,
-                onSize: (size) => {
-                  localStorage.setItem(SIZE, size);
-                  setSize(size);
-                },
-              }}
-              fallback={menuButton}
-              onClose={() => setWantsMenu(false)}
-            />
-          ) : (
-            menuButton
-          )}
-        </header>
+      <div ref={top} inert={isCovered}>
+        {isSelecting ? (
+          <SelectionBar />
+        ) : (
+          <header className={barStyles.bar}>
+            <h1 className={styles.title}>
+              圖庫
+              {/* The line below says how many match. */}
+              {photos && !isFiltered ? <small>{describeAmount(photos)}</small> : null}
+            </h1>
+            <span className={barStyles.gap} />
+            <Problem />
+            {photos ? <FilterButton place={filterPlace} /> : null}
+            {photos ? (
+              <button
+                type="button"
+                className={barStyles.button}
+                disabled={isEmpty}
+                ref={startButton}
+                onClick={() => selection.start()}
+              >
+                <CircleCheck {...ICON} />
+                選取
+              </button>
+            ) : null}
+            <CloudButton />
+            <ImportButton />
+            {wantsMenu ? (
+              <Later
+                part={LibraryMenu}
+                props={{
+                  size,
+                  onSize: (size) => {
+                    localStorage.setItem(SIZE, size);
+                    setSize(size);
+                  },
+                }}
+                fallback={menuButton}
+                onClose={() => setWantsMenu(false)}
+              />
+            ) : (
+              menuButton
+            )}
+          </header>
+        )}
         {photos ? <FilterBar onClear={clearFilter} /> : null}
       </div>
       {photos ? (
@@ -137,6 +192,8 @@ export function Library() {
       ) : (
         <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
+      {isSelecting && !isCovered && <SelectionFoot />}
+      <SelectionStatus />
       {!isCovered && (
         <div className={styles.notes}>
           {hasUnknown && <Later part={EarlierPhotos} props={{}} problem={() => null} />}

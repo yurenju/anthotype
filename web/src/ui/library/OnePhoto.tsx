@@ -74,7 +74,7 @@ function markWith(key: string): void {
   const { photo } = address.get();
   const now = photo && marksOf(library.state.list, photo);
   const marks = now && marksForKey(key, now);
-  if (marks) marking.mark(photo, marks);
+  if (marks) marking.mark([photo], marks);
 }
 
 /** One photo over the grid, which stays as it is. */
@@ -282,14 +282,14 @@ export function OnePhoto({ id }: { id: string }) {
         opened={allOpened}
         flag={marks && marks.flag}
         onSwitch={switchBy}
-        onFlag={(flag) => marking.mark(id, { flag })}
+        onFlag={(flag) => marking.mark([id], { flag })}
         onBroken={onBroken}
       />
       {!isOnItsWay && (
         <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
       )}
       {editState}
-      <MarkBar marks={marks} onMark={(marks) => marking.mark(id, marks)} />
+      <MarkBar marks={marks} onMark={(marks) => marking.mark([id], marks)} />
       {actionButtons}
       {panel === 'info' && <InfoPanel takenAt={takenAt} opened={opened} />}
       {panel === 'original' && (

@@ -21,7 +21,7 @@ import { EditPlace, EditSession } from './edit-session.ts';
 import { editing, NOTHING } from './edit-status.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
-import { type FakeHistory, visit } from './testing/history.ts';
+import { type FakeHistory, visit, openNow } from './testing/history.ts';
 
 const ids = [1, 2, 3, 4].map((digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`);
 /** A and B have a RAW, C only has a GIF. The content of an original is its name. */
@@ -173,12 +173,12 @@ afterEach(() => {
 });
 
 const isEditing = (id: string) => {
-  assert.deepEqual(address.get(), { photo: id, panel: 'edit' });
+  assert.deepEqual(openNow(), { photo: id, panel: 'edit' });
   assert.deepEqual([status().photo, status().step], [id, 'open']);
   assert.notEqual(tab.editor.state.photo, null);
 };
 const isLooking = (id: string, error: ErrorCode | null = null) => {
-  assert.deepEqual(address.get(), { photo: id, panel: null });
+  assert.deepEqual(openNow(), { photo: id, panel: null });
   assert.deepEqual([status().step, status().error], ['idle', error]);
   assert.equal(tab.state.open, null);
   assert.equal(tab.editor.state.photo, null);
@@ -189,7 +189,7 @@ test('the RAW is downloaded once, and its steps are there the next time', async 
   network.before = slow.promise;
   await start(A);
   // Until it is here, the photo is only looked at.
-  assert.deepEqual(address.get(), { photo: A, panel: null });
+  assert.deepEqual(openNow(), { photo: A, panel: null });
   assert.deepEqual(status(), { photo: A, step: 'downloading', done: 1, all: 5, error: null });
   slow.resolve();
   await rest();
@@ -235,7 +235,7 @@ test('the download ends when someone looks at another photo', async () => {
   switchPhoto(B);
   await rest();
   assert.equal(status().step, 'idle');
-  assert.deepEqual(address.get(), { photo: B, panel: null });
+  assert.deepEqual(openNow(), { photo: B, panel: null });
   assert.equal(device.files.size, 0);
 });
 
@@ -315,7 +315,7 @@ test('another panel ends the editing', async () => {
   await start(A);
   openPanel('info');
   await rest();
-  assert.deepEqual(address.get(), { photo: A, panel: 'info' });
+  assert.deepEqual(openNow(), { photo: A, panel: 'info' });
   assert.equal(tab.state.open, null);
 });
 
@@ -525,7 +525,7 @@ test('a photo that another tab edits says so, and can be taken over', async () =
   await other.choose('a.dng');
   await other.edit(0.5);
   await start(A);
-  assert.deepEqual(address.get(), { photo: A, panel: 'edit' });
+  assert.deepEqual(openNow(), { photo: A, panel: 'edit' });
   assert.equal(tab.state.open?.problem, 'EDITED_ELSEWHERE');
   void tab.photos.takeOver(hashOf('a.dng'));
   await rest();
