@@ -72,6 +72,13 @@ jobs:
           cache: pnpm
       - run: node scripts/setup.ts --only=node
       - run: node scripts/check.ts --only=code
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: flaky (worker)
+          path: out/flaky
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The page that the browser tests open, and that is deployed after them.
   page:
@@ -207,13 +214,54 @@ jobs:
           set -f
           pnpm exec playwright test --trace off --fully-parallel $TESTS
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ !cancelled() }}
+        with:
+          name: flaky (${{ matrix.name }})
+          path: out/flaky
+          retention-days: 7
+          if-no-files-found: ignore
+      # Also when a test has only passed on its retry.
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() || hashFiles('test-results/**/test-failed-*.png') != '' }}
         with:
           name: test-output (${{ matrix.name }})
           path: |
             test-results
             playwright-report
           if-no-files-found: ignore
+
+  # Writes the tests that needed their retry into issues. In a job of its own, so
+  # that nothing else may write issues, and only one job at a time opens them.
+  # It never fails, and the deployment in the same run does not wait for it. A pull request from
+  # a fork may not write.
+  flaky:
+    needs: [code, browser]
+    if: ${{ !cancelled() && !github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    concurrency:
+      group: flaky
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: flaky (*)
+          path: out/flaky
+      - run: node scripts/record-flaky.ts --record out/flaky
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          # Of a pull request, not GitHub's merge commit.
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
   # Deploys exactly the page that passed. Without the secrets, as in most
   # forks, it does nothing and succeeds. See docs/deploy.md.

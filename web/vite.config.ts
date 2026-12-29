@@ -56,7 +56,7 @@ const versionFile = (commit: string): Plugin => ({
 export default defineConfig(({ mode }) => {
   const isPages = mode === 'pages';
   // Next to the library, the edit page is only for tests of editing.
-  const pages = [...(isPages ? [] : ['index.html']), EDIT_PAGE, 'folder-test.html'];
+  const pages = [...(isPages ? [] : ['index.html']), EDIT_PAGE];
   const version = commit();
   return {
     // Relative, because GitHub Pages serves the site from a subfolder.
