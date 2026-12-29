@@ -7,7 +7,7 @@ import type { Locator, Page } from '@playwright/test';
 import { root } from '../../../../scripts/tools.ts';
 import { logIn, test } from '../../cloud.ts';
 import { expect, getState, openMenu, slider } from '../../fixtures.ts';
-import { drawJpeg, importFiles, makeDng, openEmpty, waitUntilSafe } from '../../photos.ts';
+import { drawJpeg, importFiles, makeDng, openAll, openEmpty, waitUntilSafe } from '../../photos.ts';
 
 const one = (page: Page) => page.getByRole('region', { name: '照片', exact: true });
 const button = (page: Page, name: string) => one(page).getByRole('button', { name, exact: true });
@@ -194,7 +194,7 @@ test(
       storageState: { cookies: await page.context().cookies(), origins: [] },
     });
     const other = await context.newPage();
-    await other.goto('./');
+    await other.goto('./#all');
     await expect(thumbnail(other)).toHaveAttribute('src', /^\/api/);
     const original = (await thumbnail(other).getAttribute('src')) ?? '';
     await other.locator('main [data-photo]').first().click();
@@ -206,7 +206,7 @@ test(
     await other.waitForFunction(() => window.__library.isOfflineReady());
     await other.goto('about:blank');
     await context.setOffline(true);
-    await other.goto('./');
+    await other.goto('./#all');
     await other.locator('main [data-photo]').first().click();
     await button(other, '修圖').click();
     await waitUntilEditing(other);
@@ -285,6 +285,7 @@ test(
     await expect(page.getByText(/^清掉 3 張，空出 \d+ KB$/)).toBeVisible();
     expect(await keptOn(page)).toMatchObject({ files: 0, records: 3 });
     const downloads = originals.length;
+    if (hasTouch) await openAll(page);
     await thumbnail(page).click();
     await edit.click();
     await waitUntilEditing(page);
@@ -298,6 +299,7 @@ test(
     await openMenu(page);
     await menu.getByRole('button', { name: '登出' }).click();
     await page.getByRole('button', { name: '用 passkey 登入' }).click();
+    if (hasTouch) await openAll(page);
     await expect(thumbnail(page)).toBeVisible();
     expect(await keptOn(page)).toEqual({ files: 0, records: 0 });
     await thumbnail(page).click();

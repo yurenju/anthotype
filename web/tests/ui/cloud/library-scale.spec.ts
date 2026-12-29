@@ -8,7 +8,7 @@ import { waitForList, waitForThumbnails } from '../../large-library.ts';
 const THUMBNAIL = /\/api\/photos\/[^/]+\/thumbnail\//;
 
 test.beforeEach(async ({ page }) => {
-  await fillCloud();
+  await fillCloud({ albums: 150 });
   await logIn(page);
 });
 
@@ -19,7 +19,8 @@ test('the first thumbnails need at most 700 KB, and the next visit only asks for
 }, info) => {
   const files: string[] = [];
   page.on('request', (request) => files.push(request.url()));
-  await page.goto('./');
+  // The albums page needs less, because it starts with a single cover.
+  await page.goto('./#all');
   await waitForThumbnails(page);
   // Everything that was requested before the last thumbnail on the screen was
   // there. The thumbnails next to the screen only start after that.
@@ -56,13 +57,14 @@ test('the first thumbnails need at most 700 KB, and the next visit only asks for
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   // The photos are there before the server has said anything.
-  await page.route(/\/api\/(photos(\?|$|\/changes)|login)/, async (route) => {
+  await page.route(/\/api\/(photos(\?|$|\/changes)|albums|login)/, async (route) => {
     await held;
     const response = await route.fetch();
     lists.push({ url: route.request().url(), bytes: (await response.body()).length });
     await route.fulfill({ response });
   });
   const start = Date.now();
+  // Now the albums page, with the covers of all albums on the screen.
   await page.goto('./', { waitUntil: 'commit' });
   await waitForThumbnails(page);
   console.log(`${info.project.name}, next visit: thumbnails after ${Date.now() - start} ms`);
@@ -70,13 +72,14 @@ test('the first thumbnails need at most 700 KB, and the next visit only asks for
   release();
   await expect.poll(() => lists.length).toBe(1);
   await page.waitForLoadState('networkidle');
+  // The answer also says that the albums are the same.
   expect(lists).toHaveLength(1);
   expect(lists[0]?.url).toContain('/api/photos/changes?');
   expect(lists[0]?.bytes).toBeLessThan(500);
 });
 
 test('there are never more than 200 photos in the page, wherever it is', async ({ page }, info) => {
-  await page.goto('./');
+  await page.goto('./#all');
   await waitForList(page);
   for (const size of ['小', '中', '大']) {
     await page.getByRole('button', { name: '選單' }).click();
@@ -102,7 +105,7 @@ test('there are never more than 200 photos in the page, wherever it is', async (
 
 test('dragging through the years loads no thumbnails on the way', async ({ page }) => {
   const requests: string[] = [];
-  await page.goto('./');
+  await page.goto('./#all');
   await waitForList(page);
   await waitForThumbnails(page);
   // Until what is next to the screen has arrived too.

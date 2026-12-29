@@ -19,7 +19,7 @@ export const withDatabase = <T>(work: (database: DatabaseSync) => T): T =>
   withLocalDatabase(TEST_STATE, work);
 
 /** A library with made-up photos and thumbnails. Without a number, 22,000 of them. */
-export async function fillCloud(options?: { photos?: number; seed?: number }) {
+export async function fillCloud(options?: Parameters<typeof createFakeLibrary>[0]) {
   const library = createFakeLibrary(options);
   await fillLocalCloud(TEST_STATE, library);
   return library;

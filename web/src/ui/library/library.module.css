@@ -32,6 +32,11 @@
   white-space: nowrap;
 }
 
+/* On a small phone the title gives way, not the words of the buttons. */
+.title ~ button {
+  flex-shrink: 0;
+}
+
 /* Next to the problem, the smallest phones have no room for the amount. */
 @media (max-width: 379.98px) {
   .title:has(~ .problem > button) small {

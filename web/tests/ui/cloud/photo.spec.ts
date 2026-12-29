@@ -24,7 +24,7 @@ const waitUntilRefreshed = (page: Page) =>
 async function open(page: Page, photos: number) {
   const library = await fillCloud({ photos });
   await logIn(page);
-  await page.goto('./');
+  await page.goto('./#all');
   await waitUntilRefreshed(page);
   return library.photos.toReversed();
 }
@@ -266,7 +266,7 @@ test(
     // Longer than a finger has to hold.
     await page.waitForTimeout(700);
     await fingers.up();
-    await expect(title).toContainText('圖庫');
+    await expect(title).toContainText('全部照片');
     await fingers.down(await centerOf(9));
     await expect(title).toHaveText('選了 1 張');
     await fingers.up();
@@ -275,7 +275,7 @@ test(
     await tile(page, photos[8]?.id).click();
     await expect(title).toHaveText('選了 2 張');
     await page.goBack();
-    await expect(title).toContainText('圖庫');
+    await expect(title).toContainText('全部照片');
     await expect(tile(page, photos[8]?.id)).toBeVisible();
   },
 );
@@ -393,7 +393,7 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await tile(page, photos[3]?.id).click({ modifiers: ['Shift'] });
   await expect(title).toHaveText('選了 3 張');
   await page.keyboard.press('x');
-  await expect(title).toContainText('圖庫');
+  await expect(title).toContainText('全部照片');
   expect(await flags()).toEqual(['保留', '淘汰', '淘汰', '淘汰', '']);
   await expect(menu).toBeHidden();
   await page.getByRole('button', { name: '復原' }).click();
@@ -450,7 +450,7 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await button(page, '救回').click();
   await expect(page.getByRole('heading', { name: '垃圾桶是空的' })).toBeVisible();
   await page.goBack();
-  await expect(title).toContainText('圖庫');
+  await expect(title).toContainText('全部照片');
   await expect(tiles).toHaveCount(3);
 
   // For good, with a network, and only after a question.
@@ -778,7 +778,7 @@ test('going back closes the panel first and then the photo', async ({ page }) =>
       await expect(one(page)).toBeHidden();
       await expect(tile(page, id)).toBeFocused();
       expect(await place()).toBe(scrolled);
-      expect(page.url()).not.toContain('#');
+      expect(page.url()).toMatch(/#all$/);
     });
   }
   // The history does not grow with every look at a photo.
@@ -843,7 +843,7 @@ test('an address of a photo that the list does not have yet, or that does not ex
   await page.goto('./#photo=99999999-0000-4000-8000-000000000001');
   await expect(page.getByText('這張照片已經不在圖庫')).toBeVisible();
   await expect(one(page)).toBeHidden();
-  expect(page.url()).not.toContain('#');
+  expect(page.url()).toMatch(/#all$/);
   await page.goto('./#photo=../../etc');
   await waitUntilRefreshed(page);
   await expect(one(page)).toBeHidden();
@@ -883,5 +883,5 @@ test('new and deleted photos do not change which one is open', async ({ page }) 
   await expect(page.getByText('這張照片已經不在圖庫')).toBeVisible();
   await expect(one(page)).toBeHidden();
   await expect(tile(page, photos[4]?.id)).toBeFocused();
-  expect(page.url()).not.toContain('#');
+  expect(page.url()).toMatch(/#all$/);
 });

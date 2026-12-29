@@ -6,7 +6,7 @@ import { waitForList, waitForThumbnails } from '../../large-library.ts';
 test('prints how smooth scrolling is', async ({ page }, info) => {
   await fillCloud();
   await logIn(page);
-  await page.goto('./');
+  await page.goto('./#all');
   await waitForList(page);
   await waitForThumbnails(page);
   const report = await page.evaluate(async () => {
@@ -38,7 +38,7 @@ test('prints how long another filter takes', async ({ page }, info) => {
     database.exec('UPDATE photos SET flag = change % 2, stars = iif(change % 10 = 1, 4, 0)'),
   );
   await logIn(page);
-  await page.goto('./');
+  await page.goto('./#all');
   await waitForList(page);
   await waitForThumbnails(page);
   await page.getByRole('button', { name: '過濾' }).click();

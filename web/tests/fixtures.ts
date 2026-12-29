@@ -42,8 +42,14 @@ export const readColors = (page: Page, positions: [number, number][]): Promise<n
     ]);
   }, positions);
 
-export const openMenu = (page: Page): Promise<void> =>
-  page.getByRole('button', { name: '選單' }).click();
+/** On a phone, only the albums page of the library has one, so this goes there. */
+export async function openMenu(page: Page): Promise<void> {
+  const menu = page.getByRole('button', { name: '選單' });
+  const back = page.getByRole('button', { name: '所有相簿' });
+  await expect(menu.or(back).first()).toBeVisible();
+  if (!(await menu.isVisible())) await back.click();
+  await menu.click();
+}
 
 const TABS: Record<string, string[]> = {
   亮度: ['曝光', '對比', '亮部', '陰影', '白色', '黑色'],

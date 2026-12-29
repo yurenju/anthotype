@@ -75,7 +75,9 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
                 <small>
                   {choice.chosen > 0 && !choice.isIn
                     ? `選到的有 ${describeAmount(choice.chosen)}在裡面`
-                    : describeSummary(choice)}
+                    : choice.isKnown
+                      ? describeAmount(choice.amount)
+                      : describeSummary(choice)}
                 </small>
               </span>
               {choice.isIn && <Check {...ICON} />}
