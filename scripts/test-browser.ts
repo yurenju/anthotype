@@ -9,9 +9,10 @@ const PORT = 4816;
 
 function runHere(command: string, args: string[]): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: root, stdio: 'inherit' });
-    // Otherwise it would go on without this process, and without its turn.
-    const stop = (signal: NodeJS.Signals) => child.kill(signal);
+    const child = spawn(command, args, { cwd: root, stdio: 'inherit', detached: true });
+    // Playwright only stops its servers after SIGINT, and only when it gets a
+    // single one. In a group of its own, it gets no others.
+    const stop = () => child.kill('SIGINT');
     process.on('SIGINT', stop).on('SIGTERM', stop);
     child.on('error', reject);
     child.on('close', (code) => {

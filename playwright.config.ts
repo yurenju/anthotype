@@ -54,9 +54,11 @@ export default defineConfig<Options>({
   webServer: [
     {
       // `pnpm verify` tests the build; `pnpm test:browser` tests the sources.
+      // Without `--bypass-lock`, Vite may refuse to start right after an earlier
+      // run, because it takes the server that has just been killed for a live one.
       command: process.env.ANTHOTYPE_TEST_BUILD
-        ? `pnpm exec vite preview web --strictPort --port ${port}`
-        : `pnpm exec vite web --strictPort --port ${port}`,
+        ? `pnpm exec vite preview web --bypass-lock --strictPort --port ${port}`
+        : `pnpm exec vite web --bypass-lock --strictPort --port ${port}`,
       url: `http://localhost:${port}/`,
     },
     {
