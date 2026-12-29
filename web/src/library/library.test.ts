@@ -83,6 +83,7 @@ function visit(): Library {
     onReturn: (work) => (back = work),
     onOnline: (work) => (online = work),
     now: () => 1000,
+    after: () => () => {},
   });
   library.firstScreenShown();
   return library;

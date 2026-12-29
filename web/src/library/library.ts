@@ -145,6 +145,8 @@ export interface LibrarySurroundings {
   /** The network is back. */
   onOnline(work: () => void): void;
   now(): number;
+  /** Returns how to stop it. */
+  after(ms: number, work: () => void): () => void;
 }
 
 const browser: LibrarySurroundings = {
@@ -168,6 +170,7 @@ const browser: LibrarySurroundings = {
   },
   onOnline: (work) => addEventListener('online', work),
   now: () => clock.now(),
+  after: (ms, work) => clock.after(ms, work),
 };
 
 const copyOf = (first: FirstBatch, now: number): SavedLibrary => ({
@@ -276,6 +279,9 @@ export class Library {
   readonly #looks = new Map<string, OwnLook>();
   /** When less days are left of some photo, for the clock of this device. */
   #nextDay = Infinity;
+  /** Someone looks at the trash. */
+  #isWatched = false;
+  #cancelDay: () => void = () => {};
   readonly #goneListeners = new Set<(ids: readonly string[]) => void>();
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
@@ -335,7 +341,7 @@ export class Library {
   #returned(): void {
     // It may have been hours.
     this.store.set({ confirmed: false });
-    this.countDays();
+    this.#countDays();
     if (this.#isKept && !this.#around.isKept()) {
       this.#forget();
       cloud.set({ state: 'login', expired: false, isAsked: false });
@@ -582,12 +588,34 @@ export class Library {
       return daysLeft(end, now);
     });
     this.#nextDay = this.#around.now() + next;
+    this.#planDay();
     return grouped;
   }
 
-  /** Time has passed. Call it before someone looks at the trash. */
-  countDays(): void {
+  /** Time has passed. */
+  #countDays(): void {
     if (this.#saved && this.#around.now() >= this.#nextDay) this.#merge();
+  }
+
+  /** The days are right as long as someone looks at the trash. Returns how to stop it. */
+  watchDays(): () => void {
+    this.#isWatched = true;
+    this.#countDays();
+    this.#planDay();
+    return () => {
+      this.#isWatched = false;
+      this.#cancelDay();
+    };
+  }
+  #planDay(): void {
+    this.#cancelDay();
+    if (!this.#isWatched || this.#nextDay === Infinity) return;
+    // At most a day, which is not too long for a timer of the browser.
+    this.#cancelDay = this.#around.after(this.#nextDay - this.#around.now(), () => {
+      this.#countDays();
+      // It may have come too early, or someone has set the clock.
+      this.#planDay();
+    });
   }
 
   /** Asks again whenever the list is new. */
@@ -709,6 +737,8 @@ export class Library {
     this.#savedAt = null;
     this.#isKept = false;
     this.#refreshing = null;
+    this.#nextDay = Infinity;
+    this.#cancelDay();
     for (const { url } of this.#urls.values()) URL.revokeObjectURL(url);
     this.#urls.clear();
     for (const id of this.#looks.keys()) this.#dropLook(id);

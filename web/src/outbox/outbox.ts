@@ -24,6 +24,8 @@ const RETRY_MS = 5000;
 /** Between the tabs of this browser. `covered`: lists from there on have what is gone now. */
 export interface OutboxMessage {
   covered: Position | null;
+  /** See `onTooLate`. Someone may look at another tab than the one that sends. */
+  tooLate?: number;
 }
 
 export interface OutboxSurroundings {
@@ -39,6 +41,8 @@ export interface OutboxSurroundings {
   holdPage: (isHeld: boolean) => void;
   /** Something can be lost. For the first time since something was stored. */
   onStorageFailed: () => void;
+  /** So many photos did not come back from the trash, because they are erased. */
+  onTooLate: (photos: number) => void;
   newWrite: () => string;
   clock: Clock;
 }
@@ -55,6 +59,7 @@ interface Change {
   ids: readonly string[];
   apply: (records: Records) => void;
   covered?: Position;
+  tooLate?: number;
 }
 
 const entriesOf = (values: OwnValues) => Object.entries(values) as [Field, OwnValue][];
@@ -119,7 +124,8 @@ export class Outbox {
   /** Call it once. Resolves when it is known what waits here. */
   async start(): Promise<void> {
     const { channel, library, queue } = this.#around;
-    channel.listen(({ covered }) => {
+    channel.listen(({ covered, tooLate }) => {
+      if (tooLate) this.#around.onTooLate(tooLate);
       this.#covered = covered ?? this.#covered;
       this.#isStale = true;
       void this.#store();
@@ -198,6 +204,13 @@ export class Outbox {
     const writes = new Map(parts.map((part) => [part.update.id, part.writes]));
     const gone = new Set(unknown);
     const ids = [...writes.keys()];
+    // Not when they have been deleted again since then.
+    const tooLate = parts.filter(
+      ({ update: { id, trashed }, writes }) =>
+        gone.has(id) &&
+        trashed === false &&
+        this.#records.get(id)?.trashed?.write === writes.trashed,
+    ).length;
     // Otherwise the screen shows the same as before. After thousands of marks,
     // drawing it for each request would keep a phone busy.
     const { shownAt } = this.#around.library;
@@ -210,10 +223,11 @@ export class Outbox {
             if (writes.get(id)?.[field] !== value.write) return value;
             return gone.has(id) ? null : { ...value, sent };
           }),
-        covered: sent,
+        ...{ covered: sent, tooLate },
       },
       mayShow,
     );
+    if (tooLate > 0) this.#around.onTooLate(tooLate);
   }
 
   /** For the library, which puts these over its list. */
@@ -310,7 +324,8 @@ export class Outbox {
         isFine = this.#check(await store.tryChange(change.ids, change.apply));
         if (!isFine) break;
         this.#changes.shift();
-        channel.post({ covered: change.covered ?? null });
+        const { covered = null, tooLate } = change;
+        channel.post({ covered, ...(tooLate && { tooLate }) });
       }
     }
     this.#isBusy = false;

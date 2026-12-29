@@ -25,8 +25,8 @@ let device: Device;
 let lines: ScheduleLine[];
 
 const goTo = (time: number) => vi.useFakeTimers({ now: time, toFake: ['Date'] });
-/** What the migration has written depends on the real clock. */
-const keepUntil = (time: number) =>
+/** The week after an update. Null: it has not begun. */
+const keepUntil = (time: number | null) =>
   env.DB.prepare('UPDATE library SET trash_kept_until = ?').bind(time).run();
 
 beforeEach(async () => {
@@ -97,8 +97,9 @@ describe('a photo in the trash', () => {
   test('that was there before all this stays a week longer', async () => {
     const [old, later] = [await add('A.JPG'), await add('B.JPG')];
     await throwAway(old);
+    await keepUntil(null);
+    // The database was ready long before, but the new Worker was not.
     const deployed = START + 60 * DAY;
-    await keepUntil(deployed + 7 * DAY);
     goTo(deployed);
     await throwAway(later);
     expect((await trash()).map(([[id], , ends]) => [id, ends])).toEqual([
@@ -113,6 +114,35 @@ describe('a photo in the trash', () => {
     expect(await trashed()).toEqual([later.id]);
     expect(await hasOriginal(later)).toBe(true);
   });
+
+  for (const first of ['the schedule', 'the list', 'its changes']) {
+    test(`never goes before the week has begun, which ${first} does once`, async () => {
+      const photo = await add();
+      const { change, library } = await device.first();
+      await throwAway(photo);
+      await keepUntil(null);
+      const begun = START + 90 * DAY;
+      goTo(begun);
+      const changes = async () =>
+        read<TrashChanges>(
+          await device.request(`/api/trash/changes?after=${change}&library=${library}`),
+        );
+      if (first === 'the schedule') await run();
+      if (first === 'the list') expect((await trash())[0]?.[2]).toBe(begun + 7 * DAY);
+      if (first === 'its changes') {
+        expect((await changes()).photos[0]?.[2]).toBe(begun + 7 * DAY);
+      }
+      goTo(begun + 7 * DAY - 1);
+      await run();
+      expect((await trash()).map(([[id], , ends]) => [id, ends])).toEqual([
+        [photo.id, begun + 7 * DAY],
+      ]);
+      expect((await changes()).photos[0]?.[2]).toBe(begun + 7 * DAY);
+      goTo(begun + 7 * DAY);
+      await run();
+      expect(await trashed()).toEqual([]);
+    });
+  }
 
   test('that came back and was deleted again starts over, one that is only sent again does not', async () => {
     const [returned, again] = [await add('A.JPG'), await add('B.JPG')];
@@ -200,6 +230,38 @@ describe('a run', () => {
     expect(await waiting()).toBe(0);
   });
 
+  test('marks no more while nothing can be erased, so the others can come back', async () => {
+    const photos = await addMany(45);
+    await throwAway(...photos);
+    around.remove = () => Promise.reject(new Error('the bucket is gone'));
+    for (let i = 0; i < 4; i++) {
+      goTo(START + 30 * DAY + i * 2 * MINUTE);
+      await expect(run()).rejects.toThrow();
+    }
+    expect(lines.map(({ marked }) => marked)).toEqual([20, 0, 0, 0]);
+    expect(await trashed()).toHaveLength(25);
+    const back = await trashed();
+    expect(await update(...back.map((id) => ({ id, trashed: false })))).toMatchObject({
+      unknown: [],
+    });
+  });
+
+  for (const [byHand, marked] of [
+    [5, 15],
+    [30, 0],
+  ] as const) {
+    test(`marks ${marked} when ${byHand} wait that someone has erased by hand`, async () => {
+      const photos = await addMany(byHand + 20);
+      await throwAway(...photos);
+      goTo(START + 30 * DAY);
+      const ids = photos.slice(0, byHand).map(({ id }) => id);
+      await read(await device.post('/api/trash/erase', { photos: ids }));
+      await run();
+      expect(lines).toMatchObject([{ marked }]);
+      expect(await trashed()).toHaveLength(20 - marked);
+    });
+  }
+
   const stop = () => Promise.reject(new Error('stopped'));
   const points: Record<string, () => void> = {
     'before the mark': () => {
@@ -276,11 +338,12 @@ describe('a run', () => {
         goTo((time += 2 * MINUTE));
         isOver = false;
         await run({ DB: own }).catch(() => {});
+        expect(await waiting()).toBeLessThanOrEqual(20);
       }
       expect(await hasOriginal(broken)).toBe(true);
       expect(await originals()).toBe(1);
-      // On the first day.
-      expect(runs).toBeLessThan(20);
+      // On the first day, which has 30 runs.
+      expect(runs).toBeLessThan(30);
       around = {};
       goTo(time + LEASE + MINUTE);
       await run();
@@ -358,34 +421,30 @@ test('both lists say what time it is in the cloud, and when a photo goes', async
   }
 });
 
-test('a library that has a trash already gets a week from the moment of the update', async () => {
-  vi.useRealTimers();
+test('a library that has a trash already keeps it until the new Worker is there', async () => {
   await reset();
   const before = env.MIGRATIONS.findIndex(({ name }) => name.includes('trash_time'));
   await applyD1Migrations(env.DB, env.MIGRATIONS.slice(0, before));
   await fillLibrary(createFakeLibrary({ photos: 3 }));
   await env.DB.prepare('UPDATE photos SET trashed_at = 1000').run();
   const saved = await env.DB.prepare('SELECT * FROM photos').all();
-  const start = Date.now();
   await applyD1Migrations(env.DB, env.MIGRATIONS);
   expect((await env.DB.prepare('SELECT * FROM photos').all()).results).toEqual(saved.results);
+  goTo(START + 20 * DAY);
+  await run();
   device = createDevice(await createLoggedIn());
-  const [[, , ends = 0] = []] = await trash();
-  // SQLite only knows whole seconds here.
-  expect(ends).toBeGreaterThan(start + 7 * DAY - 1000);
-  expect(ends).toBeLessThanOrEqual(Date.now() + 7 * DAY);
+  expect((await trash()).map(([, , ends]) => ends)).toEqual(Array(3).fill(START + 27 * DAY));
 });
 
 test('an older copy of the database gives everything in the trash another week', async () => {
-  vi.useRealTimers();
   const photo = await add();
   await throwAway(photo);
   await env.DB.prepare('UPDATE photos SET trashed_at = 1000').run();
   const guide = env.DEPLOY_GUIDE.match(/UPDATE library SET [^"]+/)?.[0] as string;
-  const start = Date.now();
   await env.DB.exec(guide);
-  const [[, , ends = 0] = []] = await trash();
-  expect(ends).toBeGreaterThan(start + 7 * DAY - 1000);
+  goTo(START + 2 * DAY);
   await run();
-  expect(await trashed()).toEqual([photo.id]);
+  expect((await trash()).map(([[id], , ends]) => [id, ends])).toEqual([
+    [photo.id, START + 9 * DAY],
+  ]);
 });

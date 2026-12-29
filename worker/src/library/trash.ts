@@ -14,10 +14,22 @@ import {
 import { invalid } from './failure.ts';
 
 export const IS_IN_TRASH = 'trashed_at IS NOT NULL AND erase_at IS NULL';
+const WEEK = 7 * 24 * 60 * 60_000;
+/**
+ * After an update or another copy of the database, nothing is erased for a week
+ * (migration 0008). It begins when someone can see it, or with the schedule.
+ * Run it before ENDS, which is NULL until then.
+ */
+export const beginWeek = (DB: D1Database): D1PreparedStatement =>
+  DB.prepare('UPDATE library SET trash_kept_until = ? WHERE trash_kept_until IS NULL').bind(
+    Date.now() + WEEK,
+  );
 /** When a photo in the trash is erased. The only place that decides it. */
 export const ENDS = `max(trashed_at + ${TIME_IN_TRASH}, (SELECT trash_kept_until FROM library))`;
+/** Only originals that have arrived take up space. */
 const ENTRY = `json_array(json(${ROW}),
-  (SELECT ifnull(sum(size), 0) FROM files WHERE files.photo_id = photos.id), ${ENDS})`;
+  (SELECT ifnull(sum(size), 0) FROM files WHERE files.photo_id = photos.id AND stored_at IS NOT NULL),
+  ${ENDS})`;
 
 /** Without `before`, it is the first batch. */
 export async function tryListTrash(
@@ -28,7 +40,8 @@ export async function tryListTrash(
   if (before !== undefined && (!trashedAt || !id)) {
     return invalid('Ask with the `next` of the last answer.');
   }
-  const [library, batch] = await DB.batch([
+  const [, library, batch] = await DB.batch([
+    beginWeek(DB),
     DB.prepare('SELECT last_change AS change, library_id AS library FROM library'),
     DB.prepare(
       `SELECT json_group_array(json(entry) ORDER BY trashed_at DESC, id DESC) AS photos,
@@ -50,12 +63,14 @@ export async function tryListTrash(
   );
 }
 
-export const tryListTrashChanges = (
+export async function tryListTrashChanges(
   DB: D1Database,
   request: ChangesRequest,
-): Promise<Result<Json<TrashChanges>>> =>
-  tryListChangesAs(
+): Promise<Result<Json<TrashChanges>>> {
+  await beginWeek(DB).run();
+  return tryListChangesAs(
     DB,
     `CASE WHEN ${IS_IN_TRASH} THEN ${ENTRY} ELSE json_array(json_array(id), 0) END`,
     request,
   );
+}

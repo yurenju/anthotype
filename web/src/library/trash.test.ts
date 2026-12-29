@@ -144,7 +144,7 @@ test('without a network, the days go on', async () => {
   cloud.isOnline = false;
   await phone.pass(DAY);
   // Someone who left the page open opens the trash.
-  before.library.countDays();
+  before.library.watchDays();
   assert.deepEqual(groupsOf(before), [
     [27, 1],
     [1, 2],
@@ -155,6 +155,47 @@ test('without a network, the days go on', async () => {
     [26, 1],
     [0, 2],
   ]);
+});
+
+test('while someone looks at the trash, the days go on by themselves', async () => {
+  cloud.now = phone.clock.now;
+  throwAway(1, 28);
+  throwAway(2, 2.25);
+  const tab = await phone.open();
+  let drawn = 0;
+  tab.library.store.subscribe(() => drawn++);
+  // Nobody sees it yet.
+  await phone.pass(DAY / 2);
+  assert.equal(drawn, 0);
+  const stop = tab.library.watchDays();
+  assert.deepEqual(groupsOf(tab), [
+    [28, 1],
+    [2, 2],
+  ]);
+  drawn = 0;
+  await phone.pass(DAY / 2 - 1);
+  assert.equal(drawn, 0);
+  await phone.pass(1);
+  assert.deepEqual(groupsOf(tab), [
+    [27, 1],
+    [2, 2],
+  ]);
+  await phone.pass(DAY / 4);
+  assert.deepEqual(groupsOf(tab), [
+    [27, 1],
+    [1, 2],
+  ]);
+  // Each photo has its own time, and one timer is enough for all.
+  assert.equal(drawn, 2);
+  await phone.pass(DAY);
+  assert.deepEqual(groupsOf(tab), [
+    [26, 1],
+    [0, 2],
+  ]);
+  stop();
+  drawn = 0;
+  await phone.pass(5 * DAY);
+  assert.equal(drawn, 0);
 });
 
 test('the clock of the device does not matter', async () => {

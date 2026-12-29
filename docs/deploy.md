@@ -184,7 +184,7 @@ GitHub Actions 用它代表你部署。
 - **不用自己設定**：部署時會一起設好。到 Cloudflare 的「Workers & Pages」→ `anthotype` →「Settings」→「Triggers」，應該看到 `*/2 18 * * *`。剛部署完可能要等最多 15 分鐘才生效。
 - **token 的權限**：部署時用 `Workers Scripts` 的 Edit 設定排程。已經從 wrangler 的原始碼確認它用的是 Worker 底下的 `/schedules`，但還沒在真的帳號上確認這個權限就夠。第一次部署之後，請照上一點看一次。
 - **排程的數量**：免費方案一個帳號最多五個，由所有 Worker 一起用，anthotype 用一個。滿了就設不上，要先刪掉別的，再部署一次。設好之前照片會一直留在垃圾桶，其他功能照常可以用。
-- **第一次有這個功能時**：已經在垃圾桶的照片，從那次部署起至少再留七天。
+- **第一次有這個功能時**：已經在垃圾桶的照片至少再留七天，從新的 Worker 第一次列出垃圾桶，或第一次執行排程時算起。部署到一半失敗，也不會先開始算。
 
 看它做了什麼，見 [`docs/agents/diagnostics.md`](agents/diagnostics.md)。
 
@@ -211,14 +211,14 @@ D1 的 Time Travel 可以把資料庫還原到過去某個時間，免費方案�
 
 ```bash
 worker/node_modules/.bin/wrangler d1 time-travel restore anthotype --timestamp=2026-12-24T10:00:00Z
-worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000, trash_kept_until = (unixepoch() + 7 * 86400) * 1000; UPDATE edits SET pictured = NULL, edited_thumbnail = NULL, edited_preview = NULL, edited_ratio = NULL, edited_color = NULL"
+worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000, trash_kept_until = NULL; UPDATE edits SET pictured = NULL, edited_thumbnail = NULL, edited_preview = NULL, edited_ratio = NULL, edited_color = NULL"
 ```
 
 第二行一定要做。它給圖庫新的編號，讓每台裝置重新下載清單。少了它，裝置可能漏掉新的照片，或留著已經不存在的照片。它也讓修過的照片先顯示沒修過的樣子，因為當時的預覽圖可能已經換掉了。在有原檔的裝置再打開來修時，會重新做。
 
-它也讓垃圾桶裡的照片從現在起至少再留七天。還原的資料可能把已經救回的照片放回垃圾桶，而且時間早就到了，所以第一行做完要馬上做第二行，不要在台灣時間凌晨 2 點到 3 點之間還原。做完之後打開垃圾桶，把要留的救回。
+它也讓垃圾桶裡的照片至少再留七天，從之後第一次打開圖庫或執行排程時算起。還原的資料可能把已經救回的照片放回垃圾桶，而且時間早就到了，所以不要在台灣時間凌晨 2 點到 3 點之間還原，兩行要接著做。做完之後打開垃圾桶，把要留的救回。
 
-如果第二行說沒有 `trash_kept_until` 這個欄位，是因為還原到還沒有這個功能的時候。先重新部署一次，它會補上欄位，再做第二行。
+如果第二行說沒有 `trash_kept_until` 這個欄位，是因為還原到還沒有這個功能的時候。先重新部署一次補上欄位，再做第二行。
 
 R2 的檔案不會跟著還原。在那個時間之後匯入的照片，要重新匯入才會出現。
 

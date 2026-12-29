@@ -77,6 +77,10 @@ export function start(): void {
   };
   cloud.subscribe(look);
   look();
-  library.onGone(() => void kept.forgetErased());
+  library.onGone((ids) => {
+    // The page would still say that one of them came back.
+    marking.forget(ids);
+    void kept.forgetErased();
+  });
   void kept.forgetErased();
 }

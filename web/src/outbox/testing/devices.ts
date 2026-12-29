@@ -127,6 +127,12 @@ export class MarkedCloud extends FakeCloud {
     }
   }
 
+  /** Someone else has deleted it. */
+  setTrashed(number: number): void {
+    const marks = this.marks.get(idOf(number));
+    if (marks) this.marks.set(idOf(number), { ...marks, trashed: true, change: ++this.change });
+  }
+
   addPhoto(id: string): void {
     this.marks.set(id, { flag: 0, stars: 0, trashed: false, change: ++this.change });
   }
@@ -222,6 +228,8 @@ export class MarkingTab {
   isHeld = false;
   /** How often someone was told that nothing can be stored. */
   warnings = 0;
+  /** How many photos came back too late, each time someone was told. */
+  readonly tooLate: number[] = [];
   /** What was on the screen for each photo, without repeats. */
   readonly seen = new Map<number, string[]>();
   /** The network or someone is back. */
@@ -249,7 +257,7 @@ export class MarkingTab {
           return ok(true);
         }),
       tryRemove: async () => ok(null),
-      now: clock.now,
+      ...{ now: clock.now, after: clock.after },
       ...{ isKept: () => true, setKept: () => {}, onReturn: () => {}, onOnline: () => {} },
     });
     const broken = () =>
@@ -284,6 +292,7 @@ export class MarkingTab {
       },
       holdPage: (isHeld) => (this.isHeld = isHeld),
       onStorageFailed: () => this.warnings++,
+      onTooLate: (photos) => this.tooLate.push(photos),
     });
     this.#sender = new OutboxSender({
       ...{ outbox: this.outbox, library: this.library, clock, begin: createBegin(() => {}, clock) },

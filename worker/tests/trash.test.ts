@@ -163,7 +163,8 @@ describe('the contents of the trash', () => {
     );
 
   test('its changes have what the list does not', async () => {
-    const { id, content } = await add({ name: 'A.JPG' });
+    const { id, file, content } = await add({ name: 'A.JPG' });
+    await device.upload(file.hash, content);
     const other = await add({ name: 'B.JPG' });
     const { change, library } = await device.first();
     await update({ id, trashed: true });
@@ -178,6 +179,19 @@ describe('the contents of the trash', () => {
     expect((await changesOf(change + 2, library)).photos).toEqual([[[id], 0]]);
     const old = await device.request(`/api/trash/changes?after=0&library=another`);
     expect(await codeOf(old)).toBe('LIST_OUTDATED');
+  });
+
+  test('only originals that have arrived take up space', async () => {
+    const { id, file, content } = await add({ name: 'A.JPG' });
+    const raw = await add({ name: 'A.DNG', kind: 'raw' });
+    expect(raw.id).toBe(id);
+    await update({ id, trashed: true });
+    const bytes = async () => (await trash()).photos.map(([, bytes]) => bytes);
+    expect(await bytes()).toEqual([0]);
+    await device.upload(file.hash, content);
+    expect(await bytes()).toEqual([content.length]);
+    await device.upload(raw.file.hash, raw.content);
+    expect(await bytes()).toEqual([content.length + raw.content.length]);
   });
 
   test('thousands come in batches, the last deleted first, and none is missing', async () => {

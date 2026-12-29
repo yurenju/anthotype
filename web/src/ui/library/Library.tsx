@@ -29,6 +29,7 @@ import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto, TrashActions } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import { SelectionBar, SelectionFoot, SelectionStatus, StarPanel } from './Selecting.tsx';
+import { TooLateHint } from './TooLateHint.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
 import importStyles from '../import/import.module.css';
 import barStyles from '../TopBar.module.css';
@@ -140,9 +141,9 @@ export function Library() {
     const start = startButton.current;
     (start && !start.disabled ? start : top.current?.querySelector('button'))?.focus();
   }, [isSelecting]);
+  useEffect(() => (isInTrash ? library.watchDays() : undefined), [isInTrash]);
   const wasInTrash = useRef(isInTrash);
   useEffect(() => {
-    if (isInTrash) library.countDays();
     if (wasInTrash.current === isInTrash) return;
     wasInTrash.current = isInTrash;
     // The menu is the last one, and it is where the trash was opened.
@@ -224,6 +225,7 @@ export function Library() {
           {hasUnknown && !isInTrash && (
             <Later part={EarlierPhotos} props={{}} problem={() => null} />
           )}
+          <TooLateHint className={styles.update} />
           <MarkHint className={styles.update} />
           <UpdateHint className={styles.update} />
         </div>

@@ -462,13 +462,35 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await page.getByRole('button', { name: '選取 還有 30 天' }).click();
   await expect(title).toHaveText('選了 3 張');
   await page.keyboard.press('Escape');
+
+  // The cloud begins to erase one of them before it hears that it should stay.
+  await page.context().setOffline(true);
+  await tile(page, photos[1]?.id).click();
+  await button(page, '救回').click();
+  await page.keyboard.press('Escape');
+  await expect(title).toHaveText('垃圾桶2 張');
+  withDatabase((database) => {
+    database.exec('UPDATE library SET last_change = last_change + 1');
+    database
+      .prepare(
+        'UPDATE photos SET erase_at = 1, change = (SELECT last_change FROM library) WHERE id = ?',
+      )
+      .run(photos[1]?.id ?? '');
+  });
+  await page.context().setOffline(false);
+  const tooLate = page.getByText('1 張照片來不及救回，已經永久刪除');
+  await expect(tooLate).toBeVisible();
+  await page.getByRole('button', { name: '知道了' }).click();
+  await expect(tooLate).toBeHidden();
+  await expect(title).toHaveText('垃圾桶2 張');
+
   await expect(empty).not.toHaveAttribute('aria-disabled');
   await empty.click();
-  const question = page.getByRole('alertdialog', { name: '永久刪除 3 張照片？' });
+  const question = page.getByRole('alertdialog', { name: '永久刪除 2 張照片？' });
   await expect(question.getByRole('button', { name: '取消' })).toBeFocused();
   await question.getByRole('button', { name: '永久刪除' }).click();
   await expect(page.getByRole('heading', { name: '垃圾桶是空的' })).toBeVisible();
-  await expect(page.getByText('已永久刪除 3 張')).toBeVisible();
+  await expect(page.getByText('已永久刪除 2 張')).toBeVisible();
   const left = () =>
     withDatabase(
       (database) =>
