@@ -1,11 +1,24 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, expect, test } from 'vitest';
-import { type Changes, isDeleted, type PhotoRow } from '../../shared/library.ts';
+import {
+  type Changes,
+  type FirstTrashBatch,
+  isDeleted,
+  type PhotoRow,
+} from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { tryListChanges } from '../src/library/changes.ts';
 import { createLoggedIn } from './client.ts';
 import { fillLibrary } from './fill.ts';
-import { changesPath, codeOf, createDevice, createFile, type Device, EVENING } from './photos.ts';
+import {
+  changesPath,
+  codeOf,
+  createDevice,
+  createFile,
+  type Device,
+  EVENING,
+  read,
+} from './photos.ts';
 
 let device: Device;
 beforeEach(async () => {
@@ -185,4 +198,21 @@ test('every batch of the list says which library it is from', async () => {
   await fillLibrary({ photos, files, months: [] });
   const { library, next } = await device.first();
   expect(await device.more(next as string)).toMatchObject({ library, next: null });
+});
+
+test('at the end, all lists are at the same number, also when no photo got it', async () => {
+  const { file } = await createFile();
+  await device.add([file]);
+  // Another import of the same file only says that the photo was in it.
+  await device.add([file]);
+  const { change, library } = await device.first();
+  const trash = await read<FirstTrashBatch>(await device.request('/api/trash'));
+  expect(trash.change).toBe(change);
+  for (const list of ['photos', 'trash']) {
+    for (const after of [0, change]) {
+      const path = `/api/${list}/changes?after=${after}&library=${library}`;
+      const answer = await read<Changes>(await device.request(path));
+      expect(answer).toMatchObject({ change, more: false });
+    }
+  }
 });

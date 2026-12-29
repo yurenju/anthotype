@@ -41,6 +41,7 @@ const LIFETIME = 6 * DAY;
 const STORED: Upload = { state: 'stored' };
 
 interface FileRow {
+  photo_id: string;
   name: string;
   size: number;
   modified_at: number;
@@ -56,7 +57,7 @@ interface UploadRow {
 /** Not one of a photo that is being erased: that must never count as stored. */
 const findFile = (DB: D1Database, hash: string) =>
   DB.prepare(
-    `SELECT files.name, size, modified_at, stored_at
+    `SELECT photo_id, files.name, size, modified_at, stored_at
      FROM files JOIN photos ON photos.id = photo_id WHERE hash = ? AND erase_at IS NULL`,
   )
     .bind(hash)
@@ -90,34 +91,45 @@ const open = (upload: UploadRow): Upload => ({
 
 /**
  * Writes down that the original is safe. Only call it when R2 has the object
- * under `originals/`. Doing it again changes nothing. False: its photo has
- * been erased since this request began.
+ * under `originals/`. Doing it again changes nothing. Resolves to the photo that
+ * has the file now, or null when none keeps it.
+ *
+ * `photo` had it when this request began. If that one has been erased since
+ * then, the object may be gone again. So another photo that has got the same
+ * file by now needs an upload of its own. And while it is being erased, the
+ * file has to stay "waiting", or erase.ts would not look for the object later.
  */
-async function markStored(DB: D1Database, hash: string): Promise<boolean> {
-  const file = 'FROM files WHERE hash = ?1 AND stored_at IS NULL';
+async function markStored(DB: D1Database, hash: string, photo: string): Promise<string | null> {
+  const file = `FROM files JOIN photos ON photos.id = photo_id
+    WHERE hash = ?1 AND photo_id = ?2 AND stored_at IS NULL AND erase_at IS NULL`;
   const results = await DB.batch([
-    DB.prepare(nextChange(`EXISTS (SELECT 1 ${file})`)).bind(hash),
+    DB.prepare(nextChange(`EXISTS (SELECT 1 ${file})`)).bind(hash, photo),
     DB.prepare(
       `UPDATE photos SET change = ${LAST_CHANGE}, waiting =
          (SELECT count(*) FROM files WHERE photo_id = photos.id AND stored_at IS NULL AND hash <> ?1)
        WHERE id = (SELECT photo_id ${file})`,
-    ).bind(hash),
-    DB.prepare('UPDATE files SET stored_at = ?2 WHERE hash = ?1 AND stored_at IS NULL').bind(
+    ).bind(hash, photo),
+    DB.prepare(`UPDATE files SET stored_at = ?3 WHERE hash = (SELECT hash ${file})`).bind(
       hash,
+      photo,
       Date.now(),
     ),
     DB.prepare(
-      'SELECT 1 FROM files JOIN photos ON photos.id = photo_id WHERE hash = ? AND erase_at IS NULL',
+      `SELECT photo_id FROM files JOIN photos ON photos.id = photo_id
+       WHERE hash = ? AND erase_at IS NULL`,
     ).bind(hash),
   ]);
-  return (results[3]?.results.length ?? 0) > 0;
+  return (results[3]?.results[0] as { photo_id: string } | undefined)?.photo_id ?? null;
 }
 
 /** Writes down that the original is safe, or takes it away again if nobody wants it anymore. */
-async function tryKeep(env: Env, hash: string): Promise<Result<Upload>> {
-  if (await markStored(env.DB, hash)) return ok(STORED);
+async function tryKeep(env: Env, hash: string, { photo_id }: FileRow): Promise<Result<Upload>> {
+  const owner = await markStored(env.DB, hash, photo_id);
+  if (owner === photo_id) return ok(STORED);
+  // It keeps the object if another photo has the file.
   const removed = await tryRemoveStray(env, hash);
-  return removed.ok ? erased() : removed;
+  if (!removed.ok) return removed;
+  return owner === null ? erased() : unknownFile();
 }
 
 /** The names are also in the database, but this helps if that is ever lost. */
@@ -155,7 +167,7 @@ export async function tryStoreFile(
   if (file.size > PART_SIZE) return invalid('Send large files in parts.');
   if (!hasSize(request, file.size)) return failure('UPLOAD_CORRUPT', 'The size is wrong.');
   const stored = await tryStore(env, hash, file, request.body ?? '');
-  return stored.ok ? tryKeep(env, hash) : stored;
+  return stored.ok ? tryKeep(env, hash, file) : stored;
 }
 
 /** Removes everything that an upload has left in R2, and then its row. */
@@ -200,7 +212,7 @@ export async function tryStartUpload(env: Env, id: string, body: unknown): Promi
   // R2 has checked it, but the Worker stopped before it could write that down.
   const original = await tryStorage(() => FILES.head(originalKey(hash)));
   if (!original.ok) return original;
-  if (original.value) return tryKeep(env, hash);
+  if (original.value) return tryKeep(env, hash, file);
   const created = await tryStorage(() => FILES.createMultipartUpload(uploadKey(id)));
   if (!created.ok) return created;
   const row = await DB.prepare(
@@ -306,7 +318,7 @@ export async function tryCompleteUpload(env: Env, id: string): Promise<Result<Up
       const removed = await tryRemove(env, upload);
       return failed(removed.ok ? stored.error : removed.error);
     }
-    const kept = await tryKeep(env, upload.hash);
+    const kept = await tryKeep(env, upload.hash, file);
     if (!kept.ok) {
       // Its parts were put together after someone had looked for them.
       const removed = await tryRemove(env, upload);

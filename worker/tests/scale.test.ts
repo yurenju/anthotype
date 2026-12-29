@@ -1,5 +1,12 @@
+import { env } from 'cloudflare:workers';
 import { expect, test, vi } from 'vitest';
-import type { CheckedFiles, ErasedPhotos, FirstBatch, PhotoBatch } from '../../shared/library.ts';
+import type {
+  CheckedFiles,
+  ErasedPhotos,
+  FirstBatch,
+  NewFile,
+  PhotoBatch,
+} from '../../shared/library.ts';
 import { MAX_PHOTOS_PER_UPDATE, PART_SIZE } from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { createLoggedIn } from './client.ts';
@@ -262,4 +269,51 @@ test('a trash with thousands of photos is cheap to read and to empty', async () 
   console.log(`the trash\n${report.join('\n')}`);
   expect(some.queries).toBeLessThan(50);
   expect(some.read).toBeLessThan(5000);
+});
+
+test('an import that others keep getting in the way of stays within one request', async () => {
+  const meter = createMeter();
+  let reads = 0;
+  let onRead: (read: number) => Promise<unknown> = async () => {};
+  const DB = {
+    prepare: meter.DB.prepare,
+    batch: async (statements: D1PreparedStatement[]) => {
+      const results = await meter.DB.batch(statements);
+      // Only the one that reads has the number and an answer about strays.
+      if (statements.length === 5) await onRead(++reads);
+      return results;
+    },
+  } as unknown as D1Database;
+  const device = createDevice(await createLoggedIn({ DB }));
+  const change = () => env.DB.prepare('UPDATE library SET last_change = last_change + 1').run();
+  const { file: erased } = await createFile({ name: 'A.JPG' });
+  await device.add([erased]);
+  const announce = (file: NewFile) =>
+    device.post('/api/files', { importId: crypto.randomUUID(), files: [file] });
+  reads = 0;
+  onRead = change;
+  const { file } = await createFile({ name: 'B.JPG' });
+  const [busy, all] = await meter.measure(() => announce(file));
+  expect(busy.status).toBe(503);
+  const queries = [all.queries];
+  // And with something to erase, which any of the attempts may find.
+  for (let when = reads - 1; when > 0; when--) {
+    reads = 0;
+    onRead = async (read) => {
+      await change();
+      if (read === when) {
+        await env.DB.prepare('UPDATE photos SET trashed_at = 1, erase_at = 1').run();
+      }
+    };
+    const { file } = await createFile({ name: 'A.JPG', hash: erased.hash });
+    const [refused, usage] = await meter.measure(() => announce(file));
+    expect(refused.status).toBe(503);
+    queries.push(usage.queries);
+    onRead = async () => {};
+    await device.post('/api/trash/erase/continue');
+    await device.add([{ ...file, photoId: crypto.randomUUID() }]);
+  }
+  console.log(`an import that others are in the way of: ${queries.join(', ')} queries`);
+  // Once in a while, the login needs one more to go on for longer.
+  expect(Math.max(...queries)).toBeLessThan(50);
 });

@@ -159,6 +159,11 @@ async function removeRows(DB: D1Database, photos: string[], lease: number): Prom
        ON CONFLICT DO NOTHING`,
       Date.now() + DAY,
     ),
+    // For devices that still have it, see `CheckedFiles`.
+    run(
+      `INSERT INTO erased_files (hash) SELECT hash FROM files WHERE photo_id IN ${mine}
+       ON CONFLICT DO NOTHING`,
+    ),
     run(`DELETE FROM uploads WHERE hash IN (SELECT hash FROM files WHERE photo_id IN ${mine})`),
     run(`DELETE FROM edits WHERE photo_id IN ${mine}`),
     run(`DELETE FROM files WHERE photo_id IN ${mine}`),
@@ -170,7 +175,7 @@ async function removeRows(DB: D1Database, photos: string[], lease: number): Prom
     ),
     DB.prepare(TAKE_CHANGES),
   ]);
-  return results[4]?.meta.changes ?? 0;
+  return results[5]?.meta.changes ?? 0;
 }
 
 /**

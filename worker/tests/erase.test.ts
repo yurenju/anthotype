@@ -182,7 +182,10 @@ describe('all of it goes', () => {
         files: [{ hash: jpg.file.hash }, { name: 'IMG_1.DNG', size: 1000, capturedAt: EVENING }],
       }),
     );
-    expect(checked).toEqual({ files: ['new', 'new'], photos: [null, null], trashed: [null, null] });
+    expect(checked).toEqual({
+      ...{ files: ['new', 'new'], photos: [null, null], trashed: [null, null] },
+      erased: [jpg.file.hash],
+    });
     const [added] = await read<AddedFiles>(await announce(again(raw.file))).then(
       ({ files }) => files,
     );
@@ -479,6 +482,58 @@ describe('the same file is imported at the same time', () => {
   });
 });
 
+describe('what was deleted for good', () => {
+  const erasedOf = async (...files: NewFile[]) => {
+    const asked = files.map(({ hash }) => ({ hash }));
+    return (await read<CheckedFiles>(await device.post('/api/files/check', { files: asked })))
+      .erased;
+  };
+
+  test('is something else than what the library never had, or has again', async () => {
+    const { id, jpg, raw } = await createPhoto();
+    const { file: never } = await createFile({ name: 'B.JPG' });
+    expect(await erasedOf(jpg.file, never)).toEqual([]);
+    await update({ id, trashed: true });
+    expect(await erasedOf(jpg.file)).toEqual([]);
+    // Until all of it is gone, it may still stop.
+    await begin(id);
+    expect(await erasedOf(jpg.file)).toEqual([]);
+    await read(await goOn());
+    expect((await erasedOf(jpg.file, never, raw.file)).toSorted()).toEqual(
+      [jpg.file.hash, raw.file.hash].toSorted(),
+    );
+    const next = again(jpg.file);
+    await device.add([next]);
+    expect(await erasedOf(jpg.file, raw.file)).toEqual([raw.file.hash]);
+    await update({ id: next.photoId, trashed: true });
+    await erase(next.photoId);
+    expect(await erasedOf(jpg.file)).toEqual([jpg.file.hash]);
+  });
+});
+
+describe('a file whose photo the device knows already', () => {
+  test('goes away with it, unless someone has chosen it again', async () => {
+    const { id, jpg } = await createPhoto();
+    await update({ id, trashed: true });
+    const { file: other } = await createFile({ name: 'IMG_1.ORF', kind: 'raw' });
+    const announceOther = async (more: Partial<NewFile>) =>
+      (await read<AddedFiles>(await announce({ ...other, belongsTo: id, ...more }))).files[0];
+    await begin(id);
+    for (const _ of ['while it is erased', 'after that']) {
+      expect(await announceOther({})).toMatchObject({ erased: true, stored: false });
+      expect(await listed()).toEqual([]);
+      await read(await goOn());
+    }
+    expect(await announceOther({ orNew: true })).toMatchObject({ photoId: other.photoId });
+    // The same content as well.
+    const same = { ...again(jpg.file), belongsTo: id };
+    expect((await read<AddedFiles>(await announce(same))).files[0]).toMatchObject({ erased: true });
+    const chosen = (await read<AddedFiles>(await announce({ ...same, orNew: true }))).files[0];
+    expect(chosen).toMatchObject({ stored: false, photoId: other.photoId });
+    expect(chosen?.erased).toBeUndefined();
+  });
+});
+
 describe('a device that still uploads it', () => {
   const isErased = async (response: Response) => {
     expect(response.status).toBe(410);
@@ -547,6 +602,87 @@ describe('a device that still uploads it', () => {
       await read(await goOn());
       expect(await objects()).toEqual([]);
     }
+  });
+
+  /** The photo is gone and someone imports the same file again, while an old upload of it still runs. */
+  const replaceDuring = (file: NewFile, isBefore: boolean) => {
+    const next = again(file);
+    around.put = async (put) => {
+      around = {};
+      if (isBefore) await put();
+      await erase(file.photoId);
+      await read(await announce(next));
+      // The request may also stop after this, without its answer.
+      if (!isBefore) await put();
+    };
+    return next;
+  };
+
+  test('an old upload says nothing about a new photo with the same file', async () => {
+    const large = createContent(PART_SIZE + 5);
+    const files = [
+      await createFile({ name: 'A.JPG' }),
+      await createFile({ name: 'A.DNG', kind: 'raw', capturedAt: EVENING + 60_000 }, large),
+    ];
+    for (const { file, content } of files) {
+      for (const isBefore of [true, false]) {
+        const old = again(file);
+        await device.add([old]);
+        const id = crypto.randomUUID();
+        if (content === large) {
+          await device.start(id, file.hash);
+          for (const number of [1, 2]) await read(await device.sendPart(id, number, large));
+        }
+        await update({ id: old.photoId, trashed: true });
+        const next = replaceDuring(old, isBefore);
+        const path = `/api/files/${file.hash}?photo=${old.photoId}`;
+        const response =
+          content === large ? await device.complete(id) : await device.send('PUT', path, content);
+        // It has to ask again what becomes of its file.
+        expect(await codeOf(response)).toBe('FILE_UNKNOWN');
+        expect((await device.photo(next.photoId)).files).toMatchObject([{ stored: false }]);
+        // What may belong to the new photo by now stays.
+        expect(await objects()).toEqual(isBefore ? [] : [`originals/${file.hash}`]);
+        await device.upload(file.hash, content);
+        expect(await download(file.hash)).toBe(file.hash);
+        expect((await device.photo(next.photoId)).files).toMatchObject([{ stored: true }]);
+        await update({ id: next.photoId, trashed: true });
+        await erase(next.photoId);
+      }
+    }
+  });
+
+  test('one that stops before it has cleaned up is found a day later', async () => {
+    vi.useFakeTimers({ now: EVENING, toFake: ['Date'] });
+    const { file, content } = await createFile();
+    await device.add([file]);
+    await update({ id: file.photoId, trashed: true });
+    const arrived = Promise.withResolvers<undefined>();
+    const removed = Promise.withResolvers<undefined>();
+    around.put = async (put) => {
+      arrived.resolve(undefined);
+      await removed.promise;
+      return put();
+    };
+    around.batch = async (batch, sql) => {
+      const result = await batch();
+      if (/SET stored_at/.test(sql)) throw new Error('stopped');
+      return result;
+    };
+    const sent = device.sendFile(file.hash, content);
+    await arrived.promise;
+    await begin(file.photoId);
+    around.remove = async (remove) => {
+      await remove();
+      removed.resolve(undefined);
+      await sent;
+    };
+    expect(await read(await goOn())).toEqual({ erased: 1, left: 0 });
+    around = {};
+    expect(await objects()).toHaveLength(1);
+    vi.setSystemTime(EVENING + 24 * 3_600_000);
+    await read(await goOn());
+    await nothingLeft();
   });
 
   test('a large one that is put together in the middle does not stay either', async () => {

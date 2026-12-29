@@ -269,17 +269,20 @@ describe('importing it again', () => {
     expect(await check(nameOf(file), nameOf(raw), nameOf(another))).toMatchObject({
       files: ['stored', 'new', 'new'],
       trashed: [null, null, null],
+      erased: [],
     });
     await update({ id, trashed: true });
     expect(await check(nameOf(file), nameOf(raw), nameOf(another))).toEqual({
       files: ['stored', 'new', 'new'],
       photos: [null, null, null],
       trashed: [id, id, null],
+      erased: [],
     });
     expect(await check(withHash(file), withHash(raw), withHash(another))).toEqual({
       files: ['stored', 'new', 'new'],
       photos: [id, null, null],
       trashed: [id, id, null],
+      erased: [],
     });
   });
 
@@ -294,6 +297,7 @@ describe('importing it again', () => {
       files: ['waiting', 'new', 'new'],
       photos: [null, null, again.id],
       trashed: [null, null, null],
+      erased: [],
     });
     const [added] = await announce({ ...raw, giveBack: true });
     expect(added?.photoId).toBe(again.id);
@@ -322,6 +326,39 @@ describe('importing it again', () => {
     expect(added?.trashed).toBeUndefined();
     expect(await listed()).toEqual([raw.photoId]);
     expect(await months()).toEqual([[202612, 1]]);
+  });
+
+  test('another file joins it there when the device knows that they belong together', async () => {
+    const { file: jpg } = await createFile({ name: 'IMG_7.JPG' });
+    const { file: raw, content } = await createFile({ name: 'IMG_7.DNG', kind: 'raw' });
+    await device.add([jpg]);
+    await update({ id: jpg.photoId, trashed: true });
+    const { change } = await device.first();
+    const [added] = await device.add([{ ...raw, belongsTo: jpg.photoId }]);
+    expect(added).toMatchObject({ photoId: jpg.photoId, trashed: true, stored: false });
+    expect(await device.list()).toEqual([]);
+    expect((await device.first()).months).toEqual([]);
+    expect((await device.changes(change)).photos).toEqual([[jpg.photoId]]);
+    await device.upload(raw.hash, content);
+    await update({ id: jpg.photoId, trashed: false });
+    expect((await device.photo(jpg.photoId)).files.map(({ name }) => name).toSorted()).toEqual([
+      'IMG_7.DNG',
+      'IMG_7.JPG',
+    ]);
+    expect((await device.first()).months).toEqual([[202612, 1]]);
+    // Outside of the trash, and for a photo that nobody knows, the same rules hold as always.
+    const { file: tif } = await createFile({ name: 'OTHER.TIF', kind: 'tiff' });
+    const { file: png } = await createFile({ name: 'OTHER.PNG', kind: 'other' });
+    const unknown = crypto.randomUUID();
+    const others = await device.add([
+      { ...tif, belongsTo: jpg.photoId },
+      { ...png, belongsTo: unknown },
+    ]);
+    expect(others.map(({ photoId }) => photoId)).toEqual([tif.photoId, tif.photoId]);
+    for (const wrong of [{ belongsTo: 'x' }, { orNew: 1 }]) {
+      const body = { importId: unknown, files: [{ ...png, ...wrong }] };
+      expect(await codeOf(await device.post('/api/files', body))).toBe('REQUEST_INVALID');
+    }
   });
 
   test('chosen, the same file brings it back with its marks', async () => {

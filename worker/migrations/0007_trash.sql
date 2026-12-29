@@ -1,4 +1,4 @@
--- The trash. Only new columns with a constant default, a new table, and indexes
+-- The trash. Only new columns with a constant default, new tables, and indexes
 -- of what is in the trash, so none of the photos that are there is written.
 --
 -- A photo has at most one of these states, in this order:
@@ -27,4 +27,12 @@ CREATE TABLE strays (
   -- 1: a request is deleting it from R2. Until the row is gone, no photo may
   -- get this file, or its new original would be deleted.
   leaving INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+-- What photos had when they were deleted for good, also when another one has it
+-- again. So a device can tell a file that someone has deleted from one that the
+-- library has never had or has lost. Goes back together with the rest when
+-- someone puts back an older copy of the database.
+CREATE TABLE erased_files (
+  hash TEXT PRIMARY KEY
 ) WITHOUT ROWID;

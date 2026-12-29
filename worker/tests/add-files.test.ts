@@ -353,6 +353,7 @@ test('a check by hash says which photo the file belongs to', async () => {
     // Without a time, only an import can tell.
     photos: [id, id, null, null],
     trashed: [null, null, null, null],
+    erased: [],
   });
   // Nothing is written.
   expect(await device.list()).toHaveLength(1);

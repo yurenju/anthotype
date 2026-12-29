@@ -25,6 +25,10 @@ const BY_SHOT = `
     AND photos.taken_at BETWEEN asked.value ->> 'second' AND (asked.value ->> 'second') + 999
   WHERE photos.taken_by_camera = 1 AND photos.erase_at IS NULL
   GROUP BY at`;
+const ERASED = `
+  SELECT DISTINCT erased_files.hash
+  FROM json_each(?) AS asked CROSS JOIN erased_files ON erased_files.hash = asked.value ->> 'hash'
+  WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.hash = erased_files.hash)`;
 
 interface Answer {
   at: number;
@@ -50,10 +54,11 @@ export async function checkFiles(DB: D1Database, files: FileToCheck[]): Promise<
   const states = files.map((): FileState => 'new');
   const photos = files.map((): string | null => null);
   const trashed = files.map((): string | null => null);
-  const [byShot, byHash, byName] = await DB.batch([
+  const [byShot, byHash, byName, gone] = await DB.batch([
     DB.prepare(BY_SHOT).bind(JSON.stringify(shots)),
     DB.prepare(BY_HASH).bind(JSON.stringify(hashes)),
     DB.prepare(BY_NAME).bind(JSON.stringify(names)),
+    DB.prepare(ERASED).bind(JSON.stringify(hashes)),
   ]);
   const shotRows = (byShot?.results ?? []) as { at: number; photo: string; kept: string | null }[];
   for (const { at, photo, kept } of shotRows) {
@@ -70,5 +75,6 @@ export async function checkFiles(DB: D1Database, files: FileToCheck[]): Promise<
     states[at] = stored ? 'stored' : 'waiting';
     trashed[at] = isTrashed ? photo : null;
   }
-  return { files: states, photos, trashed };
+  const erased = ((gone?.results ?? []) as { hash: string }[]).map(({ hash }) => hash);
+  return { files: states, photos, trashed, erased };
 }

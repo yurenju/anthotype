@@ -14,7 +14,11 @@ import {
 } from './sql.ts';
 import { toThousandths } from './validate.ts';
 
-/** Each one asks up to 11 queries, and the free plan allows 50 per request. */
+/**
+ * The free plan allows 50 queries per request. The login asks up to 2, and each
+ * attempt 12: 5 to read and 7 to write. `tryEraseSome` asks up to 16 instead of
+ * the last 7, so after the third attempt there is no room for it anymore.
+ */
 const MAX_ATTEMPTS = 4;
 
 /** A photo while the rules are applied. */
@@ -73,6 +77,8 @@ const CANDIDATES = `
   SELECT id FROM photos
     WHERE id IN (SELECT photo_id FROM files WHERE hash IN (SELECT value FROM json_each(?1)))
   UNION
+  SELECT value FROM json_each(?4)
+  UNION
   SELECT photo_id FROM imports
     WHERE import_id = ?2 AND shot IN (SELECT value ->> 'shot' FROM json_each(?3))
   UNION
@@ -90,6 +96,7 @@ async function read(DB: D1Database, { importId, files }: AddFiles) {
       second: capturedAt === null ? null : startOfSecond(capturedAt),
     }))
     .filter(({ shot }) => shot);
+  const belongsTo = files.flatMap((file) => file.belongsTo ?? []);
   const [library, known, taken, photos, leaving] = await DB.batch([
     DB.prepare('SELECT last_change FROM library'),
     DB.prepare(
@@ -102,7 +109,7 @@ async function read(DB: D1Database, { importId, files }: AddFiles) {
     DB.prepare(
       `SELECT id, deleted OR erase_at IS NOT NULL AS erased FROM photos
        WHERE id IN (SELECT value FROM json_each(?))`,
-    ).bind(list(files.map(({ photoId }) => photoId))),
+    ).bind(list([...files.map(({ photoId }) => photoId), ...belongsTo])),
     DB.prepare(
       `SELECT id, name, shot, taken_at, taken_by_camera, utc_offset, displayable, waiting, ratio,
               thumbnail, preview, trashed_at IS NOT NULL AS trashed,
@@ -112,7 +119,7 @@ async function read(DB: D1Database, { importId, files }: AddFiles) {
                       AND photo_id = photos.id) AS imported
        FROM photos WHERE id IN (${CANDIDATES}) AND deleted = 0 AND erase_at IS NULL
        ORDER BY id`,
-    ).bind(hashes, importId, JSON.stringify(shots)),
+    ).bind(hashes, importId, JSON.stringify(shots), list(belongsTo)),
     DB.prepare(
       'SELECT hash FROM strays WHERE leaving AND hash IN (SELECT value FROM json_each(?))',
     ).bind(hashes),
@@ -155,15 +162,22 @@ function toDrafts({ photos, known }: Awaited<ReturnType<typeof read>>): Draft[] 
   }));
 }
 
+/**
+ * The hashes of files whose photo is gone, as far as the device knew it. For
+ * good means that no device brings it back that had only not heard of it.
+ */
+function erasedOf({ files }: AddFiles, taken: Awaited<ReturnType<typeof read>>['taken']) {
+  const ids = new Set(taken.filter(({ erased }) => erased).map(({ id }) => id));
+  const isErased = ({ photoId, belongsTo, orNew }: NewFile) =>
+    ids.has(photoId) || (belongsTo !== undefined && !orNew && ids.has(belongsTo));
+  return new Set(files.filter(isErased).map(({ hash }) => hash));
+}
+
 /** Applies the rules in memory. Nothing is written yet. */
 function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
   const drafts = toDrafts(state);
   const usedIds = new Set(state.taken.map(({ id }) => id));
-  const erasedIds = new Set(state.taken.filter(({ erased }) => erased).map(({ id }) => id));
-  // For good means that no device brings it back that had only not heard of it.
-  const erased = new Set(
-    request.files.filter(({ photoId }) => erasedIds.has(photoId)).map(({ hash }) => hash),
-  );
+  const erased = erasedOf(request, state.taken);
   const answers = new Map<string, AddedFile>();
   for (const { hash, photo_id, stored, thumbnail, preview } of state.known) {
     answers.set(hash, {
@@ -207,8 +221,10 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
       continue;
     }
     const ratio = file.ratio === null ? null : toThousandths(file.ratio);
-    // Nobody has said that a photo in the trash should come back for this.
+    // Nobody has said that a photo in the trash should come back for this. Only
+    // when the device had met it before, the file follows it there.
     let photo =
+      drafts.find(({ id, trashed }) => trashed && id === file.belongsTo) ??
       findPhoto(
         file,
         drafts.filter(({ trashed }) => !trashed),
@@ -350,10 +366,10 @@ export async function tryAddFiles(env: Env, request: AddFiles): Promise<Result<A
     const state = await read(DB, request);
     const leaving = new Set(state.leaving);
     for (const { hash, erasing } of state.known) if (erasing) leaving.add(hash);
-    const erased = new Set(state.taken.filter(({ erased }) => erased).map(({ id }) => id));
-    if (request.files.some(({ hash, photoId }) => leaving.has(hash) && !erased.has(photoId))) {
+    const erased = erasedOf(request, state.taken);
+    if (request.files.some(({ hash }) => leaving.has(hash) && !erased.has(hash))) {
       // Whoever has begun with that may be gone, and this device waits for it.
-      const done = await tryEraseSome(env);
+      const done = attempt < MAX_ATTEMPTS - 1 ? await tryEraseSome(env) : ok(null);
       return done.ok
         ? failure('DATABASE_BUSY', 'The same file is being deleted. Send it again.')
         : done;

@@ -109,6 +109,12 @@ export interface CheckedFiles {
    * not have yet is `new` and has null in `photos`.
    */
   trashed: (string | null)[];
+  /**
+   * The hashes among them that belonged to a photo that someone has deleted for
+   * good, and to none since then. The library may also lack a file for another
+   * reason, such as an older copy of the database. Then it is not in here.
+   */
+  erased: string[];
 }
 
 // -- Adding files --
@@ -143,6 +149,17 @@ export interface NewFile {
   details: FileDetails;
   /** Someone has chosen it, knowing that its photo is in the trash: take it out. */
   giveBack?: boolean;
+  /**
+   * The photo that this file belongs to, as far as the device knows. In the
+   * trash, the file joins it there. If someone has deleted it for good, the
+   * answer is `erased`. Otherwise it changes nothing.
+   */
+  belongsTo?: string;
+  /**
+   * Someone has chosen the file after the device had met `belongsTo`. If that
+   * one was deleted for good, the file becomes a new photo.
+   */
+  orNew?: boolean;
 }
 
 /** `POST /api/files` */
@@ -171,8 +188,9 @@ export interface AddedFile {
   /** The photo is in the trash and stays there. Its original is still wanted. */
   trashed?: true;
   /**
-   * The photo with the id that was sent has been erased. This device had
-   * announced it before. Nothing was added: forget the file.
+   * The photo that this device knew the file by has been erased: the one with
+   * `photoId`, which it had announced before, or `belongsTo`. Nothing was
+   * added: forget the file.
    */
   erased?: true;
 }

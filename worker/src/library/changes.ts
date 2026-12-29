@@ -163,7 +163,9 @@ export async function tryListChangesAs(
   }
   const { photos, amount, last } = (changes as D1Result<Batch & { last: number | null }>)
     .results[0] as Batch & { last: number | null };
-  return ok(
-    `{"library":"${library_id}","photos":${photos},"change":${last ?? after},"more":${amount === limit}}`,
-  );
+  const more = amount === limit;
+  // Some numbers belong to no photo. At the end, all lists say the same one, so
+  // that whoever follows two of them knows that they fit together.
+  const change = more ? last : last_change;
+  return ok(`{"library":"${library_id}","photos":${photos},"change":${change},"more":${more}}`);
 }
