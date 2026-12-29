@@ -640,15 +640,28 @@ test(
     if (hasTouch) {
       expect(actions.y + actions.height).toBe(size.height);
       expect(actions.y).toBeGreaterThanOrEqual(stage.y + stage.height);
-      for (const name of ['資訊', '原檔', '收起面板']) {
+      // The smallest phone.
+      await page.setViewportSize({ width: 360, height: 640 });
+      for (const name of ['修圖', '資訊', '相簿', '原檔', '刪除', '收起面板']) {
         const box = await button(page, name).boundingBox();
         expect(Math.min(box?.width ?? 0, box?.height ?? 0), name).toBeGreaterThanOrEqual(44);
+        expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(360);
       }
     } else {
       expect(actions.x + actions.width).toBe(size.width);
       expect(actions.x).toBeGreaterThan(stage.x + stage.width);
       expect(actions.height).toBeGreaterThan(actions.width);
     }
+
+    // The albums and the pictures of the two files leave room for each other.
+    await button(page, '相簿').click();
+    await expect(facts).toBeHidden();
+    const albums = await panel(page, '相簿').boundingBox();
+    const pictures = await one(page).getByRole('group', { name: '檔案' }).boundingBox();
+    if (!albums || !pictures) throw new Error('nothing there');
+    if (hasTouch) expect(pictures.y + pictures.height).toBeLessThanOrEqual(albums.y);
+    else expect(pictures.x + pictures.width).toBeLessThanOrEqual(albums.x);
+    await panel(page, '相簿').getByRole('button', { name: '放進新相簿' }).click({ trial: true });
 
     // It follows the photo. One that waits says so.
     await page.goto(`./#photo=${photos[0]?.id}`);

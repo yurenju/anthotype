@@ -28,7 +28,7 @@ const ADD = '/add';
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is open next to the photo. `edit` takes the whole screen. */
-export type Panel = 'info' | 'original' | 'edit';
+export type Panel = 'info' | 'albums' | 'original' | 'edit';
 interface Address {
   /** The id of the open photo. */
   photo: string | null;

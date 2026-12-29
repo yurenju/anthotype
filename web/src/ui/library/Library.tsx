@@ -31,7 +31,8 @@ import { eraseQuestion } from '../../library/erase-question.ts';
 import { isFiltering } from '../../library/filter.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
-import { deletes, isTyping, marking } from '../../library/marks.ts';
+import { isTyping, marking } from '../../library/marks.ts';
+import { deletes } from '../../library/photo-keys.ts';
 import { markWithKey, moveSelected, selection, useSelection } from '../../library/selecting.ts';
 import { shown, useShown } from '../../library/showing.ts';
 import { useStore } from '../../store.ts';
@@ -47,7 +48,7 @@ import { AlbumsPage } from './AlbumsPage.tsx';
 import { FilterBar } from './FilterBar.tsx';
 import { FilterButton } from './FilterButton.tsx';
 import { MarkHint } from './MarkHint.tsx';
-import { OnePhoto, TrashActions } from './OnePhoto.tsx';
+import { OnePhoto, PhotoAlbumPanel, TrashActions } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import {
   AddingFoot,
@@ -138,6 +139,7 @@ export function Library() {
     ];
     void library.afterFirstScreen.then(() => parts.forEach((part) => void part.load()));
     void library.afterFirstScreen.then(TrashActions.load);
+    void library.afterFirstScreen.then(PhotoAlbumPanel.load);
   }, []);
 
   useEffect(() => {
@@ -217,6 +219,16 @@ export function Library() {
     const buttons = [...(top.current?.querySelectorAll('button') ?? [])];
     buttons.at(before === 'trash' ? -1 : 0)?.focus();
   }, [place]);
+
+  // The grid gives the focus to the photo that was open. An album that has just
+  // lost its last one has no grid.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && open === null && document.activeElement === document.body) {
+      top.current?.querySelector('button')?.focus();
+    }
+    wasOpen.current = open !== null;
+  }, [open]);
 
   const filterPlace = useRef<HTMLSpanElement>(null);
   const clearFilter = useCallback(() => {

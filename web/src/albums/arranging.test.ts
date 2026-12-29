@@ -10,18 +10,20 @@ let albums: Map<string, Album & { deleted?: boolean }>;
 let recent: string[];
 let writes: number;
 let left: string[];
+let backAt: string[];
 let marking: Marking;
 let arranging: Arranging;
 beforeEach(() => {
   albums = new Map([['trip', { id: 'trip', name: '花蓮', photos: new Set(['a']), cover: null }]]);
   left = [];
+  backAt = [];
   recent = [];
   writes = 0;
   marking = new Marking({
     clock: new FakeClock(0),
     marksOf: (ids) => new Map(ids.map((id) => [id, { flag: 0, stars: 0, trashed: false }])),
     outbox: { set: () => {}, idOf: (id) => id },
-    goTo: () => assert.fail('nobody has marked this photo'),
+    goTo: (id) => backAt.push(id),
   });
   arranging = new Arranging({
     albumOf: (id) => albums.get(id),
@@ -104,6 +106,24 @@ test('one step is taken back at a time, whether it was a mark or an album', () =
   marking.forget(['a', 'b']);
   assert.equal(marking.undo(), true);
   assert.deepEqual(photosOf('trip'), ['a', 'b']);
+});
+
+test('taking back what was done with one photo leads back to it, and not to one of many', () => {
+  const steps = [
+    () => arranging.takeOut('trip', ['a']),
+    () => arranging.setCover('trip', 'a'),
+    () => arranging.create('台東', ['a']),
+    // They were chosen in the grid, although only one of them has moved.
+    () => arranging.put('trip', ['a', 'b']),
+    () => arranging.rename('trip', '台東'),
+  ];
+  const places = steps.map((step) => {
+    backAt = [];
+    step();
+    marking.undo();
+    return backAt;
+  });
+  assert.deepEqual(places, [['a'], ['a'], ['a'], [], []]);
 });
 
 test('an album without photos can be made first, and taking it back leaves it', () => {

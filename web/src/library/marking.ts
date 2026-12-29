@@ -116,14 +116,17 @@ export class Marking {
     this.#say({ text: text + amount, canUndo: true }, HINT_MS);
   }
 
+  /** Many belong to the grid, and not to the photo that is open by now. */
+  #goBackTo([id, ...others]: readonly string[]): void {
+    const { outbox, goTo } = this.#around;
+    if (id && others.length === 0) goTo(outbox.idOf(id));
+  }
+
   #stepBack(ids: readonly string[], before: ReadonlyMap<string, Marks>): Step {
     return {
       undo: () => {
-        const { outbox, goTo } = this.#around;
-        outbox.set(before);
-        const [id] = ids;
-        // Many belong to the grid, and not to the photo that is open by now.
-        if (id && ids.length === 1) goTo(outbox.idOf(id));
+        this.#around.outbox.set(before);
+        this.#goBackTo(ids);
       },
       without: (erased) => {
         const left = new Map([...before].filter(([id]) => !erased.has(id)));
@@ -132,9 +135,15 @@ export class Marking {
     };
   }
 
-  /** Something else was done. */
-  did = (text: string, undo: () => void): void => {
-    const step: Step = { undo, without: () => step };
+  /** Something else was done, perhaps with photos. */
+  did = (text: string, undo: () => void, ids: readonly string[] = []): void => {
+    const step: Step = {
+      undo: () => {
+        undo();
+        this.#goBackTo(ids);
+      },
+      without: () => step,
+    };
     this.#last = step;
     this.#say({ text, canUndo: true }, HINT_MS);
   };

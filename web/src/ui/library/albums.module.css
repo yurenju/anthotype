@@ -158,6 +158,7 @@
 }
 
 .choices {
+  min-height: min(320px, 42vh, var(--rows) * 52px);
   max-height: min(320px, 42vh);
   margin: 4px 0 0;
   padding: 0;
