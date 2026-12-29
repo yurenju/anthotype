@@ -9,7 +9,8 @@
 // The same goes for a selection, whose photos have to stay where they are.
 //
 // In the trash, these are the photos of the trash, and all of them. In an album,
-// these are its photos, and it has a filter of its own.
+// these are its photos, and it has a filter of its own. Whoever chooses photos
+// for an album sees all of them.
 import { Store } from '../store.ts';
 import { isFiltering, matches, NO_FILTER, type PhotoFilter, readFilter } from './filter.ts';
 import type { Months } from './layout.ts';
@@ -47,6 +48,7 @@ export interface ShownSurroundings {
     isSelecting: boolean;
     isInTrash: boolean;
     album: string | null;
+    addingTo: string | null;
   }>;
   /** For the next time this page is loaded. */
   storage: { get(): string | null; set(text: string): void };
@@ -139,7 +141,7 @@ export class ShownPhotos {
   }
 
   readonly #update = (): void => {
-    const { photo: open, isSelecting, isInTrash, album } = this.#around.address.get();
+    const { photo: open, isSelecting, isInTrash, album, addingTo } = this.#around.address.get();
     if (album !== this.#album) {
       this.#album = album;
       this.#albumFilter = NO_FILTER;
@@ -147,7 +149,8 @@ export class ShownPhotos {
       this.#inAlbum = null;
     }
     const { list: all, missing: months, isComplete } = this.#source;
-    const filter = isInTrash ? NO_FILTER : album === null ? this.#filter : this.#albumFilter;
+    const isWhole = isInTrash || addingTo !== null;
+    const filter = isWhole ? NO_FILTER : album === null ? this.#filter : this.#albumFilter;
     const isFiltered = isFiltering(filter);
     const missing = isFiltered ? NO_MONTHS : months;
     const [now, made] = [this.state, this.#made];

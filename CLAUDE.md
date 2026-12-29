@@ -51,7 +51,7 @@
 - `web/src/device`：存在裝置上的照片和步驟，圖庫和修圖頁共用，`kept.ts` 決定哪些原檔可以清掉，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
 - `web/src/sync`：把步驟送到雲端、接別台的步驟，做法見 `docs/tech-stack.md` 的「步驟的同步」。API 的格式和合併規則在 `shared/edits.ts`。
 - `web/src/outbox`：把旗標、星等、刪除和救回送到雲端，還沒送到之前蓋在清單上，做法見 `docs/tech-stack.md` 的「標記的同步」。
-- `web/src/albums`：相簿的清單、封面和張數、放進和移出，用 `web/src/outbox` 送到雲端，做法見 `docs/tech-stack.md` 的「相簿」。格式在 `shared/albums.ts`。
+- `web/src/albums`：相簿的清單、封面和張數、搜尋，還有建立、改名稱、刪除、放進和移出，用 `web/src/outbox` 送到雲端，做法見 `docs/tech-stack.md` 的「相簿」。格式在 `shared/albums.ts`。
 - `web/src/diagnostics`：診斷紀錄，記下做過的事並送到 Worker 的 log，做法見 `docs/tech-stack.md` 的「診斷紀錄」。格式在 `shared/diagnostics.ts`，查詢在 `scripts/diagnostics.ts`。`web/src/diagnostics.ts` 是「複製診斷資訊」的內容。
 - `web/src/offline`：service worker、檢查和更新版本、強制重設、安裝，圖庫和 GitHub Pages 的修圖頁共用，做法見 `docs/tech-stack.md` 的「離線和換新版」。檔案清單由 `web/offline-build.ts` 產生。
 - `web/edit-page.html`：不經過圖庫的修圖頁，在 GitHub Pages 是首頁（`pnpm build:pages`），有圖庫時只給測試用。`src/start-editor.ts` 是和圖庫共用的啟動步驟，`src/editor.ts` 管狀態和引擎，`src/export.ts` 管匯出的流程，`src/ui` 是 React 元件和手勢，`src/testing` 是單元測試用的假引擎、假手指和假時鐘。`folder-test.html` 是另外的測試頁，不用 React。

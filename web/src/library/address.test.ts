@@ -10,6 +10,7 @@ import {
   openAll,
   openPhoto,
   openTrash,
+  startAdding,
   startSelecting,
   stopSelecting,
   switchPhoto,
@@ -219,4 +220,67 @@ test('the trash leads back to where it was opened, and other addresses to the al
     visit(hash);
     assert.equal(place(), 'albums');
   }
+});
+
+/** The album that gets more photos, whether someone selects, and what the address says. */
+const adding = () => {
+  const { addingTo, isSelecting } = address.get();
+  return [place(), addingTo, isSelecting];
+};
+const ADD = `#album=${B}/add`;
+
+test('adding photos to an album is a step over it, and every way out leads back there', async () => {
+  const history = visit();
+  // Only an open album can get some.
+  startAdding();
+  assert.deepEqual(adding(), ['albums', null, false]);
+  openAlbum(B);
+  for (const goBack of [stopSelecting, () => history.go(-1)]) {
+    startAdding();
+    startAdding();
+    // They are chosen from all photos.
+    assert.deepEqual(adding(), ['all', B, true]);
+    assert.deepEqual([history.at, history.location.hash], [2, ADD]);
+    assert.equal(startSelecting(), false);
+    goBack();
+    if (goBack === stopSelecting) {
+      // What is done next is already about the album. Pressing it twice does no harm.
+      assert.deepEqual(adding(), [B, null, false]);
+      stopSelecting();
+    }
+    await settle();
+    assert.deepEqual(adding(), [B, null, false]);
+    assert.deepEqual([history.at, history.location.hash], [1, `#album=${B}`]);
+  }
+  closePlace();
+  await settle();
+  assert.equal(place(), 'albums');
+});
+
+test('after a reload someone still adds photos to the same album', async () => {
+  const history = visit(`#album=${B}`);
+  startAdding();
+  address.set({ isSelecting: false, addingTo: null });
+  history.dispatchEvent(new Event('popstate'));
+  assert.deepEqual(adding(), ['all', B, true]);
+  stopSelecting();
+  await settle();
+  assert.deepEqual([adding(), history.at], [[B, null, false], 0]);
+
+  // Opened with that address, there is no album behind it.
+  const other = visit(ADD);
+  assert.deepEqual(adding(), ['all', B, true]);
+  stopSelecting();
+  await settle();
+  assert.deepEqual([adding(), other.at], [[B, null, false], 0]);
+  assert.equal(other.location.hash, `#album=${B}`);
+});
+
+test('leaving an album takes effect at once, so nothing says that it is gone', async () => {
+  visit();
+  openAlbum(B);
+  closePlace();
+  assert.equal(place(), 'albums');
+  await settle();
+  assert.equal(place(), 'albums');
 });

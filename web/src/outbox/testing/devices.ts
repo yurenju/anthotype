@@ -88,7 +88,7 @@ export class MarkedCloud extends FakeCloud {
       const albums = [...this.albums].filter(([, album]) => isNew(album));
       const changes: AlbumChanges = {
         ...{ library: this.libraryId, change: this.change, more: false },
-        albums: albums.map(([id, { name, deleted }]) => [id, name, deleted ? 1 : 0]),
+        albums: albums.map(([id, { name, deleted, cover }]) => [id, name, deleted ? 1 : 0, cover]),
         photos: [...this.albumPhotos.values()].filter(isNew).map(({ entry }) => entry),
       };
       return Response.json(changes);
@@ -200,7 +200,8 @@ export class MarkedCloud extends FakeCloud {
     const update = JSON.parse(body as string) as UpdateAlbums;
     this.albumUpdates.push(update);
     for (const { id, ...fields } of update.albums) {
-      const now = this.albums.get(id) ?? (fields.name && { name: fields.name, deleted: false });
+      const added = fields.name && { name: fields.name, deleted: false, cover: null };
+      const now = this.albums.get(id) ?? added;
       if (now) this.albums.set(id, { ...now, ...fields, change: ++this.change });
     }
     const unknown: UpdatedAlbums['unknown'] = [];

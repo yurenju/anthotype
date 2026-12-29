@@ -1,5 +1,8 @@
 import { Flag, FlagOff, Images, Star, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { putChosen } from '../../albums/here.ts';
+import { useAlbums } from '../../albums/this-page.ts';
+import { useAddingTo } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { moveSelected, pressMark, selection, useSelection } from '../../library/selecting.ts';
 import { useShown } from '../../library/showing.ts';
@@ -7,6 +10,7 @@ import { ICON } from '../icon.ts';
 import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import barStyles from '../TopBar.module.css';
+import libraryStyles from './library.module.css';
 import styles from './selecting.module.css';
 
 /** `Library` loads it early, because without a network it would be too late. */
@@ -23,25 +27,38 @@ function useMissingNote(): string | null {
   return isComplete ? null : `清單還沒下載完，目前 ${describeAmount(photos)}`;
 }
 
+/** Where the photos go, while someone chooses them for an album. Null otherwise. */
+function useAddingNote(): string | null {
+  const id = useAddingTo();
+  const album = useAlbums(({ albums }) => (id === null ? undefined : albums.get(id)));
+  const isKnown = useAlbums((state) => state.isComplete);
+  if (id === null) return null;
+  // Another device may have deleted it.
+  return album ? `放進「${album.name}」` : isKnown ? '這本相簿已經不在了' : '放進相簿';
+}
+
 /** Instead of the usual bar, while someone selects photos. */
 export function SelectionBar() {
   const amount = useSelection((state) => state.amount);
   const isAll = useShown(({ list }) => list?.length === amount);
-  const note = useMissingNote();
+  const notes = [useAddingNote(), useMissingNote()].filter((note) => note !== null);
+  const cancel = useAddingTo() === null ? '取消選取' : '取消加照片';
   return (
     <header className={barStyles.bar}>
       <button
         type="button"
         className={barStyles.icon}
-        aria-label="取消選取"
-        title="取消選取"
+        aria-label={cancel}
+        title={cancel}
         onClick={selection.stop}
       >
         <X {...ICON} />
       </button>
       <h1 className={styles.title}>
         {describe(amount)}
-        {note && <small>{note}</small>}
+        {notes.map((note) => (
+          <small key={note}>{note}</small>
+        ))}
       </h1>
       <button type="button" className={styles.all} onClick={selection.pickAll}>
         {isAll ? '全部不選' : '全選'}
@@ -53,10 +70,10 @@ export function SelectionBar() {
 /** For screen readers. Always there, or they would not say what appears in it. */
 export function SelectionStatus() {
   const text = useSelection(({ mask, amount }) => mask && describe(amount));
-  const note = useMissingNote();
+  const notes = [useAddingNote(), useMissingNote()];
   return (
     <div role="status" className={styles.unseen}>
-      {text && [text, note].filter(Boolean).join('，')}
+      {text && [text, ...notes].filter(Boolean).join('，')}
     </div>
   );
 }
@@ -74,6 +91,25 @@ const ALBUMS = (
     相簿
   </>
 );
+
+/** Instead of the other one, while someone chooses photos for an album. */
+export function AddingFoot() {
+  const id = useAddingTo();
+  const isThere = useAlbums(({ albums }) => albums.has(id ?? ''));
+  const isNothing = useSelection((state) => state.amount === 0);
+  return (
+    <footer className={styles.foot} role="group" aria-label="選到的照片">
+      <button
+        type="button"
+        className={libraryStyles.primary}
+        disabled={isNothing || !isThere}
+        onClick={putChosen}
+      >
+        放進相簿
+      </button>
+    </footer>
+  );
+}
 
 /** What can be said about all of them. After that, nothing is selected anymore. */
 export function SelectionFoot() {

@@ -93,6 +93,72 @@
   }
 }
 
+/* Nothing matches. */
+.nothing {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 48px 0;
+  text-align: center;
+}
+
+.nothing h2,
+.nothing p {
+  max-width: 340px;
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.nothing h2 {
+  font-weight: 600;
+}
+
+.nothing p {
+  color: var(--color-text-muted);
+}
+
+/* The icon is part of the field. */
+.find {
+  position: relative;
+  display: block;
+}
+
+.find svg {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.find input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px 0 40px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--color-panel);
+  color: var(--color-text);
+  font: inherit;
+  user-select: text;
+}
+
+.page .find {
+  max-width: 400px;
+  margin-bottom: 16px;
+}
+
+/* In the panel, which has the same color as the field on the page. */
+.action + .find input {
+  background: var(--color-canvas);
+}
+
+/* A long name without a space. */
+.question {
+  overflow-wrap: anywhere;
+}
+
 /* Around the field and the buttons of a dialog. */
 .form {
   display: grid;

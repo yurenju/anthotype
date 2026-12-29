@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { PhotoRow } from '../../../shared/library.ts';
 import { PhotoList } from '../library/photo-list.ts';
 import type { Album } from './albums.ts';
-import { chooseAlbums, countIn, summarize } from './summary.ts';
+import { chooseAlbums, countIn, named, summarize } from './summary.ts';
 
 const idOf = (number: number) => `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
 /** Photo 1 is from day 1, and so on. */
@@ -11,7 +11,7 @@ const row = (number: number): PhotoRow => [idOf(number), number * 86_400_000, 15
 const list = PhotoList.empty.with([1, 2, 3, 4, 5, 6].map(row));
 const albumOf = (id: string, ...numbers: number[]): Album => ({
   ...{ id, name: id },
-  photos: new Set(numbers.map(idOf)),
+  ...{ photos: new Set(numbers.map(idOf)), cover: null },
 });
 const mapOf = (...albums: Album[]) => new Map(albums.map((album) => [album.id, album]));
 
@@ -23,6 +23,22 @@ test('an album has the amount, the cover and the days of the photos that are the
     ...{ first: 2 * 86_400_000, last: 5 * 86_400_000 },
   });
   assert.equal(summary?.cover?.id, idOf(5));
+});
+
+test('the chosen photo stands for the album while it is there, and otherwise the newest', () => {
+  const coverOf = (cover: number | null, ...numbers: number[]) => {
+    const album = { ...albumOf('trip', ...numbers), cover: cover === null ? null : idOf(cover) };
+    return Number(summarize(mapOf(album), list, true)[0]?.cover?.id.slice(0, 8));
+  };
+  assert.equal(coverOf(null, 2, 5, 3), 5);
+  assert.equal(coverOf(2, 2, 5, 3), 2);
+  // It was taken out, or is in the trash.
+  assert.equal(coverOf(2, 5, 3), 5);
+  assert.equal(coverOf(9, 9, 5, 3), 5);
+  // The dates and the order still come from all of them.
+  const old = { ...albumOf('old', 1, 6), cover: idOf(1) };
+  const [first] = summarize(mapOf(albumOf('b', 4), old), list, true);
+  assert.deepEqual([first?.id, first?.last], ['old', 6 * 86_400_000]);
 });
 
 test('the album with the newest photo comes first, and one without photos before all', () => {
@@ -76,4 +92,14 @@ test('first the albums that have the photos, then the last used ones, then the o
       ['oldest', false, 0],
     ],
   );
+});
+
+test('finds a part of the name, whatever its case or width', () => {
+  const all = ['2026 花蓮賞楓', 'Okinawa 2019', 'IKEA'].map((name) => ({ name }));
+  const find = (text: string) => named(all, text).map(({ name }) => name);
+  assert.deepEqual(find('花蓮'), ['2026 花蓮賞楓']);
+  assert.deepEqual(find('oKi'), ['Okinawa 2019']);
+  assert.deepEqual(find(' ２０ '), ['2026 花蓮賞楓', 'Okinawa 2019']);
+  assert.deepEqual(find('台東'), []);
+  assert.deepEqual(find('  '), ['2026 花蓮賞楓', 'Okinawa 2019', 'IKEA']);
 });

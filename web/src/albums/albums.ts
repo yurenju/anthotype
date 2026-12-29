@@ -16,6 +16,8 @@ export interface Album {
   name: string;
   /** Also those in the trash. */
   photos: ReadonlySet<string>;
+  /** The photo that someone has chosen, wherever it is now. See `summarize` for what stands for it. */
+  cover: string | null;
 }
 
 interface State {
@@ -172,23 +174,23 @@ export class Albums implements Companion, Overlaid<AlbumValues> {
 
   #merge(): void {
     const values = this.#ownValues(this.shownAt);
-    const names = new Map<string, Partial<AlbumFields>>();
+    const fields = new Map<string, Partial<AlbumFields>>();
     const next = new PhotosOfAlbums(this.#saved?.photos);
-    for (const [id, [, name, deleted]] of this.#saved?.names ?? []) {
-      names.set(id, { name, deleted: deleted === 1 });
+    for (const [id, [, name, deleted, cover = null]] of this.#saved?.names ?? []) {
+      fields.set(id, { name, deleted: deleted === 1, cover });
     }
     for (const [key, own] of values) {
       const id = albumOf(key);
       if (id !== null) {
-        names.set(id, { ...names.get(id), ...own });
+        fields.set(id, { ...fields.get(id), ...own });
         continue;
       }
       for (const [album, isIn] of Object.entries(own)) next.put(album, key, Boolean(isIn));
     }
     const albums = new Map<string, Album>();
-    for (const [id, { name, deleted }] of names) {
+    for (const [id, { name, deleted, cover = null }] of fields) {
       if (name === undefined || deleted) continue;
-      albums.set(id, { id, name, photos: next.photos.get(id) ?? NO_PHOTOS });
+      albums.set(id, { id, name, photos: next.photos.get(id) ?? NO_PHOTOS, cover });
     }
     this.store.set({ albums, isComplete: this.#saved !== null });
   }

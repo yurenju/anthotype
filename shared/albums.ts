@@ -8,8 +8,9 @@
 // - The device makes up the id of an album. So sending a request again never
 //   makes a second one, and names may repeat.
 // - Every request says what is going to be, and never "the other way round".
-// - Two devices only get in each other's way when both change the same name, or
-//   the same photo in the same album. Then the last one that arrives counts.
+// - Two devices only get in each other's way when both change the same name or
+//   cover, or the same photo in the same album. Then the last one that arrives
+//   counts.
 
 /** In UTF-16 units, like `maxLength` of a field. */
 export const MAX_ALBUM_NAME = 200;
@@ -23,6 +24,12 @@ export interface AlbumFields {
   name: string;
   /** Its photos stay, and so does the record of which ones they are. */
   deleted: boolean;
+  /**
+   * The id of the photo that stands for it. Null when nobody has chosen one. It
+   * stays while that photo is not in the album or in the trash. The cloud takes
+   * any id, because a photo that is not there is no cover anyway.
+   */
+  cover: string | null;
 }
 /** One that the library does not have yet is added when there is a name. */
 export type AlbumUpdate = { id: string } & Partial<AlbumFields>;
@@ -51,8 +58,19 @@ export interface UpdatedAlbums {
   unknown: [album: string, photo: string][];
 }
 
-/** 1 when it is deleted. Later versions may add more at the end. */
-export type AlbumRow = [id: string, name: string, deleted: 1 | 0, ...unknown[]];
+/**
+ * `deleted` is 1 when it is. Devices keep the rows as they came, and may have
+ * some from before there were covers. Nobody had chosen one then, and whoever
+ * does it since gives the album a new number. Later versions may add more at
+ * the end.
+ */
+export type AlbumRow = [
+  id: string,
+  name: string,
+  deleted: 1 | 0,
+  cover?: string | null,
+  ...rest: unknown[],
+];
 
 /**
  * `GET /api/albums/changes?after=<change>&library=<library>`: like `Changes` in

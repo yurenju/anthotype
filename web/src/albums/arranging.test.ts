@@ -9,10 +9,12 @@ import { albumOf, type AlbumValues } from './own.ts';
 let albums: Map<string, Album & { deleted?: boolean }>;
 let recent: string[];
 let writes: number;
+let left: string[];
 let marking: Marking;
 let arranging: Arranging;
 beforeEach(() => {
-  albums = new Map([['trip', { id: 'trip', name: '花蓮', photos: new Set(['a']) }]]);
+  albums = new Map([['trip', { id: 'trip', name: '花蓮', photos: new Set(['a']), cover: null }]]);
+  left = [];
   recent = [];
   writes = 0;
   marking = new Marking({
@@ -30,7 +32,7 @@ beforeEach(() => {
           const id = albumOf(key);
           if (id !== null) {
             albums.set(id, {
-              ...{ id, name: '', photos: new Set() },
+              ...{ id, name: '', photos: new Set(), cover: null },
               ...albums.get(id),
               ...fields,
             });
@@ -41,12 +43,13 @@ beforeEach(() => {
             const photos = new Set(own?.photos);
             if (isIn) photos.add(key);
             else photos.delete(key);
-            albums.set(album, { ...{ id: album, name: '' }, ...own, photos });
+            albums.set(album, { ...{ id: album, name: '', cover: null }, ...own, photos });
           }
         }
       },
     },
     did: marking.did,
+    leave: (id) => left.push(id),
     recent: { get: () => recent, set: (ids) => (recent = ids) },
     newId: () => `new ${writes}`,
   });
@@ -103,8 +106,63 @@ test('one step is taken back at a time, whether it was a mark or an album', () =
   assert.deepEqual(photosOf('trip'), ['a', 'b']);
 });
 
+test('an album without photos can be made first, and taking it back leaves it', () => {
+  arranging.create('台東', []);
+  assert.deepEqual([albums.get('new 0')?.name, hint()], ['台東', '已建立「台東」']);
+  assert.deepEqual(left, []);
+  marking.undo();
+  assert.equal(albums.get('new 0')?.deleted, true);
+  assert.deepEqual(left, ['new 0']);
+});
+
+test('taking back a name brings back the one from before, and nothing else', () => {
+  arranging.rename('trip', '台東');
+  assert.deepEqual([albums.get('trip')?.name, hint()], ['台東', '已改名稱']);
+  // Someone else puts one in meanwhile.
+  albums.set('trip', { ...(albums.get('trip') as Album), photos: new Set(['a', 'z']) });
+  marking.undo();
+  assert.equal(albums.get('trip')?.name, '花蓮');
+  assert.deepEqual(photosOf('trip'), ['a', 'z']);
+  writes = 0;
+  arranging.rename('trip', '花蓮');
+  arranging.rename('gone', '台東');
+  assert.equal(writes, 0);
+});
+
+test('taking back a deleted album gives back its photos and its cover', () => {
+  arranging.setCover('trip', 'a');
+  arranging.remove('trip');
+  assert.equal(albums.get('trip')?.deleted, true);
+  assert.deepEqual([left, hint()], [['trip'], '已刪除「花蓮」']);
+  marking.undo();
+  const { deleted, cover } = albums.get('trip') ?? {};
+  assert.deepEqual([deleted, cover, photosOf('trip')], [false, 'a', ['a']]);
+  // The photos are not touched, and whoever deletes nothing hears nothing.
+  writes = 0;
+  arranging.remove('gone');
+  assert.equal(writes, 0);
+});
+
+test('taking back a cover brings back the one from before, also when nobody had chosen one', () => {
+  arranging.put('trip', ['b']);
+  arranging.setCover('trip', 'a');
+  assert.deepEqual([albums.get('trip')?.cover, hint()], ['a', '已設成封面']);
+  arranging.setCover('trip', 'b');
+  marking.undo();
+  assert.equal(albums.get('trip')?.cover, 'a');
+  albums.set('trip', { ...(albums.get('trip') as Album), cover: null });
+  arranging.setCover('trip', 'b');
+  marking.undo();
+  assert.equal(albums.get('trip')?.cover, null);
+  // One that is not in the album stands for nothing.
+  writes = 0;
+  arranging.setCover('trip', 'c');
+  arranging.setCover('gone', 'a');
+  assert.equal(writes, 0);
+});
+
 test('remembers what was used last, once each', () => {
-  albums.set('street', { id: 'street', name: '街頭', photos: new Set() });
+  albums.set('street', { id: 'street', name: '街頭', photos: new Set(), cover: null });
   arranging.put('street', ['a']);
   arranging.put('trip', ['b']);
   arranging.put('street', ['c']);

@@ -38,7 +38,8 @@ beforeEach(() => {
     ...{ trash: PhotoList.empty.with([row(9, -1), row(8)]), isTrashKnown: true },
   });
   address = new Store<ReturnType<typeof address.get>>({
-    ...{ photo: null, isSelecting: false, isInTrash: false, album: null },
+    ...{ photo: null, isSelecting: false, isInTrash: false },
+    ...{ album: null, addingTo: null },
   });
   albums = new Store<ReturnType<typeof albums.get>>({ albums: new Map(), isComplete: true });
   kept = null;
@@ -268,6 +269,20 @@ test('an album shows its own photos, without those in the trash and with a filte
   assert.deepEqual(numbers(), [5]);
   address.set({ album: TRIP });
   assert.deepEqual(numbers(), [5, 2, 1]);
+});
+
+test('photos for an album are chosen from all of them, whatever the filters say', () => {
+  fillAlbum(1, 2, 5);
+  shown.setFilter({ flags: [1], stars: 0 });
+  address.set({ album: TRIP });
+  showUnmarked();
+  address.set({ album: null, addingTo: TRIP, isSelecting: true });
+  assert.deepEqual([numbers(), shown.state.isComplete], [[6, 5, 4, 3, 2, 1], true]);
+  address.set({ album: TRIP, addingTo: null, isSelecting: false });
+  assert.deepEqual(numbers(), [5, 2, 1]);
+  // Whoever goes to all photos finds them as they were.
+  address.set({ album: null });
+  assert.deepEqual(numbers(), [5]);
 });
 
 test('an album follows what is put into it, also while a photo is open', () => {

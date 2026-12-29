@@ -1,7 +1,13 @@
-import { Check, Plus, X } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
-import { askForAlbum, putSelected, recentAlbums, takeOutSelected } from '../../albums/here.ts';
-import { chooseAlbums } from '../../albums/summary.ts';
+import { Check, Image, Plus, X } from 'lucide-react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
+import {
+  askForAlbum,
+  coverWithSelected,
+  putSelected,
+  recentAlbums,
+  takeOutSelected,
+} from '../../albums/here.ts';
+import { chooseAlbums, named } from '../../albums/summary.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { useOpenAlbum } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
@@ -11,8 +17,10 @@ import { ICON } from '../icon.ts';
 import { Popup } from '../Popup.tsx';
 import { describeSummary } from './AlbumsPage.tsx';
 import { Cover } from './Cover.tsx';
+import { FindAlbum } from './FindAlbum.tsx';
 import barStyles from '../TopBar.module.css';
 import styles from './albums.module.css';
+import selectingStyles from './selecting.module.css';
 
 /** Starts open, because it only loads when someone presses the button. */
 export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
@@ -24,6 +32,8 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
   const areAlbumsKnown = useAlbums((state) => state.isComplete);
   const mask = useSelection((state) => state.mask);
   const [recent] = useState(recentAlbums.get);
+  const button = useRef<HTMLButtonElement>(null);
+  const [text, setText] = useState('');
   const choices = useMemo(
     () =>
       list
@@ -33,9 +43,12 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
     [albums, list, isListComplete, areAlbumsKnown, mask, recent],
   );
+  const found = named(choices, text);
+  const [first, ...others] = selection.ids;
+  const isCover = album !== null && albums.get(album)?.cover === first;
   return (
     <Popup
-      trigger={trigger}
+      {...{ trigger, button }}
       className={barStyles.button}
       title="相簿"
       side="top"
@@ -49,19 +62,35 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
           從這本移出
         </button>
       )}
+      {album !== null && first && others.length === 0 && (
+        <button
+          type="button"
+          className={styles.action}
+          disabled={isCover}
+          onClick={() => coverWithSelected(album)}
+        >
+          <Image {...ICON} />
+          {isCover ? '已經是這本的封面' : '設成這本的封面'}
+        </button>
+      )}
       <button
         type="button"
         className={styles.action}
         onClick={() => {
           setOpen(false);
-          askForAlbum();
+          askForAlbum(button.current);
         }}
       >
         <Plus {...ICON} />
         放進新相簿
       </button>
-      <ul className={styles.choices}>
-        {choices.map((choice) => (
+      {choices.length > 0 && <FindAlbum {...{ text }} onText={setText} />}
+      {/* It stays as high as before, or the field would move while someone types. */}
+      <ul
+        className={styles.choices}
+        style={{ minHeight: `min(320px, 42vh, ${choices.length * 52}px)` }}
+      >
+        {found.map((choice) => (
           <li key={choice.id}>
             <button
               type="button"
@@ -85,6 +114,12 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
           </li>
         ))}
       </ul>
+      <p role="status" className={found.length > 0 ? selectingStyles.unseen : styles.note}>
+        {text.trim() &&
+          (found.length > 0
+            ? `找到 ${found.length} 本`
+            : '沒有名稱符合的相簿。換個字再找，或按上面的「放進新相簿」。')}
+      </p>
       {!areAlbumsKnown && <p className={styles.note}>相簿還沒下載完</p>}
     </Popup>
   );

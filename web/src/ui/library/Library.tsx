@@ -1,7 +1,16 @@
-import { ArrowLeft, CircleAlert, CircleCheck, CloudOff, Menu as MenuIcon } from 'lucide-react';
+import {
+  ArrowLeft,
+  CircleAlert,
+  CircleCheck,
+  CloudOff,
+  Ellipsis,
+  ImagePlus,
+  Menu as MenuIcon,
+  Plus,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
-import { newAlbum } from '../../albums/here.ts';
+import { albumQuestion, ask, askNothing } from '../../albums/here.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
@@ -10,6 +19,8 @@ import { useImports } from '../../import/status.ts';
 import {
   address,
   closePlace,
+  startAdding,
+  useAddingTo,
   useIsInAlbums,
   useIsInTrash,
   useOpenAlbum,
@@ -28,7 +39,7 @@ import { useSyncing } from '../../sync/status.ts';
 import { ICON } from '../icon.ts';
 import { CloudButton } from '../import/CloudButton.tsx';
 import { ImportButton } from '../import/ImportButton.tsx';
-import { laterPart } from '../later-part.ts';
+import { laterPart, type Part } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { versions } from '../VersionRow.tsx';
@@ -39,6 +50,7 @@ import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto, TrashActions } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import {
+  AddingFoot,
   AlbumPanel,
   SelectionBar,
   SelectionFoot,
@@ -63,7 +75,8 @@ const TrashBar = laterPart(async () => (await import('./Trash.tsx')).TrashBar);
 const TrashNote = laterPart(async () => (await import('./Trash.tsx')).TrashNote);
 const TrashFoot = laterPart(async () => (await import('./Trash.tsx')).TrashFoot);
 const NothingInTrash = laterPart(async () => (await import('./Trash.tsx')).NothingInTrash);
-const NewAlbum = laterPart(async () => (await import('./NewAlbum.tsx')).NewAlbum);
+const AlbumMore = laterPart(async () => (await import('./AlbumMore.tsx')).AlbumMore);
+const AskAboutAlbum = laterPart(async () => (await import('./AlbumQuestions.tsx')).AskAboutAlbum);
 const ErasePhotos = laterPart(async () => (await import('./ErasePhotos.tsx')).ErasePhotos);
 
 // The same goes for imports, until someone wants one.
@@ -92,12 +105,13 @@ export function Library() {
   const isInTrash = useIsInTrash();
   const isInAlbums = useIsInAlbums();
   const albumId = useOpenAlbum();
+  const addingTo = useAddingTo();
   const album = useAlbums(({ albums }) => (albumId === null ? undefined : albums.get(albumId)));
   const areAlbumsKnown = useAlbums((state) => state.isComplete);
   const amount = useAlbums(({ albums }) => albums.size);
   const hasTrash = useLibrary(({ trash }) => trash.length > 0);
   const erasing = useStore(eraseQuestion, ({ ids }) => ids);
-  const naming = useStore(newAlbum, ({ ids }) => ids);
+  const asked = useStore(albumQuestion, ({ asked }) => asked);
   const isConfirming = useImports((status) => status.confirming);
   // Photos may wait on this device. Until that is known, it only looks empty.
   const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
@@ -106,13 +120,16 @@ export function Library() {
   const isCovered = open !== null || isConfirming;
   // An album may have photos that have not arrived yet.
   const hasPhotos = albumId === null ? photos : photosHere;
+  const canAdd = Boolean(photos);
+  const hasAlbumsPage = isInAlbums && list !== null && (canAdd || amount > 0);
 
   useEffect(() => {
     const parts = [
       LibraryMenu,
       StarPanel,
       AlbumPanel,
-      NewAlbum,
+      AlbumMore,
+      AskAboutAlbum,
       TrashBar,
       TrashFoot,
       TrashNote,
@@ -129,7 +146,7 @@ export function Library() {
       if (event.shiftKey || event.altKey || event.defaultPrevented || isTyping(event)) return;
       // The question for the passkey is over everything, and steps have their own undo.
       if (cloud.get().expired || address.get().panel === 'edit' || isConfirming) return;
-      if (eraseQuestion.get().ids || newAlbum.get().ids) return;
+      if (eraseQuestion.get().ids || albumQuestion.get().asked) return;
       if (marking.undo()) event.preventDefault();
     };
     addEventListener('keydown', onKeyDown);
@@ -139,7 +156,8 @@ export function Library() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (cloud.get().expired || event.defaultPrevented || isTyping(event)) return;
-      if (isCovered || asksForVersion || eraseQuestion.get().ids || newAlbum.get().ids) return;
+      if (isCovered || asksForVersion || eraseQuestion.get().ids) return;
+      if (albumQuestion.get().asked) return;
       if (event.altKey || event.shiftKey || event.repeat) return;
       const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
       const { mask, amount } = selection.state;
@@ -152,7 +170,7 @@ export function Library() {
         if (amount < photos) selection.pickAll();
       } else if (event.key === 'Escape') {
         if (mask && !isInDialog) selection.stop();
-      } else if (!address.get().isInTrash) {
+      } else if (!address.get().isInTrash && address.get().addingTo === null) {
         if (deletes(event)) moveSelected(true);
         else markWithKey(event.key);
       }
@@ -174,12 +192,18 @@ export function Library() {
   }, [isSelecting]);
   useEffect(() => (isInTrash ? library.watchDays() : undefined), [isInTrash]);
   // What was pressed is gone. The list of the albums looks after itself.
-  const place = isInTrash ? 'trash' : isInAlbums ? 'albums' : (albumId ?? 'all');
+  const place = isInTrash
+    ? 'trash'
+    : isInAlbums
+      ? 'albums'
+      : (albumId ?? (addingTo === null ? 'all' : 'adding'));
   const lastPlace = useRef(place);
   useEffect(() => {
     const before = lastPlace.current;
     if (before === place) return;
     lastPlace.current = place;
+    // The end of the selection has put it somewhere already.
+    if (before === 'adding' && document.activeElement !== document.body) return;
     if (place === 'albums' && before !== 'trash') {
       // After a reload it does not know which one was open.
       if (document.activeElement === document.body) {
@@ -248,6 +272,31 @@ export function Library() {
                 </button>
               </>
             ) : null}
+            {/* A phone has no room for it, so there it is behind the next one. */}
+            {isDesktop && album && canAdd && (
+              <button type="button" className={barStyles.button} onClick={startAdding}>
+                <ImagePlus {...ICON} />
+                加照片
+              </button>
+            )}
+            {album && (
+              <PanelButton
+                part={AlbumMore}
+                trigger={MORE}
+                props={{ trigger: MORE, album: album.id, canAdd: !isDesktop && canAdd }}
+              />
+            )}
+            {hasAlbumsPage && (
+              <button
+                type="button"
+                className={barStyles.button}
+                aria-haspopup="dialog"
+                onClick={() => ask({ about: 'new', ids: [] })}
+              >
+                <Plus {...ICON} />
+                新相簿
+              </button>
+            )}
             {albumId === null && (
               <>
                 <CloudButton />
@@ -256,11 +305,15 @@ export function Library() {
             )}
             {/* A phone has no room for it next to the others. */}
             {(isInAlbums || (isDesktop && albumId === null)) && (
-              <MenuButton
-                size={size}
-                onSize={(size) => {
-                  localStorage.setItem(SIZE, size);
-                  setSize(size);
+              <PanelButton
+                part={LibraryMenu}
+                trigger={MENU}
+                props={{
+                  size,
+                  onSize: (size) => {
+                    localStorage.setItem(SIZE, size);
+                    setSize(size);
+                  },
                 }}
               />
             )}
@@ -279,13 +332,13 @@ export function Library() {
         ) : (
           <Later part={NothingInTrash} props={{}} />
         )
-      ) : isInAlbums && list && (photos || amount > 0) ? (
+      ) : hasAlbumsPage ? (
         <AlbumsPage photos={photos ?? 0} isCovered={isCovered} />
       ) : albumId !== null && photosHere === 0 ? (
-        <EmptyAlbum isThere={album !== undefined} isComplete={isHereComplete} />
+        <EmptyAlbum isThere={album !== undefined} isComplete={isHereComplete} canAdd={canAdd} />
       ) : hasPhotos ? (
         <PhotoGrid
-          key={albumId ?? 'all'}
+          key={place}
           {...{ size, isDesktop, isCovered, isInAlbum: albumId !== null }}
           onClearFilter={clearFilter}
         />
@@ -294,7 +347,13 @@ export function Library() {
       )}
       {isSelecting &&
         !isCovered &&
-        (isInTrash ? <Later part={TrashFoot} props={{}} /> : <SelectionFoot />)}
+        (isInTrash ? (
+          <Later part={TrashFoot} props={{}} />
+        ) : addingTo !== null ? (
+          <AddingFoot />
+        ) : (
+          <SelectionFoot />
+        ))}
       <SelectionStatus />
       {!isCovered && (
         <div className={styles.notes}>
@@ -311,13 +370,7 @@ export function Library() {
       {asksForVersion && (
         <Later part={Versions} props={{}} onClose={() => versions.set({ open: null })} />
       )}
-      {naming && (
-        <Later
-          part={NewAlbum}
-          props={{ ids: naming }}
-          onClose={() => newAlbum.set({ ids: null })}
-        />
-      )}
+      {asked && <Later part={AskAboutAlbum} props={{ question: asked }} onClose={askNothing} />}
       {erasing && (
         <Later
           part={ErasePhotos}
@@ -345,7 +398,8 @@ function AlbumAmount({ photos, isComplete }: { photos: number | null; isComplete
 }
 
 /** Instead of its photos. */
-function EmptyAlbum({ isThere, isComplete }: { isThere: boolean; isComplete: boolean }) {
+function EmptyAlbum(props: { isThere: boolean; isComplete: boolean; canAdd: boolean }) {
+  const { isThere, isComplete, canAdd } = props;
   if (isThere && !isComplete) {
     return (
       <main className={styles.message}>
@@ -357,16 +411,37 @@ function EmptyAlbum({ isThere, isComplete }: { isThere: boolean; isComplete: boo
     <main className={styles.message}>
       <h2>{isThere ? '相簿裡還沒有照片' : '找不到這本相簿'}</h2>
       <p>
-        {isThere
-          ? '在「全部照片」選照片，按「相簿」就能放進來。一張照片可以放進好幾本。'
-          : '它可能已經刪除了。照片仍然在「全部照片」裡。'}
+        {!isThere
+          ? '它可能已經刪除了。照片仍然在「全部照片」裡。'
+          : canAdd
+            ? '從「全部照片」選照片，一張可以放進好幾本。'
+            : '圖庫裡也還沒有照片。回到相簿頁，按「匯入」就能加入。'}
       </p>
+      {isThere && canAdd && (
+        <button type="button" className={styles.primary} onClick={startAdding}>
+          加照片
+        </button>
+      )}
     </main>
   );
 }
 
-/** It forgets that someone wanted the menu when it leaves together with the bar. */
-function MenuButton(props: { size: ThumbnailSize; onSize: (size: ThumbnailSize) => void }) {
+const MENU = (
+  <>
+    <MenuIcon {...ICON} />
+    選單
+  </>
+);
+const MORE = (
+  <>
+    <Ellipsis {...ICON} />
+    更多
+  </>
+);
+
+/** It forgets that someone wanted the panel when it leaves together with the bar. */
+function PanelButton<P extends object>(panel: { part: Part<P>; props: P; trigger: ReactNode }) {
+  const { part, props, trigger } = panel;
   const [wanted, setWanted] = useState(false);
   const button = (
     <button
@@ -375,14 +450,11 @@ function MenuButton(props: { size: ThumbnailSize; onSize: (size: ThumbnailSize) 
       aria-haspopup="dialog"
       onClick={() => setWanted(true)}
     >
-      <MenuIcon {...ICON} />
-      選單
+      {trigger}
     </button>
   );
   if (!wanted) return button;
-  return (
-    <Later part={LibraryMenu} props={props} fallback={button} onClose={() => setWanted(false)} />
-  );
+  return <Later {...{ part, props }} fallback={button} onClose={() => setWanted(false)} />;
 }
 
 /** What has just been done, for a moment. */

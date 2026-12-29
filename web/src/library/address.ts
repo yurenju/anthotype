@@ -7,6 +7,9 @@
 // an older entry says.
 //
 // Selecting photos of the grid has an entry as well, with the same address.
+// Choosing photos for an album is a selection over that album, with an address
+// of its own, so it is still there when a phone loads the page again.
+//
 // All photos, each album and the trash have a grid of their own. They are over
 // the place where the page begins, so going back leads there.
 import { Store, useStore } from '../store.ts';
@@ -20,6 +23,8 @@ const START: typeof ALBUMS | typeof ALL = ALBUMS;
 /** Links to photos are older than albums, so these say nothing of the place. */
 const PHOTO = '#photo=';
 const PHOTO_IN_PLACE = '/photo=';
+/** After the address of an album. */
+const ADD = '/add';
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is open next to the photo. `edit` takes the whole screen. */
@@ -37,6 +42,11 @@ interface Address {
   isInAlbums: boolean;
   /** The id of the open album. */
   album: string | null;
+  /**
+   * The id of the album for which someone chooses photos. That is a selection in
+   * the grid of all photos.
+   */
+  addingTo: string | null;
 }
 /** What the history keeps with a place that was opened from another one. */
 interface PlaceEntry {
@@ -56,12 +66,13 @@ interface Entry {
 
 export const address = new Store<Address>({
   ...{ photo: null, panel: null, isSelecting: false },
-  ...{ isInTrash: false, isInAlbums: false, album: null },
+  ...{ isInTrash: false, isInAlbums: false, album: null, addingTo: null },
 });
 export const useOpenPhoto = () => useStore(address, ({ photo }) => photo);
 export const useIsInTrash = () => useStore(address, ({ isInTrash }) => isInTrash);
 export const useIsInAlbums = () => useStore(address, ({ isInAlbums }) => isInAlbums);
 export const useOpenAlbum = () => useStore(address, ({ album }) => album);
+export const useAddingTo = () => useStore(address, ({ addingTo }) => addingTo);
 export const useOpenPanel = () => useStore(address, ({ panel }) => panel);
 
 /** Safari allows 100 changes in 30 seconds. Someone who holds a key needs more. */
@@ -73,7 +84,13 @@ let isGoingBack = false;
 let isLeaving = false;
 
 const readEntry = () => history.state as Partial<Entry & SelectionEntry & PlaceEntry> | null;
-function readHash(): { place: string; photo: string | null; album: string | null } {
+interface Hash {
+  place: string;
+  photo: string | null;
+  album: string | null;
+  addingTo: string | null;
+}
+function readHash(): Hash {
   const { hash } = location;
   const isPhoto = hash.startsWith(PHOTO);
   const [start = '', id = ''] = isPhoto
@@ -81,9 +98,12 @@ function readHash(): { place: string; photo: string | null; album: string | null
     : hash.split(PHOTO_IN_PLACE);
   const photo = ID.test(id) ? id : null;
   const album = start.startsWith(ALBUM) ? start.slice(ALBUM.length) : '';
-  if (ID.test(album)) return { place: start, photo, album };
-  if (start === TRASH || start === ALL) return { place: start, photo, album: null };
-  return { place: start === ALBUMS ? ALBUMS : START, photo: null, album: null };
+  const none = { album: null, addingTo: null };
+  if (ID.test(album)) return { ...none, place: start, photo, album };
+  const addingTo = album.endsWith(ADD) ? album.slice(0, -ADD.length) : '';
+  if (ID.test(addingTo)) return { ...none, place: start, photo: null, addingTo };
+  if (start === TRASH || start === ALL) return { ...none, place: start, photo };
+  return { ...none, place: start === ALBUMS ? ALBUMS : START, photo: null };
 }
 const pathOf = (photo: string): string => {
   const { place } = readHash();
@@ -104,7 +124,7 @@ function update(): void {
     history.replaceState(null, '', withoutPhoto());
   }
   const entry = readEntry();
-  const { place, album, photo: open } = readHash();
+  const { place, album, addingTo, photo: open } = readHash();
   let photo = open;
   if (photo && !entry?.look) {
     // A link, or someone has changed the address by hand.
@@ -117,8 +137,8 @@ function update(): void {
   address.set({
     photo,
     panel: (photo && readEntry()?.panel) || null,
-    isSelecting: !photo && readEntry()?.selecting === true,
-    ...{ isInTrash: place === TRASH, isInAlbums: place === ALBUMS, album },
+    isSelecting: !photo && (addingTo !== null || readEntry()?.selecting === true),
+    ...{ isInTrash: place === TRASH, isInAlbums: place === ALBUMS, album, addingTo },
   });
   write();
 }
@@ -184,10 +204,16 @@ export function startSelecting(): boolean {
   return true;
 }
 export function stopSelecting(): void {
-  if (!address.get().isSelecting || isGoingBack) return;
+  const { isSelecting, addingTo } = address.get();
+  if (!isSelecting || isGoingBack) return;
+  if (addingTo !== null && !readEntry()?.overLibrary) {
+    // The page was opened with it, so the album is not behind it.
+    history.replaceState(null, '', pathTo(ALBUM + addingTo));
+    return update();
+  }
   goBack(1);
   // Not a moment later, because what comes next may depend on it.
-  address.set({ isSelecting: false });
+  address.set({ isSelecting: false, album: addingTo ?? address.get().album, addingTo: null });
 }
 
 /** Over the place where someone is. Going back returns to it. */
@@ -200,11 +226,22 @@ function openPlace(place: string): void {
 export const openAll = (): void => openPlace(ALL);
 export const openTrash = (): void => openPlace(TRASH);
 export const openAlbum = (id: string): void => openPlace(ALBUM + id);
+/** Chooses photos for the open album. `stopSelecting` goes back to it. */
+export function startAdding(): void {
+  const { album } = address.get();
+  if (album !== null) openPlace(ALBUM + album + ADD);
+}
 /** The button that goes back from there, to the albums. */
 export function closePlace(): void {
-  const { photo, isSelecting } = address.get();
+  const { photo, isSelecting, album } = address.get();
   if (photo || isSelecting || readHash().place === ALBUMS || isGoingBack) return;
-  if (readEntry()?.overLibrary) return goBack(1);
+  if (readEntry()?.overLibrary) {
+    goBack(1);
+    // Albums are only opened from there. Not a moment later, because this one
+    // may be about to be deleted.
+    if (album !== null) address.set({ album: null, isInAlbums: true });
+    return;
+  }
   history.replaceState(null, '', pathTo(ALBUMS));
   update();
 }

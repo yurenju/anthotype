@@ -1,14 +1,25 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ListedPhoto } from '../../../../shared/library.ts';
 import { describePeriod } from '../../albums/names.ts';
-import { summarize, type Summary } from '../../albums/summary.ts';
+import { named, summarize, type Summary } from '../../albums/summary.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { openAlbum, openAll } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { Cover } from './Cover.tsx';
+import { FindAlbum } from './FindAlbum.tsx';
 import { forgetPlace } from './PhotoGrid.tsx';
 import styles from './albums.module.css';
+import libraryStyles from './library.module.css';
+import selectingStyles from './selecting.module.css';
 
 export function describeSummary({ amount, isKnown, first, last }: Summary): string {
   if (!isKnown) return amount > 0 ? `目前 ${describeAmount(amount)}` : '清單還沒下載完';
@@ -18,8 +29,10 @@ export function describeSummary({ amount, isKnown, first, last }: Summary): stri
 }
 
 const ALL = 'all';
-/** For when someone comes back: how far down it was, and which one was opened. */
-const last = { top: 0, opened: null as string | null };
+/** For when someone comes back: how far down it was, what was looked for, and which one was opened. */
+const last = { top: 0, text: '', opened: null as string | null };
+/** It is one of the first, and may not match what was looked for. */
+export const startAtNewAlbum = (): void => void Object.assign(last, { top: 0, text: '' });
 
 interface Props {
   /** All that the library has, also those that have not arrived yet. */
@@ -40,6 +53,15 @@ export function AlbumsPage({ photos, isCovered }: Props) {
     [albums, list, isComplete],
   );
   const newest = useMemo(() => (list?.length ? list.at(0) : null), [list]);
+
+  const [text, setText] = useState(last.text);
+  const isSearching = text.trim() !== '';
+  const found = named(summaries, text);
+  const field = useRef<HTMLInputElement>(null);
+  const search = (text: string) => {
+    last.text = text;
+    setText(text);
+  };
 
   const scroller = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -84,17 +106,43 @@ export function AlbumsPage({ photos, isCovered }: Props) {
   );
   return (
     <main ref={scroller} className={styles.page} aria-label="相簿" inert={isCovered}>
+      {summaries.length > 0 && <FindAlbum {...{ text, field }} onText={search} />}
+      <p role="status" className={selectingStyles.unseen}>
+        {isSearching && (found.length > 0 ? `找到 ${found.length} 本` : '沒有名稱符合的相簿')}
+      </p>
       <ul className={styles.cards}>
-        {cardOf(ALL, '全部照片', newest, describeAmount(photos))}
-        {summaries.map((summary) =>
+        {!isSearching && cardOf(ALL, '全部照片', newest, describeAmount(photos))}
+        {found.map((summary) =>
           cardOf(summary.id, summary.name, summary.cover, describeSummary(summary)),
         )}
       </ul>
+      {isSearching && found.length === 0 && (
+        <section className={styles.nothing} aria-label="沒有相簿">
+          <h2>沒有名稱符合的相簿</h2>
+          <p>
+            {areAlbumsKnown
+              ? '換個字再找，或清除搜尋，看所有的相簿。'
+              : '相簿還沒下載完，要找的可能之後才會出現。'}
+          </p>
+          <button
+            type="button"
+            className={libraryStyles.primary}
+            onClick={() => {
+              search('');
+              field.current?.focus();
+            }}
+          >
+            清除搜尋
+          </button>
+        </section>
+      )}
       {photos === 0 && isListComplete && (
         <p className={styles.note}>圖庫裡沒有照片。按上面的「匯入」就能加入照片。</p>
       )}
       {areAlbumsKnown && summaries.length === 0 && (
-        <p className={styles.note}>還沒有相簿。在「全部照片」選照片，按「相簿」就能放進新相簿。</p>
+        <p className={styles.note}>
+          還沒有相簿。在「全部照片」選照片，按「相簿」就能放進新相簿，也可以先按上面的「新相簿」。
+        </p>
       )}
     </main>
   );

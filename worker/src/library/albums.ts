@@ -27,6 +27,7 @@ const BATCH = 5000;
 const CHECKS: { [name in keyof AlbumFields]: (value: unknown) => boolean } = {
   name: (value) => typeof value === 'string' && value === cleanAlbumName(value),
   deleted: (value) => typeof value === 'boolean',
+  cover: (value) => value === null || isId(value),
 };
 
 /** Null when something is wrong. */
@@ -63,22 +64,27 @@ function tryRead(body: unknown): Result<UpdateAlbums> {
 // `?1` is a JSON list, because D1 only allows 100 parameters. `CROSS JOIN`
 // begins with that list, or SQLite would read the whole table.
 const ADD_ALBUMS = `
-  INSERT INTO albums (id, change, name, deleted)
+  INSERT INTO albums (id, change, name, deleted, cover)
   SELECT value ->> 'id', ${LAST_CHANGE} + row_number() OVER (ORDER BY key),
-         value ->> 'name', ifnull(value ->> 'deleted', 0)
+         value ->> 'name', ifnull(value ->> 'deleted', 0), value ->> 'cover'
   FROM json_each(?1)
   WHERE value ->> 'name' IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM albums WHERE albums.id = value ->> 'id')`;
+/** Null is a value as well: the album has no cover from now on. */
+const COVER = `iif(json_type(value, '$.cover') IS NULL, albums.cover, value ->> 'cover')`;
 /** What it was just added with is no change. */
 const UPDATE_ALBUMS = `
-  UPDATE albums SET name = new.name, deleted = new.deleted, change = ${LAST_CHANGE} + new.number
+  UPDATE albums SET name = new.name, deleted = new.deleted, cover = new.cover,
+                    change = ${LAST_CHANGE} + new.number
   FROM (
     SELECT albums.id, row_number() OVER (ORDER BY key) AS number,
            ifnull(value ->> 'name', albums.name) AS name,
-           ifnull(value ->> 'deleted', albums.deleted) AS deleted
+           ifnull(value ->> 'deleted', albums.deleted) AS deleted,
+           ${COVER} AS cover
     FROM json_each(?1) CROSS JOIN albums ON albums.id = value ->> 'id'
     WHERE albums.name <> ifnull(value ->> 'name', albums.name)
        OR albums.deleted <> ifnull(value ->> 'deleted', albums.deleted)
+       OR albums.cover IS NOT ${COVER}
   ) AS new
   WHERE albums.id = new.id`;
 
@@ -138,7 +144,7 @@ export async function tryListAlbumChanges(
       `SELECT json_group_array(json(entry) ORDER BY change) FILTER (WHERE is_album) AS albums,
               json_group_array(json(entry) ORDER BY change) FILTER (WHERE NOT is_album) AS photos,
               count(*) AS amount, max(change) AS last
-       FROM (SELECT json_array(id, name, deleted) AS entry, change, 1 AS is_album
+       FROM (SELECT json_array(id, name, deleted, cover) AS entry, change, 1 AS is_album
              FROM albums WHERE change > ?1
              UNION ALL
              SELECT json_array(album_id, photo_id, present), change, 0
