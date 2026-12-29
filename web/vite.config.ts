@@ -17,16 +17,19 @@ const EDIT_PAGE = 'edit-page.html';
 /**
  * `vite build --mode pages` is for hosts that only have files, such as GitHub
  * Pages. There is no library without the Worker, so the edit page is the start
- * page.
+ * page. After `offlinePage`, which has the same order and needs the page.
  */
 const editPageFirst = (): Plugin => ({
   name: 'edit-page-first',
   enforce: 'post',
-  generateBundle(_, files) {
-    const page = files[EDIT_PAGE];
-    if (page?.type !== 'asset') return this.error(`${EDIT_PAGE} is missing`);
-    this.emitFile({ type: 'asset', fileName: 'index.html', source: page.source });
-    delete files[EDIT_PAGE];
+  generateBundle: {
+    order: 'post',
+    handler(_, files) {
+      const page = files[EDIT_PAGE];
+      if (page?.type !== 'asset') return this.error(`${EDIT_PAGE} is missing`);
+      this.emitFile({ type: 'asset', fileName: 'index.html', source: page.source });
+      delete files[EDIT_PAGE];
+    },
   },
 });
 

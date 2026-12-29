@@ -20,6 +20,9 @@ async function build(...mode: string[]) {
     version: existsSync(path.join(folder, 'version.json')) ? read('version.json') : null,
     manifest: JSON.parse(read('edit.webmanifest')),
     offline: read('offline.js'),
+    files: ['assets', 'edit-workers'].flatMap((name) =>
+      readdirSync(path.join(folder, name)).map((file) => `${name}/${file}`),
+    ),
     code: readdirSync(path.join(folder, 'assets'))
       .filter((name) => name.endsWith('.js'))
       .map((name) => read(`assets/${name}`))
@@ -29,8 +32,11 @@ async function build(...mode: string[]) {
   return result;
 }
 
-/** The page of a photo needs all of this, and it only loads when someone opens one. */
-function checkOffline(offline: string) {
+/**
+ * The page of a photo needs all of this, and it only loads when someone opens
+ * one. `others` are the pages that do not open without a network.
+ */
+function checkOffline(offline: string, built: string[], others: string[]) {
   const parts = ['decoder.worker', 'save.worker', 'space.worker'].map(
     (name) => `edit-workers/${name}`,
   );
@@ -41,29 +47,35 @@ function checkOffline(offline: string) {
   const [files = ''] = /files:\s*(\[[^\]]*\]|`[^`]*`)/.exec(offline) ?? [];
   assert.ok(files.includes('web-engine_bg'));
   assert.ok(!files.includes('web-heic'));
+  // Everything else is for the page, also what is only loaded later, such as styles.
+  const notStored = [...others, 'web-heic_bg'].map((name) => `assets/${name}-`);
+  const missing = built.filter(
+    (file) => !files.includes(file) && !notStored.some((name) => file.startsWith(name)),
+  );
+  assert.deepEqual(missing, []);
   assert.match(offline, /heic:\s*.assets\/web-heic_bg-/);
   // Browsers without modules in service workers could not start it.
   assert.doesNotMatch(offline, /^import|\bimport\(/m);
 }
 
 test('GitHub Pages gets the edit page as its start page, without a way to the library', async () => {
-  const { pages, start, code, manifest, offline } = await build('--mode', 'pages');
+  const { pages, start, code, manifest, offline, files } = await build('--mode', 'pages');
   assert.deepEqual(pages.toSorted(), ['folder-test.html', 'index.html']);
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
   assert.match(code, /選一張照片開始/);
   assert.doesNotMatch(code, /\/api\//);
-  checkOffline(offline);
+  checkOffline(offline, files, ['folder-test']);
   assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ['./', './', undefined]);
 });
 
 test('the Worker gets the library as its start page, which can be installed', async () => {
-  const { pages, start, old, code, manifest, offline, version } = await build();
+  const { pages, start, old, code, manifest, offline, files, version } = await build();
   assert.deepEqual(pages.toSorted(), [
     ...['edit-page.html', 'edit.html', 'folder-test.html', 'index.html'],
   ]);
   assert.match(start, /\/api\/photos/);
-  checkOffline(offline);
+  checkOffline(offline, files, ['edit-page', 'folder-test']);
   for (const part of ['LibraryMenu', 'importer', 'LoginAgain', 'Versions']) {
     assert.ok(offline.includes(`assets/${part}-`), `${part} is missing`);
   }

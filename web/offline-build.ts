@@ -86,34 +86,39 @@ export const offlinePage = ({ page: file, addresses: pages, id: app }: Options):
           ? [{ tag: 'link', attrs: { rel: 'manifest', href: `./${MANIFEST}` }, injectTo: 'head' }]
           : [],
     },
-    async generateBundle(_, files) {
-      const page = textOf(files[file]);
-      if (!page) return this.error(`${file} is missing`);
-      const list = findFiles(page, files);
-      const id = createHash('sha256').update(page).update(list.join()).digest('hex').slice(0, 16);
-      const heic = Object.keys(files).find((name) => HEIC.test(name));
-      if (!heic) return this.error('the decoder for HEIC is missing');
-      const version = { id, pages, named: namedIn(page, files), files: list, heic };
-      this.emitFile({
-        type: 'asset',
-        fileName: 'offline.js',
-        source: await buildWorker(version, mode),
-      });
-      const icon = (name: string, size: number, purpose: string) => ({
-        ...{ src: `./${name}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose },
-      });
-      const manifest = {
-        ...(app && { id: app }),
-        ...{ start_url: pages[0], scope: './', name: 'anthotype', short_name: 'anthotype' },
-        ...{ lang: 'zh-Hant', display: 'standalone' },
-        ...{ background_color: '#1b1b1b', theme_color: '#262626' },
-        icons: [
-          icon('icon-192', 192, 'any'),
-          icon('icon-512', 512, 'any'),
-          icon('icon-maskable-512', 512, 'maskable'),
-        ],
-      };
-      this.emitFile({ type: 'asset', fileName: MANIFEST, source: JSON.stringify(manifest) });
+    generateBundle: {
+      // Vite writes the styles of code that is loaded later into that code in its
+      // own `generateBundle`, which is after those of plugins without an order.
+      order: 'post',
+      async handler(_, files) {
+        const page = textOf(files[file]);
+        if (!page) return this.error(`${file} is missing`);
+        const list = findFiles(page, files);
+        const id = createHash('sha256').update(page).update(list.join()).digest('hex').slice(0, 16);
+        const heic = Object.keys(files).find((name) => HEIC.test(name));
+        if (!heic) return this.error('the decoder for HEIC is missing');
+        const version = { id, pages, named: namedIn(page, files), files: list, heic };
+        this.emitFile({
+          type: 'asset',
+          fileName: 'offline.js',
+          source: await buildWorker(version, mode),
+        });
+        const icon = (name: string, size: number, purpose: string) => ({
+          ...{ src: `./${name}.png`, sizes: `${size}x${size}`, type: 'image/png', purpose },
+        });
+        const manifest = {
+          ...(app && { id: app }),
+          ...{ start_url: pages[0], scope: './', name: 'anthotype', short_name: 'anthotype' },
+          ...{ lang: 'zh-Hant', display: 'standalone' },
+          ...{ background_color: '#1b1b1b', theme_color: '#262626' },
+          icons: [
+            icon('icon-192', 192, 'any'),
+            icon('icon-512', 512, 'any'),
+            icon('icon-maskable-512', 512, 'maskable'),
+          ],
+        };
+        this.emitFile({ type: 'asset', fileName: MANIFEST, source: JSON.stringify(manifest) });
+      },
     },
   };
 };
