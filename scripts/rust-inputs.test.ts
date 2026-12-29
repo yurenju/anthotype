@@ -6,6 +6,9 @@ import { type TestContext, test } from 'node:test';
 import { hasRustChanged, hasRustPassed, passRust } from './rust-inputs.ts';
 import { runOrExit } from './tools.ts';
 
+// With private photos, nothing counts as passed.
+delete process.env.ANTHOTYPE_PRIVATE_SAMPLES;
+
 /** A repository whose only commit is also on `origin/main`. */
 async function createRepository(t: TestContext) {
   const folder = mkdtempSync(path.join(tmpdir(), 'rust-inputs-'));
@@ -86,6 +89,36 @@ test('checks that failed, or saw files change, do not count as passed', async (t
     return true;
   };
   assert.equal(await passRust(change, folder), true);
+  assert.equal(await hasRustPassed(folder), false);
+});
+
+test('private photos are checked every time, because they may have changed', async (t) => {
+  const { folder } = await createRepository(t);
+  await passRust(async () => true, folder);
+  process.env.ANTHOTYPE_PRIVATE_SAMPLES = '/photos';
+  t.after(() => delete process.env.ANTHOTYPE_PRIVATE_SAMPLES);
+  assert.equal(await hasRustPassed(folder), false);
+});
+
+test('messages of git do not hide a file', async (t) => {
+  const { folder, write } = await createRepository(t);
+  process.env.GIT_TRACE = '1';
+  t.after(() => delete process.env.GIT_TRACE);
+  await passRust(async () => true, folder);
+  write('crates/engine/src/lib.rs', 'two');
+  assert.equal(await hasRustPassed(folder), false);
+});
+
+test('files that cannot be read or written only make the checks run again', async (t) => {
+  const { folder, git, write } = await createRepository(t);
+  write('target', 'not a folder');
+  assert.equal(await passRust(async () => true, folder), true);
+  assert.equal(await hasRustPassed(folder), false);
+
+  // Git lists a repository within this one as a folder.
+  await git('init', '--quiet', path.join(folder, 'crates/other'));
+  write('crates/other/file', 'one');
+  assert.equal(await passRust(async () => true, folder), true);
   assert.equal(await hasRustPassed(folder), false);
 });
 

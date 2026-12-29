@@ -41,21 +41,26 @@ export async function hasRustChanged(folder = root): Promise<boolean> {
 
 /**
  * A file that is there when the Rust checks have passed on this computer with
- * what the files hold now, committed or not. Null when git cannot tell.
+ * what the files hold now, committed or not. Null when that cannot be told.
  */
 async function passedFile(folder: string): Promise<string | null> {
+  // The checks read every photo in there, which may have changed since.
+  if (process.env.ANTHOTYPE_PRIVATE_SAMPLES) return null;
   const listed = ['ls-files', '-z', '--cached', '--others', '--exclude-standard'];
-  const { code, output } = await git(folder, ...listed, '--', ...INPUTS);
+  const { code, stdout } = await git(folder, ...listed, '--', ...INPUTS);
   if (code !== 0) return null;
-  // Some tests only run with it.
-  const hash = createHash('sha256').update(process.env.ANTHOTYPE_PRIVATE_SAMPLES ?? '');
-  // A conflict lists a file more than once.
-  for (const name of new Set(output.split('\0'))) {
-    const file = path.join(folder, name);
-    // Git still lists a deleted one until that is staged.
-    if (name === '' || !existsSync(file)) continue;
-    const content = createHash('sha256').update(readFileSync(file)).digest('hex');
-    hash.update(`\0${name}\0${content}`);
+  const hash = createHash('sha256');
+  try {
+    // A conflict lists a file more than once.
+    for (const name of new Set(stdout.split('\0'))) {
+      const file = path.join(folder, name);
+      // Git still lists a deleted one until that is staged.
+      if (name === '' || !existsSync(file)) continue;
+      const content = createHash('sha256').update(readFileSync(file)).digest('hex');
+      hash.update(`${name}\0${content}\0`);
+    }
+  } catch {
+    return null;
   }
   return path.join(folder, 'target/rust-passed', hash.digest('hex'));
 }
@@ -72,8 +77,12 @@ export async function passRust(check: () => Promise<boolean>, folder = root): Pr
   const passed = await check();
   // Files that changed meanwhile may have been checked only in part.
   if (passed && before !== null && before === (await passedFile(folder))) {
-    mkdirSync(path.dirname(before), { recursive: true });
-    writeFileSync(before, '');
+    try {
+      mkdirSync(path.dirname(before), { recursive: true });
+      writeFileSync(before, '');
+    } catch {
+      // They only run again the next time.
+    }
   }
   return passed;
 }
