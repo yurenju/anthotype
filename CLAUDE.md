@@ -11,7 +11,11 @@
 - **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
 - **技術選型**：用什麼套件、怎麼處理錯誤和測試，見 `docs/tech-stack.md`。加套件前先看。
 - **介面樣式**：顏色、尺寸、元件和圖示照 `docs/design-system.md`。改畫面前先看。
-- **檢查**：改完就跑 `pnpm check`，push 前要通過 `pnpm verify`。
+- **檢查**：整套交給 CI，本機只跑改到的部分，因為整套在本機要 11 分鐘以上，CI 分給好幾台同時跑，5 到 7 分鐘就好。
+  1. push 前要通過 `pnpm check`，和這次改到的瀏覽器測試（`pnpm test:browser <檔名>`）。不用在本機跑 `pnpm verify`。
+  2. push 後開 draft PR。等 CI 時接著做 review，不要停下來等。
+  3. CI 沒過時，在本機只重跑失敗的那幾個，修好再 push。
+  4. CI 全部通過，才把 draft 改成可以 review。
 - **專案的限制**：不直接推 `main`，由使用者合併。合併後會自動部署到使用者放照片的 Cloudflare，所以每個 PR 都要能直接部署，資料庫的變更要能套用在已經有照片的圖庫上。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
@@ -22,13 +26,13 @@
 
 | 指令                                    | 用途                                                   |
 | --------------------------------------- | ------------------------------------------------------ |
-| `pnpm check`                            | 型別、lint、格式、單元測試、Worker 測試、Rust 測試     |
-| `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑 |
+| `pnpm check`                            | 型別、lint、格式、單元測試、Worker 測試、Rust 測試。跟 `main` 比沒有改到 Rust 時會略過 Rust，加 `--rust` 就一定跑 |
+| `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑。平常由 CI 跑，CI 不能用時才在本機跑 |
 | `pnpm fix`                              | 自動修正格式                                           |
 | `pnpm dev`                              | 開發伺服器，沒有 Worker，修圖頁在 `/edit-page`         |
 | `pnpm dev:cloud`                         | 在本機跑 Worker、D1、R2 和網頁，不用 Cloudflare 帳號，網址是 `http://localhost:8787`，設定碼會印出來。改了畫面不會存進離線的快取，要試離線、安裝和更新時加 `--offline` |
 | `pnpm dev:fill`                         | 把兩萬兩千張假照片、縮圖和預覽圖放進 `pnpm dev:cloud` 的圖庫，沒有原檔可以下載，只會改這台電腦上的檔案。`--photos <張數>` 改張數，已經有照片時要加 `--replace` |
-| `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop` |
+| `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop`。同時只能跑一個，後面的會等前面的跑完。要連跑好幾次時用 `--repeat-each <次數>` |
 | `pnpm measure:scrolling` | 印出兩萬兩千張照片時捲動有多順，不是測試，不會自動跑 |
 | `pnpm diagnostics` | 查線上的網站記下了什麼，`--from 2h --device phone` 這樣指定時間和裝置。只讀不寫，要先設定 token，見 `docs/agents/diagnostics.md` |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |

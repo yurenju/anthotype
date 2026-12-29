@@ -16,7 +16,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Everything that needs Rust, except for building the page.
+  # Everything that needs Rust, except for building the page. Does nothing when
+  # exactly the same files have passed before, on this branch or on `main`.
+  # Starting the workflow by hand runs it anyway.
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -26,9 +28,28 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - id: inputs
+        run: echo "key=$(node scripts/rust-inputs.ts)" >> "$GITHUB_OUTPUT"
+      - id: passed
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v6
+        with:
+          path: rust-passed.txt
+          key: ${{ steps.inputs.outputs.key }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.passed.outputs.cache-hit != 'true'
       - run: node scripts/setup.ts --only=rust,vulkan
+        if: steps.passed.outputs.cache-hit != 'true'
       - run: node scripts/check.ts --only=rust
+        if: steps.passed.outputs.cache-hit != 'true'
+      - run: date > rust-passed.txt
+        if: steps.passed.outputs.cache-hit != 'true'
+      # Only reached when everything passed.
+      - uses: actions/cache/save@v6
+        if: steps.passed.outputs.cache-hit != 'true'
+        with:
+          path: rust-passed.txt
+          key: ${{ steps.inputs.outputs.key }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
