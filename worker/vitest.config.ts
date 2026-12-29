@@ -19,5 +19,13 @@ export default defineConfig({
       },
     })),
   ],
-  test: { include: ['tests/**/*.test.ts'], setupFiles: ['tests/setup.ts'] },
+  test: {
+    include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup.ts'],
+    // Only keeps a flaky test from blocking others, see docs/agents/flaky-tests.md.
+    ...(process.env.CI && {
+      retry: 1,
+      reporters: ['default', 'github-actions', here('flaky-reporter.ts')],
+    }),
+  },
 });
