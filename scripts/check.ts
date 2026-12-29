@@ -106,4 +106,5 @@ else if (
     }
   }
 }
-process.exit(failed ? 1 : 0);
+// Not `exit`, which would cut off what a pipe has not taken yet.
+process.exitCode = failed ? 1 : 0;

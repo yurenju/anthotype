@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import styles from './popup.module.css';
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
   side?: 'top' | 'bottom';
   /** What is behind the button has an effect now. */
   isActive?: boolean;
+  /** The button, for what has to go back to it after the list is gone. */
+  button?: Ref<HTMLButtonElement>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
@@ -26,13 +28,14 @@ export function Popup(props: Props) {
     align,
     side = 'bottom',
     isActive,
+    button,
     open,
     onOpenChange,
     children,
   } = props;
   return (
     <Popover.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
-      <Popover.Trigger className={className} aria-pressed={isActive}>
+      <Popover.Trigger ref={button} className={className} aria-pressed={isActive}>
         {trigger}
       </Popover.Trigger>
       <Popover.Portal>

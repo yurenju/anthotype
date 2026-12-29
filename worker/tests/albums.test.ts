@@ -162,6 +162,47 @@ test('a photo in the trash keeps its place, and one that is erased does not', as
   expect(await albums()).toEqual({ 花蓮: [second], 街頭: [] });
 });
 
+/** The cover of each album that is there. */
+const covers = async () => {
+  const { albums: rows } = await read<AlbumChanges>(await changesSince(0));
+  return Object.fromEntries(rows.map(([id, , , cover]) => [id, cover]));
+};
+
+test('a cover is a field of its own, and null takes it away', async () => {
+  const [first = '', second = ''] = ids;
+  await update({ albums: [{ id: TRIP, name: '花蓮' }] });
+  expect(await covers()).toEqual({ [TRIP]: null });
+  const set = await update({ albums: [{ id: TRIP, cover: first }] });
+  expect(await covers()).toEqual({ [TRIP]: first });
+  // A device that had the album already has to hear of it, but only once.
+  const { albums: rows } = await read<AlbumChanges>(await changesSince(set.change - 1));
+  expect(rows).toEqual([[TRIP, '花蓮', 0, first]]);
+  expect(await update({ albums: [{ id: TRIP, cover: first }] })).toEqual(set);
+
+  // Another device has renamed it meanwhile, and knows of no cover.
+  await update({ albums: [{ id: TRIP, name: '台東' }] });
+  await update({ albums: [{ id: TRIP, deleted: true }] });
+  await update({ albums: [{ id: TRIP, deleted: false }] });
+  expect(await covers()).toEqual({ [TRIP]: first });
+  expect(await albums()).toEqual({ 台東: [] });
+  await update({ albums: [{ id: TRIP, cover: null }] });
+  expect(await covers()).toEqual({ [TRIP]: null });
+
+  // A new album may have one from the start.
+  await update({ albums: [{ id: STREET, name: '街頭', cover: second }] });
+  expect(await covers()).toEqual({ [TRIP]: null, [STREET]: second });
+});
+
+test('a cover that the cloud does not have holds up nothing else', async () => {
+  const [photo = ''] = ids;
+  const { unknown } = await update({
+    albums: [{ id: TRIP, name: '花蓮', cover: UNKNOWN }],
+    photos: [[TRIP, photo, 1]],
+  });
+  expect(unknown).toEqual([]);
+  expect(await albums()).toEqual({ 花蓮: [photo] });
+});
+
 test('says which photos and albums it does not know, and writes the others', async () => {
   const [photo = ''] = ids;
   const { unknown } = await update({
@@ -229,6 +270,8 @@ test('refuses what makes no sense, and asks to start over after another database
     { albums: [{ id: TRIP, name: '花'.repeat(201) }], photos: [] },
     { albums: [{ id: TRIP, name: 1 }], photos: [] },
     { albums: [{ id: TRIP, deleted: 1 }], photos: [] },
+    { albums: [{ id: TRIP, cover: 'photo' }], photos: [] },
+    { albums: [{ id: TRIP, cover: 1 }], photos: [] },
     { albums: [TRIP, TRIP].map((id) => ({ id, name: '花蓮' })), photos: [] },
     { albums: [], photos: [[TRIP, photo]] },
     { albums: [], photos: [[TRIP, photo, true]] },
@@ -294,4 +337,5 @@ test('1,000 photos in an album cost what docs/tech-stack.md says', async () => {
   // One look for each album and photo, because there is no index by photo.
   expect(erased.read).toBeLessThan(10_000);
   expect(nothing.read).toBeLessThan(20);
-});
+  // Filling the library takes seconds, as in scale.test.ts.
+}, 60_000);

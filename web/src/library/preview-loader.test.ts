@@ -88,6 +88,7 @@ function setUp() {
         isInTrash: false,
         isInAlbums: false,
         album: null,
+        addingTo: null,
       }),
     },
     switchPhoto: (id) => (open = id),

@@ -9,7 +9,7 @@ export interface Summary {
   name: string;
   /** Without photos in the trash. */
   amount: number;
-  /** Null when it has no photo. */
+  /** The chosen one while it is there, or else the newest. Null when it has no photo. */
   cover: ListedPhoto | null;
   /** Local times of the oldest and the newest photo, see shared/library.ts. */
   first: number;
@@ -35,7 +35,7 @@ export function summarize(
   for (const { photos } of albums.values()) for (const id of photos) ids.add(id);
   const all = [...ids];
   const places = new Map(list.indexesOf(all).map((place, i) => [all[i] as string, place]));
-  const summaries = [...albums.values()].map(({ id, name, photos }) => {
+  const summaries = [...albums.values()].map(({ id, name, photos, cover }) => {
     let [amount, newest, oldest] = [0, Infinity, -1];
     for (const photo of photos) {
       const place = places.get(photo) ?? -1;
@@ -44,10 +44,12 @@ export function summarize(
       newest = Math.min(newest, place);
       oldest = Math.max(oldest, place);
     }
+    // It may have been taken out, or be in the trash.
+    const chosen = cover !== null && photos.has(cover) ? (places.get(cover) ?? -1) : -1;
     const isEmpty = isComplete ? amount === 0 : photos.size === 0;
     const summary: Summary = {
       ...{ id, name, amount, isKnown: isComplete },
-      cover: amount > 0 ? list.at(newest) : null,
+      cover: amount > 0 ? list.at(chosen < 0 ? newest : chosen) : null,
       first: list.takenAt[oldest] ?? 0,
       last: list.takenAt[newest] ?? 0,
     };
@@ -63,6 +65,14 @@ export function summarize(
         byText(a.summary.id, b.summary.id),
     )
     .map(({ summary }) => summary);
+}
+
+/** Two ways to write the same character count as one. */
+const plain = (text: string) => text.normalize('NFKC').toLowerCase().trim();
+/** Those with this text in their name. All of them when there is none. */
+export function named<T extends { name: string }>(albums: readonly T[], text: string): T[] {
+  const wanted = plain(text);
+  return albums.filter(({ name }) => plain(name).includes(wanted));
 }
 
 export const countIn = ({ photos }: Album, ids: readonly string[]): number =>

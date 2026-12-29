@@ -169,6 +169,38 @@ test('photos go into albums and out again, also without a network, and another d
   await expect(page.getByRole('heading', { name: '相簿裡還沒有照片' })).toBeVisible();
   await button('復原').click();
   await expect(photos(page)).toHaveCount(amount);
+
+  // An album can also come first, and its photos after that.
+  await button('所有相簿').click();
+  await button('新相簿').click();
+  await naming.getByRole('textbox').fill('Taitung');
+  await page.keyboard.press('Enter');
+  await page.locator('main').getByRole('button', { name: '加照片' }).click();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '相簿裡還沒有照片' })).toBeVisible();
+  await page.locator('main').getByRole('button', { name: '加照片' }).click();
+  await expect(page.getByRole('heading', { name: '放進「Taitung」' })).toBeVisible();
+  // A phone may load the page again at any moment.
+  await page.reload();
+  for (const id of [made[20]?.id, made[21]?.id]) await photo(page, id).click();
+  await button('放進相簿').click();
+  await expect(photos(page)).toHaveCount(2);
+  const older = await photos(page).nth(1).getAttribute('data-photo');
+  await photo(page, older ?? '').hover();
+  await photo(page, older ?? '').click({ position: { x: 16, y: 16 } });
+  await button('相簿').click();
+  await panel.getByRole('button', { name: '設成這本的封面' }).click();
+  await button('更多').click();
+  await page.getByRole('button', { name: /^刪除相簿/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '刪除相簿' }).click();
+  await expect(cards(page)).toHaveCount(2);
+  await button('復原').click();
+  await expect(cards(page)).toHaveCount(3);
+  await page.getByRole('searchbox', { name: '搜尋相簿' }).fill('tAI');
+  await expect(cards(page)).toHaveText([/^Taitung2 張/]);
+  await expect(cards(page).locator('img')).toHaveAttribute('src', new RegExp(older ?? ''));
+  await page.getByRole('searchbox', { name: '搜尋相簿' }).fill('');
+  await cards(page).nth(1).click();
   await isSent();
   const context = await browser.newContext({
     ...{ baseURL, serviceWorkers: 'block' },

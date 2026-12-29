@@ -39,6 +39,13 @@ const contents = ({ albums }: MarkingTab): Record<string, number[]> =>
       [...photos].map((id) => Number(id.slice(0, 8))).toSorted((a, b) => a - b),
     ]),
   );
+const setCover = (tab: MarkingTab, id: string, photo: number | null) =>
+  tab.albumOutbox.set(new Map([valuesFor(id, { cover: photo === null ? null : idOf(photo) })]));
+/** The number of the photo that someone has chosen. */
+const coverOf = ({ albums }: MarkingTab, id: string) => {
+  const cover = albums.state.albums.get(id)?.cover;
+  return cover ? Number(cover.slice(0, 8)) : null;
+};
 /** Every state that was on the screen, without repeats. */
 function watch(tab: MarkingTab): string[] {
   const seen = [JSON.stringify(contents(tab))];
@@ -178,6 +185,114 @@ test('a photo that is still being imported comes later, and follows to its new i
   assert.deepEqual(cloud.albumContents, { 花蓮: [2, 4] });
   const again = await phone.reload(tab);
   assert.deepEqual(contents(again), { 花蓮: [2, 4] });
+});
+
+test('a cover is on the screen at once, and then on every device', async () => {
+  const tab = await phone.open();
+  create(tab, TRIP, '花蓮', 1, 3);
+  assert.equal(coverOf(tab, TRIP), null);
+  setCover(tab, TRIP, 1);
+  assert.equal(coverOf(tab, TRIP), 1);
+  await phone.pass(SECOND);
+  assert.equal(cloud.albums.get(TRIP)?.cover, idOf(1));
+  assert.equal(phone.albumRecords.size, 0);
+  assert.equal(coverOf(tab, TRIP), 1);
+  const other = await computer.open();
+  assert.equal(coverOf(other, TRIP), 1);
+  // Both change something else about it.
+  setCover(other, TRIP, null);
+  await computer.pass(SECOND);
+  other.albumOutbox.set(new Map([valuesFor(TRIP, { name: '台東' })]));
+  await computer.pass(SECOND);
+  await tab.library.refreshAgain();
+  assert.deepEqual([coverOf(tab, TRIP), contents(tab)], [null, { 台東: [1, 3] }]);
+});
+
+test('a device that has albums from before there were covers gets those that are chosen since', async () => {
+  const tab = await phone.open();
+  create(tab, TRIP, '花蓮', 1, 3);
+  create(tab, STREET, '街頭', 2);
+  await phone.pass(SECOND);
+  const saved = phone.savedAlbums;
+  assert.ok(saved);
+  phone.savedAlbums = {
+    ...saved,
+    names: new Map([...saved.names].map(([id, [, name, deleted]]) => [id, [id, name, deleted]])),
+  };
+  const other = await computer.open();
+  setCover(other, TRIP, 1);
+  await computer.pass(SECOND);
+  const again = await phone.reload(tab);
+  assert.deepEqual([coverOf(again, TRIP), coverOf(again, STREET)], [1, null]);
+});
+
+test('a cover that is still being imported comes later, and follows to its new id', async () => {
+  const [before, now] = [idOf(77), idOf(4)];
+  const file = (photoId: string | null = null) =>
+    ({ ...{ id: 'file', photo: before, photoId, joins: null } }) as QueuedFile;
+  const tab = await phone.open([file()]);
+  tab.setLocal(before);
+  create(tab, TRIP, '花蓮', 77, 2);
+  setCover(tab, TRIP, 77);
+  await phone.pass(SECOND);
+  // The album does not wait for it.
+  assert.deepEqual(cloud.albumContents, { 花蓮: [2] });
+  assert.equal(cloud.albums.get(TRIP)?.cover, null);
+  assert.equal(coverOf(tab, TRIP), 77);
+  assert.equal(tab.albumOutbox.countUnsent(), 2);
+
+  tab.changeFiles(file(now));
+  assert.equal(coverOf(tab, TRIP), 4);
+  await phone.pass(SECOND);
+  assert.equal(cloud.albums.get(TRIP)?.cover, now);
+  assert.equal(tab.albumOutbox.countUnsent(), 0);
+  // Taking something back may still say what it was called before.
+  setCover(tab, TRIP, 2);
+  setCover(tab, TRIP, 77);
+  await phone.pass(SECOND);
+  assert.equal(cloud.albums.get(TRIP)?.cover, now);
+  assert.equal(coverOf(await phone.reload(tab), TRIP), 4);
+});
+
+test('a cover that an older tab has sent too early is sent again', async () => {
+  const [before, now] = [idOf(77), idOf(4)];
+  const file = (photoId: string | null = null) =>
+    ({ ...{ id: 'file', photo: before, photoId, joins: null } }) as QueuedFile;
+  const first = await phone.open();
+  create(first, TRIP, '花蓮', 2);
+  await phone.pass(SECOND);
+  const tab = await phone.open([file()]);
+  setCover(tab, TRIP, 77);
+  await settle();
+  // It knows nothing of covers, and sends whatever it finds.
+  const [[key, { cover }] = assert.fail()] = phone.albumRecords;
+  assert.ok(cover);
+  tab.albumOutbox.taken(
+    [{ id: key, fields: { cover: before }, writes: { cover: cover.write } }],
+    { library: cloud.libraryId, change: cloud.change + 1, time: 0 },
+    () => false,
+  );
+  tab.changeFiles(file(now));
+  await phone.pass(SECOND);
+  assert.equal(cloud.albums.get(TRIP)?.cover, now);
+});
+
+test('while nobody knows what is being imported, only a cover that is listed is sent', async () => {
+  const tab = await phone.open();
+  tab.setQueueRead(false);
+  create(tab, TRIP, '花蓮', 1);
+  create(tab, STREET, '街頭', 2);
+  setCover(tab, TRIP, 1);
+  setCover(tab, STREET, 99);
+  await phone.pass(SECOND);
+  assert.deepEqual(
+    [TRIP, STREET].map((id) => cloud.albums.get(id)),
+    [
+      { name: '花蓮', deleted: false, cover: idOf(1), change: cloud.albums.get(TRIP)?.change },
+      { name: '街頭', deleted: false, cover: null, change: cloud.albums.get(STREET)?.change },
+    ],
+  );
+  assert.equal(tab.albumOutbox.countUnsent(), 1);
 });
 
 test('two devices change one album, and both see the same in the end', async () => {

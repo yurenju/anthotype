@@ -23,6 +23,7 @@ import { AddDevice } from '../login/AddDevice.tsx';
 import { ErrorNote } from '../login/ErrorNote.tsx';
 import { Popup } from '../Popup.tsx';
 import { VersionRow } from '../VersionRow.tsx';
+import { startAtTop } from './AlbumsPage.tsx';
 import { ClearKept, KeptRow } from './KeptOriginals.tsx';
 import menuStyles from '../Menu.module.css';
 import barStyles from '../TopBar.module.css';
@@ -136,6 +137,7 @@ function LogOut() {
       plain.clear();
       await library.clear();
       recentAlbums.set([]);
+      startAtTop();
       await known.clear();
       // The records that nobody has sent go as well.
       await recorder.look();

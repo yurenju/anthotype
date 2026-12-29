@@ -11,7 +11,7 @@
 // - All tabs have all of it in memory. One that hears of a change reads again.
 // - An imported photo may get another id when the cloud hears of it. What was
 //   said about it then belongs to that one, unless this device has already said
-//   something else about that photo.
+//   something else about that photo. The same goes for a value that names one.
 import type { PhotoFields } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
 import type { Position } from '../library/library.ts';
@@ -47,6 +47,8 @@ export interface OutboxSurroundings<F> {
   isListed: (id: string) => boolean;
   /** These have to be in the cloud before the others. */
   isFirst?: (id: string) => boolean;
+  /** The photo that a value names, besides the one it is about. It has to be in the cloud first. */
+  photoIn?: (id: string, field: keyof F, value: F[keyof F]) => string | null;
   /** A request is full with so many fields, and not with so many photos. */
   countsFields?: boolean;
   /** The files on their way to the cloud. */
@@ -178,6 +180,9 @@ export class Outbox<F extends object = PhotoFields> {
   /** The id that a photo has by now. */
   idOf = (id: string): string => this.#newIds.get(id) ?? id;
 
+  readonly #photoIn = (id: string, field: keyof F, { value }: Entry<F>[1]): string | null =>
+    this.#around.photoIn?.(id, field, value) ?? null;
+
   /** What someone has said here, as long as this device keeps it. */
   valuesOf = (id: string): Partial<F> => this.#valuesAfter(null).get(id) ?? ({} as Partial<F>);
 
@@ -189,7 +194,7 @@ export class Outbox<F extends object = PhotoFields> {
         field,
         { value, write, sent: null },
       ]) as Entry<F>[];
-      return [this.idOf(id), own] as const;
+      return [this.idOf(id), own.map((entry) => this.#withNewId(id, entry))] as const;
     });
     this.#change({
       ids: said.map(([id]) => id),
@@ -200,23 +205,37 @@ export class Outbox<F extends object = PhotoFields> {
     });
   }
 
+  /** The same when it names no photo that has another id by now. */
+  #withNewId(id: string, entry: Entry<F>): Entry<F> {
+    const [field, own] = entry;
+    const now = this.#newIds.get(this.#photoIn(id, field, own) ?? '');
+    // An older tab does not wait with it, and may have sent the one from before.
+    return now ? [field, { ...own, value: now as F[keyof F], sent: null }] : entry;
+  }
+
   /** What to send next, up to `limit` photos or fields. */
   nextParts(limit: number): Part<F>[] {
     const { queue, isListed, isFirst, countsFields } = this.#around;
     const parts: Part<F>[] = [];
     let waiting: ReadonlySet<string> | null = null;
+    // The cloud would say that it has no such photo.
+    const hasToWait = (photo: string): boolean => {
+      if (!queue.isRead && !isListed(photo)) return true;
+      waiting ??= notAnnounced(queue);
+      return waiting.has(photo);
+    };
     let room = limit;
     const all = isFirst
       ? [...this.#records].sort(([a], [b]) => Number(isFirst(b)) - Number(isFirst(a)))
       : this.#records;
     for (const [id, values] of all) {
       if (room === 0) break;
-      let unsent = entriesOf(values).filter(([, { sent }]) => !sent);
+      let unsent = entriesOf(values).filter(([field, own]) => {
+        const photo = own.sent ? null : this.#photoIn(id, field, own);
+        return !own.sent && (photo === null || !hasToWait(photo));
+      });
       if (unsent.length === 0) continue;
-      // The cloud would say that it has no such photo.
-      if (!queue.isRead && !isFirst?.(id) && !isListed(id)) continue;
-      waiting ??= notAnnounced(queue);
-      if (waiting.has(id)) continue;
+      if (!isFirst?.(id) && hasToWait(id)) continue;
       // The rest of its fields comes with the next request.
       if (countsFields) unsent = unsent.slice(0, room);
       room -= countsFields ? unsent.length : 1;
@@ -331,11 +350,25 @@ export class Outbox<F extends object = PhotoFields> {
   /** Moves what was said about an import. Returns whether there was something. */
   #followIds(): boolean {
     for (const [before, id] of newIds(this.#around.queue)) this.#newIds.set(before, id);
+    if (this.#newIds.size === 0) return false;
     const moved = [...this.#newIds].filter(([before]) => this.#records.has(before));
-    if (moved.length === 0) return false;
+    const naming = [...this.#records.keys()].filter((id) =>
+      entriesOf(this.#records.get(id) ?? NONE).some(
+        (entry) => this.#withNewId(id, entry) !== entry,
+      ),
+    );
+    if (moved.length + naming.length === 0) return false;
     this.#change({
-      ids: moved.flat(),
+      ids: [...moved.flat(), ...naming],
       apply: (records) => {
+        for (const id of naming) {
+          const own = entriesOf(records.get(id) ?? NONE);
+          put(
+            records,
+            id,
+            own.map((entry) => this.#withNewId(id, entry)),
+          );
+        }
         for (const [before, id] of moved) {
           const values = entriesOf(records.get(before) ?? NONE);
           const own: OwnValues<F> = records.get(id) ?? NONE;

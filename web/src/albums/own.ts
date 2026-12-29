@@ -1,6 +1,6 @@
 // What this device says about albums, as the outbox keeps it. Each album is a
 // field of the photo, so what was said about an import follows it to its new
-// id. The name of an album has a record of its own.
+// id. What is said about the album itself has a record of its own.
 import {
   type AlbumFields,
   type AlbumUpdate,
@@ -11,7 +11,7 @@ import {
 import type { Target } from '../outbox/sender.ts';
 
 /** Of a photo: whether it is in the album with this id. Of an album: `AlbumFields`. */
-export type AlbumValues = Record<string, string | boolean>;
+export type AlbumValues = Record<string, string | boolean | null>;
 
 const ALBUM = 'album/';
 export const keyOf = (album: string): string => ALBUM + album;
@@ -48,6 +48,8 @@ export const ALBUM_OUTBOX = {
   // The cloud only puts photos into an album that it has.
   isFirst: (key: string): boolean => albumOf(key) !== null,
   countsFields: true,
+  photoIn: (key: string, field: string, value: unknown): string | null =>
+    albumOf(key) !== null && field === 'cover' && typeof value === 'string' ? value : null,
   // A photo that is deleted for good is in no album, and nobody has to hear that.
   isReturn: (): boolean => false,
 };
