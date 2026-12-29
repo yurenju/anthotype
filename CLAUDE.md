@@ -11,11 +11,7 @@
 - **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
 - **技術選型**：用什麼套件、怎麼處理錯誤和測試，見 `docs/tech-stack.md`。加套件前先看。
 - **介面樣式**：顏色、尺寸、元件和圖示照 `docs/design-system.md`。改畫面前先看。
-- **檢查**：整套交給 CI，本機只跑改到的部分，因為整套在本機要 11 分鐘以上，CI 分給好幾台同時跑，5 到 7 分鐘就好。
-  1. push 前要通過 `pnpm check`，和這次改到的瀏覽器測試（`pnpm test:browser <檔名>`）。不用在本機跑 `pnpm verify`。
-  2. push 後開 draft PR。等 CI 時接著做 review，不要停下來等。
-  3. CI 沒過時，在本機只重跑失敗的那幾個，修好再 push。
-  4. CI 全部通過，才把 draft 改成可以 review。
+- **檢查**：push 前要通過 `pnpm check`，和這次改到的瀏覽器測試（`pnpm test:browser <檔名>`）。整套的 `pnpm verify` 由 CI 跑，因為在本機要 11 分鐘以上，CI 分給好幾台同時跑，5 到 7 分鐘就好。
 - **專案的限制**：不直接推 `main`，由使用者合併。合併後會自動部署到使用者放照片的 Cloudflare，所以每個 PR 都要能直接部署，資料庫的變更要能套用在已經有照片的圖庫上。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
