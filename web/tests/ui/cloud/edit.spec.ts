@@ -299,7 +299,6 @@ test(
     await openMenu(page);
     await menu.getByRole('button', { name: '登出' }).click();
     await page.getByRole('button', { name: '用 passkey 登入' }).click();
-    if (hasTouch) await openAll(page);
     await expect(thumbnail(page)).toBeVisible();
     expect(await keptOn(page)).toEqual({ files: 0, records: 0 });
     await thumbnail(page).click();

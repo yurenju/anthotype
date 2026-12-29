@@ -74,7 +74,7 @@ export async function openEmpty(page: Page) {
   await page.goto('./#all');
   await page.waitForFunction(() => window.__library?.getState().imports.uploading);
 }
-/** From the albums page, where a login and the menu of a phone lead. */
+/** From the albums page, where the menu of a phone leads. */
 export const openAll = (page: Page) => page.getByRole('button', { name: /^全部照片/ }).click();
 /** Everything is in the cloud. */
 export const waitUntilSafe = (page: Page) =>

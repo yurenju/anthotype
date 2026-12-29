@@ -10,16 +10,15 @@
 // Choosing photos for an album is a selection over that album, with an address
 // of its own, so it is still there when a phone loads the page again.
 //
-// All photos, each album and the trash have a grid of their own. They are over
-// the place where the page begins, so going back leads there.
+// All photos, each album and the trash have a grid of their own. The page can
+// begin with any of them, see last-place.ts. The albums are otherwise opened
+// from their list, so going back leads there.
 import { Store, useStore } from '../store.ts';
 
 const ALBUMS = '#albums';
 const ALL = '#all';
 const TRASH = '#trash';
 const ALBUM = '#album=';
-/** Where the page begins without any address. The only place that decides it. */
-const START: typeof ALBUMS | typeof ALL = ALBUMS;
 /** Links to photos are older than albums, so these say nothing of the place. */
 const PHOTO = '#photo=';
 const PHOTO_IN_PLACE = '/photo=';
@@ -29,6 +28,8 @@ const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is open next to the photo. `edit` takes the whole screen. */
 export type Panel = 'info' | 'albums' | 'original' | 'edit';
+/** Where the page can begin: all photos, the list of the albums, or the id of one. */
+export type Place = 'all' | 'albums' | (string & {});
 interface Address {
   /** The id of the open photo. */
   photo: string | null;
@@ -86,7 +87,9 @@ let isLeavingAlbum = false;
 
 const readEntry = () => history.state as Partial<Entry & SelectionEntry & PlaceEntry> | null;
 interface Hash {
+  /** All photos when the address names none. */
   place: string;
+  isNamed: boolean;
   photo: string | null;
   album: string | null;
   addingTo: string | null;
@@ -99,12 +102,13 @@ function readHash(): Hash {
     : hash.split(PHOTO_IN_PLACE);
   const photo = ID.test(id) ? id : null;
   const album = start.startsWith(ALBUM) ? start.slice(ALBUM.length) : '';
-  const none = { album: null, addingTo: null };
+  const none = { isNamed: true, album: null, addingTo: null };
   if (ID.test(album)) return { ...none, place: start, photo, album };
   const addingTo = album.endsWith(ADD) ? album.slice(0, -ADD.length) : '';
   if (ID.test(addingTo)) return { ...none, place: start, photo: null, addingTo };
   if (start === TRASH || start === ALL) return { ...none, place: start, photo };
-  return { ...none, place: start === ALBUMS ? ALBUMS : START, photo: null };
+  const isNamed = start === ALBUMS;
+  return { ...none, isNamed, place: isNamed ? ALBUMS : ALL, photo: null };
 }
 const pathOf = (photo: string): string => {
   const { place } = readHash();
@@ -112,8 +116,7 @@ const pathOf = (photo: string): string => {
     ? place + PHOTO_IN_PLACE + photo
     : PHOTO + photo;
 };
-const pathTo = (place: string): string =>
-  location.pathname + location.search + (place === START ? '' : place);
+const pathTo = (place: string): string => location.pathname + location.search + place;
 /** The grid that is shown. */
 const withoutPhoto = () => pathTo(readHash().place);
 let look: string | undefined;
@@ -163,6 +166,15 @@ export function followAddress(): void {
   // Also fires when someone changes the address by hand.
   addEventListener('popstate', update);
   addEventListener('pagehide', write);
+}
+
+/** Whether the address says where to begin. */
+export const isPlaceNamed = (): boolean => readHash().isNamed;
+/** Instead of what is open. */
+export function openAtStart(place: Place): void {
+  const start = place === 'all' ? ALL : place === 'albums' ? ALBUMS : ALBUM + place;
+  history.replaceState(null, '', pathTo(start));
+  update();
 }
 
 function push(photo: string, entry: Entry): void {

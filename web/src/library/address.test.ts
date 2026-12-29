@@ -129,7 +129,7 @@ test('a page that is loaded again while someone selects can still go back', asyn
 });
 
 test('the trash is a place of its own, with the back button and after a reload', async () => {
-  const history = visit();
+  const history = visit('#albums');
   const isInTrash = () => address.get().isInTrash;
   openTrash();
   openTrash();
@@ -148,7 +148,7 @@ test('the trash is a place of its own, with the back button and after a reload',
   closePlace();
   closePlace();
   await settle();
-  assert.deepEqual([isInTrash(), history.at, history.location.hash], [false, 0, '']);
+  assert.deepEqual([isInTrash(), history.at, history.location.hash], [false, 0, '#albums']);
 });
 
 test('a page that was opened in the trash has the library behind it', async () => {
@@ -160,7 +160,7 @@ test('a page that was opened in the trash has the library behind it', async () =
   assert.equal(history.location.hash, '#trash');
   closePlace();
   await settle();
-  assert.deepEqual([address.get().isInTrash, history.location.hash], [false, '']);
+  assert.deepEqual([address.get().isInTrash, history.location.hash], [false, '#albums']);
 });
 
 /** Where someone is, without the photo. */
@@ -169,8 +169,8 @@ const place = () => {
   return isInAlbums ? 'albums' : isInTrash ? 'trash' : (album ?? 'all');
 };
 
-test('it begins with the albums, and going back from any place leads there', async () => {
-  const history = visit();
+test('going back from any place leads to the albums', async () => {
+  const history = visit('#albums');
   assert.equal(place(), 'albums');
   // There are no photos to select.
   assert.equal(startSelecting(), false);
@@ -190,7 +190,7 @@ test('it begins with the albums, and going back from any place leads there', asy
     closePlace();
     closePlace();
     await settle();
-    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '#albums']);
   }
 });
 
@@ -206,20 +206,20 @@ test('an album and a photo in it are there again after a reload', async () => {
   // Nothing is behind it, so the albums take its place.
   closePlace();
   await settle();
-  assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+  assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '#albums']);
 });
 
-test('the trash leads back to where it was opened, and other addresses to the albums', async () => {
-  visit();
+test('the trash leads back to where it was opened, and other addresses to all photos', async () => {
+  visit('#albums');
   openAll();
   openTrash();
   assert.equal(place(), 'trash');
   closePlace();
   await settle();
   assert.equal(place(), 'all');
-  for (const hash of ['#albums', '#album=something', '#something']) {
+  for (const hash of ['', '#album=something', '#something']) {
     visit(hash);
-    assert.equal(place(), 'albums');
+    assert.equal(place(), 'all');
   }
 });
 
@@ -231,7 +231,7 @@ const adding = () => {
 const ADD = `#album=${B}/add`;
 
 test('adding photos to an album is a step over it, and every way out leads back there', async () => {
-  const history = visit();
+  const history = visit('#albums');
   // Only an open album can get some.
   startAdding();
   assert.deepEqual(adding(), ['albums', null, false]);
@@ -278,7 +278,7 @@ test('after a reload someone still adds photos to the same album', async () => {
 });
 
 test('leaving an album takes effect at once, so nothing says that it is gone', async () => {
-  visit();
+  visit('#albums');
   openAlbum(B);
   closePlace();
   assert.equal(place(), 'albums');
@@ -288,7 +288,7 @@ test('leaving an album takes effect at once, so nothing says that it is gone', a
 
 test('an album that goes away takes the open photo or the selection with it', async () => {
   for (const start of [() => {}, () => openPhoto(A), () => void startSelecting()]) {
-    const history = visit();
+    const history = visit('#albums');
     openAlbum(B);
     start();
     leaveAlbum();
@@ -299,7 +299,7 @@ test('an album that goes away takes the open photo or the selection with it', as
     );
     await settle();
     await settle();
-    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '#albums']);
   }
   // Nothing is behind these.
   for (const hash of [`#album=${B}`, `#album=${B}/photo=${A}`]) {

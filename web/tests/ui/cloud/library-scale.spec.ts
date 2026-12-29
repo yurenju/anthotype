@@ -52,6 +52,8 @@ test('the first thumbnails need at most 700 KB, and the next visit only asks for
   expect(imageBytes / images.length).toBeGreaterThan(12_000);
   await waitForList(page);
   expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
+  // The next visit begins where this one ends.
+  await page.getByRole('button', { name: '所有相簿' }).click();
 
   const lists: { url: string; bytes: number }[] = [];
   let release: () => void = () => {};
