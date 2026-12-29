@@ -1,7 +1,8 @@
 // `pnpm check` and, with `--verify`, `pnpm verify`. Prints one line per step
 // and the full output only of steps that failed. Without changes to Rust, its
-// checks are skipped; `--rust` runs them anyway.
-import { hasRustChanged } from './rust-inputs.ts';
+// checks are skipped, and also when they have passed here with the same files;
+// `--rust` runs them anyway.
+import { hasRustChanged, hasRustPassed, passRust } from './rust-inputs.ts';
 import { run, wrangler } from './tools.ts';
 
 process.env.WRANGLER_SEND_METRICS = 'false';
@@ -37,8 +38,11 @@ async function check([name, command, ...args]: Step): Promise<boolean> {
   return false;
 }
 
-async function inOrder(steps: Step[]) {
-  for (const step of steps) await check(step);
+/** Returns false when a step failed. */
+async function inOrder(steps: Step[]): Promise<boolean> {
+  let passed = true;
+  for (const step of steps) passed = (await check(step)) && passed;
+  return passed;
 }
 
 const workerConfig = 'worker/wrangler.jsonc';
@@ -62,8 +66,11 @@ const checkRust = () =>
   ]);
 
 async function checkRustIfNeeded() {
-  if (withRust || (await hasRustChanged())) await checkRust();
-  else console.log('– rust checks: skipped, nothing they depend on differs from main');
+  if (!withRust && !(await hasRustChanged())) {
+    console.log('– rust checks: skipped, nothing they depend on differs from main');
+  } else if (!withRust && (await hasRustPassed())) {
+    console.log('– rust checks: skipped, they have passed here with the same files');
+  } else await passRust(checkRust);
 }
 
 /** What needs the generated bindings of the WebAssembly files. */
