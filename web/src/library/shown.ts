@@ -25,7 +25,7 @@ type Source<T extends object> = Pick<Store<T>, 'get' | 'set' | 'subscribe'>;
 
 /** Everything around it that a test replaces. */
 export interface ShownSurroundings {
-  library: Source<Pick<State, 'list' | 'missing' | 'isComplete'>>;
+  library: Source<Pick<State, 'list' | 'missing' | 'isComplete'> & { hasMarks: boolean }>;
   address: Source<{ photo: string | null }>;
   /** For the next time this page is loaded. */
   storage: { get(): string | null; set(text: string): void };
@@ -37,6 +37,8 @@ export interface ShownSurroundings {
 interface Look {
   /** All photos. */
   list: PhotoList;
+  /** Without the marks, nothing is really decided. */
+  hasMarks: boolean;
   /** 1 for those that belong to the shown ones. */
   mask: Uint8Array;
   /** Those that belong to them, but have left the list, perhaps to come back with another id. */
@@ -67,9 +69,9 @@ export class ShownPhotos {
   }
 
   setFilter = (filter: PhotoFilter): void => {
-    this.#around.storage.set(JSON.stringify(filter));
     this.#look = null;
     this.#show(filter);
+    this.#around.storage.set(JSON.stringify(filter));
   };
   clearFilter = (): void => this.setFilter(NO_FILTER);
 
@@ -94,7 +96,8 @@ export class ShownPhotos {
 
   #filter(all: PhotoList, filter: PhotoFilter, open: string | null): PhotoList {
     const { list: shown } = this.state;
-    const last = this.#look;
+    const { hasMarks } = this.#around.library.get();
+    const last = this.#look?.hasMarks === hasMarks ? this.#look : null;
     const mask = all.maskOf((marks) => matches(filter, marks));
     if (open === null) {
       this.#look = null;
@@ -126,7 +129,7 @@ export class ShownPhotos {
     const index = all.indexOf(open);
     const isNew = index >= 0 && !mask[index];
     if (isNew) mask[index] = 1;
-    this.#look = { list: all, mask, gone };
+    this.#look = { list: all, hasMarks, mask, gone };
     // Another photo of the same ones is open.
     return last?.list === all && !isNew && shown ? shown : all.pick(mask);
   }

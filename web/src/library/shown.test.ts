@@ -34,6 +34,7 @@ beforeEach(() => {
     list: PhotoList.empty.with([row(6), row(5, 1), row(4), row(3), row(2, -1), row(1)]),
     missing: [],
     isComplete: true,
+    hasMarks: true,
   });
   address = new Store<{ photo: string | null }>({ photo: null });
   kept = null;
@@ -133,6 +134,26 @@ test('an address with a photo that has not arrived yet', () => {
   assert.deepEqual(numbers(), [6]);
   change(row(3), row(2, -1), row(1, 1));
   assert.deepEqual(numbers(), [6, 3, 2]);
+});
+
+test('nothing is decided from a list that does not know the marks', () => {
+  // As an older version of the page has saved it.
+  library.set({
+    list: PhotoList.empty.with([row(6), row(5), row(4), row(3), row(2), row(1)]),
+    ...{ isComplete: false, hasMarks: false },
+  });
+  showUnmarked();
+  open(6);
+  assert.deepEqual(numbers(), [6, 5, 4, 3, 2, 1]);
+  library.set({
+    list: PhotoList.empty.with([row(6, 1), row(5, 1), row(4), row(3, 1), row(2)]),
+    hasMarks: true,
+  });
+  assert.deepEqual(numbers(), [6, 4, 2]);
+  // From now on it is decided.
+  change(row(4, 1), row(1, 1));
+  library.set({ isComplete: true });
+  assert.deepEqual(numbers(), [6, 4, 2]);
 });
 
 test('a reload keeps the filter', () => {

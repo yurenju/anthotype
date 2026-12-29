@@ -125,4 +125,18 @@ test('dragging through the years loads no thumbnails on the way', async ({ page 
   await page.mouse.up();
   await waitForThumbnails(page);
   expect(requests.length).toBeLessThanOrEqual(await tiles(page));
+
+  // A filter with a single match has no room to scroll. Without it, they are back.
+  const topOf = () => page.locator('main').evaluate((main) => main.scrollTop);
+  await page.locator('main button[data-photo]').nth(30).click();
+  await page.keyboard.press('p');
+  await page.keyboard.press('Escape');
+  const top = await topOf();
+  expect(top).toBeGreaterThan(100_000);
+  await page.getByRole('button', { name: '過濾', exact: true }).click();
+  const choices = page.getByRole('dialog', { name: '過濾' });
+  await choices.getByRole('button', { name: /^保留/ }).click();
+  await expect.poll(() => tiles(page)).toBe(1);
+  await choices.getByRole('button', { name: '清除過濾' }).click();
+  await expect.poll(topOf).toBeCloseTo(top, -1);
 });

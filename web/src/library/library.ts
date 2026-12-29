@@ -65,6 +65,8 @@ interface State {
   missing: Months;
   /** Every photo is in the list, with its marks. Otherwise, counting some of them says little. */
   isComplete: boolean;
+  /** Not when an older version of the page has saved it. */
+  hasMarks: boolean;
   /** Why the last attempt to get photos or changes has failed. */
   error: AppError | null;
   /**
@@ -80,7 +82,7 @@ interface State {
 }
 
 const NOTHING: State = {
-  ...{ list: null, missing: [], isComplete: false },
+  ...{ list: null, missing: [], isComplete: false, hasMarks: false },
   ...{ error: null, confirmed: false },
   ...{ local: new Map(), looks: new Map(), waitingElsewhere: 0 },
 };
@@ -367,11 +369,13 @@ export class Library {
     this.#dropOldLooks(theirs);
     // The server may know the photo, but not yet the file that waits here.
     const all = theirs.withWaiting(both).with(mine.map(toRow));
+    const hasMarks = PhotoList.hasAllFields(list);
     this.store.set({
       list: all.with(this.#rowsWithLooks(all)).withFields(this.#ownValues(positionOf(this.#saved))),
       looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
-      isComplete: next === null && PhotoList.hasAllFields(list),
+      isComplete: next === null && hasMarks,
+      hasMarks,
       local,
       waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
     });

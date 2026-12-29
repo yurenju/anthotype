@@ -194,6 +194,10 @@ test('a photo that is not there leads to the one that followed it, or the last',
   assert.equal(list.closestTo(id('9'), 25), 1);
   assert.equal(list.closestTo(id('9'), 5), 2);
   assert.equal(PhotoList.empty.closestTo(id('9'), 5), -1);
+  // Photos of a burst have the same time, and the higher ids come first.
+  const burst = PhotoList.empty.with([row('5', 20), row('4', 20), row('2', 20), row('1', 20)]);
+  assert.equal(burst.closestTo(id('3'), 20), 2);
+  assert.equal(burst.closestTo(id('0'), 20), 3);
 });
 
 test('finds the place of a time', () => {

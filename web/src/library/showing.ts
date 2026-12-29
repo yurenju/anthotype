@@ -14,8 +14,21 @@ export const shown = new ShownPhotos({
   library: library.store,
   address,
   storage: {
-    get: () => sessionStorage.getItem(FILTER),
-    set: (text) => sessionStorage.setItem(FILTER, text),
+    // Storage may be forbidden. The filter works all the same, until a reload.
+    get: () => {
+      try {
+        return sessionStorage.getItem(FILTER);
+      } catch {
+        return null;
+      }
+    },
+    set: (text) => {
+      try {
+        sessionStorage.setItem(FILTER, text);
+      } catch (error) {
+        console.warn(error);
+      }
+    },
   },
   idOf: outbox.idOf,
 });

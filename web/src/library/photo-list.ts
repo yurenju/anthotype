@@ -259,7 +259,11 @@ export class PhotoList {
   /** The photo itself, or the one that is where it was. -1 without any photos. */
   closestTo(id: string, takenAt: number): number {
     const index = this.indexOf(id);
-    return index < 0 ? Math.min(this.firstAtOrBefore(takenAt), this.length - 1) : index;
+    if (index >= 0) return index;
+    let next = this.firstAtOrBefore(takenAt);
+    // The higher ids come first.
+    while (this.takenAt[next] === takenAt && this.id(next) > id) next++;
+    return Math.min(next, this.length - 1);
   }
 
   /** -1 when there is no such photo. */
