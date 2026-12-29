@@ -2,7 +2,6 @@ import { Star } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import type { Stars } from '../../../../shared/library.ts';
 import { describeLeastStars, FILTER_FLAGS, isFiltering, toggleFlag } from '../../library/filter.ts';
-import { useLibrary } from '../../library/library.ts';
 import { FLAG_NAMES } from '../../library/marking.ts';
 import { shown, useShown } from '../../library/showing.ts';
 import { Popup } from '../Popup.tsx';
@@ -37,7 +36,7 @@ export function FilterPanel({ trigger, isActive }: Props) {
 function Choices() {
   const filter = useShown((state) => state.filter);
   const isComplete = useShown((state) => state.isComplete);
-  const all = useLibrary((state) => state.list);
+  const all = useShown((state) => state.all);
   const amounts = useMemo(() => all?.countFlags(), [all]);
   return (
     <>

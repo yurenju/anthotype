@@ -1,5 +1,6 @@
 // The list of photos on this device. It is one record, because reading 22,000
 // small ones takes far longer than drawing them.
+import type { AlbumRow } from '../../../shared/albums.ts';
 import type { Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import type { Months } from './layout.ts';
@@ -38,8 +39,22 @@ export interface SavedTrash {
   ends?: ReadonlyMap<string, number>;
 }
 
+/** What the cloud has said about albums. */
+export interface SavedAlbums {
+  library: string;
+  change: number;
+  /** When this device has begun with it, see `Position`. */
+  since: number;
+  /** As they came, also the deleted ones. So a later page finds what this one does not know. */
+  names: ReadonlyMap<string, AlbumRow>;
+  /** By the id of the album. */
+  photos: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
 const STORE = 'library';
 const KEY = 'list';
+/** In the same store, so a logout removes them too, also in a page that knows nothing of them. */
+const ALBUMS = 'albums';
 // A database of its own, so that it never waits for a tab that still has an
 // older version of something else open, such as the files to upload. When it
 // fails, for example in a private window, everything still works, only slower.
@@ -77,6 +92,30 @@ export const trySaveLibrary = (saved: SavedLibrary, isNew: boolean): Promise<Res
       const isSame = request.result?.copy === saved.copy && request.result.change <= saved.change;
       if (isSame) store.put(saved, KEY);
       done(isSame);
+    };
+  });
+
+export const tryReadAlbums = (): Promise<Result<SavedAlbums | null>> =>
+  tryUseList('readonly', (store, done) => {
+    const request: IDBRequest<SavedAlbums | undefined> = store.get(ALBUMS);
+    request.onsuccess = () => done(request.result ?? null);
+  });
+
+/**
+ * Only next to a list of the same library: without one, someone has logged out
+ * in another tab. Resolves to whether it was saved. If not, another tab was
+ * faster and looks after it.
+ */
+export const trySaveAlbums = (saved: SavedAlbums): Promise<Result<boolean>> =>
+  tryUseList('readwrite', (store, done) => {
+    const list: IDBRequest<SavedLibrary | undefined> = store.get(KEY);
+    const albums: IDBRequest<SavedAlbums | undefined> = store.get(ALBUMS);
+    albums.onsuccess = () => {
+      const isNewer =
+        albums.result?.library === saved.library && albums.result.change > saved.change;
+      const isSaved = list.result?.library === saved.library && !isNewer;
+      if (isSaved) store.put(saved, ALBUMS);
+      done(isSaved);
     };
   });
 

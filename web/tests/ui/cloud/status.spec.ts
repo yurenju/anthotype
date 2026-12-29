@@ -17,6 +17,7 @@ test('the Worker serves the page, its API and its storage', async ({ page, reque
   // The last one is what devices with the old edit page still open.
   for (const address of ['./', './edit']) {
     await page.goto(address);
+    await page.getByRole('button', { name: /^全部照片/ }).click();
     await expect(page.locator('main button[data-photo]')).toHaveCount(10);
   }
 });

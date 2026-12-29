@@ -10,6 +10,7 @@
   flex-wrap: wrap;
   column-gap: 8px;
   align-items: baseline;
+  min-width: 0;
   margin: 0;
   padding: 0 8px;
   font-size: var(--text-body);
@@ -17,11 +18,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .title small {
   color: var(--color-text-muted);
   font-size: var(--text-small);
   font-weight: 400;
   white-space: nowrap;
+}
+
+/* On a small phone the title gives way, not the words of the buttons. */
+.title ~ button {
+  flex-shrink: 0;
 }
 
 /* Next to the problem, the smallest phones have no room for the amount. */

@@ -74,6 +74,14 @@ export interface Position {
  */
 export type OwnValues = (at: Position | null) => ReadonlyMap<string, Partial<PhotoFields>>;
 
+/** Another list of the same library, which goes on together with this one. */
+export interface Companion {
+  /** Until it has everything up to this change. */
+  tryFollow(library: string, change: number): Promise<Result<null>>;
+  /** Someone has logged out. */
+  forget(): void;
+}
+
 interface State {
   /** Null until there is something to show. */
   list: PhotoList | null;
@@ -282,6 +290,7 @@ export class Library {
   /** Someone looks at the trash. */
   #isWatched = false;
   #cancelDay: () => void = () => {};
+  #companion: Companion | null = null;
   readonly #goneListeners = new Set<(ids: readonly string[]) => void>();
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
@@ -374,7 +383,19 @@ export class Library {
       result = await this.#tryStartOver(visit);
     }
     if (visit !== this.#visit) return;
-    this.store.set({ error: result.ok ? null : result.error, confirmed: result.ok });
+    const followed = result.ok ? await this.#tryLead() : result;
+    if (visit !== this.#visit) return;
+    this.store.set({ error: followed.ok ? null : followed.error, confirmed: result.ok });
+  }
+
+  /** Call it before `start`. */
+  goWith(companion: Companion): void {
+    this.#companion = companion;
+  }
+  async #tryLead(): Promise<Result<null>> {
+    const saved = this.#saved;
+    if (!saved || !this.#companion) return ok(null);
+    return this.#companion.tryFollow(saved.library, saved.change);
   }
 
   async #tryStartOver(visit: number): Promise<Result<null>> {
@@ -388,6 +409,8 @@ export class Library {
 
   async #tryCatchUp(visit: number): Promise<Result<null>> {
     if (this.#saved?.next) {
+      // The other photos take a while. If this fails, it comes again at the end.
+      void this.#tryLead().then(() => {});
       const late = new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT));
       await Promise.race([this.afterFirstScreen, late]);
     }
@@ -736,6 +759,7 @@ export class Library {
 
   #forget(): void {
     this.#visit++;
+    this.#companion?.forget();
     this.#saved = null;
     this.#savedAt = null;
     this.#isKept = false;

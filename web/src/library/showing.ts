@@ -1,4 +1,5 @@
 // The photos that this page shows.
+import { albums } from '../albums/this-page.ts';
 import { outbox } from '../outbox/this-page.ts';
 import { useStore } from '../store.ts';
 import { address } from './address.ts';
@@ -12,6 +13,7 @@ const FILTER = 'library-filter';
 /** There is one for the page. */
 export const shown = new ShownPhotos({
   library: library.store,
+  albums: albums.store,
   address,
   storage: {
     // Storage may be forbidden. The filter works all the same, until a reload.

@@ -8,14 +8,17 @@
 // photo arrived after that. Back in the library, the filter applies again.
 // The same goes for a selection, whose photos have to stay where they are.
 //
-// In the trash, these are the photos of the trash, and all of them.
+// In the trash, these are the photos of the trash, and all of them. In an album,
+// these are its photos, and it has a filter of its own.
 import { Store } from '../store.ts';
 import { isFiltering, matches, NO_FILTER, type PhotoFilter, readFilter } from './filter.ts';
 import type { Months } from './layout.ts';
-import type { PhotoList } from './photo-list.ts';
+import { PhotoList } from './photo-list.ts';
 
 interface State {
   filter: PhotoFilter;
+  /** Without the filter. */
+  all: PhotoList | null;
   /** Null until there is something to show. */
   list: PhotoList | null;
   /** The months to leave room for. None with a filter: nobody knows how many of them match. */
@@ -35,7 +38,16 @@ export interface ShownSurroundings {
       isTrashKnown: boolean;
     }
   >;
-  address: Source<{ photo: string | null; isSelecting: boolean; isInTrash: boolean }>;
+  albums: Source<{
+    albums: ReadonlyMap<string, { photos: ReadonlySet<string> }>;
+    isComplete: boolean;
+  }>;
+  address: Source<{
+    photo: string | null;
+    isSelecting: boolean;
+    isInTrash: boolean;
+    album: string | null;
+  }>;
   /** For the next time this page is loaded. */
   storage: { get(): string | null; set(text: string): void };
   /** The id that an imported photo has by now. */
@@ -61,6 +73,11 @@ export class ShownPhotos {
   readonly #around: ShownSurroundings;
   /** Of the library. The trash has none. */
   #filter: PhotoFilter;
+  /** Of the open album, for as long as it is open. */
+  #albumFilter = NO_FILTER;
+  #album: string | null = null;
+  /** The photos of the album, and what they were made of. */
+  #inAlbum: { all: PhotoList; photos: ReadonlySet<string>; list: PhotoList } | null = null;
   #look: Look | null = null;
   /** What the shown list was made of. */
   #made: { all: PhotoList | null; open: string | null; isSelecting: boolean } | null = null;
@@ -69,9 +86,10 @@ export class ShownPhotos {
     this.#around = around;
     this.#filter = readFilter(around.storage.get());
     this.store = new Store<State>({
-      ...{ filter: this.#filter, list: null, missing: [], isComplete: false },
+      ...{ filter: this.#filter, all: null, list: null, missing: [], isComplete: false },
     });
     around.library.subscribe(this.#update);
+    around.albums.subscribe(this.#update);
     around.address.subscribe(this.#update);
     this.#update();
   }
@@ -82,6 +100,10 @@ export class ShownPhotos {
 
   setFilter = (filter: PhotoFilter): void => {
     this.#look = null;
+    if (this.#album !== null) {
+      this.#albumFilter = filter;
+      return this.#update();
+    }
     this.#filter = filter;
     this.#update();
     this.#around.storage.set(JSON.stringify(filter));
@@ -91,14 +113,41 @@ export class ShownPhotos {
   /** What there is to show, without the filter. */
   get #source(): Pick<State, 'list' | 'missing' | 'isComplete'> {
     const { trash, isTrashKnown, ...library } = this.#around.library.get();
-    if (!this.#around.address.get().isInTrash) return library;
-    return { list: trash, missing: NO_MONTHS, isComplete: isTrashKnown };
+    const { isInTrash, album } = this.#around.address.get();
+    if (isInTrash) return { list: trash, missing: NO_MONTHS, isComplete: isTrashKnown };
+    if (album === null) return library;
+    const { albums, isComplete } = this.#around.albums.get();
+    const photos = albums.get(album)?.photos;
+    return {
+      // One that is not there may still arrive.
+      list: photos ? this.#photosOf(library.list, photos) : isComplete ? PhotoList.empty : null,
+      // Nobody knows how many of them are in it.
+      missing: NO_MONTHS,
+      isComplete: isComplete && library.isComplete,
+    };
+  }
+
+  /** The same one as long as nothing is new. */
+  #photosOf(all: PhotoList | null, photos: ReadonlySet<string>): PhotoList | null {
+    if (!all) return null;
+    if (this.#inAlbum?.all !== all || this.#inAlbum.photos !== photos) {
+      const mask = new Uint8Array(all.length);
+      for (const index of all.indexesOf([...photos])) if (index >= 0) mask[index] = 1;
+      this.#inAlbum = { all, photos, list: all.pick(mask) };
+    }
+    return this.#inAlbum.list;
   }
 
   readonly #update = (): void => {
-    const { photo: open, isSelecting, isInTrash } = this.#around.address.get();
+    const { photo: open, isSelecting, isInTrash, album } = this.#around.address.get();
+    if (album !== this.#album) {
+      this.#album = album;
+      this.#albumFilter = NO_FILTER;
+      this.#look = null;
+      this.#inAlbum = null;
+    }
     const { list: all, missing: months, isComplete } = this.#source;
-    const filter = isInTrash ? NO_FILTER : this.#filter;
+    const filter = isInTrash ? NO_FILTER : album === null ? this.#filter : this.#albumFilter;
     const isFiltered = isFiltering(filter);
     const missing = isFiltered ? NO_MONTHS : months;
     const [now, made] = [this.state, this.#made];
@@ -110,7 +159,7 @@ export class ShownPhotos {
     let list = all;
     if (isSame) ({ list } = now);
     else if (isFiltered && all) list = this.#pick(all, filter, isCurrent);
-    this.store.set({ filter, list, missing, isComplete });
+    this.store.set({ filter, all, list, missing, isComplete });
   };
 
   /** `isCurrent`: neither the photos nor the filter are new. */

@@ -7,7 +7,7 @@ import { type LogOutSurroundings, tryLeave } from './log-out.ts';
 
 const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
 
-const NOTHING = { unsent: 0, unsentMarks: 0 };
+const NOTHING = { unsent: 0, unsentMarks: 0, unsentAlbums: 0 };
 
 let done: string[];
 let plan: Result<Leaving>;
@@ -51,15 +51,17 @@ test('someone is told what stays before anything happens', async () => {
 });
 
 test('photos of an import that are still on their way count too', async () => {
-  const left = await tryLeave(around, { unsent: 3, unsentMarks: 0 }, false);
+  const left = await tryLeave(around, { unsent: 3, unsentMarks: 0, unsentAlbums: 0 }, false);
   assert.equal(left.ok && left.value?.unsent, 3);
   assert.deepEqual(done, ['stop']);
 });
 
-test('marks that are not in the cloud count as well', async () => {
-  const left = await tryLeave(around, { unsent: 0, unsentMarks: 2 }, false);
+test('marks and albums that are not in the cloud count as well', async () => {
+  const left = await tryLeave(around, { ...NOTHING, unsentMarks: 2 }, false);
   assert.equal(left.ok && left.value?.unsentMarks, 2);
-  assert.deepEqual(done, ['stop']);
+  const other = await tryLeave(around, { ...NOTHING, unsentAlbums: 2 }, false);
+  assert.equal(other.ok && other.value?.unsentAlbums, 2);
+  assert.deepEqual(done, ['stop', 'stop']);
 });
 
 test('when nobody can say what is in the cloud, nothing is removed', async () => {

@@ -4,7 +4,7 @@ import { addAuthenticator, expireSessions, logIn, test, withDatabase } from '../
 import { expect, openMenu } from '../../fixtures.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const loggedIn = (page: Page) => expect(page.getByRole('heading', { name: '圖庫' })).toBeVisible();
+const loggedIn = (page: Page) => expect(page.getByRole('heading', { name: '相簿' })).toBeVisible();
 
 async function setUp(page: Page) {
   await page.goto('./');

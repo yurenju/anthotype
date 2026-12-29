@@ -44,7 +44,7 @@ pnpm diagnostics --from 2026-12-28T15:00+08:00 --to 2026-12-28T15:30+08:00
 - **`sync` 一直 `failed`、`code` 是 `OFFLINE`**：沒有網路，或伺服器沒有回應。送步驟時約 15 秒沒有回應就放棄再試，所以會是一連串失敗，不是 `stuck`。旁邊通常有一筆 `waits`，之後有 `result=done` 就是好了。
 - **`work=choose`**：選完照片到全部看完，看的時候清單已經出現。`step=files` 是讀檔案，`cancelled` 是還沒看完就按了匯入或取消。選檔畫面本身的時間不在裡面。
 - **`work=preview`**：打開照片時的大張預覽圖，超過 2 秒或失敗才有，沒有 `start`，中途離開的也算。只有 `stuck` 就是一直沒載好。失敗會馬上再試一次，所以常有兩筆。`downloadMs` 長是網路慢，`decodeMs` 長是瀏覽器解碼慢，但視窗被蓋住或電腦睡眠時也可能變長。
-- **`work=photo-update`**：把標記送到雲端。和 `preview` 一樣沒有 `start`，超過 5 秒或失敗才有紀錄，所以沒有紀錄不代表沒有送。
+- **`work=photo-update`**：把標記送到雲端。和 `preview` 一樣沒有 `start`，超過 5 秒或失敗才有紀錄，所以沒有紀錄不代表沒有送。`work=album-update` 是相簿的，規則一樣。
 - **`work=erase`**：有人按了永久刪除，`photos` 是開始刪的張數，從這時起救不回來。
 - **`work=erase-files`**：接著從雲端刪檔案，可能送很多個請求，`photos` 是這一輪刪完的張數。失敗會自己再試，沒做完的下次打開圖庫接著做。打開圖庫時接著做的，超過 5 秒或失敗才有紀錄。
 - **`schedule` 的 `work=expire`**：每天台灣時間 2 點到 3 點，永久刪除在垃圾桶滿 30 天的照片，每兩分鐘一次。`marked` 是這次找到幾張，`photos` 是刪完幾張，包括之前沒刪完的，`left` 是還剩幾張。失敗時有 `code`，`step=mark` 是停在找照片，`step=erase` 是停在刪檔案。沒有照片要刪就不寫，要看排程有沒有執行，用 `--all`，或到 Cloudflare 的「Workers & Pages」→ `anthotype` →「Settings」→「Triggers」看。同樣的失敗每天出現，`left` 又一直不是 0，就是有照片刪不掉。

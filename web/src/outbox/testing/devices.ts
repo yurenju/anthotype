@@ -1,5 +1,12 @@
 // Devices with the library open, and the cloud that they share. Everything is
 // in memory. The list of the library is the real one.
+import type {
+  AlbumChanges,
+  AlbumEntry,
+  AlbumFields,
+  UpdateAlbums,
+  UpdatedAlbums,
+} from '../../../../shared/albums.ts';
 import { AppError } from '../../../../shared/errors.ts';
 import type {
   Changes,
@@ -16,17 +23,19 @@ import type {
 } from '../../../../shared/library.ts';
 import { isDeleted } from '../../../../shared/library.ts';
 import { failed, ok } from '../../../../shared/result.ts';
+import { Albums } from '../../albums/albums.ts';
+import { ALBUM_OUTBOX, type AlbumValues, TO_ALBUMS } from '../../albums/own.ts';
 import { trySend } from '../../cloud/api.ts';
 import { createBegin } from '../../diagnostics/operation.ts';
 import type { QueuedFile } from '../../import/queue.ts';
 import { FakeCloud, refusal } from '../../import/testing/cloud.ts';
-import type { SavedLibrary } from '../../library/cache.ts';
+import type { SavedAlbums, SavedLibrary } from '../../library/cache.ts';
 import { Library } from '../../library/library.ts';
 import type { PhotoList } from '../../library/photo-list.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import { Outbox, type OutboxMessage } from '../outbox.ts';
-import type { Records } from '../records.ts';
-import { OutboxSender } from '../sender.ts';
+import type { OutboxStore, Records } from '../records.ts';
+import { OutboxSender, TO_PHOTOS } from '../sender.ts';
 
 export const idOf = (number: number): string =>
   `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
@@ -59,8 +68,31 @@ export class MarkedCloud extends FakeCloud {
   /** The next answers to updates are on their way until then. */
   delay: Promise<void> | null = null;
 
+  readonly albums = new Map<string, AlbumFields & { change: number }>();
+  /** By the ids of the album and the photo. */
+  readonly albumPhotos = new Map<string, { entry: AlbumEntry; change: number }>();
+  readonly albumUpdates: UpdateAlbums[] = [];
+
   constructor(photos: number) {
     super();
+    this.override(/^PATCH .*albums$/, async (init) => {
+      const updated = this.#updateAlbums(init);
+      await this.delay;
+      return Response.json(updated);
+    });
+    this.override(/albums\/changes/, () => {
+      const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
+      if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
+      const after = Number(query.get('after'));
+      const isNew = ({ change }: { change: number }) => change > after;
+      const albums = [...this.albums].filter(([, album]) => isNew(album));
+      const changes: AlbumChanges = {
+        ...{ library: this.libraryId, change: this.change, more: false },
+        albums: albums.map(([id, { name, deleted }]) => [id, name, deleted ? 1 : 0]),
+        photos: [...this.albumPhotos.values()].filter(isNew).map(({ entry }) => entry),
+      };
+      return Response.json(changes);
+    });
     for (let number = 1; number <= photos; number++) this.addPhoto(idOf(number));
     this.override(/^PATCH .*photos$/, async (init) => {
       const updated = this.#update(init);
@@ -164,6 +196,36 @@ export class MarkedCloud extends FakeCloud {
     return { library: this.libraryId, change: this.change, unknown };
   }
 
+  #updateAlbums({ body }: RequestInit): UpdatedAlbums {
+    const update = JSON.parse(body as string) as UpdateAlbums;
+    this.albumUpdates.push(update);
+    for (const { id, ...fields } of update.albums) {
+      const now = this.albums.get(id) ?? (fields.name && { name: fields.name, deleted: false });
+      if (now) this.albums.set(id, { ...now, ...fields, change: ++this.change });
+    }
+    const unknown: UpdatedAlbums['unknown'] = [];
+    for (const entry of update.photos) {
+      const [album, photo] = entry;
+      if (!this.albums.has(album) || !this.marks.has(photo)) unknown.push([album, photo]);
+      else this.albumPhotos.set(album + photo, { entry, change: ++this.change });
+    }
+    return { library: this.libraryId, change: this.change, unknown };
+  }
+
+  /** The numbers of the photos in each album. */
+  get albumContents(): Record<string, number[]> {
+    const names = [...this.albums].filter(([, { deleted }]) => !deleted);
+    const entries = [...this.albumPhotos.values()].map(({ entry }) => entry);
+    return Object.fromEntries(
+      names.map(([id, { name }]) => [
+        name,
+        entries.flatMap(([album, photo, isIn]) =>
+          album === id && isIn ? [Number(photo.slice(0, 8))] : [],
+        ),
+      ]),
+    );
+  }
+
   marksOf(number: number): [flag: number, stars: number] | null {
     const marks = this.marks.get(idOf(number));
     return marks ? [marks.flag, marks.stars] : null;
@@ -185,6 +247,8 @@ export class Machine {
   /** Nothing can be read. */
   isUnreadable = false;
   list: SavedLibrary | null = null;
+  albumRecords: Records<AlbumValues> = new Map();
+  savedAlbums: SavedAlbums | null = null;
   tabs: MarkingTab[] = [];
   #writes = 0;
 
@@ -223,7 +287,10 @@ const numbersOf = (list: PhotoList | null) =>
 export class MarkingTab {
   readonly library: Library;
   readonly outbox: Outbox;
-  readonly #sender: OutboxSender;
+  readonly #sender: OutboxSender<PhotoFields, UpdatedPhotos>;
+  readonly albums: Albums;
+  readonly albumOutbox: Outbox<AlbumValues>;
+  readonly #albumSender: OutboxSender<AlbumValues, UpdatedAlbums>;
   isClosed = false;
   isHeld = false;
   /** How often someone was told that nothing can be stored. */
@@ -232,10 +299,13 @@ export class MarkingTab {
   readonly tooLate: number[] = [];
   /** What was on the screen for each photo, without repeats. */
   readonly seen = new Map<number, string[]>();
+  readonly #returns: (() => void)[] = [];
+  readonly #hides: (() => void)[] = [];
   /** The network or someone is back. */
-  comeBack: () => void = () => {};
-  hide: () => void = () => {};
+  comeBack = (): void => this.#returns.forEach((work) => work());
+  hide = (): void => this.#hides.forEach((work) => work());
   hear: (message: OutboxMessage) => void = () => {};
+  hearAlbums: (message: OutboxMessage) => void = () => {};
   readonly #queueListeners = new Set<() => void>();
   readonly #queue;
 
@@ -260,54 +330,94 @@ export class MarkingTab {
       ...{ now: clock.now, after: clock.after },
       ...{ isKept: () => true, setKept: () => {}, onReturn: () => {}, onOnline: () => {} },
     });
+    this.albums = new Albums({
+      tryRead: async () => ok(structuredClone(machine.savedAlbums)),
+      trySave: (saved) =>
+        whileOpen(() => {
+          machine.savedAlbums = structuredClone(saved);
+          return ok(true);
+        }),
+      ...{ now: clock.now, isKept: () => true },
+    });
+    this.library.goWith(this.albums);
     const broken = () =>
       failed(new AppError({ code: 'DEVICE_STORAGE_FAILED', stage: 'test', message: '' }));
-    this.outbox = new Outbox({
-      ...{ library: this.library, queue: this.#queue, clock, newWrite: machine.newWrite },
-      store: {
-        tryRead: () =>
-          whileOpen(() => (machine.isUnreadable ? broken() : ok(structuredClone(machine.records)))),
-        tryChange: (ids, change) =>
-          whileOpen(() => {
-            if (machine.isBroken) return broken();
-            const own: Records = new Map();
-            for (const id of ids) {
-              const values = machine.records.get(id);
-              if (values) own.set(id, structuredClone(values));
-            }
-            change(own);
-            for (const id of ids) {
-              const values = own.get(id);
-              if (values) machine.records.set(id, values);
-              else machine.records.delete(id);
-            }
-            return ok(null);
-          }),
+    const storeOf = <F>(read: () => Records<F>): OutboxStore<F> => ({
+      tryRead: () =>
+        whileOpen(() => (machine.isUnreadable ? broken() : ok(structuredClone(read())))),
+      tryChange: (ids, change) =>
+        whileOpen(() => {
+          if (machine.isBroken) return broken();
+          const records = read();
+          const own: Records<F> = new Map();
+          for (const id of ids) {
+            const values = records.get(id);
+            if (values) own.set(id, structuredClone(values));
+          }
+          change(own);
+          for (const id of ids) {
+            const values = own.get(id);
+            if (values) records.set(id, values);
+            else records.delete(id);
+          }
+          return ok(null);
+        }),
+    });
+    const around = {
+      ...{ queue: this.#queue, clock, newWrite: machine.newWrite },
+      isListed: (id: string) => (this.library.state.list?.indexOf(id) ?? -1) >= 0,
+      onStorageFailed: () => this.warnings++,
+      onTooLate: (photos: number) => this.tooLate.push(photos),
+    };
+    const channelOf = (hears: (tab: MarkingTab) => (message: OutboxMessage) => void) => ({
+      post: (message: OutboxMessage) => {
+        for (const tab of machine.tabs) if (tab !== this) setImmediate(() => hears(tab)(message));
       },
+    });
+    this.outbox = new Outbox({
+      ...{ ...around, library: this.library },
+      isReturn: ({ trashed }) => trashed === false,
+      store: storeOf(() => machine.records),
       channel: {
-        post: (message) => {
-          for (const tab of machine.tabs) if (tab !== this) setImmediate(() => tab.hear(message));
-        },
+        ...channelOf((tab) => tab.hear),
         listen: (work) => (this.hear = work),
       },
       holdPage: (isHeld) => (this.isHeld = isHeld),
-      onStorageFailed: () => this.warnings++,
-      onTooLate: (photos) => this.tooLate.push(photos),
     });
-    this.#sender = new OutboxSender({
-      ...{ outbox: this.outbox, library: this.library, clock, begin: createBegin(() => {}, clock) },
-      send: async (path, init) => {
-        const sent = await trySend(path, init);
+    this.albumOutbox = new Outbox<AlbumValues>({
+      ...{ ...around, ...ALBUM_OUTBOX, library: this.albums },
+      store: storeOf(() => machine.albumRecords),
+      channel: {
+        ...channelOf((tab) => tab.hearAlbums),
+        listen: (work) => (this.hearAlbums = work),
+      },
+      holdPage: () => {},
+    });
+    const sending = {
+      ...{ library: this.library, clock, begin: createBegin(() => {}, clock) },
+      send: async (path: string, init?: RequestInit) => {
+        const sent = await (this.isClosed ? never : trySend(path, init));
         return this.isClosed ? never : (sent as never);
       },
+      onReturn: (work: () => void) => this.#returns.push(work),
+      onHide: (work: () => void) => this.#hides.push(work),
+    };
+    this.#sender = new OutboxSender({
+      ...{ ...sending, target: TO_PHOTOS, outbox: this.outbox },
       // The last tab that was opened sends.
       lead: (work, onLost) => () => {
         for (const tab of machine.tabs) if (tab !== this) tab.#lose();
         this.#lose = onLost;
         work();
       },
-      onReturn: (work) => (this.comeBack = work),
-      onHide: (work) => (this.hide = work),
+    });
+    this.#albumSender = new OutboxSender({
+      ...{ ...sending, target: TO_ALBUMS, outbox: this.albumOutbox },
+      lead: (work, onLost) => () => {
+        for (const tab of machine.tabs) if (tab !== this) tab.#loseAlbums();
+        this.#loseAlbums = onLost;
+        work();
+      },
     });
     this.library.store.subscribe(() => {
       const { list } = this.library.state;
@@ -320,11 +430,14 @@ export class MarkingTab {
     });
   }
   #lose: () => void = () => {};
+  #loseAlbums: () => void = () => {};
 
   async start(): Promise<void> {
-    void this.library.start(this.outbox.start());
+    const ready = [this.outbox.start(), this.albumOutbox.start(), this.albums.start()];
+    void this.library.start(Promise.all(ready));
     await settle();
     this.#sender.start();
+    this.#albumSender.start();
     await settle();
   }
 
@@ -345,6 +458,9 @@ export class MarkingTab {
     return { library: numbersOf(list), trash: numbersOf(trash) };
   }
 
+  setQueueRead(isRead: boolean): void {
+    this.#queue.isRead = isRead;
+  }
   /** The import goes on. */
   changeFiles(...files: QueuedFile[]): void {
     for (const file of files) this.#queue.files.set(file.id, file);

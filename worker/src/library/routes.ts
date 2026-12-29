@@ -4,6 +4,7 @@ import type { AddedFiles, CheckedFiles } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
 import { type AppBindings, type AppContext, answerFailure } from '../app.ts';
 import { tryAddFiles } from './add.ts';
+import { tryListAlbumChanges, tryUpdateAlbums } from './albums.ts';
 import { listFirst, tryListChanges, tryListMore } from './changes.ts';
 import { checkFiles } from './check.ts';
 import { tryShowEdits, tryShowOriginal, tryStoreEditedPreview } from './edited-pictures.ts';
@@ -26,7 +27,7 @@ import {
 } from './uploads.ts';
 import { isId, tryReadFilesToCheck, tryReadNewFiles } from './validate.ts';
 
-/** The types and the rules of these routes are in shared/library.ts. */
+/** The types and the rules of these routes are in shared/library.ts and shared/albums.ts. */
 export const library = new Hono<AppBindings>();
 
 const limited = bodyLimit({
@@ -124,6 +125,13 @@ library.get('/api/photos/changes', async (c) =>
 );
 library.get('/api/photos/:id', async (c) =>
   answer(c, await tryReadPhoto(c.env.DB, c.req.param('id'))),
+);
+
+library.patch('/api/albums', limited, async (c) =>
+  answer(c, await tryUpdateAlbums(c.env.DB, await readJson(c))),
+);
+library.get('/api/albums/changes', async (c) =>
+  answerJson(c, await tryListAlbumChanges(c.env.DB, c.req.query())),
 );
 
 library.get('/api/trash', async (c) =>

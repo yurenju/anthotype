@@ -17,3 +17,13 @@ test('the made-up library covers twenty years with uneven days and is always the
   assert.deepEqual(ratios, new Set(RATIOS));
   assert.deepEqual(createFakeLibrary({ photos: 50 }), createFakeLibrary({ photos: 50 }));
 });
+
+test('albums hold photos of the library, and every change has its own number', () => {
+  const { photos, albums, albumPhotos } = createFakeLibrary({ photos: 500, albums: 5 });
+  assert.equal(albums.length, 5);
+  const ids = new Set(photos.map(({ id }) => id));
+  assert.ok(albumPhotos.length > 0 && albumPhotos.every(({ photo }) => ids.has(photo)));
+  const changes = [...photos, ...albums, ...albumPhotos].map(({ change }) => change);
+  assert.equal(new Set(changes).size, changes.length);
+  assert.equal(Math.max(...changes), changes.length);
+});

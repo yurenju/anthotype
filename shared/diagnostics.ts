@@ -80,6 +80,8 @@ const isWork = isOneOf([
   'preview',
   /** What someone has said about photos, such as stars. Only when it was slow or has failed. */
   'photo-update',
+  /** The same for albums, and which photos are in them. */
+  'album-update',
   /** Photos of the trash that someone deletes for good. After it, none of them can come back. */
   'erase',
   /**

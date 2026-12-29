@@ -12,7 +12,7 @@ const waitUntilRefreshed = (page: Page) =>
   });
 
 async function open(page: Page) {
-  await page.goto('./');
+  await page.goto('./#all');
   await waitUntilRefreshed(page);
 }
 
@@ -117,7 +117,7 @@ test('says when the photos cannot be loaded, and tries again', async ({ page }) 
       json: { error: { code: 'DATABASE_FAILED', stage: 'api', message: '' } },
     });
   });
-  await page.goto('./');
+  await page.goto('./#all');
   await expect(page.getByRole('status')).toHaveText('載入中…');
   answer();
   await expect(page.getByRole('alert')).toContainText('雲端資料庫沒有回應');
@@ -126,18 +126,89 @@ test('says when the photos cannot be loaded, and tries again', async ({ page }) 
   await expect(photos(page)).toHaveCount(20);
 });
 
-test('without a network, it shows what it knows and goes on later', async ({ page, context }) => {
-  await fillCloud({ photos: 60 });
+test('photos go into albums and out again, also without a network, and another device follows', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { photos: made } = await fillCloud({ photos: 60 });
   await logIn(page);
-  await open(page);
-  await context.setOffline(true);
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  const problem = page.getByRole('button', { name: '沒有連線' });
-  await expect(problem).toBeVisible();
+  await page.goto('./');
+  await waitUntilRefreshed(page);
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+  const cards = (page: Page) => page.locator('main li button');
+  const panel = page.getByRole('dialog', { name: '相簿' });
+  const isSent = () => page.waitForFunction(() => window.__library.getState().unsentAlbums === 0);
+  await expect(cards(page)).toHaveText([/^全部照片60 張$/]);
+  await cards(page).click();
   await expect(photos(page).first()).toBeVisible();
-  await context.setOffline(false);
+
+  // The name comes from the days.
+  await button('選取').click();
+  await button(/^選取 .*日/)
+    .first()
+    .click();
+  const amount = Number(/\d+/.exec(await page.locator('header h1').innerText())?.[0]);
+  await button('相簿').click();
+  await panel.getByRole('button', { name: '放進新相簿' }).click();
+  const naming = page.getByRole('dialog', { name: '新相簿' });
+  const name = await naming.getByRole('textbox').inputValue();
+  expect(name).toMatch(/^20\d\d 年 \d+ 月 \d+ 日$/);
+  await naming.getByRole('button', { name: '建立' }).click();
+  await expect(page.getByText(new RegExp(`^已放進「.*」 ${amount} 張$`))).toBeVisible();
+  await button('所有相簿').click();
+  await expect(cards(page)).toHaveCount(2);
+
+  await cards(page).nth(1).click();
+  await expect(photos(page)).toHaveCount(amount);
+  await photos(page).first().click();
+  await button('回到相簿').click();
+  await page.keyboard.press('Control+a');
+  await button('相簿').click();
+  await panel.getByRole('button', { name: '從這本移出' }).click();
+  await expect(page.getByRole('heading', { name: '相簿裡還沒有照片' })).toBeVisible();
+  await button('復原').click();
+  await expect(photos(page)).toHaveCount(amount);
+  await isSent();
+  const context = await browser.newContext({
+    ...{ baseURL, serviceWorkers: 'block' },
+    storageState: { cookies: await page.context().cookies(), origins: [] },
+  });
+  const other = await context.newPage();
+  await other.goto('./');
+  await expect(cards(other).nth(1)).toContainText(`${name}${amount} 張`);
+
+  // Without a network, it shows what it knows, and one more photo goes in.
+  await button('所有相簿').click();
+  await cards(page).first().click();
+  await page.context().setOffline(true);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const problem = button('沒有連線');
+  await expect(problem).toBeVisible();
+  await photo(page, made[30]?.id).hover();
+  await photo(page, made[30]?.id).click({ position: { x: 16, y: 16 } });
+  await button('相簿').click();
+  await panel.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  expect((await state(page)).unsentAlbums).toBe(1);
+  await page.context().setOffline(false);
   // The browser says that the network is back.
   await expect(problem).toBeHidden();
+  await isSent();
+  await comeBack(other);
+  await expect(cards(other).nth(1)).toContainText(`${name}${amount + 1} 張`);
+
+  // It leaves the album while the other device looks at it there.
+  await cards(other).nth(1).click();
+  await photo(other, made[30]?.id).click();
+  const goBack = other.getByRole('button', { name: '回到相簿', exact: true });
+  await expect(goBack).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await isSent();
+  await comeBack(other);
+  await expect(other.getByText('這張照片已經不在這本相簿')).toBeVisible();
+  await expect(goBack).toBeHidden();
+  await expect(photos(other)).toHaveCount(amount);
+  await context.close();
 });
 
 test('coming back fetches the changes, and nothing on the screen moves', async ({ page }) => {
@@ -188,7 +259,7 @@ test('photos that arrive later do not move the ones on the screen', async ({ pag
     await held;
     await route.continue();
   });
-  await page.goto('./');
+  await page.goto('./#all');
   await page.waitForFunction(() => window.__library?.getState().photos === 500);
   // The height already has room for the others, and the rail knows all years.
   const height = () => page.locator('main').evaluate((main) => main.scrollHeight);
@@ -294,7 +365,7 @@ test('going back from a photo returns to the same place', async ({ page }) => {
   await page.getByRole('button', { name: '回到圖庫' }).click();
   await expect(photo(page, id)).toBeFocused();
   await expect(photo(page, id)).toBeInViewport({ ratio: 1 });
-  expect(page.url()).not.toContain('#');
+  expect(page.url()).toMatch(/#all$/);
 });
 
 test(

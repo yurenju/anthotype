@@ -218,3 +218,17 @@ test('once the cloud has new steps or a new picture, it is asked again', async (
   await known.refresh();
   assert.deepEqual(requests, ['/api/photos/b']);
 });
+
+test('it only says that a photo is stored when the next visit finds it', async () => {
+  edited?.add('a');
+  const { promise, resolve } = Promise.withResolvers<void>();
+  beforeWrite = promise;
+  known.note(photoOf('a'));
+  await known.refresh();
+  // This page knows it already, but closing it now would lose it.
+  assert.ok(await known.find('a'));
+  assert.equal(await known.isStored('hash of a'), false);
+  resolve();
+  await settled();
+  assert.equal(await known.isStored('hash of a'), true);
+});

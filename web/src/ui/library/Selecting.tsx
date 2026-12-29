@@ -1,4 +1,4 @@
-import { Flag, FlagOff, Star, Trash2, X } from 'lucide-react';
+import { Flag, FlagOff, Images, Star, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { describeAmount } from '../../library/dates.ts';
 import { moveSelected, pressMark, selection, useSelection } from '../../library/selecting.ts';
@@ -11,6 +11,8 @@ import styles from './selecting.module.css';
 
 /** `Library` loads it early, because without a network it would be too late. */
 export const StarPanel = laterPart(async () => (await import('./StarPanel.tsx')).StarPanel);
+
+export const AlbumPanel = laterPart(async () => (await import('./AlbumPanel.tsx')).AlbumPanel);
 
 const describe = (amount: number) => (amount > 0 ? `選了 ${describeAmount(amount)}` : '選擇照片');
 
@@ -66,6 +68,13 @@ const STARS = (
   </>
 );
 
+const ALBUMS = (
+  <>
+    <Images {...ICON} />
+    相簿
+  </>
+);
+
 /** What can be said about all of them. After that, nothing is selected anymore. */
 export function SelectionFoot() {
   const mask = useSelection((state) => state.mask);
@@ -77,6 +86,19 @@ export function SelectionFoot() {
   const [wantsStars, setWantsStars] = useState(false);
   // Or it would open again with the next photo.
   if (wantsStars && isNothing) setWantsStars(false);
+  const [wantsAlbums, setWantsAlbums] = useState(false);
+  if (wantsAlbums && isNothing) setWantsAlbums(false);
+  const albumButton = (
+    <button
+      type="button"
+      className={barStyles.button}
+      aria-haspopup="dialog"
+      disabled={isNothing}
+      onClick={() => setWantsAlbums(true)}
+    >
+      {ALBUMS}
+    </button>
+  );
   const starButton = (
     <button
       type="button"
@@ -119,6 +141,16 @@ export function SelectionFoot() {
         />
       ) : (
         starButton
+      )}
+      {wantsAlbums ? (
+        <Later
+          part={AlbumPanel}
+          props={{ trigger: ALBUMS }}
+          fallback={albumButton}
+          onClose={() => setWantsAlbums(false)}
+        />
+      ) : (
+        albumButton
       )}
       <button
         type="button"

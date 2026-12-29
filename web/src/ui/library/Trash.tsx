@@ -5,7 +5,7 @@ import type { RefObject } from 'react';
 import { DAYS_IN_TRASH } from '../../../../shared/trash.ts';
 import { ERROR_TEXTS } from '../../errors.ts';
 import { announce } from '../../import/status.ts';
-import { closeTrash } from '../../library/address.ts';
+import { closePlace } from '../../library/address.ts';
 import { describeAmount, describeEnd } from '../../library/dates.ts';
 import { useEraseObstacle } from '../../library/erase-obstacle.ts';
 import { askToErase } from '../../library/erase-question.ts';
@@ -65,7 +65,7 @@ export function TrashBar({ startButton }: BarProps) {
         className={barStyles.icon}
         aria-label="回到圖庫"
         title="回到圖庫"
-        onClick={closeTrash}
+        onClick={closePlace}
       >
         <ArrowLeft {...ICON} />
       </button>

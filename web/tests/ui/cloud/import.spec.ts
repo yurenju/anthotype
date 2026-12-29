@@ -6,7 +6,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import { makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
 import { fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
 import { expect, getState, openMenu, samplePath } from '../../fixtures.ts';
-import { drawJpeg, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
+import { drawJpeg, openAll, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
 
 const EVENING = '2026:12:24 18:30:05';
 const LATER = '2026:12:24 19:00:00';
@@ -16,8 +16,8 @@ const photos = (page: Page) => page.locator('main button[data-photo]');
 const confirm = (page: Page) => page.getByRole('region', { name: '匯入' });
 const importNow = (page: Page) => confirm(page).getByRole('button', { name: /^匯入/ });
 
-async function open(page: Page) {
-  await page.goto('./');
+async function open(page: Page, address = './#all') {
+  await page.goto(address);
   await page.waitForFunction(() => window.__library?.getState().imports.uploading);
 }
 
@@ -93,7 +93,8 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
   page,
 }, info) => {
   await logIn(page);
-  await open(page);
+  // An empty library starts with its albums, and can import from there.
+  await open(page, './');
   const exif = { capturedAt: EVENING, orientation: 6, make: 'Anthotype', model: 'Test 1' };
   const files = {
     'PXL_1.RAW-01.COVER.jpg': await drawJpeg(page, { exif }),
@@ -109,6 +110,7 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
   await importNow(page).click();
   await waitUntilSafe(page);
 
+  await openAll(page);
   await expect(photos(page)).toHaveCount(1);
   await expect(photos(page)).toHaveAccessibleName('2026 年 12 月 24 日 週四 18:30');
   const rows = stored();

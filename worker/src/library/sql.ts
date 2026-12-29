@@ -49,6 +49,14 @@ export const INSERT_FILES = `
          value ->> 'capturedAt', value ->> 'utcOffset', value -> 'details', value ->> 'storedAt'
   FROM json_each(?)`;
 
+/** For made-up test data. */
+export const INSERT_ALBUMS = `
+  INSERT INTO albums (id, change, name)
+  SELECT value ->> 'id', value ->> 'change', value ->> 'name' FROM json_each(?)`;
+export const INSERT_ALBUM_PHOTOS = `
+  INSERT INTO album_photos (album_id, photo_id, change, present)
+  SELECT value ->> 'album', value ->> 'photo', value ->> 'change', 1 FROM json_each(?)`;
+
 /** Takes a list of `[month, difference]`. Everything that adds, removes or moves photos needs it. */
 export const COUNT_MONTHS = `
   INSERT INTO months (month, photos)

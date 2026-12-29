@@ -90,6 +90,12 @@ export class KnownPhotos {
     return photos.find(({ files }) => files.some((file) => file.hash === hash)) ?? null;
   };
 
+  /** Whether the next visit finds the photo of this original. Writing it takes a moment. */
+  isStored = async (hash: string): Promise<boolean> => {
+    const read = await this.#around.store.tryReadAll();
+    return read.ok && read.value.some((photo) => hashesOf(photo).includes(hash));
+  };
+
   /** Hears of every answer of the cloud about a photo. */
   onAnswer = (listener: (photo: Photo) => void): void => void this.#listeners.add(listener);
 

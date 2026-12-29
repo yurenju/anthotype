@@ -50,15 +50,27 @@ interface FakePhoto {
   thumbnail: string | null;
   preview: string | null;
 }
+/** Its number and those of its photos come after all of `photos`. */
+interface FakeAlbum {
+  id: string;
+  change: number;
+  name: string;
+}
 export interface FakeLibrary {
   /** The oldest first, the order of a real import. Their ratios are the ones in `RATIOS`. */
   photos: FakePhoto[];
   files: FakeFile[];
   months: [month: number, photos: number][];
+  albums: FakeAlbum[];
+  albumPhotos: { album: string; photo: string; change: number }[];
 }
 
 /** Twenty years up to the end of 2026: most days are empty, some have hundreds of photos. */
-export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): FakeLibrary {
+export function createFakeLibrary({
+  photos: amount = 22_000,
+  seed = 1,
+  albums: albumAmount = 0,
+} = {}): FakeLibrary {
   const random = createRandom(seed);
   const between = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const hex = (digits: number) =>
@@ -151,5 +163,19 @@ export function createFakeLibrary({ photos: amount = 22_000, seed = 1 } = {}): F
       preview: isHeic ? null : hex(8),
     };
   });
-  return { photos, files, months: [...months] };
+  const albums: FakeAlbum[] = [];
+  const albumPhotos: FakeLibrary['albumPhotos'] = [];
+  for (let n = 0; n < albumAmount; n++) {
+    const id = uuid();
+    albums.push({ id, change: photos.length + n + 1, name: `旅行 ${n + 1}` });
+    // A trip: photos taken one after the other, of which some were left out.
+    const size = between(10, 200);
+    const from = between(0, Math.max(0, photos.length - size));
+    for (const photo of photos.slice(from, from + size)) {
+      if (random() < 0.2) continue;
+      const change = photos.length + albumAmount + albumPhotos.length + 1;
+      albumPhotos.push({ album: id, photo: photo.id, change });
+    }
+  }
+  return { photos, files, months: [...months], albums, albumPhotos };
 }
