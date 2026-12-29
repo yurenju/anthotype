@@ -276,7 +276,7 @@ test('an import that others keep getting in the way of stays within one request'
   let reads = 0;
   let onRead: (read: number) => Promise<unknown> = async () => {};
   const DB = {
-    prepare: meter.DB.prepare,
+    prepare: (sql: string) => meter.DB.prepare(sql),
     batch: async (statements: D1PreparedStatement[]) => {
       const results = await meter.DB.batch(statements);
       // Only the one that reads has the number and an answer about strays.

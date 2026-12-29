@@ -25,10 +25,15 @@ const BY_SHOT = `
     AND photos.taken_at BETWEEN asked.value ->> 'second' AND (asked.value ->> 'second') + 999
   WHERE photos.taken_by_camera = 1 AND photos.erase_at IS NULL
   GROUP BY at`;
+/** Also while it is being erased, because nothing can stop that anymore. */
 const ERASED = `
-  SELECT DISTINCT erased_files.hash
-  FROM json_each(?) AS asked CROSS JOIN erased_files ON erased_files.hash = asked.value ->> 'hash'
-  WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.hash = erased_files.hash)`;
+  SELECT erased_files.hash
+  FROM json_each(?1) AS asked CROSS JOIN erased_files ON erased_files.hash = asked.value ->> 'hash'
+  WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.hash = erased_files.hash)
+  UNION
+  SELECT files.hash
+  FROM json_each(?1) AS asked CROSS JOIN files ON files.hash = asked.value ->> 'hash'
+  CROSS JOIN photos ON photos.id = files.photo_id AND erase_at IS NOT NULL`;
 
 interface Answer {
   at: number;

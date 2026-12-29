@@ -228,7 +228,8 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
       findPhoto(
         file,
         drafts.filter(({ trashed }) => !trashed),
-      ) ?? (file.giveBack ? findPhoto(file, drafts) : null);
+      ) ??
+      (file.giveBack ? findPhoto(file, drafts) : null);
     if (photo) {
       giveBack(photo);
       if (photo.capturedAt === null && capturedAt !== null) {

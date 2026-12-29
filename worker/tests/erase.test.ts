@@ -495,9 +495,9 @@ describe('what was deleted for good', () => {
     expect(await erasedOf(jpg.file, never)).toEqual([]);
     await update({ id, trashed: true });
     expect(await erasedOf(jpg.file)).toEqual([]);
-    // Until all of it is gone, it may still stop.
+    // Nothing can stop it from here on.
     await begin(id);
-    expect(await erasedOf(jpg.file)).toEqual([]);
+    expect(await erasedOf(jpg.file, never)).toEqual([jpg.file.hash]);
     await read(await goOn());
     expect((await erasedOf(jpg.file, never, raw.file)).toSorted()).toEqual(
       [jpg.file.hash, raw.file.hash].toSorted(),

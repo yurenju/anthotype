@@ -165,20 +165,20 @@ export class KeptOriginals {
 
   /**
    * Removes what is left of photos that someone has deleted for good, also on
-   * another device: the cloud had everything about them, and does not know the
-   * original anymore. One that is open stays until the next time.
+   * another device. Only when the cloud says so: it may not know an original
+   * for another reason, such as an older copy of the database, and then this
+   * may be the last one. One that is open stays until the next time.
    */
   async forgetErased(): Promise<void> {
     const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return console.warn(listed.error);
-    const candidates = listed.value.filter((photo) => hasSyncedSteps(photo) && photo.sync?.library);
-    const states = await this.#tryAsk(candidates);
-    if (!states.ok) return;
-    const gone = candidates.filter(({ id }) => states.value.get(id) === 'new');
+    const asked = await this.#tryCheck(listed.value.filter(hasSyncedSteps));
+    if (!asked.ok) return;
+    const gone = listed.value.filter(({ id }) => asked.value.erased.has(id));
     if (gone.length === 0) return;
-    // After the other question. A database that was put back may never have had them.
+    // Its steps may only be in another one, whatever this one says about the original.
     const library = await this.#around.askForLibrary();
-    for (const { id } of gone.filter(({ sync }) => sync?.library === library)) {
+    for (const { id } of gone.filter(({ sync }) => !sync?.library || sync.library === library)) {
       const hold = await this.#around.tryHold(id, () => {});
       if (!hold) continue;
       await this.#forgetOne(id);
@@ -217,18 +217,29 @@ export class KeptOriginals {
 
   /** What the cloud has of these originals. */
   async #tryAsk(photos: readonly DevicePhoto[]): Promise<Result<Map<string, FileState>>> {
+    const checked = await this.#tryCheck(photos);
+    return checked.ok ? ok(checked.value.states) : checked;
+  }
+
+  /** `erased`: their photos were deleted for good. */
+  async #tryCheck(photos: readonly DevicePhoto[]) {
     const states = new Map<string, FileState>();
+    const erased = new Set<string>();
     for (let start = 0; start < photos.length; start += MAX_FILES_PER_CHECK) {
       const files = photos
         .slice(start, start + MAX_FILES_PER_CHECK)
         .map(({ id }) => ({ hash: id }));
       const request: CheckFiles = { files };
-      const checked = await this.#around.send<CheckedFiles>('/api/files/check', json(request));
+      const checked = await this.#around.send<
+        // An older Worker does not say what was erased.
+        Pick<CheckedFiles, 'files'> & Partial<Pick<CheckedFiles, 'erased'>>
+      >('/api/files/check', json(request));
       if (!checked.ok) return checked;
       for (const [i, { hash }] of files.entries())
         states.set(hash, checked.value.files[i] ?? 'new');
+      for (const hash of checked.value.erased ?? []) erased.add(hash);
     }
-    return ok(states);
+    return ok({ states, erased });
   }
 
   /** Removes the original of a photo. False when it has to stay. */
