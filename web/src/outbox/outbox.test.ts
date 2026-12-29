@@ -293,7 +293,7 @@ test('a database that was put back does not keep them here forever', async () =>
   assert.equal(phone.records.size, 1);
   stop();
   cloud.libraryId = 'older copy';
-  cloud.marks.set(idOf(2), { flag: 0, stars: 2, change: 2 });
+  cloud.marks.set(idOf(2), { flag: 0, stars: 2, trashed: false, change: 2 });
   await tab.library.refreshAgain();
   await settle();
   assert.deepEqual([tab.marksOf(2), phone.records.size], [[0, 2], 0]);

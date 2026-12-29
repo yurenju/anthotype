@@ -1,5 +1,5 @@
 // What someone says about photos, one or many at once, and taking it back.
-import type { Flag, PhotoFields, Stars } from '../../../shared/library.ts';
+import type { Flag, PhotoMarks, Stars } from '../../../shared/library.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import { describeAmount } from './dates.ts';
@@ -9,7 +9,7 @@ const HINT_MS = 5000;
 /** Nothing is left to do with that. */
 const UNDONE_MS = 2200;
 
-export type Marks = Partial<PhotoFields>;
+export type Marks = Partial<PhotoMarks>;
 
 /**
  * Pressing the same again takes it away. Of many photos, `now` is what all of
@@ -23,7 +23,7 @@ export function toggled(now: Marks, pressed: Marks): Marks {
   };
 }
 
-const fieldsOf = (marks: Marks) => Object.keys(marks) as (keyof PhotoFields)[];
+const fieldsOf = (marks: Marks) => Object.keys(marks) as (keyof PhotoMarks)[];
 export const hasAll = (now: Marks, wanted: Marks): boolean =>
   fieldsOf(wanted).every((field) => wanted[field] === now[field]);
 
@@ -45,7 +45,7 @@ export function marksForKey(key: string, now: Marks): Marks | null {
 
 export const FLAG_NAMES: Record<Flag, string> = { 1: '保留', 0: '無標記', [-1]: '淘汰' };
 export const describeStars = (stars: number): string => `${stars} 顆星`;
-export const describeMarks = ({ flag, stars }: PhotoFields): string[] => [
+export const describeMarks = ({ flag, stars }: PhotoMarks): string[] => [
   ...(flag ? [FLAG_NAMES[flag]] : []),
   ...(stars ? [describeStars(stars)] : []),
 ];
@@ -61,7 +61,7 @@ function describeChange(flags: ReadonlySet<Flag>, { flag, stars }: Marks): strin
 export interface MarkingSurroundings {
   outbox: { set(values: ReadonlyMap<string, Marks>): void; idOf(id: string): string };
   /** What someone sees, without those that nobody knows. */
-  marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoFields>;
+  marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoMarks>;
   /** If a photo is open, this one is from now on. */
   goTo: (id: string) => void;
   clock: Clock;

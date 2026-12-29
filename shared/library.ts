@@ -103,6 +103,12 @@ export interface CheckedFiles {
    * import can tell.
    */
   photos: (string | null)[];
+  /**
+   * The photo in the trash that this file belongs to, in the same way. Such a
+   * photo comes back only when the file says `giveBack`. A file that it does
+   * not have yet is `new` and has null in `photos`.
+   */
+  trashed: (string | null)[];
 }
 
 // -- Adding files --
@@ -135,6 +141,8 @@ export interface NewFile {
   /** Width / height, the way the photo is shown, if already known. */
   ratio: number | null;
   details: FileDetails;
+  /** Someone has chosen it, knowing that its photo is in the trash: take it out. */
+  giveBack?: boolean;
 }
 
 /** `POST /api/files` */
@@ -160,6 +168,13 @@ export interface AddedFile {
   /** What the photo already has. A thumbnail from a RAW may be replaced by one from a JPEG. */
   thumbnail: boolean;
   preview: boolean;
+  /** The photo is in the trash and stays there. Its original is still wanted. */
+  trashed?: true;
+  /**
+   * The photo with the id that was sent has been erased. This device had
+   * announced it before. Nothing was added: forget the file.
+   */
+  erased?: true;
 }
 /** In the same order. */
 export interface AddedFiles {
@@ -171,6 +186,8 @@ export interface AddedFiles {
 /** `PUT /api/uploads/:id`, with a random UUID that the device keeps. */
 export interface StartUpload {
   hash: string;
+  /** Its photo, so that the answer can be PHOTO_ERASED. `PUT /api/files/:hash?photo=…` has it as well. */
+  photo?: string;
 }
 
 /**
@@ -273,10 +290,15 @@ export const isFlag = (value: unknown): value is Flag => value === 1 || value ==
 export const isStars = (value: unknown): value is Stars =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 5;
 
-/** What a device may change. Each field on its own: the last one that arrives counts. */
-export interface PhotoFields {
+/** What someone thinks of a photo. */
+export interface PhotoMarks {
   flag: Flag;
   stars: Stars;
+}
+/** What a device may change. Each field on its own: the last one that arrives counts. */
+export interface PhotoFields extends PhotoMarks {
+  /** True: in the trash. The cloud notes when it heard so for the first time. */
+  trashed: boolean;
 }
 /** Only the fields that change, with what they are going to be. */
 export type PhotoUpdate = { id: string } & Partial<PhotoFields>;
@@ -294,6 +316,56 @@ export interface UpdatedPhotos {
   change: number;
   /** The library does not have these, or not anymore. */
   unknown: string[];
+}
+
+// -- The trash --
+
+/**
+ * For the lists above, a photo in the trash is gone: they only have its id. It
+ * is still there for everything else, such as an upload or its original.
+ */
+export interface TrashBatch {
+  library: string;
+  /** With the bytes of all its originals. */
+  photos: [row: PhotoRow, bytes: number][];
+  /** Null after the last batch. */
+  next: string | null;
+}
+/**
+ * `GET /api/trash`, and `GET /api/trash?before=<next>` for more, the last
+ * deleted first. Then the changes since `change`, as for the list.
+ */
+export interface FirstTrashBatch extends TrashBatch {
+  change: number;
+}
+/**
+ * `GET /api/trash/changes?after=<change>&library=<library>`: like `Changes`,
+ * but here a photo that is not in the trash is only an id.
+ */
+export interface TrashChanges {
+  library: string;
+  photos: [row: PhotoRow | DeletedRow, bytes: number][];
+  change: number;
+  more: boolean;
+}
+
+/**
+ * `POST /api/trash/erase`: up to MAX_PHOTOS_PER_UPDATE photos that are going to
+ * be deleted for good. From this answer on, none of them can come back. Nothing
+ * else has happened yet: ask `POST /api/trash/erase/continue` until none is left.
+ */
+export interface ErasePhotos {
+  photos: string[];
+}
+export interface ErasingPhotos {
+  /** These are not in the trash, so nothing happens to them. */
+  refused: string[];
+}
+/** Every request does a few. Each one may be the first, the last, or sent again. */
+export interface ErasedPhotos {
+  erased: number;
+  /** How many photos still wait for it. */
+  left: number;
 }
 
 // -- One photo --

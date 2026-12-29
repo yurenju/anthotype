@@ -33,7 +33,8 @@ function readRange(header: string | undefined, size: number): Range | 'outside' 
 export async function tryReadOriginal(c: AppContext, hash: string): Promise<Result<Response>> {
   const file = isHash(hash)
     ? await c.env.DB.prepare(
-        'SELECT name, size FROM files WHERE hash = ? AND stored_at IS NOT NULL',
+        `SELECT files.name, size FROM files JOIN photos ON photos.id = photo_id
+         WHERE hash = ? AND stored_at IS NOT NULL AND erase_at IS NULL`,
       )
         .bind(hash)
         .first<{ name: string; size: number }>()

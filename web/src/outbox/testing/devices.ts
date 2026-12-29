@@ -64,7 +64,7 @@ export class MarkedCloud extends FakeCloud {
   }
 
   addPhoto(id: string): void {
-    this.marks.set(id, { flag: 0, stars: 0, change: ++this.change });
+    this.marks.set(id, { flag: 0, stars: 0, trashed: false, change: ++this.change });
   }
   #after = (after: number) =>
     [...this.marks].filter(([, { change }]) => change > after).map(([id, own]) => rowOf(id, own));

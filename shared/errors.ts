@@ -51,6 +51,8 @@ export const ERROR_CODES = [
   'DATABASE_BUSY',
   /** An original that was not announced before its upload. */
   'FILE_UNKNOWN',
+  /** Someone has erased the photo from the trash. It must not come back. */
+  'PHOTO_ERASED',
   /** The upload is too old or already over. Start it again with a new id. */
   'UPLOAD_GONE',
   /** Parts are missing. The upload goes on: ask which ones, and send them. */

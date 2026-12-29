@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import type { PhotoFields } from '../../../shared/library.ts';
+import type { PhotoMarks } from '../../../shared/library.ts';
 import { FakeClock } from '../testing/clock.ts';
 import { describeMarks, hasAll, Marking, marksForKey, toggled } from './marking.ts';
 
-let photos: Map<string, PhotoFields>;
+let photos: Map<string, PhotoMarks>;
 let clock: FakeClock;
 let open: string | null;
 let writes: number;
@@ -54,7 +54,7 @@ test('the keys', () => {
 });
 
 test('says what was done, for a moment', () => {
-  const said = (marks: Partial<PhotoFields>) => {
+  const said = (marks: Partial<PhotoMarks>) => {
     marking.mark(['a'], marks);
     return marking.hint.get().text;
   };

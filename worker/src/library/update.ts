@@ -17,6 +17,7 @@ import { isId, isObject, type Unknown } from './validate.ts';
 const CHECKS: { [name in keyof PhotoFields]: (value: unknown) => boolean } = {
   flag: isFlag,
   stars: isStars,
+  trashed: (value) => typeof value === 'boolean',
 };
 
 /** Without anything else that came along. Null when something is wrong. */
@@ -50,17 +51,38 @@ function tryReadUpdates(body: unknown): Result<PhotoUpdate[]> {
  * `?1` is a JSON list, because D1 only allows 100 parameters. `CROSS JOIN`
  * begins with that list, or SQLite would read the whole library.
  */
+const SENT = `json_each(?1) CROSS JOIN photos
+  ON photos.id = value ->> 'id' AND deleted = 0 AND erase_at IS NULL`;
+const IS_MOVED = "(trashed_at IS NOT NULL) <> (value ->> 'trashed')";
+
+/** `?2` is now. A photo that is in the trash already keeps its time. */
 const UPDATE = `
-  UPDATE photos SET flag = new.flag, stars = new.stars, change = ${LAST_CHANGE} + new.number
+  UPDATE photos SET flag = new.flag, stars = new.stars, trashed_at = new.trashed_at,
+                    change = ${LAST_CHANGE} + new.number
   FROM (
     SELECT photos.id, row_number() OVER (ORDER BY key) AS number,
            ifnull(value ->> 'flag', photos.flag) AS flag,
-           ifnull(value ->> 'stars', photos.stars) AS stars
-    FROM json_each(?1) CROSS JOIN photos ON photos.id = value ->> 'id' AND deleted = 0
+           ifnull(value ->> 'stars', photos.stars) AS stars,
+           CASE value ->> 'trashed' WHEN 1 THEN ifnull(trashed_at, ?2) WHEN 0 THEN NULL
+             ELSE trashed_at END AS trashed_at
+    FROM ${SENT}
     WHERE photos.flag <> ifnull(value ->> 'flag', photos.flag)
        OR photos.stars <> ifnull(value ->> 'stars', photos.stars)
+       OR ${IS_MOVED}
   ) AS new
   WHERE photos.id = new.id`;
+
+/**
+ * Photos in the trash do not count. Only those that this request is going to
+ * move, so it comes before UPDATE. The month is `monthOf` in shared/photos.ts.
+ */
+const COUNT_MOVED = `
+  INSERT INTO months (month, photos)
+  SELECT CAST(strftime('%Y%m', floor(taken_at / 1000.0), 'unixepoch') AS INTEGER) AS month,
+         sum(iif(value ->> 'trashed', -1, 1)) AS difference
+  FROM ${SENT} WHERE ${IS_MOVED}
+  GROUP BY month HAVING difference <> 0
+  ON CONFLICT (month) DO UPDATE SET photos = photos + excluded.photos`;
 
 export async function tryUpdatePhotos(
   DB: D1Database,
@@ -69,13 +91,14 @@ export async function tryUpdatePhotos(
   const updates = tryReadUpdates(body);
   if (!updates.ok) return updates;
   const photos = JSON.stringify(updates.value);
-  const [, , library, unknown] = await DB.batch([
-    DB.prepare(UPDATE).bind(photos),
+  const [, , , library, unknown] = await DB.batch([
+    DB.prepare(COUNT_MOVED).bind(photos),
+    DB.prepare(UPDATE).bind(photos, Date.now()),
     DB.prepare(TAKE_CHANGES),
     DB.prepare('SELECT library_id AS library, last_change AS change FROM library'),
     DB.prepare(
       `SELECT value ->> 'id' AS id FROM json_each(?) WHERE NOT EXISTS (
-         SELECT 1 FROM photos WHERE photos.id = value ->> 'id' AND deleted = 0)`,
+         SELECT 1 FROM photos WHERE photos.id = value ->> 'id' AND deleted = 0 AND erase_at IS NULL)`,
     ).bind(photos),
   ]);
   const now = library?.results[0] as Pick<UpdatedPhotos, 'library' | 'change'>;

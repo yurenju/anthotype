@@ -1,5 +1,5 @@
 // Marking on this page.
-import type { PhotoFields } from '../../../shared/library.ts';
+import type { PhotoMarks } from '../../../shared/library.ts';
 import { outbox } from '../outbox/this-page.ts';
 import { clock } from '../page.ts';
 import { useStore } from '../store.ts';
@@ -10,10 +10,10 @@ import type { PhotoList } from './photo-list.ts';
 import { previews } from './previews.ts';
 
 /** From the list, or from its details before the list has come that far. */
-export function marksOf(list: PhotoList | null, id: string): PhotoFields | null {
+export function marksOf(list: PhotoList | null, id: string): PhotoMarks | null {
   const index = list?.indexOf(id) ?? -1;
   if (list && index >= 0) return list.at(index);
-  const photo: Partial<PhotoFields> | null | undefined = previews.store.get().opened.get(id)?.photo;
+  const photo: Partial<PhotoMarks> | null | undefined = previews.store.get().opened.get(id)?.photo;
   // An older page may have kept them without marks.
   return photo ? { flag: 0, stars: 0, ...photo, ...outbox.valuesOf(id) } : null;
 }

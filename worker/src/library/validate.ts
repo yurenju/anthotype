@@ -70,10 +70,11 @@ function readNewFile(value: unknown): NewFile | null {
   if (!isObject(value)) return null;
   const file = value as Unknown<NewFile>;
   const { hash, photoId, name, size, modifiedAt, modifiedOffset, kind, displayable } = file;
-  const { capturedAt, utcOffset, ratio, details } = file;
+  const { capturedAt, utcOffset, ratio, details, giveBack = false } = file;
   if (!isHash(hash) || !isId(photoId) || !isName(name) || !nameOf(name)) return null;
   if (!isSize(size) || !isTime(modifiedAt) || !isOffset(modifiedOffset)) return null;
   if (!isKind(kind) || typeof displayable !== 'boolean') return null;
+  if (typeof giveBack !== 'boolean') return null;
   if (!orNull(capturedAt, isTime) || !orNull(utcOffset, isOffset) || !orNull(ratio, isRatio)) {
     return null;
   }
@@ -81,6 +82,7 @@ function readNewFile(value: unknown): NewFile | null {
     ...(file as NewFile),
     name: nameOf(name).toWellFormed(),
     details: readDetails(details),
+    giveBack,
   };
 }
 

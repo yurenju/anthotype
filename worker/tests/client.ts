@@ -7,7 +7,12 @@ export const ORIGIN = 'https://photos.example';
 export const SETUP_CODE = env.SETUP_CODE as string;
 
 /** What one browser remembers: its cookie. Use it like `fetch`. */
-export function createClient({ origin = ORIGIN, setupCode = SETUP_CODE, DB = env.DB } = {}) {
+export function createClient({
+  origin = ORIGIN,
+  setupCode = SETUP_CODE,
+  DB = env.DB,
+  FILES = env.FILES,
+} = {}) {
   let cookie = '';
   const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const headers = new Headers({ origin, ...(cookie && { cookie }) });
@@ -15,7 +20,7 @@ export function createClient({ origin = ORIGIN, setupCode = SETUP_CODE, DB = env
     const response = await app.request(
       origin + path,
       { ...init, headers },
-      { ...env, DB, SETUP_CODE: setupCode },
+      { ...env, DB, FILES, SETUP_CODE: setupCode },
     );
     const set = response.headers.get('set-cookie')?.split(';')[0];
     if (set) cookie = set.endsWith('=') ? '' : set;

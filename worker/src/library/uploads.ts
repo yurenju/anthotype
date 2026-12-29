@@ -29,9 +29,10 @@ import {
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Env } from '../env.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
-import { failure, invalid } from './failure.ts';
+import { tryRemoveStray } from './erase.ts';
+import { erased, failure, invalid, unknownFile } from './failure.ts';
 import { originalKey, tryStorage, uploadKey } from './storage.ts';
-import { isHash } from './validate.ts';
+import { isHash, isId } from './validate.ts';
 
 const DAY = 24 * 60 * 60_000;
 /** R2 forgets unfinished uploads after seven days. */
@@ -52,14 +53,30 @@ interface UploadRow {
   parts: string;
 }
 
+/** Not one of a photo that is being erased: that must never count as stored. */
 const findFile = (DB: D1Database, hash: string) =>
-  DB.prepare('SELECT name, size, modified_at, stored_at FROM files WHERE hash = ?')
+  DB.prepare(
+    `SELECT files.name, size, modified_at, stored_at
+     FROM files JOIN photos ON photos.id = photo_id WHERE hash = ? AND erase_at IS NULL`,
+  )
     .bind(hash)
     .first<FileRow>();
+/**
+ * Why there is no such file. The device sends the id of the photo that it has
+ * announced, so that it can hear that it must not do so again.
+ */
+async function explainMissing(DB: D1Database, hash: string, photo: unknown) {
+  const gone = await DB.prepare(
+    `SELECT 1 FROM photos WHERE (deleted OR erase_at IS NOT NULL)
+       AND id IN (?1, (SELECT photo_id FROM files WHERE hash = ?2))`,
+  )
+    .bind(isId(photo) ? photo : null, hash)
+    .first();
+  return gone ? erased() : unknownFile();
+}
 const findUpload = (DB: D1Database, id: string) =>
   DB.prepare('SELECT id, hash, r2_id, parts FROM uploads WHERE id = ?').bind(id).first<UploadRow>();
 
-const unknown = () => failure('FILE_UNKNOWN', 'Announce the file first.');
 const gone = () => failure('UPLOAD_GONE', 'This upload is over.');
 
 const partsOf = ({ parts }: UploadRow): R2UploadedPart[] =>
@@ -73,11 +90,12 @@ const open = (upload: UploadRow): Upload => ({
 
 /**
  * Writes down that the original is safe. Only call it when R2 has the object
- * under `originals/`. Doing it again changes nothing.
+ * under `originals/`. Doing it again changes nothing. False: its photo has
+ * been erased since this request began.
  */
-async function markStored(DB: D1Database, hash: string): Promise<void> {
+async function markStored(DB: D1Database, hash: string): Promise<boolean> {
   const file = 'FROM files WHERE hash = ?1 AND stored_at IS NULL';
-  await DB.batch([
+  const results = await DB.batch([
     DB.prepare(nextChange(`EXISTS (SELECT 1 ${file})`)).bind(hash),
     DB.prepare(
       `UPDATE photos SET change = ${LAST_CHANGE}, waiting =
@@ -88,7 +106,18 @@ async function markStored(DB: D1Database, hash: string): Promise<void> {
       hash,
       Date.now(),
     ),
+    DB.prepare(
+      'SELECT 1 FROM files JOIN photos ON photos.id = photo_id WHERE hash = ? AND erase_at IS NULL',
+    ).bind(hash),
   ]);
+  return (results[3]?.results.length ?? 0) > 0;
+}
+
+/** Writes down that the original is safe, or takes it away again if nobody wants it anymore. */
+async function tryKeep(env: Env, hash: string): Promise<Result<Upload>> {
+  if (await markStored(env.DB, hash)) return ok(STORED);
+  const removed = await tryRemoveStray(env, hash);
+  return removed.ok ? erased() : removed;
 }
 
 /** The names are also in the database, but this helps if that is ever lost. */
@@ -116,17 +145,17 @@ const hasSize = (request: Request, size: number): boolean =>
 export async function tryStoreFile(
   env: Env,
   hash: string,
+  photo: string | undefined,
   request: Request,
 ): Promise<Result<Upload>> {
-  const file = isHash(hash) ? await findFile(env.DB, hash) : null;
-  if (!file) return unknown();
+  if (!isHash(hash)) return unknownFile();
+  const file = await findFile(env.DB, hash);
+  if (!file) return explainMissing(env.DB, hash, photo);
   if (file.stored_at !== null) return ok(STORED);
   if (file.size > PART_SIZE) return invalid('Send large files in parts.');
   if (!hasSize(request, file.size)) return failure('UPLOAD_CORRUPT', 'The size is wrong.');
   const stored = await tryStore(env, hash, file, request.body ?? '');
-  if (!stored.ok) return stored;
-  await markStored(env.DB, hash);
-  return ok(STORED);
+  return stored.ok ? tryKeep(env, hash) : stored;
 }
 
 /** Removes everything that an upload has left in R2, and then its row. */
@@ -158,12 +187,12 @@ async function sweep(env: Env): Promise<void> {
 
 /** Starts an upload, or says what has arrived so far. */
 export async function tryStartUpload(env: Env, id: string, body: unknown): Promise<Result<Upload>> {
-  const { hash } = (body ?? {}) as { [K in keyof StartUpload]?: unknown };
+  const { hash, photo } = (body ?? {}) as { [K in keyof StartUpload]?: unknown };
   if (!isHash(hash)) return invalid('There is no hash.');
   const { DB, FILES } = env;
   await sweep(env);
   const file = await findFile(DB, hash);
-  if (!file) return unknown();
+  if (!file) return explainMissing(DB, hash, photo);
   if (file.stored_at !== null) return ok(STORED);
   const existing = await findUpload(DB, id);
   if (existing) return existing.hash === hash ? ok(open(existing)) : gone();
@@ -171,20 +200,21 @@ export async function tryStartUpload(env: Env, id: string, body: unknown): Promi
   // R2 has checked it, but the Worker stopped before it could write that down.
   const original = await tryStorage(() => FILES.head(originalKey(hash)));
   if (!original.ok) return original;
-  if (original.value) {
-    await markStored(DB, hash);
-    return ok(STORED);
-  }
+  if (original.value) return tryKeep(env, hash);
   const created = await tryStorage(() => FILES.createMultipartUpload(uploadKey(id)));
   if (!created.ok) return created;
   const row = await DB.prepare(
-    `INSERT INTO uploads (id, hash, r2_id, created_at) VALUES (?, ?, ?, ?)
+    // Erasing looks for uploads only once, after it has begun.
+    `INSERT INTO uploads (id, hash, r2_id, created_at)
+     SELECT ?, hash, ?, ? FROM files JOIN photos ON photos.id = photo_id
+     WHERE hash = ? AND erase_at IS NULL
      ON CONFLICT DO NOTHING RETURNING id`,
   )
-    .bind(id, hash, created.value.uploadId, Date.now())
+    .bind(id, created.value.uploadId, Date.now(), hash)
     .first();
   if (row) return ok({ state: 'open', parts: [] });
-  // The same request came twice at once, and the other one was faster.
+  // The same request came twice at once, and the other one was faster. Or
+  // someone is erasing the photo.
   const aborted = await tryStorage(() => created.value.abort());
   if (!aborted.ok) console.warn('An empty upload stays until R2 forgets it.');
   const winner = await findUpload(DB, id);
@@ -234,7 +264,7 @@ export async function tryCompleteUpload(env: Env, id: string): Promise<Result<Up
   const upload = await findUpload(DB, id);
   if (!upload) return gone();
   const file = await findFile(DB, upload.hash);
-  if (!file) return unknown();
+  if (!file) return explainMissing(DB, upload.hash, null);
   if (file.stored_at === null) {
     const parts = partsOf(upload);
     if (parts.length !== partCount(file.size)) {
@@ -276,7 +306,12 @@ export async function tryCompleteUpload(env: Env, id: string): Promise<Result<Up
       const removed = await tryRemove(env, upload);
       return failed(removed.ok ? stored.error : removed.error);
     }
-    await markStored(DB, upload.hash);
+    const kept = await tryKeep(env, upload.hash);
+    if (!kept.ok) {
+      // Its parts were put together after someone had looked for them.
+      const removed = await tryRemove(env, upload);
+      return removed.ok ? kept : removed;
+    }
   }
   // The original is safe. What is left behind now, `sweep` removes later.
   const removed = await tryRemove(env, upload);

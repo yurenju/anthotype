@@ -90,6 +90,10 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
   },
   DATABASE_BUSY: { title: '圖庫正在忙', text: '其他裝置也在匯入。請等一下再試。' },
   FILE_UNKNOWN: { title: '雲端還不認得這個檔案', text: '請再試一次，會重新登記這個檔案。' },
+  PHOTO_ERASED: {
+    title: '這張照片已經永久刪除',
+    text: '雲端沒有它的檔案和步驟了，所以不能再打開或修改。',
+  },
   UPLOAD_GONE: { title: '上傳中斷太久', text: '請再試一次，會從頭上傳這個檔案。' },
   UPLOAD_INCOMPLETE: { title: '檔案還沒傳完', text: '請再試一次，會接著傳剩下的部分。' },
   UPLOAD_CORRUPT: {

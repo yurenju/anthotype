@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import type { CheckedFiles, FirstBatch, PhotoBatch } from '../../shared/library.ts';
+import type { CheckedFiles, ErasedPhotos, FirstBatch, PhotoBatch } from '../../shared/library.ts';
 import { MAX_PHOTOS_PER_UPDATE, PART_SIZE } from '../../shared/library.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { createLoggedIn } from './client.ts';
@@ -202,6 +202,10 @@ test('marking 1,000 photos is one request, and cheap enough for a day', async ()
   };
   const both = await measure('flag and stars of 1,000 photos', { flag: 1, stars: 3 });
   const again = await measure('the same again', { flag: 1, stars: 3 });
+  const deleted = await measure('into the trash', { trashed: true });
+  const deletedAgain = await measure('into the trash again', { trashed: true });
+  const marked = await measure('one of these again, in the trash', { stars: 1 });
+  const returned = await measure('out of the trash', { trashed: false });
   console.log(`marks\n${report.join('\n')}`);
   // The photo, its place in the index of the change numbers, and the last number once.
   // That leaves room for more than 40,000 photos in a day.
@@ -210,4 +214,52 @@ test('marking 1,000 photos is one request, and cheap enough for a day', async ()
   // Not the whole library, however large it is.
   expect(both.read).toBeLessThan(PHOTOS);
   expect(again.written).toBe(0);
+  // Its place in the index of the trash as well, and the months of all of them.
+  for (const moved of [deleted, returned]) {
+    expect(moved.written).toBeLessThanOrEqual(3 * MAX_PHOTOS_PER_UPDATE + 50);
+    expect(moved.read).toBeLessThan(PHOTOS);
+  }
+  expect(deletedAgain.written).toBe(0);
+  expect(marked.written).toBeLessThanOrEqual(3 * MAX_PHOTOS_PER_UPDATE + 1);
+});
+
+test('a trash with thousands of photos is cheap to read and to empty', async () => {
+  const meter = createMeter();
+  const device = createDevice(await createLoggedIn({ DB: meter.DB }));
+  const library = createFakeLibrary({ photos: PHOTOS });
+  await fillLibrary(library);
+  const thrown = library.photos.slice(0, 5000).map(({ id }) => id);
+  for (let i = 0; i < thrown.length; i += MAX_PHOTOS_PER_UPDATE) {
+    const photos = thrown.slice(i, i + MAX_PHOTOS_PER_UPDATE).map((id) => ({ id, trashed: true }));
+    await read(
+      await device.request('/api/photos', { method: 'PATCH', body: JSON.stringify({ photos }) }),
+    );
+  }
+  const report: string[] = [];
+  const measure = async (name: string, work: () => Promise<Response>) => {
+    const start = performance.now();
+    const [text, usage] = await meter.measure(async () => (await work()).text());
+    const ms = Math.round(performance.now() - start);
+    report.push(
+      `${name}: ${kb(text.length)}, gzip ${kb(await gzipSize(text))}, ${usage.written} rows written, ${usage.read} read, ${usage.queries} queries, ${ms} ms`,
+    );
+    return { text, ...usage };
+  };
+  const batch = await measure('2,500 photos in the trash', () => device.request('/api/trash'));
+  expect(batch.read).toBeLessThan(20_000);
+  const first = await measure('the list, without them', () => device.request('/api/photos'));
+  expect(first.read).toBeLessThan(12_000);
+  const begin = await measure('begin to erase 1,000', () =>
+    device.post('/api/trash/erase', { photos: thrown.slice(0, MAX_PHOTOS_PER_UPDATE) }),
+  );
+  expect(begin.queries).toBeLessThan(10);
+  const some = await measure('erase the first of them', () =>
+    device.post('/api/trash/erase/continue'),
+  );
+  const { erased, left } = JSON.parse(some.text) as ErasedPhotos;
+  expect(erased + left).toBe(MAX_PHOTOS_PER_UPDATE);
+  report.push(`${erased} photos at once, ${some.written / erased} rows written for each`);
+  console.log(`the trash\n${report.join('\n')}`);
+  expect(some.queries).toBeLessThan(50);
+  expect(some.read).toBeLessThan(5000);
 });
