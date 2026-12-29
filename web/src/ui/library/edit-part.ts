@@ -68,8 +68,14 @@ export function cancelEditing(): void {
 let isMissing = false;
 
 export async function developFile(
-  ...asked: Parameters<Developer['tryDevelop']>
+  ...asked: Required<Parameters<Developer['tryDevelop']>>
 ): Promise<Result<Blob>> {
+  const mayDownload = asked[4];
+  if (!mayDownload && !developer) {
+    // The program is large as well.
+    const error = { code: 'DEVICE_FILE_MISSING', stage: 'view', message: 'no editor' } as const;
+    return failed(new AppError(error));
+  }
   if (isMissing) await loadAgain(EditPart);
   else await EditPart.load();
   isMissing = !developer;

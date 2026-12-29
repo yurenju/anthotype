@@ -44,5 +44,3 @@ export const queuedPreviewsOf = (
       return preview ? [[hash, preview] as const] : [];
     }),
   );
-export const queuedPreviewOf = (queue: Queued, files: readonly QueuedFile[]): Blob | null =>
-  [...queuedPreviewsOf(queue, files).values()][0] ?? null;

@@ -64,4 +64,12 @@ test('only the last pictures stay in memory', async () => {
   for (let i = 0; i < 12; i++) plain.add(`${i}`, new Blob([`${i}`]));
   const made = [...plain.store.get().made.keys()];
   assert.deepEqual([made.length, made[0], made.at(-1)], [10, '2', '11']);
+  await settle();
+});
+
+test('a picture that is about to be sent stays here after a logout', async () => {
+  plain.add('raw', new Blob(['look']));
+  plain.clear();
+  await settle();
+  assert.deepEqual(sent, []);
 });

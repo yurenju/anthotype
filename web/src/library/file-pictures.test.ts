@@ -4,7 +4,14 @@ import { test } from 'node:test';
 import type { FileEdits } from '../../../shared/edits.ts';
 import { type FileKind, type Photo, previewPath } from '../../../shared/library.ts';
 import { lookOf } from '../device/testing/device.ts';
-import { type FilesSeen, pictureOfFile, shownFileOf, usualFile } from './file-pictures.ts';
+import { Device } from '../import/testing/device.ts';
+import {
+  comingFile,
+  type FilesSeen,
+  pictureOfFile,
+  shownFileOf,
+  usualFile,
+} from './file-pictures.ts';
 import type { ShownFile } from './files.ts';
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -21,13 +28,29 @@ const photo = (change: Partial<Photo> = {}, jpg: Known = {}, raw: Known = {}) =>
     ...{ id: ID, thumbnail: 'aaaaaaaa', originalThumbnail: 'aaaaaaaa', edits: null },
     ...{ preview: 'bbbbbbbb', originalPreview: 'bbbbbbbb', ...change },
     files: [
-      { hash: RAW, displayable: true, edits: null, preview: null, ...raw },
-      { hash: JPG, displayable: true, edits: null, preview: null, ...jpg },
+      {
+        hash: RAW,
+        kind: 'raw',
+        stored: true,
+        displayable: true,
+        edits: null,
+        preview: null,
+        ...raw,
+      },
+      {
+        hash: JPG,
+        kind: 'jpeg',
+        stored: true,
+        displayable: true,
+        edits: null,
+        preview: null,
+        ...jpg,
+      },
     ],
   }) as Photo;
 const seen = (change: Partial<FilesSeen> = {}): FilesSeen => ({
   ...{ files: files(JPG, RAW), photo: photo(), own: new Map() },
-  ...{ imported: new Map(), made: new Map() },
+  ...{ imported: new Map(), made: new Map(), coming: null, source: null },
   ...change,
 });
 const edits = (editedAt: number, name = 'eeeeeeee'): FileEdits => ({
@@ -44,14 +67,12 @@ test('without edits, the library shows the file that the import has used', () =>
   const both = files('a.heic', RAW);
   const claimed = photo({}, {}, { preview: 'bbbbbbbb' });
   assert.equal(usualFile(seen({ files: both, photo: claimed })), RAW);
-  assert.equal(usualFile(seen({ files: both })), 'a.heic');
-  assert.equal(usualFile(seen({ files: files('a.heic', JPG, RAW) })), JPG);
   // Nobody could draw the JPG.
   assert.equal(usualFile(seen({ photo: photo({}, { displayable: false }) })), RAW);
   // Before the cloud knows the photo, the import does.
-  const imported = new Map([[RAW, new Blob()]]);
-  assert.equal(usualFile(seen({ photo: null, imported })), RAW);
-  assert.equal(usualFile(seen({ files: [] })), null);
+  assert.equal(usualFile(seen({ photo: null, coming: RAW })), RAW);
+  assert.equal(usualFile(seen({ photo: null })), JPG);
+  assert.equal(usualFile(seen({ photo: null, files: [] })), null);
 });
 
 test('with edits, it shows the file that was edited last', () => {
@@ -108,4 +129,46 @@ test('without edits, any picture of exactly this file will do', () => {
   assert.equal(plain({ photo: older }, JPG), null);
   const { originalPreview: _, ...old } = photo();
   assert.equal(plain({ photo: old }, JPG), previewPath(ID, 'bbbbbbbb'));
+});
+
+test('nobody guesses whose preview it is when the first import decides that', () => {
+  // This one came from a version that did not say it.
+  const old = photo();
+  const [raw, jpg] = old.files as [Photo['files'][number], Photo['files'][number]];
+  const heic = { ...jpg, hash: 'a.heic', kind: 'other' } as const;
+  const both = seen({ files: files('a.heic', RAW), photo: { ...old, files: [raw, heic] } });
+  assert.equal(shownFileOf(both), null);
+  assert.deepEqual([pictureOfFile(both, RAW), pictureOfFile(both, 'a.heic')], [null, null]);
+  // Its preview comes after the original.
+  const waiting = { ...old, files: [raw, { ...heic, stored: false }] };
+  assert.equal(usualFile(seen({ files: files('a.heic', RAW), photo: waiting })), RAW);
+  // A JPEG always takes the place of the others, but there may be two.
+  assert.equal(usualFile(seen({ photo: { ...old, files: [raw, heic, jpg] } })), JPG);
+  const second = { ...jpg, hash: 'b.jpg' };
+  assert.equal(usualFile(seen({ photo: { ...old, files: [raw, jpg, second] } })), null);
+});
+
+test('a file on its way only decides how the photo looks when the cloud takes its picture', () => {
+  const device = new Device();
+  const add = (name: string, change = {}) => {
+    const file = device.add(name, name, change);
+    device.images.set(file.id, { thumbnail: new Blob(), preview: new Blob() });
+    return file;
+  };
+  const isComing = (file: ReturnType<typeof add>, known: Photo | null) =>
+    comingFile(device, [file], known) === file.hash;
+  const raw = add('a.dng', { joins: ID });
+  const jpg = add('a.jpg', { joins: ID });
+  // The photo has a picture already.
+  assert.deepEqual([isComing(raw, photo()), isComing(jpg, photo())], [false, true]);
+  assert.deepEqual([isComing(raw, null), isComing(jpg, null)], [false, true]);
+  // Nobody has made one so far.
+  assert.equal(isComing(raw, photo({ preview: null })), true);
+  assert.equal(isComing(add('b.dng'), null), true);
+  // The cloud has accepted it, and says whether it wants the picture.
+  const imagesToSend = ['preview'];
+  assert.equal(isComing(add('c.dng', { photoId: ID, imagesToSend }), photo()), true);
+  assert.equal(isComing(add('d.dng', { photoId: ID }), photo()), false);
+  assert.equal(comingFile(device, [raw, jpg], null), jpg.hash);
+  assert.equal(comingFile(device, [device.add('e.jpg', 'e')], null), null);
 });

@@ -7,9 +7,11 @@ import { type Photo, previewPath } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { lookOf } from '../device/testing/device.ts';
 import { Store } from '../store.ts';
+import { nameOf } from '../sync/look.ts';
 import type { EditedPicture } from '../sync/pictures.ts';
 import { settle } from '../testing/edit-page.ts';
 import { type EditStatus, NOTHING } from './edit-status.ts';
+import { fromImport } from './file-pictures.ts';
 import type { ShownFile } from './files.ts';
 import type { Report } from './originals.ts';
 import type { Opened } from './preview-loader.ts';
@@ -41,10 +43,19 @@ let asked: Asked[];
 /** Addresses that do not load. */
 let missing: Set<string>;
 let loaded: string[];
+/** Why these do not load. */
+let why: ErrorCode;
+/** Whether the originals are on this device. */
+let isHere: boolean;
 let viewer: FileViewer<Image>;
 
 /** Without `change`, nobody has edited anything, and only the JPG has a picture. */
-function setPhoto(id: string, jpg: object = {}, raw: object = {}): void {
+function setPhoto(
+  id: string,
+  jpg: object = {},
+  raw: object = {},
+  change: Partial<Opened> = {},
+): void {
   const files = [JPG, RAW].map((hash): ShownFile => {
     const kind = hash === RAW ? 'raw' : 'jpeg';
     return { name: hash, hash, kind, size: 1, details: {}, state: 'stored', copy: null };
@@ -58,7 +69,7 @@ function setPhoto(id: string, jpg: object = {}, raw: object = {}): void {
   } as Photo;
   const opened: Opened = {
     ...{ state: 'done', image: null, error: null, photo, files },
-    ...{ imported: new Map(), hasFileTime: false },
+    ...{ imported: new Map(), coming: null, source: null, hasFileTime: false, ...change },
   };
   previews.set({ opened: new Map(previews.get().opened).set(id, opened) });
 }
@@ -67,10 +78,7 @@ const switchTo = async (hash: string) => {
   await settle();
 };
 const make = async (content = 'look') => {
-  const { hash, answer } = asked.at(-1) as Asked;
-  const blob = new Blob([content]);
-  plain.set({ made: new Map(plain.get().made).set(hash, blob) });
-  answer(ok(blob));
+  asked.at(-1)?.answer(ok(new Blob([content])));
   await settle();
 };
 /** Which file is on the screen, and whose picture that is. */
@@ -90,18 +98,24 @@ beforeEach(() => {
   looks = new Store<ReturnType<typeof looks.get>>({ photo: A, own: new Map() });
   plain = new Store<ReturnType<typeof plain.get>>({ made: new Map() });
   editing = new Store(NOTHING);
-  [asked, missing, loaded] = [[], new Set(), []];
+  [asked, missing, loaded, why, isHere] = [[], new Set(), [], 'OFFLINE', false];
   viewer = new FileViewer<Image>({
     ...{ previews: { store: previews }, looks: { store: looks }, editing },
-    plain: { store: plain, send: async () => {} },
+    plain: {
+      ...{ store: plain, send: async () => {} },
+      add: (hash, blob) => plain.set({ made: new Map(plain.get().made).set(hash, blob) }),
+    },
     settle: async () => {},
     loadImage: async (url) => {
       loaded.push(url);
       return missing.has(url) ? null : { naturalWidth: 3, naturalHeight: 2, url };
     },
-    tryDevelop: (photo, { hash }, report, { signal }) =>
-      new Promise((answer) => asked.push({ photo, hash, report, signal, answer })),
-    whyNot: async () => 'OFFLINE',
+    tryDevelop: (photo, { hash }, report, { signal }, mayDownload) =>
+      new Promise((answer) => {
+        if (!mayDownload && !isHere) return answer(problem('DEVICE_FILE_MISSING'));
+        asked.push({ photo, hash, report, signal, answer });
+      }),
+    whyNot: async () => why,
     newIdOf: (photo) => (photo === A ? RENAMED : null),
   });
   setPhoto(A);
@@ -132,10 +146,16 @@ test('what another device has made needs no original', async () => {
   await switchTo(RAW);
   assert.deepEqual(sees(), [RAW, 'raw plain', null, null]);
   assert.deepEqual(loaded, [previewPath(A, 'cccccccc')]);
-  assert.equal(asked.length, 0);
-  // Unless it does not load.
+  // The next time it does not load, perhaps only for a moment.
   await switchTo(JPG);
   missing.add(previewPath(A, 'cccccccc'));
+  for (const code of ['OFFLINE', 'CLOUD_UNAVAILABLE', 'STORAGE_FAILED'] as const) {
+    why = code;
+    await switchTo(RAW);
+    assert.deepEqual(sees(), [JPG, null, null, code]);
+  }
+  assert.equal(asked.length, 0);
+  why = 'NOT_FOUND';
   await switchTo(RAW);
   assert.equal(asked.length, 1);
 });
@@ -178,8 +198,6 @@ test('when it does not work, the last file stays, with the reason', async () => 
   setPhoto(A, {}, { edits });
   missing.add(previewPath(A, 'bbbbbbbb'));
   await switchTo(JPG);
-  asked.at(-1)?.answer(problem('OFFLINE'));
-  await settle();
   assert.deepEqual(sees(), [RAW, null, null, 'OFFLINE']);
   viewer.cancel();
   assert.deepEqual(sees(), [RAW, null, null, null]);
@@ -236,6 +254,7 @@ test('whoever has edited another file goes on looking at it', async () => {
 });
 
 test('a RAW that was opened without an edit is developed when the editor has not drawn it', async () => {
+  isHere = true;
   await edit({ step: 'open', file: RAW });
   assert.deepEqual(
     [viewer.needs(RAW), viewer.needs(JPG), viewer.needs('other')],
@@ -254,4 +273,68 @@ test('another id for the same photo changes nothing', async () => {
   setPhoto(RENAMED);
   viewer.open(RENAMED);
   assert.deepEqual(sees(), [RAW, 'raw plain', null, null]);
+});
+
+/** Someone looks at the edited RAW, and then another device resets it. */
+async function resetElsewhere(): Promise<void> {
+  setPhoto(A, { edits: { ...edits, editedAt: 200 } }, { edits });
+  await switchTo(RAW);
+  assert.deepEqual(sees(), [RAW, 'raw eeeeeeee', null, null]);
+  setPhoto(A, { edits: { ...edits, editedAt: 200 } }, { edits: { ...edits, look: null } });
+  await settle();
+}
+
+test('what nobody has asked for downloads no original', async () => {
+  await resetElsewhere();
+  assert.equal(asked.length, 0);
+  assert.deepEqual(sees(), [JPG, null, null, null]);
+  // Whoever taps on it does ask.
+  await switchTo(RAW);
+  assert.equal(asked.length, 1);
+});
+
+test('what nobody has asked for does not start again after someone has stopped it', async () => {
+  isHere = true;
+  await resetElsewhere();
+  asked[0]?.report({ step: 'preparing' });
+  viewer.cancel();
+  assert.deepEqual(sees(), [JPG, null, null, null]);
+  setPhoto(A, { edits: { ...edits, editedAt: 200 } }, { edits: { ...edits, look: null } });
+  await settle();
+  assert.equal(asked.length, 1);
+});
+
+test('the file on the screen is the one to edit, chosen or not', async () => {
+  // Someone has reset the RAW, and nobody has edited the JPG.
+  setPhoto(A, {}, { edits: { ...edits, current: 2, look: null } });
+  assert.deepEqual([viewer.current, await viewer.findCurrent(A)], [JPG, JPG]);
+  await switchTo(RAW);
+  await make();
+  assert.deepEqual([viewer.current, await viewer.findCurrent(A)], [RAW, RAW]);
+  // The choice is only about this photo.
+  assert.equal(await viewer.findCurrent(B), JPG);
+});
+
+test('a picture from this device counts as the file that it shows', async () => {
+  setPhoto(A, {}, {}, { source: fromImport(RAW) });
+  assert.equal(viewer.current, RAW);
+  await switchTo(JPG);
+  assert.deepEqual(sees(), [JPG, 'jpg plain', null, null]);
+  // The same after a reset that the cloud has not heard of.
+  const reset = { ...lookOf(0), step: 's', madeAt: 0, editedAt: 300, isOriginal: true };
+  viewer.open(null);
+  looks.set({ photo: A, own: new Map([[RAW, reset]]) });
+  setPhoto(A, {}, {}, { source: nameOf(reset.preview) });
+  viewer.open(A);
+  assert.equal(viewer.current, RAW);
+});
+
+test('before a logout, it waits until nothing is on its way, and keeps nothing of it', async () => {
+  await switchTo(RAW);
+  let isClosed = false;
+  void viewer.close().then(() => (isClosed = true));
+  await settle();
+  assert.deepEqual([asked[0]?.signal.aborted, isClosed], [true, false]);
+  await make();
+  assert.deepEqual([isClosed, plain.get().made.size], [true, 0]);
 });

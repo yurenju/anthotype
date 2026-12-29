@@ -23,6 +23,15 @@ export const inOrder = (files: readonly ShownFile[]): ShownFile[] => {
   return files.filter(canOpen).toSorted((a, b) => isRaw(a) - isRaw(b));
 };
 
+/** Those that someone can switch between. None for a single one, or in the trash. */
+export function filesToSwitch(
+  files: readonly ShownFile[] | null | undefined,
+  isInTrash: boolean,
+): ShownFile[] {
+  const all = inOrder(files ?? []);
+  return isInTrash || all.length < 2 ? [] : all;
+}
+
 /** What to call each file: its format, unless another one has the same. */
 export function labelFiles(files: readonly ShownFile[]): string[] {
   const isAlone = (label: (file: ShownFile) => string, file: ShownFile) =>

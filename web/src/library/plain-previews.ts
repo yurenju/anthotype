@@ -60,6 +60,8 @@ export class PlainPreviews {
       tried.add(hash);
       const body = await preview.arrayBuffer();
       const path = filePreviewPath(hash, await this.#around.digest(body));
+      // Someone has logged out.
+      if (!this.#unsent.has(hash)) continue;
       const headers = { 'content-type': preview.type };
       const sent = await this.#around.trySend(path, { method: 'PUT', headers, body });
       if (sent.ok || REFUSED.has(sent.error.code)) this.#unsent.delete(hash);

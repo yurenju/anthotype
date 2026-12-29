@@ -68,11 +68,7 @@ export const session = new EditSession({
   ...{ status: editing, device, address, openPanel, openPhoto, switchPhoto, closeNext },
   ...{ ...originals, sync: syncer, tryStartEngine },
   newIdOf: (photo) => newIdOf(queue, photo),
-  shownFile: looks.shownFile,
-  viewedFile: (photo) => {
-    const { photo: open, chosen } = viewer.store.get();
-    return open === photo ? chosen : null;
-  },
+  viewedFile: viewer.findCurrent,
   getOutcome: () => ({
     error: device.state.open?.problem ?? editor.state.error?.code ?? null,
     timings: editor.state.timings,

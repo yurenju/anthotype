@@ -47,7 +47,6 @@ test('without a network, the file that was edited last is shown', async () => {
   await looks.show('a', 'raw', picture(2, 200));
   assert.equal(nameOfShown(), nameOfPicture(2));
   waiting.set('raw', picture(2, 200));
-  assert.equal(await looks.shownFile('a'), 'raw');
   // Someone only looks at the other one, whose picture still waits.
   await looks.show('a', 'jpg', picture(1, 100));
   assert.equal(nameOfShown(), nameOfPicture(2));
@@ -64,7 +63,6 @@ test('after a reset, the other edited file comes back at once', async () => {
   await looks.show('a', 'raw', picture(0, 300, true));
   assert.deepEqual(shown, stored('j'));
   waiting.set('raw', picture(0, 300, true));
-  assert.equal(await looks.shownFile('a'), 'jpg');
 });
 
 test('when nothing is left of any edits, it is the original again', async () => {
@@ -72,7 +70,6 @@ test('when nothing is left of any edits, it is the original again', async () => 
   await looks.show('a', 'raw', picture(0, 300, true));
   assert.equal(nameOfShown(), nameOfPicture(0));
   waiting.set('raw', picture(0, 300, true));
-  assert.equal(await looks.shownFile('a'), null);
 });
 
 test('what another device has done later counts more', async () => {
@@ -82,7 +79,6 @@ test('what another device has done later counts more', async () => {
   // It has gone on with the same file.
   await looks.show('a', 'raw', null);
   assert.equal(shown, null);
-  assert.equal(await looks.shownFile('a'), 'jpg');
 });
 
 test('a file that nobody has gone on with elsewhere keeps its picture', async () => {
@@ -123,7 +119,6 @@ test('of two pictures of the same file, the later one counts', async () => {
   await looks.open('a');
   // Another tab has gone on with it.
   waiting.set('raw', picture(2, 200));
-  assert.equal(await looks.shownFile('a'), 'raw');
   await looks.open('a');
   assert.equal(looks.store.get().own.get('raw')?.step, 's2');
 });
@@ -143,7 +138,6 @@ test('once the cloud has the picture, the cloud decides which file comes first',
   const raw = inCloud(100, stored(nameOfPicture(1)));
   await looks.hear({ ...photoWith({ jpg, raw }), id: 'a' });
   assert.deepEqual(shown, stored('j'));
-  assert.equal(await looks.shownFile('a'), 'jpg');
 });
 
 test('an answer from before the picture was sent changes nothing, also when it is late', async () => {
@@ -157,5 +151,4 @@ test('an answer from before the picture was sent changes nothing, also when it i
   await looks.hear({ ...photoWith({ jpg, raw }), id: 'a' });
   await looks.hear(old);
   assert.equal(nameOfShown(), nameOfPicture(1));
-  assert.equal(await looks.shownFile('a'), 'raw');
 });

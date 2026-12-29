@@ -1,7 +1,7 @@
 // How the photos look that still wait on this device.
 import type { LocalPhoto } from '../library/library.ts';
 import type { QueuedFile, QueuedImages } from './queue.ts';
-import { photoIds } from './rules.ts';
+import { mayDecideLook, photoIds } from './rules.ts';
 
 /** Its original is not in the cloud. */
 const hasFailed = ({ stored, failure }: QueuedFile): boolean => failure !== null && !stored;
@@ -18,8 +18,10 @@ export function localPhotosOf(
   const photos = new Map<string, LocalPhoto>();
   const idOf = photoIds(files);
   // The first file with a picture decides how it looks.
-  const hasPicture = ({ id }: QueuedFile) => (images.has(id) ? 0 : 1);
-  for (const file of files.toSorted((a, b) => hasPicture(a) - hasPicture(b))) {
+  const pictureOf = (file: QueuedFile) =>
+    (mayDecideLook(file) && images.get(file.id)?.thumbnail) || null;
+  const isWithout = (file: QueuedFile) => Number(!pictureOf(file));
+  for (const file of files.toSorted((a, b) => isWithout(a) - isWithout(b))) {
     if (file.stored && settled.has(file.id)) continue;
     const id = idOf(file);
     const known = photos.get(id);
@@ -33,7 +35,7 @@ export function localPhotosOf(
       id,
       takenAt: file.capturedAt ?? modifiedAt + modifiedOffset * 60_000,
       ...{ ratio, color, name, displayable },
-      thumbnail: images.get(file.id)?.thumbnail ?? null,
+      thumbnail: pictureOf(file),
       state: hasFailed(file) ? 'failed' : 'waiting',
     });
   }

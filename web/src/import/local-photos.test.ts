@@ -63,3 +63,17 @@ test('after a logout nobody sees the photos, but with an expired login they stay
   assert.equal(maySeePhotos('login', false), false);
   assert.equal(maySeePhotos('setup', true), false);
 });
+
+test('a RAW does not decide how a photo looks that the library has already', async () => {
+  const device = new Device();
+  const raw = device.add('P1.ORF', 'raw', { joins: 'known' });
+  device.images.set(raw.id, picture('raw'));
+  assert.equal(show(device)[0]?.thumbnail, null);
+  // A JPEG does, and so does a RAW that nobody has a photo of.
+  const jpeg = device.add('P1.JPG', 'photo', { joins: 'known' });
+  device.images.set(jpeg.id, picture('jpeg'));
+  assert.equal(await show(device)[0]?.thumbnail?.text(), 'jpeg');
+  device.files.delete(jpeg.id);
+  device.change({ put: [{ ...raw, joins: null }] });
+  assert.equal(await show(device)[0]?.thumbnail?.text(), 'raw');
+});

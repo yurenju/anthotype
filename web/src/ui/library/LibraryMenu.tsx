@@ -12,7 +12,7 @@ import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
 import { looks } from '../../library/looks.ts';
-import { plain } from '../../library/viewing.ts';
+import { plain, stopViewing } from '../../library/viewing.ts';
 import { outbox } from '../../outbox/this-page.ts';
 import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
@@ -137,7 +137,7 @@ function LogOut() {
       // The records that nobody has sent go as well.
       await recorder.look();
     };
-    const around = { kept, tryLogOut, clear };
+    const around = { kept, stop: stopViewing, tryLogOut, clear };
     const left = await tryLeave(
       around,
       { unsent, unsentMarks: outbox.countUnsent() },

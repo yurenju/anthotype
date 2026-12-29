@@ -333,11 +333,9 @@ export function OnePhoto({ id }: { id: string }) {
         onFlag={(flag) => marking.mark([id], { flag })}
         onBroken={onBroken}
       />
-      {!isInTrash && (
-        <div className={styles.thumbs}>
-          <ViewedFileThumbs id={id} />
-        </div>
-      )}
+      <div className={styles.thumbs}>
+        <ViewedFileThumbs id={id} />
+      </div>
       {!hasState && !viewed && (
         <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
       )}

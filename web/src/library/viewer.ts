@@ -39,21 +39,23 @@ const NOTHING = { chosen: null, picture: null, switching: null, refused: null } 
 export interface ViewSurroundings<Image> {
   previews: Pick<Previews, 'store'>;
   looks: Pick<FileLooks, 'store'>;
-  plain: Pick<PlainPreviews, 'store' | 'send'>;
+  plain: Pick<PlainPreviews, 'add' | 'store' | 'send'>;
   editing: Pick<Store<EditStatus>, 'get' | 'subscribe'>;
   /** Until all pictures are known that this device has made so far. */
   settle: (photo: string) => Promise<unknown>;
   /** Null when that did not work. */
   loadImage: (url: string, signal: AbortSignal) => Promise<Image | null>;
-  /** Of a file without edits that has no picture. Also gives it to `plain`. */
+  /** Of a file without edits that has no picture. */
   tryDevelop: (
     photo: string,
     file: ShownFile,
     report: Report,
     controller: AbortController,
+    /** Otherwise, only when the original is on this device. */
+    mayDownload: boolean,
   ) => Promise<Result<Blob>>;
-  /** Images do not say why they did not load. */
-  whyNot: (photo: string) => Promise<ErrorCode>;
+  /** Images do not say why they did not load. NOT_FOUND: there is none at this address. */
+  whyNot: (photo: string, image: string) => Promise<ErrorCode>;
   /** What the server calls a photo now that this device has announced. */
   newIdOf: (photo: string) => string | null;
 }
@@ -68,6 +70,8 @@ export class FileViewer<
   readonly #around: ViewSurroundings<Image>;
   /** Of the picture that is on its way. */
   #controller: AbortController | null = null;
+  /** Also what was cancelled, until it has really ended. */
+  readonly #running = new Set<Promise<void>>();
   /** Which picture did not load when nobody had asked for it. Once is enough. */
   #missing: string | null = null;
 
@@ -85,10 +89,25 @@ export class FileViewer<
     if (photo === before) return;
     // It is the same photo.
     if (before && photo && this.#around.newIdOf(before) === photo) return this.store.set({ photo });
-    this.cancel();
+    this.#stop();
     this.#missing = null;
     this.store.set({ photo, ...NOTHING });
     if (photo) void this.#around.plain.send();
+  };
+
+  /** Before a logout: ends everything, and resolves when nothing writes anymore. */
+  close = async (): Promise<void> => {
+    this.open(null);
+    await Promise.all(this.#running);
+  };
+
+  /** The same as `current`, once everything is known. */
+  findCurrent = async (photo: string): Promise<string | null> => {
+    await this.#around.settle(photo);
+    const { photo: open, chosen } = this.store.get();
+    const { newIdOf } = this.#around;
+    const isOpen = open && (open === photo || newIdOf(photo) === open || newIdOf(open) === photo);
+    return (isOpen && chosen) || shownFileOf(this.#see(photo));
   };
 
   /** The file on the screen. Null when nobody knows yet. */
@@ -110,18 +129,28 @@ export class FileViewer<
   switchTo = (hash: string): void => {
     const { photo, switching } = this.store.get();
     if (!photo || switching?.hash === hash) return;
-    this.cancel();
-    if (hash === this.current) return;
+    this.#stop();
+    if (hash === this.current) return this.#refresh();
     this.store.set({ switching: { hash, step: 'preparing', done: 0, all: 0 } });
-    void this.#show(photo, hash);
+    this.#show(photo, hash, true);
   };
 
   /** Also what went wrong the last time does not matter anymore. */
   cancel = (): void => {
+    const { chosen, switching } = this.store.get();
+    this.#stop();
+    // Nobody has asked for that one, and it would start again.
+    if (chosen && switching?.hash === chosen) this.#goBack();
+  };
+  #stop(): void {
     this.#controller?.abort();
     this.#controller = null;
     this.store.set({ switching: null, refused: null });
-  };
+  }
+  /** To the file that the library shows. */
+  #goBack(): void {
+    this.store.set({ chosen: null, picture: null, switching: null, refused: null });
+  }
 
   #see(photo: string): FilesSeen {
     const { previews, looks, plain } = this.#around;
@@ -133,17 +162,20 @@ export class FileViewer<
       own: known.photo === photo ? known.own : new Map(),
       imported: opened?.imported ?? new Map(),
       made: plain.store.get().made,
+      coming: opened?.coming ?? null,
+      source: opened?.source ?? null,
     };
   }
 
   /** Whoever edits another file goes on looking at that one. */
   #followEditing(): void {
-    const { photo, chosen, switching } = this.store.get();
+    const { photo, chosen } = this.store.get();
     const { photo: edited, step, file } = this.#around.editing.get();
     if (!photo || edited !== photo || step === 'idle') return this.#refresh();
-    if (switching) this.cancel();
+    // It would get in the way of the editor, which brings the original itself.
+    if (this.#controller) this.#stop();
     if (step !== 'open' || !file || file === chosen) return;
-    this.cancel();
+    this.#stop();
     this.store.set({ chosen: file, picture: null });
     this.#refresh();
   }
@@ -166,15 +198,21 @@ export class FileViewer<
     if (next ? next.key === shown || `${chosen} ${next.key}` === this.#missing : refused) return;
     // It is there, but not in memory anymore. Or the edit page is about to make it.
     if (!next && (shown === 'plain' || this.#isEditing(photo))) return;
-    void this.#show(photo, chosen);
+    this.#show(photo, chosen, false);
   }
 
-  async #show(photo: string, hash: string): Promise<void> {
+  /** `isAsked`: someone has just tapped on it. Without that, nothing large is downloaded. */
+  #show(photo: string, hash: string, isAsked: boolean): void {
+    const running = this.#bring(photo, hash, isAsked).finally(() => this.#running.delete(running));
+    this.#running.add(running);
+  }
+
+  async #bring(photo: string, hash: string, isAsked: boolean): Promise<void> {
     const controller = new AbortController();
     this.#controller = controller;
     let found: Result<Picture<Image> | null>;
     try {
-      found = await this.#tryFind(photo, hash, controller);
+      found = await this.#tryFind(photo, hash, controller, isAsked);
     } catch (thrown) {
       found = failed(toAppError(thrown, 'view'));
     }
@@ -186,7 +224,10 @@ export class FileViewer<
       this.store.set({ chosen: hash, picture: found.value, switching: null, refused: null });
     } else {
       console.warn(found.error);
-      const { key = 'plain' } = pictureOfFile(this.#see(photo), hash) ?? {};
+      const known = pictureOfFile(this.#see(this.store.get().photo ?? photo), hash);
+      // What was on the screen is not how it looks anymore.
+      if (!isAsked && !known) return this.#goBack();
+      const { key = 'plain' } = known ?? {};
       this.#missing = `${hash} ${key}`;
       // An older picture of the same file is better than another file.
       const isThere = picture?.hash === hash;
@@ -202,8 +243,9 @@ export class FileViewer<
     before: string,
     hash: string,
     controller: AbortController,
+    mayDownload: boolean,
   ): Promise<Result<Picture<Image> | null>> {
-    const { settle, whyNot, tryDevelop } = this.#around;
+    const { settle, whyNot, tryDevelop, plain } = this.#around;
     const { signal } = controller;
     // Whoever has told us may not be done.
     await Promise.resolve();
@@ -217,7 +259,13 @@ export class FileViewer<
       const image = await this.#load(known.image, signal);
       if (image) return ok(this.#describe(hash, key, image, ratio));
       if (signal.aborted) return ok(null);
-      if (!known.isPlain) return problem(await whyNot(photo), 'the picture did not load');
+      if (typeof known.image === 'string') {
+        const code = await whyNot(photo, known.image);
+        if (signal.aborted) return ok(null);
+        // Otherwise it may be there the next time, and is much smaller than the original.
+        const isGone = code === 'NOT_FOUND' && known.isPlain;
+        if (!isGone) return problem(code, 'the picture did not load');
+      } else if (!known.isPlain) return problem('IMAGE_UNREADABLE', 'the picture did not load');
     }
     const file = seen.files.find((file) => file.hash === hash);
     if (!file) return problem('FILE_UNKNOWN', 'the photo does not have it');
@@ -228,8 +276,11 @@ export class FileViewer<
       this.store.set({ switching: { ...(switching ?? nothing), ...change } });
     };
     report({});
-    const made = await tryDevelop(photo, file, report, controller);
+    const made = await tryDevelop(photo, file, report, controller, mayDownload);
     if (!made.ok) return made;
+    // After a logout, nothing may come back.
+    if (signal.aborted) return ok(null);
+    plain.add(hash, made.value);
     const image = await this.#load(made.value, signal);
     if (!image) return problem('IMAGE_UNREADABLE', 'the new picture did not load');
     return ok(this.#describe(hash, 'plain', image, null));

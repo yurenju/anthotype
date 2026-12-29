@@ -263,6 +263,8 @@ const STEPS_BYTES = 1_000_000;
 /** After the last step, someone may be done with the photo. */
 const PICTURE_MS = 1500;
 
+type KeepRequest = [id: string, file: File, kind: PhotoKind, copy: Copy, signal: AbortSignal];
+
 export class DevicePhotos {
   readonly store = new Store<DeviceState>({
     ...{ photos: null, storageProblem: null, open: null, busy: false, question: null },
@@ -286,6 +288,11 @@ export class DevicePhotos {
   #onLeave: (id: string) => void = () => {};
   /** Goes up with every change of the list by this tab. */
   #changes = 0;
+
+  /** The photo that is being opened. */
+  #entering: string | null = null;
+  /** The records that `keep` is writing. */
+  readonly #keeping = new Map<string, Promise<boolean>>();
 
   constructor(editor: Editor) {
     this.#editor = editor;
@@ -341,9 +348,11 @@ export class DevicePhotos {
 
   /** Someone has chosen a file. */
   choose = (file: File): Promise<void> => this.#run(() => this.#choose(file));
-  open = (id: string): Promise<void> => this.#run(() => this.#open(id));
+  open = (id: string): Promise<void> =>
+    this.#run(() => this.#whileEntering(id, () => this.#open(id)));
   /** For a photo that another tab has. */
-  takeOver = (id: string): Promise<void> => this.#run(() => this.#open(id, true));
+  takeOver = (id: string): Promise<void> =>
+    this.#run(() => this.#whileEntering(id, () => this.#open(id, true)));
   /**
    * An original of the library that is not on this device yet. `id` is its hash.
    * Resolves to why it was not opened. `isWanted` is asked before it is shown.
@@ -355,7 +364,7 @@ export class DevicePhotos {
     isWanted: () => boolean,
     cloud: CloudEdits | null = null,
   ): Promise<Result<null>> => {
-    const opened = await this.#runOpening(() =>
+    const opened = await this.#runOpening(id, () =>
       this.#tryOpenOriginalOf(id, file, isWanted, cloud, null),
     );
     return opened.ok ? ok(null) : opened;
@@ -372,13 +381,27 @@ export class DevicePhotos {
     signal: AbortSignal,
     cloud: CloudEdits | null = null,
   ): Promise<Result<boolean>> =>
-    this.#runOpening(() => this.#tryOpenOriginalOf(id, file, () => !signal.aborted, cloud, signal));
-  async #runOpening(work: () => Promise<Result<boolean>>): Promise<Result<boolean>> {
+    this.#runOpening(id, () =>
+      this.#tryOpenOriginalOf(id, file, () => !signal.aborted, cloud, signal),
+    );
+  async #runOpening(id: string, work: () => Promise<Result<boolean>>): Promise<Result<boolean>> {
     let opened: Result<boolean> = failed(problem('INTERNAL', 'it did not open'));
-    await this.#run(async () => {
-      opened = await work();
-    });
+    await this.#run(() =>
+      this.#whileEntering(id, async () => {
+        opened = await work();
+      }),
+    );
     return opened;
+  }
+  /** Nothing else in this page writes a record of the photo now, see `#tryKeep`. */
+  async #whileEntering(id: string, work: () => Promise<void>): Promise<void> {
+    this.#entering = id;
+    try {
+      await this.#keeping.get(id);
+      await work();
+    } finally {
+      this.#entering = null;
+    }
   }
   /** Whether all photos of this page come from the library. */
   get isLibrary(): boolean {
@@ -386,12 +409,6 @@ export class DevicePhotos {
   }
   /** Whether it was edited on this device. */
   has = (id: string): boolean => this.state.photos?.some((photo) => photo.id === id) ?? false;
-  /** The one that was edited here last. */
-  findEdited = async (ids: readonly string[]): Promise<string | undefined> => {
-    // What came before may change it.
-    await this.#queue;
-    return this.state.photos?.find(({ id, current }) => ids.includes(id) && (current ?? 0) > 0)?.id;
-  };
   /** Until the library has heard of all pictures that were made so far. */
   whenDrawn = async (): Promise<void> => {
     await this.#queue;
@@ -401,6 +418,7 @@ export class DevicePhotos {
   isHere = async (id: string): Promise<boolean> => {
     // What came before may change it.
     await this.#queue;
+    await this.#keeping.get(id);
     const photo = this.state.photos?.find((photo) => photo.id === id);
     return photo !== undefined && (await this.#tryOpenOriginal(photo)).ok;
   };
@@ -413,14 +431,26 @@ export class DevicePhotos {
    * An original of the library that was downloaded to look at it. It stays here,
    * so that nobody has to download it again to edit it. Fails when it has
    * another content. Without room for it, nothing happens. `kind` is null when
-   * nobody could open it.
+   * nobody could open it. After `signal`, nothing is written anymore, and it
+   * resolves when nothing is left of the copy.
    */
-  keep = async (id: string, file: File, kind: Promise<PhotoKind | null>): Promise<Result<null>> => {
+  keep = async (
+    id: string,
+    file: File,
+    kind: Promise<PhotoKind | null>,
+    signal: AbortSignal,
+  ): Promise<Result<null>> => {
     const copy = this.state.storageProblem ? null : this.#copy(file);
-    const [hash, known] = await Promise.all([this.#tryHash(file, copy), kind]);
+    const { promise: ended, resolve: end } = Promise.withResolvers<null>();
+    if (signal.aborted) end(null);
+    signal.addEventListener('abort', () => end(null), { once: true });
+    const [hash, known] = await Promise.all([
+      this.#tryHash(file, copy),
+      Promise.race([kind, ended]),
+    ]);
     const isRight = hash.ok && hash.value === id;
     const isCopied = copy !== null && (await copy.hash).ok;
-    if (!isRight || !known || !isCopied || !(await this.#tryKeep(id, file, known, copy))) {
+    if (!isRight || !known || !isCopied || !(await this.#tryKeep(id, file, known, copy, signal))) {
       await copy?.discard();
     }
     if (!hash.ok) return hash;
@@ -1135,8 +1165,23 @@ export class DevicePhotos {
     return { file: id, hash, finish, discard };
   }
 
-  /** False when it is here by now, or another tab edits it. */
-  async #tryKeep(id: string, file: File, kind: PhotoKind, copy: Copy): Promise<boolean> {
+  /**
+   * False when it is here by now, or someone edits it. In this page, whoever
+   * opens it waits until this is over, because both write the same record.
+   */
+  async #tryKeep(...asked: KeepRequest): Promise<boolean> {
+    const [id] = asked;
+    const { inLibrary, photo } = this.#current ?? {};
+    if ([this.#entering, inLibrary, photo?.id].includes(id) || this.#keeping.has(id)) return false;
+    const keeping = this.#tryAddKept(...asked);
+    this.#keeping.set(id, keeping);
+    try {
+      return await keeping;
+    } finally {
+      this.#keeping.delete(id);
+    }
+  }
+  async #tryAddKept(...[id, file, kind, copy, signal]: KeepRequest): Promise<boolean> {
     const { records, tryHold } = this.#around;
     const before = this.state.photos?.find((photo) => photo.id === id);
     if (before && (await this.#tryOpenOriginal(before)).ok) return false;
@@ -1149,6 +1194,7 @@ export class DevicePhotos {
     photo.sync = { ...NOTHING_KNOWN, editedAt: photo.editedAt };
     const kept = await this.#tryWithRoom(STEPS_BYTES, () =>
       records.tryChange<DevicePhoto | null>(id, 'photo', ({ photo: same }) => {
+        if (signal.aborted) return { result: null };
         // Its steps may be here without the original.
         if (same) {
           const next = { ...same, file: copy.file };

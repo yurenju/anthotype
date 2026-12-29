@@ -19,7 +19,6 @@ import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
 import { canOpen, type EditStatus, findEditable } from './edit-status.ts';
-import { usualFile } from './file-pictures.ts';
 import type { ShownFile } from './files.ts';
 import {
   Originals,
@@ -34,15 +33,7 @@ export interface EditSurroundings extends OriginalSurroundings {
   status: Store<EditStatus>;
   device: Pick<
     DevicePhotos,
-    | 'close'
-    | 'findEdited'
-    | 'has'
-    | 'isHere'
-    | 'open'
-    | 'openOriginal'
-    | 'store'
-    | 'switchTo'
-    | 'whenDrawn'
+    'close' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store' | 'switchTo'
   >;
   /** The steps of other devices. */
   sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
@@ -51,10 +42,8 @@ export interface EditSurroundings extends OriginalSurroundings {
   openPhoto: (id: string) => void;
   switchPhoto: (id: string) => void;
   closeNext: () => void;
-  /** The file whose edits the library shows. Null when there is none. */
-  shownFile: (photo: string) => Promise<string | null>;
-  /** The file that someone looks at, when it is another one. */
-  viewedFile: (photo: string) => string | null;
+  /** The file that is on the screen. Null when nobody knows. */
+  viewedFile: (photo: string) => Promise<string | null>;
   /** What the server calls a photo now that this device has announced. */
   newIdOf: (photo: string) => string | null;
   /** Does nothing when it runs already. */
@@ -383,25 +372,11 @@ export class EditSession {
     return ok('open');
   }
 
-  /** The one that someone looks at. */
+  /** The one on the screen. */
   async #choose({ photo, hash }: Wanted, files: readonly ShownFile[]): Promise<ShownFile | null> {
     if (hash) return files.find((file) => file.hash === hash) ?? null;
-    const { device, previews, shownFile, viewedFile } = this.#around;
     if (files.filter(canOpen).length < 2) return findEditable(files);
-    const viewed = viewedFile(photo);
-    if (viewed) return findEditable(files, viewed);
-    // The last picture of another visit may still be on its way.
-    await device.whenDrawn();
-    const shown = await shownFile(photo);
-    if (shown) return findEditable(files, shown);
-    // Its pictures may be missing, or it was reset and nothing else was edited.
-    const opened = previews.store.get().opened.get(photo);
-    const edits = opened?.photo?.edits;
-    if (edits && edits.current > 0) return findEditable(files, edits.file);
-    // The cloud may not know yet what was edited here.
-    const edited = await device.findEdited(files.map(({ hash }) => hash));
-    const seen = { files, photo: opened?.photo ?? null, imported: opened?.imported ?? new Map() };
-    return findEditable(files, edited ?? usualFile(seen) ?? undefined);
+    return findEditable(files, (await this.#around.viewedFile(photo)) ?? undefined);
   }
 
   /** Brings a file and its steps to this device, unless they are here. */

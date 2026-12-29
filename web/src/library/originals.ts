@@ -6,7 +6,8 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Operation } from '../diagnostics/operation.ts';
 import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
-import { areAllKnown, hasRaw, type Progress } from './edit-status.ts';
+import { areAllKnown, type Progress } from './edit-status.ts';
+import { fromImport } from './file-pictures.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
 
@@ -138,16 +139,18 @@ export class Originals {
   }
 
   /**
-   * Waits for the cloud, which knows all files and which one was edited. Without
-   * it, a RAW on this device is enough.
+   * Waits for the cloud, which knows all files and which one the library shows.
+   * Without it, that is only sure when the picture on the screen comes from the
+   * import.
    */
   tryFindFiles(wanted: Wanted): Promise<Result<ShownFile[]>> {
     const { signal } = wanted.controller;
     const { store, retry } = this.#around.previews;
     const find = (): Result<ShownFile[]> | null => {
       const opened = store.get().opened.get(wanted.photo);
-      const { files, error = null } = opened ?? {};
-      if (files && opened && (areAllKnown(opened) || (error && hasRaw(files)))) return ok(files);
+      const { files, source, error = null } = opened ?? {};
+      const isOnScreen = files?.some(({ hash }) => source === fromImport(hash));
+      if (files && opened && (areAllKnown(opened) || (error && isOnScreen))) return ok(files);
       return error && failed(error);
     };
     // It may have failed long ago.

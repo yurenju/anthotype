@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { FileEdits } from '../../../shared/edits.ts';
 import { type FileKind, type Photo, previewPath, thumbnailPath } from '../../../shared/library.ts';
 import { lookOf } from '../device/testing/device.ts';
-import { inOrder, labelFiles, thumbOfFile } from './file-thumbs.ts';
+import { filesToSwitch, inOrder, labelFiles, thumbOfFile } from './file-thumbs.ts';
 import type { ShownFile } from './files.ts';
 
 const KINDS: Record<string, FileKind> = { dng: 'raw', orf: 'raw', jpg: 'jpeg', tif: 'tiff' };
@@ -83,4 +83,13 @@ test('as soon as someone has made it, a file without edits shows its own picture
   const made = new Blob();
   assert.equal(thumbOfFile(ID, photo, 'jpg', undefined, null, made).image, made);
   assert.equal(thumbOfFile(ID, photo, 'raw', undefined, null, made).isEdited, true);
+});
+
+test('there is nothing to switch with a single file that opens, or in the trash', () => {
+  const names = (files: string[], isInTrash = false) =>
+    filesToSwitch(filesOf(files), isInTrash).map(({ name }) => name);
+  assert.deepEqual(names(['a.dng', 'a.gif', 'a.jpg']), ['a.jpg', 'a.dng']);
+  assert.deepEqual(names(['a.dng', 'a.jpg'], true), []);
+  assert.deepEqual([names(['a.dng', 'a.gif']), names([])], [[], []]);
+  assert.deepEqual(filesToSwitch(null, false), []);
 });

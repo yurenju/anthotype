@@ -168,16 +168,6 @@ export class FileLooks {
       this.#showLook(id, isKnown ? null : (last?.look ?? picture));
     });
 
-  /** The file whose edits the library shows. Null when nobody has edited any, or nobody knows. */
-  shownFile = (id: string): Promise<string | null> => {
-    let shown: string | null = null;
-    return this.#run(async () => {
-      const { hashes, photo } = await this.#find(id);
-      const own = await this.#readOwn(id, hashes);
-      shown = lastEdited(hashes, photo, own)?.hash ?? null;
-    }).then(() => shown);
-  };
-
   /** What this device has made of these files, and the cloud may not have. */
   async #readOwn(id: string, hashes: readonly string[]): Promise<Map<string, EditedPicture>> {
     const waiting = hashes.map(async (hash): Promise<[string, EditedPicture][]> => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { inOrder, labelFiles, thumbOfFile } from '../../library/file-thumbs.ts';
+import { useIsInTrash } from '../../library/address.ts';
+import { filesToSwitch, labelFiles, thumbOfFile } from '../../library/file-thumbs.ts';
 import { useLibrary } from '../../library/library.ts';
 import { looks, useOwnLooks } from '../../library/looks.ts';
 import { useOpened } from '../../library/previews.ts';
@@ -19,16 +20,16 @@ interface Props {
   onSwitch: (hash: string) => void;
 }
 
-/** The files of a photo that someone can look at and edit. Nothing when there is only one. */
+/** The files of a photo that someone can look at and edit, see `filesToSwitch`. */
 export function FileThumbs({ id, current, next, isEdited, isHidden, onSwitch }: Props) {
   const opened = useOpened().get(id);
   const local = useLibrary((state) => state.local.get(id)?.thumbnail ?? null);
   const own = useOwnLooks(id);
   const made = useStore(plain.store, ({ made }) => made);
-  const files = inOrder(opened?.files ?? []);
+  const files = filesToSwitch(opened?.files, useIsInTrash());
   const hashes = files.map(({ hash }) => hash).join();
   useEffect(() => void looks.open(id), [id, hashes]);
-  if (files.length < 2) return null;
+  if (files.length === 0) return null;
   const labels = labelFiles(files);
   return (
     <div

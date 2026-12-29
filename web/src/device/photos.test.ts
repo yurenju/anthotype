@@ -840,7 +840,8 @@ test('without room, a photo of the library whose record was cleared asks nothing
 /** Someone looks at an original that was downloaded for that. */
 async function keep(tab: Tab, content: string, id = idOf(content), kind: 'raw' | null = 'raw') {
   const file = new File([content], `${content}.dng`);
-  const keeping = tab.photos.keep(id, file, Promise.resolve(kind));
+  const { signal } = new AbortController();
+  const keeping = tab.photos.keep(id, file, Promise.resolve(kind), signal);
   await settle();
   const kept = await keeping;
   return kept.ok ? null : kept.error.code;
@@ -908,4 +909,42 @@ test('a photo that was opened without edits shows the library how it looks', asy
     [idOf('a')],
   );
   assert.deepEqual(tab.looks, []);
+});
+
+test('a photo that is edited while the look at it is still stored loses no step', async () => {
+  const tab = await device.open('', true);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  device.beforeWrite = promise;
+  const { signal } = new AbortController();
+  const file = new File(['a'], 'a.dng');
+  const keeping = tab.photos.keep(idOf('a'), file, Promise.resolve('raw'), signal);
+  await settle();
+  const opening = tab.photos.openOriginal(idOf('a'), file, () => true);
+  await settle();
+  device.beforeWrite = null;
+  resolve();
+  await Promise.all([keeping, opening]);
+  await settle();
+  await tab.edit(0.5);
+  assert.deepEqual([tab.said, tab.state.open?.problem], [[], null]);
+  assert.equal(tab.params.exposure, 0.5);
+  assert.equal((device.photo('a.dng').history as { steps: unknown[] }).steps.length, 2);
+  assert.equal(device.files.size, 1);
+});
+
+test('to look at a photo that is being opened stores nothing', async () => {
+  const tab = await device.open('', true);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  device.beforeWrite = promise;
+  await openOriginal(tab, 'a');
+  // Its record is not written yet.
+  await tab.edit(0.5);
+  device.beforeWrite = null;
+  assert.equal(await keep(tab, 'a'), null);
+  assert.equal(device.stored.size, 0);
+  resolve();
+  await settle();
+  assert.deepEqual([tab.said, tab.params.exposure], [[], 0.5]);
+  assert.equal((device.photo('a.dng').history as { steps: unknown[] }).steps.length, 2);
+  assert.equal(device.files.size, 1);
 });

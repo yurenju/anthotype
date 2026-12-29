@@ -1,6 +1,6 @@
 // Which file of the open photo someone looks at, for this page. No decisions
 // here, see viewer.ts.
-import { cloud, tryApi, trySend } from '../cloud/api.ts';
+import { cloud, tryApi, tryReceive, trySend } from '../cloud/api.ts';
 import { queue } from '../import/queue.ts';
 import { digest } from '../shrink.ts';
 import { useStore } from '../store.ts';
@@ -26,6 +26,13 @@ export const plain = new PlainPreviews({
   },
 });
 
+/** Before a logout. Resolves when nothing about a file is written on this device anymore. */
+export async function stopViewing(): Promise<void> {
+  await viewer.close();
+  // The editor may still have a picture for `plain`.
+  await whenDrawn();
+}
+
 /** There is one for the page. */
 export const viewer = new FileViewer({
   ...{ previews, looks, plain, editing, loadImage },
@@ -33,13 +40,12 @@ export const viewer = new FileViewer({
     await whenDrawn();
     await looks.open(photo);
   },
-  tryDevelop: async (photo, file, report, controller) => {
-    const made = await developFile(photo, file, report, controller);
-    if (made.ok) plain.add(file.hash, made.value);
-    return made;
-  },
-  whyNot: async (photo) => {
-    const answer = await tryApi(`/api/photos/${photo}`);
+  tryDevelop: developFile,
+  whyNot: async (photo, image) => {
+    // This also brings back the login.
+    const there = await tryApi(`/api/photos/${photo}`);
+    if (!there.ok) return there.error.code === 'NOT_FOUND' ? 'FILE_UNKNOWN' : there.error.code;
+    const answer = await tryReceive(image, {}, () => {});
     return answer.ok ? 'STORAGE_FAILED' : answer.error.code;
   },
   newIdOf: (photo) => newIdOf(queue, photo),

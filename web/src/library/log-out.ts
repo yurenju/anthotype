@@ -5,6 +5,8 @@ import type { KeptOriginals, Leaving } from '../device/kept.ts';
 
 export interface LogOutSurroundings {
   kept: Pick<KeptOriginals, 'tryPlanLeaving' | 'forget'>;
+  /** Resolves when nothing more is going to be written that `kept` should know. */
+  stop: () => Promise<void>;
   tryLogOut: () => Promise<Result<null>>;
   /** The list of the library and its thumbnails. */
   clear: () => Promise<void>;
@@ -25,10 +27,11 @@ export interface Staying extends Omit<Leaving, 'ids'> {
  * second time, with `isTold`, it goes on anyway.
  */
 export async function tryLeave(
-  { kept, tryLogOut, clear }: LogOutSurroundings,
+  { kept, stop, tryLogOut, clear }: LogOutSurroundings,
   waiting: Pick<Staying, 'unsent' | 'unsentMarks'>,
   isTold: boolean,
 ): Promise<Result<Staying | null>> {
+  await stop();
   const planned = await kept.tryPlanLeaving();
   // The logout needs the cloud as well.
   if (!planned.ok && planned.error.code === 'OFFLINE') return planned;

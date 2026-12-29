@@ -549,7 +549,13 @@ export class Uploader {
     if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
     const written = await this.#inTurn(() => {
       const put = files.flatMap(({ id }) => accept(id));
-      return this.#around.queue.tryChange({ put: [...put, ...this.#givenBackWith(files, put)] });
+      // The photo looks like another file, also on this device.
+      const isUnwanted = ({ id, imagesToSend }: QueuedFile) =>
+        imagesToSend.length === 0 && this.#around.queue.images.has(id);
+      return this.#around.queue.tryChange({
+        put: [...put, ...this.#givenBackWith(files, put)],
+        images: put.filter(isUnwanted).map(({ id }) => [id, null]),
+      });
     });
     if (!written.ok) return written;
     for (const { id } of files) await this.#dropCopy(id);

@@ -16,6 +16,9 @@ export interface DevelopSurroundings extends OriginalSurroundings {
   begin: Begin;
 }
 
+const NOT_HERE = new AppError({
+  ...{ code: 'DEVICE_FILE_MISSING', stage: 'develop', message: 'nobody has asked to download it' },
+});
 const CANCELLED = new AppError({ code: 'INTERNAL', stage: 'develop', message: 'cancelled' });
 
 export class Developer {
@@ -33,8 +36,11 @@ export class Developer {
     file: ShownFile,
     report: Report,
     controller: AbortController,
+    /** Otherwise, it fails when the original is not here. */
+    mayDownload = true,
   ): Promise<Result<Blob>> {
     const { hash, size: bytes } = file;
+    if (!mayDownload && !(await this.#around.device.isHere(hash))) return failed(NOT_HERE);
     const operation = this.#around.begin('images', { hash, bytes });
     const recorded = { operation, amounts: {} };
     const made = await this.#tryDevelop(photo, file, report, controller, recorded);
@@ -72,8 +78,9 @@ export class Developer {
     if (isDownloaded) {
       const photoKind = making.then((images) => (images.ok ? images.value.photoKind : null));
       // The cloud keeps the first picture, so it must not be one of something else.
-      const kept = await device.keep(hash, original, photoKind);
+      const kept = await device.keep(hash, original, photoKind, controller.signal);
       if (!kept.ok) return kept;
+      if (controller.signal.aborted) return failed(CANCELLED);
     }
     const images = await making;
     return images.ok ? ok(images.value.preview) : images;

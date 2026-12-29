@@ -31,12 +31,15 @@ let fetched: number;
 let developed: string[];
 let problem: ErrorCode | null;
 let content: string;
+/** Decoding takes until then. */
+let beforeDecoding: Promise<void> | null;
 let reports: Partial<Progress>[];
 let records: DiagnosticEvent[];
 const refusal = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
 
 beforeEach(async () => {
   mock.method(console, 'warn', () => {});
+  beforeDecoding = null;
   [fetched, developed, problem, content, reports, records] = [0, [], null, 'raw', [], []];
   device = new Device();
   tab = await device.open('', true);
@@ -60,6 +63,7 @@ beforeEach(async () => {
     tryMakeImages: async ({ kind, file }: ImagesRequest) => {
       const text = await file.text();
       developed.push(text);
+      await beforeDecoding;
       if (text === 'odd') return refusal('RAW_UNSUPPORTED');
       return drawn({ preview: new Blob([`${kind} ${text}`]), photoKind: 'raw' });
     },
@@ -111,4 +115,34 @@ test('someone who does not want to wait stops the download', async () => {
   await making;
   assert.deepEqual(developed, []);
   assert.equal(device.files.size, 0);
+});
+
+test('whoever leaves while it is decoded leaves no original here', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  beforeDecoding = promise;
+  const controller = new AbortController();
+  const making = developer.tryDevelop('photo', raw, () => {}, controller);
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(developed, ['raw']);
+  controller.abort();
+  // Someone may log out right after this, and does not wait for the decoder.
+  assert.equal((await making).ok, false);
+  assert.deepEqual([device.files.size, device.stored.size], [0, 0]);
+  resolve();
+  await settle();
+  assert.deepEqual([device.files.size, device.stored.size], [0, 0]);
+});
+
+test('without being asked, it only takes an original that is on this device', async () => {
+  const tryWithout = async () => {
+    const making = developer.tryDevelop('photo', raw, () => {}, new AbortController(), false);
+    for (let i = 0; i < 4; i++) await settle();
+    return making;
+  };
+  const refused = await tryWithout();
+  assert.equal(refused.ok || refused.error.code, 'DEVICE_FILE_MISSING');
+  assert.equal(fetched, 0);
+  await develop();
+  assert.equal((await tryWithout()).ok, true);
+  assert.equal(fetched, 1);
 });
