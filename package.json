@@ -21,6 +21,7 @@
     "test:browser": "node scripts/test-browser.ts",
     "measure:scrolling": "node scripts/test-browser.ts --config playwright.measure.config.ts",
     "debug:browser": "node scripts/debug-browser.ts",
+    "flaky": "node scripts/record-flaky.ts",
     "diagnostics": "NODE_USE_ENV_PROXY=1 node scripts/diagnostics.ts",
     "samples:report": "NODE_USE_ENV_PROXY=1 node scripts/samples-report.ts"
   },

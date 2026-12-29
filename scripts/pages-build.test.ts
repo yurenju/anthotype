@@ -60,22 +60,20 @@ function checkOffline(offline: string, built: string[], others: string[]) {
 
 test('GitHub Pages gets the edit page as its start page, without a way to the library', async () => {
   const { pages, start, code, manifest, offline, files } = await build('--mode', 'pages');
-  assert.deepEqual(pages.toSorted(), ['folder-test.html', 'index.html']);
+  assert.deepEqual(pages.toSorted(), ['index.html']);
   assert.match(start, /assets\/edit-/);
   assert.doesNotMatch(start, /\/api\//);
   assert.match(code, /選一張照片開始/);
   assert.doesNotMatch(code, /\/api\//);
-  checkOffline(offline, files, ['folder-test']);
+  checkOffline(offline, files, []);
   assert.deepEqual([manifest.start_url, manifest.scope, manifest.id], ['./', './', undefined]);
 });
 
 test('the Worker gets the library as its start page, which can be installed', async () => {
   const { pages, start, old, code, manifest, offline, files, version } = await build();
-  assert.deepEqual(pages.toSorted(), [
-    ...['edit-page.html', 'edit.html', 'folder-test.html', 'index.html'],
-  ]);
+  assert.deepEqual(pages.toSorted(), ['edit-page.html', 'edit.html', 'index.html']);
   assert.match(start, /\/api\/photos/);
-  checkOffline(offline, files, ['edit-page', 'folder-test']);
+  checkOffline(offline, files, ['edit-page']);
   for (const part of ['LibraryMenu', 'importer', 'LoginAgain', 'Versions']) {
     assert.ok(offline.includes(`assets/${part}-`), `${part} is missing`);
   }
