@@ -71,7 +71,7 @@ GitHub Actions 用它代表你部署。
 
    | 範圍 | 項目 | 權限 | 用途 |
    |---|---|---|---|
-   | Account | Workers Scripts | Edit | 部署 Worker 和網頁 |
+   | Account | Workers Scripts | Edit | 部署 Worker、網頁和每天的排程 |
    | Account | D1 | Edit | 建立資料庫和套用變更 |
    | Account | Workers R2 Storage | Edit | 建立 bucket |
    | Zone | Workers Routes | Edit | 只有用自己的網域時才需要 |
@@ -160,6 +160,7 @@ GitHub Actions 用它代表你部署。
 | `Please enable R2` | 還沒完成第 1 步的 R2 訂閱 |
 | `Authentication error` | token 的權限或帳號不對，重做第 3 步 |
 | `register a workers.dev subdomain` | 打開一次「Workers & Pages」，再部署一次 |
+| `Cron schedules:` 後面有錯誤，部署失敗 | 新的 Worker 已經換上，只有排程沒設好，見[每天的排程](#每天的排程) |
 | 網頁打不開，但部署成功 | 新網域的憑證要等幾分鐘 |
 | 網站顯示「還不能設定」 | 沒有 `SETUP_CODE`，名稱打錯，或太容易猜到。重做第 6 步 |
 | 網站顯示「設定碼不對」 | 換成重新產生的設定碼，貼上時不要漏字 |
@@ -175,6 +176,19 @@ GitHub Actions 用它代表你部署。
 - 原檔在 bucket 的 `originals/`，名稱是內容的雜湊值。原本的檔名記在資料庫，也寫在每個檔案的 metadata。
 - 沒傳完的檔案會自動清掉，不用另外設定。R2 預設的規則會在七天後清掉沒傳完的分段，請留著。
 - 不要自己加上會刪除檔案的規則（lifecycle rule），也不要手動改 bucket 裡的檔案，否則原檔會遺失。
+
+## 每天的排程
+
+刪除的照片在垃圾桶留 30 天，之後由 Worker 自己永久刪除。它每天 UTC 18 點（台灣時間凌晨 2 點）開始，一小時內每兩分鐘做一次，每次最多 20 張，所以一天最多 600 張。一次刪很多時會分好幾天刪完，還沒輪到的照片仍然可以救回。
+
+- **不用自己設定**：部署時會一起設好。到 Cloudflare 的「Workers & Pages」→ `anthotype` →「Settings」→「Triggers」，應該看到 `*/2 18 * * *`。剛部署完可能要等最多 15 分鐘才生效。
+- **token 的權限**：部署時用 `Workers Scripts` 的 Edit 設定排程。已經從 wrangler 的原始碼確認它用的是 Worker 底下的 `/schedules`，但還沒在真的帳號上確認這個權限就夠。第一次部署之後，請照上一點看一次。
+- **排程的數量**：免費方案一個帳號最多五個，由所有 Worker 一起用，anthotype 用一個。滿了就設不上，要先刪掉別的，再部署一次。設好之前照片會一直留在垃圾桶，其他功能照常可以用。
+- **第一次有這個功能時**：已經在垃圾桶的照片至少再留七天，從新的 Worker 第一次列出垃圾桶，或第一次執行排程時算起。部署到一半失敗，也不會先開始算。
+
+看它做了什麼，見 [`docs/agents/diagnostics.md`](agents/diagnostics.md)。
+
+## 匯入的上限
 
 一天大約能匯入 3,300 張照片（同時有 JPG 和 DNG），這是免費方案的 D1 寫入上限。超過之後網站會顯示資料庫沒有回應，UTC 0 點之後可以繼續。
 
@@ -197,10 +211,14 @@ D1 的 Time Travel 可以把資料庫還原到過去某個時間，免費方案�
 
 ```bash
 worker/node_modules/.bin/wrangler d1 time-travel restore anthotype --timestamp=2026-12-24T10:00:00Z
-worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000; UPDATE edits SET pictured = NULL, edited_thumbnail = NULL, edited_preview = NULL, edited_ratio = NULL, edited_color = NULL"
+worker/node_modules/.bin/wrangler d1 execute anthotype --remote --command "UPDATE library SET library_id = lower(hex(randomblob(16))), last_change = last_change + 1000000, trash_kept_until = NULL; UPDATE edits SET pictured = NULL, edited_thumbnail = NULL, edited_preview = NULL, edited_ratio = NULL, edited_color = NULL"
 ```
 
 第二行一定要做。它給圖庫新的編號，讓每台裝置重新下載清單。少了它，裝置可能漏掉新的照片，或留著已經不存在的照片。它也讓修過的照片先顯示沒修過的樣子，因為當時的預覽圖可能已經換掉了。在有原檔的裝置再打開來修時，會重新做。
+
+它也讓垃圾桶裡的照片至少再留七天，從之後第一次打開圖庫或執行排程時算起。還原的資料可能把已經救回的照片放回垃圾桶，而且時間早就到了，所以不要在台灣時間凌晨 2 點到 3 點之間還原，兩行要接著做。做完之後打開垃圾桶，把要留的救回。
+
+如果第二行說沒有 `trash_kept_until` 這個欄位，是因為還原到還沒有這個功能的時候。先重新部署一次補上欄位，再做第二行。
 
 R2 的檔案不會跟著還原。在那個時間之後匯入的照片，要重新匯入才會出現。
 

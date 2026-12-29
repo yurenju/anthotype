@@ -42,6 +42,14 @@ test('the log has every request, and the version of the Worker', () => {
   assert.equal(withDeployment(base, deployment).vars, undefined);
 });
 
+test('the time of the schedule is deployed as well', () => {
+  const base = parseConfig(checkedIn);
+  // An account without a plan has five of them for all of its Workers.
+  assert.deepEqual(base.triggers, { crons: ['*/2 18 * * *'] });
+  const config = withDeployment(base, { name: 'photos', databaseId: 'some-id' });
+  assert.deepEqual(config.triggers, base.triggers);
+});
+
 test('an own domain is the only address, because a passkey belongs to one', () => {
   const config = withDeployment(parseConfig(checkedIn), {
     name: 'photos',

@@ -309,6 +309,16 @@
   cursor: default;
 }
 
+/* In the trash: how long the photo stays. As high as the buttons. */
+.marks p {
+  flex: 1;
+  margin: 0;
+  padding: 12px;
+  color: var(--color-text-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .stars {
   display: flex;
   flex: 1;

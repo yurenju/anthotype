@@ -47,7 +47,10 @@ const remove = (id: string) =>
 test('an empty library has an empty list', async () => {
   const library = expect.stringMatching(/^[0-9a-f]{32}$/);
   expect(await device.first()).toEqual({ library, change: 0, months: [], photos: [], next: null });
-  expect(await device.changes(0)).toEqual({ library, photos: [], change: 0, more: false });
+  expect(await device.changes(0)).toEqual({
+    ...{ library, photos: [], change: 0, more: false },
+    now: expect.any(Number),
+  });
 });
 
 test('every kind of change gets a new number, and a deleted photo is reported', async () => {

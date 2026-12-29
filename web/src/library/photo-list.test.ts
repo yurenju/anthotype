@@ -254,3 +254,33 @@ test('a library of 22,000 photos takes less than a megabyte and comes back the s
   );
   assert.equal(restored.at(12_345).takenAt, expected[12_345]?.[1]);
 });
+
+test('groups come before the time, and a place is one within its group', () => {
+  const list = PhotoList.empty.with([
+    row('1', NOON),
+    row('2', NOON - 1),
+    row('3', NOON - 2, 4),
+    row('4', NOON - 3),
+  ]);
+  const groups = new Map([
+    [id('1'), 3],
+    [id('2'), 28],
+    [id('3'), 3],
+    [id('4'), 28],
+  ]);
+  const grouped = list.grouped((photo) => groups.get(photo) ?? 0);
+  assert.deepEqual(idsOf(grouped), ['2', '4', '1', '3'].map(id));
+  assert.deepEqual([...(grouped.groups ?? [])], [28, 28, 3, 3]);
+  // All about a photo moves with it.
+  assert.deepEqual(grouped.at(3), list.at(2));
+  assert.equal(grouped.indexOf(id('3')), 3);
+
+  assert.equal(grouped.firstAtOrBefore(NOON - 2, 28), 1);
+  assert.equal(grouped.firstAtOrBefore(NOON - 1, 3), 3);
+  // Nothing has 10 days left. It would be between the others.
+  assert.equal(grouped.firstAtOrBefore(NOON, 10), 2);
+  // The one after a photo that is gone.
+  assert.equal(grouped.closestTo(id('9'), NOON - 2, 28), 1);
+  assert.equal(grouped.closestTo(id('9'), NOON - 9, 3), 3);
+  assert.equal(list.groups, null);
+});

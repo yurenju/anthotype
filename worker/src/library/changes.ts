@@ -167,5 +167,7 @@ export async function tryListChangesAs(
   // Some numbers belong to no photo. At the end, all lists say the same one, so
   // that whoever follows two of them knows that they fit together.
   const change = more ? last : last_change;
-  return ok(`{"library":"${library_id}","photos":${photos},"change":${change},"more":${more}}`);
+  return ok(
+    `{"library":"${library_id}","photos":${photos},"change":${change},"more":${more},"now":${Date.now()}}`,
+  );
 }

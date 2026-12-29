@@ -48,6 +48,18 @@ export function answerFailure(c: AppContext, error: AppError): Response {
   return c.json<Failure>({ error: error.toJSON() }, STATUS_CODES[error.code] ?? 500);
 }
 
+/** For what nobody has expected. */
+export function toAppError(error: unknown): AppError {
+  // D1 marks its errors only in the message.
+  return error instanceof Error && error.message.startsWith('D1_')
+    ? new AppError({
+        code: 'DATABASE_FAILED',
+        stage: 'api',
+        message: 'The database did not answer.',
+      })
+    : new AppError({ code: 'INTERNAL', stage: 'api', message: 'Something went wrong.' });
+}
+
 /** An app without routes: what all answers have in common. */
 export function createApp() {
   const app = new Hono<AppBindings>();
@@ -65,21 +77,7 @@ export function createApp() {
   );
   app.onError((error, c) => {
     console.error(error);
-    // D1 marks its errors only in the message.
-    if (error.message.startsWith('D1_')) {
-      return answerFailure(
-        c,
-        new AppError({
-          code: 'DATABASE_FAILED',
-          stage: 'api',
-          message: 'The database did not answer.',
-        }),
-      );
-    }
-    return answerFailure(
-      c,
-      new AppError({ code: 'INTERNAL', stage: 'api', message: 'Something went wrong.' }),
-    );
+    return answerFailure(c, toAppError(error));
   });
   return app;
 }

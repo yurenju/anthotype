@@ -75,6 +75,8 @@ export interface Entry {
   event?: CloudflareEvent;
 }
 
+const MARKS: ReadonlySet<LogLine[typeof LOG_MARK]> = new Set(['device', 'request', 'schedule']);
+
 function readLine(source: unknown): LogLine | null {
   let value = source;
   if (typeof source === 'string') {
@@ -85,7 +87,7 @@ function readLine(source: unknown): LogLine | null {
     }
   }
   const mark = (value as Partial<LogLine> | null)?.[LOG_MARK];
-  return mark === 'device' || mark === 'request' ? (value as LogLine) : null;
+  return mark && MARKS.has(mark) ? (value as LogLine) : null;
 }
 
 /** The clock of a device may be wrong, but was equally wrong when it has sent the record. */
@@ -125,7 +127,8 @@ export const isDevice = (text: string): boolean =>
 export function choose(entries: readonly Entry[], { from, to, device }: Choice): Entry[] {
   return entries.filter(({ time, line }) => {
     if (time < from || time > to) return false;
-    return !device || !line?.device || line.on === device || line.device === device;
+    if (!device || !line || !('device' in line) || !line.device) return true;
+    return line.on === device || line.device === device;
   });
 }
 
@@ -144,6 +147,12 @@ export function group(entries: readonly Entry[]): Entry[][] {
 /** These are at the beginning of the line, or only for the computer. */
 const HIDDEN = new Set([LOG_MARK, 'is', 'id', 'at', 'sentAt', 'receivedAt', 'device', 'on']);
 
+const fieldsOf = (line: LogLine, without: readonly string[] = []): string =>
+  Object.entries(line)
+    .filter(([name]) => !HIDDEN.has(name) && !without.includes(name))
+    .map(([name, value]) => `${name}=${value}`)
+    .join(' ');
+
 const describeRequest = ({ method, route, status }: RequestLine) => `${method} ${route} ${status}`;
 const describeDevice = ({ is }: DeviceLine) => is;
 
@@ -153,12 +162,10 @@ export function describe({ time, line, raw }: Entry, zone: string): string {
   });
   const at = `${format.format(time)}.${String(Math.floor(time) % 1000).padStart(3, '0')}`;
   if (!line) return `${at}  cloudflare  ${raw}`;
+  if (line[LOG_MARK] === 'schedule') return [at, 'server', 'schedule', fieldsOf(line)].join('  ');
   const isRequest = line[LOG_MARK] === 'request';
   const what = isRequest ? describeRequest(line) : describeDevice(line);
-  const fields = Object.entries(line)
-    .filter(([name]) => !HIDDEN.has(name))
-    .filter(([name]) => !isRequest || !['method', 'route', 'status'].includes(name))
-    .map(([name, value]) => `${name}=${value}`);
+  const fields = fieldsOf(line, isRequest ? ['method', 'route', 'status'] : []);
   const who = `${line.on ?? '?'} ${line.device ?? '?'}`;
-  return [at, isRequest ? `server for ${who}` : who, what, fields.join(' ')].join('  ');
+  return [at, isRequest ? `server for ${who}` : who, what, fields].join('  ');
 }

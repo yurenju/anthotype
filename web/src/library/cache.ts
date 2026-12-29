@@ -16,6 +16,8 @@ export interface SavedLibrary {
   next: string | null;
   months: Months;
   list: SavedList;
+  /** How much later it is for the clock of the cloud than for that of this device. */
+  ahead?: number;
   /**
    * Missing until all of it has arrived. An older page keeps it as it was, and
    * goes on with the list alone.
@@ -28,6 +30,12 @@ export interface SavedTrash {
   list: SavedList;
   /** Of all originals, by the id of the photo. */
   bytes: ReadonlyMap<string, number>;
+  /**
+   * When each photo is deleted for good, for the clock of the cloud. Missing
+   * when an older page or an older Worker did not know it. Then all of the trash
+   * is fetched again.
+   */
+  ends?: ReadonlyMap<string, number>;
 }
 
 const STORE = 'library';

@@ -17,10 +17,16 @@
 //   `erase_at` into the future. If it stops, another one takes over after
 //   LEASE. So it does not begin to delete anymore once half of that is over,
 //   and step 3 only happens while `erase_at` is still what it wrote.
+// - A photo that cannot be erased must not keep the others here. Whoever takes
+//   some over gives half of them a slightly later time. So if it stops, however
+//   it stops, the next ones try the two halves on their own, and in the end the
+//   broken one is alone. It then waits behind all others.
 // - An original that is stored while its photo is being erased is a stray. The
 //   same rules hold for it, see `strays` in the migrations.
 //
 // Folders of images belong to the id of a photo, which is never used again.
+//
+// Whose time in the trash is over is found in expire.ts.
 //
 // The free plan allows 50 queries, 1,000 calls to R2 and 10 ms for each request.
 import {
@@ -34,19 +40,28 @@ import type { Env } from '../env.ts';
 import { LAST_CHANGE, TAKE_CHANGES } from './changes.ts';
 import { invalid } from './failure.ts';
 import { imageFolder, originalKey, tryStorage, uploadKey } from './storage.ts';
+import { IS_IN_TRASH } from './trash.ts';
 import { isId, type Unknown } from './validate.ts';
 
 const MINUTE = 60_000;
 export const LEASE = 4 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
 /** Each one lists two folders, and a photo may have several files. */
-const PHOTOS_AT_ONCE = 20;
+export const PHOTOS_AT_ONCE = 20;
 /** What one call to R2 lists or deletes. */
 const MAX_KEYS = 1000;
 /** For someone who has edited a photo tens of thousands of times. The next request goes on. */
 const MAX_LISTS = 200;
 
-/** Step 1. */
+/**
+ * Step 1, for the photos that `chosen` selects from those in the trash, each
+ * with a `number` that begins at 1. `?1` is now. Put TAKE_CHANGES after it.
+ * The new number of the photo makes `add.ts` read again, and other devices hear of it.
+ */
+export const markErased = (chosen: string) =>
+  `UPDATE photos SET erase_at = ?1, change = ${LAST_CHANGE} + new.number
+   FROM (${chosen}) AS new WHERE photos.id = new.id`;
+
 export async function tryBeginErasing(
   DB: D1Database,
   body: unknown,
@@ -57,14 +72,12 @@ export async function tryBeginErasing(
   }
   const ids = JSON.stringify([...new Set(photos)]);
   const results = await DB.batch([
-    // The number makes `add.ts` read again, and other devices hear of it.
     DB.prepare(
-      `UPDATE photos SET erase_at = ?2, change = ${LAST_CHANGE} + new.number
-       FROM (SELECT photos.id, row_number() OVER (ORDER BY key) AS number
-             FROM json_each(?1) CROSS JOIN photos ON photos.id = value
-             WHERE trashed_at IS NOT NULL AND erase_at IS NULL AND deleted = 0) AS new
-       WHERE photos.id = new.id`,
-    ).bind(ids, Date.now()),
+      markErased(
+        `SELECT photos.id, row_number() OVER (ORDER BY key) AS number
+         FROM json_each(?2) CROSS JOIN photos ON photos.id = value WHERE ${IS_IN_TRASH}`,
+      ),
+    ).bind(Date.now(), ids),
     DB.prepare(TAKE_CHANGES),
     // Here and not at the end, because it reads the whole table: there it would
     // do so for every few photos.
@@ -146,9 +159,12 @@ async function tryDeleteFiles(
   });
 }
 
+/** `?2` is the lease. Half of the photos have a slightly later one, see above. */
+const IS_MINE = 'erase_at IN (?2, ?2 + 1) AND id IN (SELECT value FROM json_each(?1))';
+
 /** Step 3. Nothing happens to photos that someone else has taken over. */
 async function removeRows(DB: D1Database, photos: string[], lease: number): Promise<number> {
-  const mine = `(SELECT id FROM photos WHERE erase_at = ?2 AND id IN (SELECT value FROM json_each(?1)))`;
+  const mine = `(SELECT id FROM photos WHERE ${IS_MINE})`;
   const values = [JSON.stringify(photos), lease] as const;
   const run = (sql: string, ...more: unknown[]) => DB.prepare(sql).bind(...values, ...more);
   const results = await DB.batch([
@@ -187,9 +203,13 @@ export async function tryEraseSome(env: Env): Promise<Result<ErasedPhotos>> {
   const now = Date.now();
   const lease = now + LEASE;
   const { results } = await DB.prepare(
-    `UPDATE photos SET erase_at = ?2 WHERE id IN
-       (SELECT id FROM photos WHERE erase_at <= ?1 ORDER BY erase_at LIMIT ${PHOTOS_AT_ONCE})
-     RETURNING id`,
+    `UPDATE photos SET erase_at = ?2 + (number > (amount + 1) / 2)
+     FROM (SELECT id, row_number() OVER (ORDER BY id) AS number, count(*) OVER () AS amount
+           FROM (SELECT id FROM photos
+                 WHERE erase_at = (SELECT min(erase_at) FROM photos WHERE erase_at <= ?1)
+                 LIMIT ${PHOTOS_AT_ONCE})) AS mine
+     WHERE photos.id = mine.id
+     RETURNING photos.id`,
   )
     .bind(now, lease)
     .all<{ id: string }>();
@@ -201,10 +221,8 @@ export async function tryEraseSome(env: Env): Promise<Result<ErasedPhotos>> {
       erased = await removeRows(DB, photos, lease);
     } else {
       // So that the next request does not have to wait.
-      await DB.prepare(
-        'UPDATE photos SET erase_at = ?3 WHERE erase_at = ?2 AND id IN (SELECT value FROM json_each(?1))',
-      )
-        .bind(JSON.stringify(photos), lease, now)
+      await DB.prepare(`UPDATE photos SET erase_at = erase_at - ${LEASE} WHERE ${IS_MINE}`)
+        .bind(JSON.stringify(photos), lease)
         .run();
       if (!deleted.ok) return deleted;
     }

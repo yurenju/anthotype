@@ -70,7 +70,7 @@ describe('in and out', () => {
     expect(await trash()).toEqual({
       change: change + 1,
       library,
-      photos: [[before, content.length]],
+      photos: [[before, content.length, expect.any(Number)]],
       next: null,
     });
     expect(await device.photo(id)).toEqual(photo);
@@ -163,21 +163,35 @@ describe('the contents of the trash', () => {
     );
 
   test('its changes have what the list does not', async () => {
-    const { id, content } = await add({ name: 'A.JPG' });
+    const { id, file, content } = await add({ name: 'A.JPG' });
+    await device.upload(file.hash, content);
     const other = await add({ name: 'B.JPG' });
     const { change, library } = await device.first();
     await update({ id, trashed: true });
     await update({ id: other.id, stars: 1 });
     const { photos, ...rest } = await changesOf(change, library);
-    expect(rest).toEqual({ library, change: change + 2, more: false });
+    expect(rest).toMatchObject({ library, change: change + 2, more: false });
     expect(photos).toEqual([
-      [expect.arrayContaining([id, EVENING]), content.length],
+      [expect.arrayContaining([id, EVENING]), content.length, expect.any(Number)],
       [[other.id], 0],
     ]);
     await update({ id, trashed: false });
     expect((await changesOf(change + 2, library)).photos).toEqual([[[id], 0]]);
     const old = await device.request(`/api/trash/changes?after=0&library=another`);
     expect(await codeOf(old)).toBe('LIST_OUTDATED');
+  });
+
+  test('only originals that have arrived take up space', async () => {
+    const { id, file, content } = await add({ name: 'A.JPG' });
+    const raw = await add({ name: 'A.DNG', kind: 'raw' });
+    expect(raw.id).toBe(id);
+    await update({ id, trashed: true });
+    const bytes = async () => (await trash()).photos.map(([, bytes]) => bytes);
+    expect(await bytes()).toEqual([0]);
+    await device.upload(file.hash, content);
+    expect(await bytes()).toEqual([content.length]);
+    await device.upload(raw.file.hash, raw.content);
+    expect(await bytes()).toEqual([content.length + raw.content.length]);
   });
 
   test('thousands come in batches, the last deleted first, and none is missing', async () => {
@@ -221,7 +235,9 @@ describe('while it is in the trash', () => {
     }
     expect(await listed()).toEqual([]);
     const name = (await sha256(image)).slice(0, 8);
-    expect((await trash()).photos).toEqual([[[id, EVENING, 1500, 7, name, 0], large.length]]);
+    expect((await trash()).photos).toEqual([
+      [[id, EVENING, 1500, 7, name, 0], large.length, expect.any(Number)],
+    ]);
     await update({ id, trashed: false });
     const original = await device.request(`/api/files/${file.hash}`);
     expect(await sha256(new Uint8Array(await original.arrayBuffer()))).toBe(file.hash);
