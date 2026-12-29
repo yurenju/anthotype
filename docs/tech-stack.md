@@ -547,7 +547,7 @@ API 的型別和使用順序寫在 `shared/library.ts`，哪些檔案算同一�
 | `browser` | 等 `page` 做好，分成四份測同一份網頁 |
 
 - **Rust 沒改就不重新編譯**：快取的 key 包含 Rust 原始碼、`Cargo.lock`、工具鏈版本、編譯腳本和是否最佳化。多了會影響結果的檔案時，要加進 `page` 的 `ENGINE`。
-- **Rust 沒改就不重新測試**：通過之後用相關檔案的雜湊值當 key 存一筆快取，之後遇到同樣的 key 就略過。本機的 `pnpm check` 改成跟 `main` 比，沒有不同就略過。兩邊用同一份清單，在 `scripts/rust-inputs.ts`，多了會影響 Rust 測試的檔案時要加進去。手動執行這個 workflow 時一定會跑。
+- **Rust 沒改就不重新測試**：通過之後用相關檔案的雜湊值當 key 存一筆快取，之後遇到同樣的 key 就略過。本機的 `pnpm check` 改成跟 `main` 比，沒有不同就略過。有不同，但同樣的內容在這台電腦通過過，也略過，紀錄在 `target/rust-passed`。兩邊用同一份清單，在 `scripts/rust-inputs.ts`，多了會影響 Rust 測試的檔案時要加進去。手動執行這個 workflow 時一定會跑。
 - **只有 `main` 最佳化**：`wasm-opt` 很慢，PR 上略過，但可以沿用 `main` 最佳化過的。部署的是在 `main` 測過的那一份。
 - **`ANTHOTYPE_PREBUILT`**：表示 WebAssembly 和命令列工具已經在別台機器編譯好，不要再編譯。
 - **Chrome 的版本**：CI 用 Playwright 附的，雲端開發容器用它裝好的。兩者的主要版本不同時會印出 `WARNING`，這時把 `@playwright/test` 換成附同一版的，不要在容器裡另外裝。

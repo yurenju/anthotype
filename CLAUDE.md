@@ -11,7 +11,7 @@
 - **詞彙與決定**：用詞照 `GLOSSARY.md`，難以回頭的決定在 `docs/adr/`。
 - **技術選型**：用什麼套件、怎麼處理錯誤和測試，見 `docs/tech-stack.md`。加套件前先看。
 - **介面樣式**：顏色、尺寸、元件和圖示照 `docs/design-system.md`。改畫面前先看。
-- **檢查**：push 前要通過 `pnpm check`，和這次改到的瀏覽器測試（`pnpm test:browser <檔名>`）。整套的 `pnpm verify` 由 CI 跑，因為在本機要 11 分鐘以上，CI 分給好幾台同時跑，5 到 7 分鐘就好。
+- **檢查**：push 前要通過 `pnpm check`，和這次新寫的、正在修的瀏覽器測試（`pnpm test:browser <檔名> -g <名稱>`）。整套的 `pnpm verify` 由 CI 跑，因為在本機要 11 分鐘以上，CI 分給好幾台同時跑，5 到 7 分鐘就好。
 - **專案的限制**：不直接推 `main`，由使用者合併。合併後會自動部署到使用者放照片的 Cloudflare，所以每個 PR 都要能直接部署，資料庫的變更要能套用在已經有照片的圖庫上。
 - **語言**：issue、PR、文件用繁體中文；程式碼註解、commit 訊息、README 用英文。
 - **授權**：專案用 MIT。加入依賴前先確認授權，GPL、AGPL 的程式碼不能放進來。
@@ -22,7 +22,7 @@
 
 | 指令                                    | 用途                                                   |
 | --------------------------------------- | ------------------------------------------------------ |
-| `pnpm check`                            | 型別、lint、格式、單元測試、Worker 測試、Rust 測試。跟 `main` 比沒有改到 Rust 時會略過 Rust，加 `--rust` 就一定跑 |
+| `pnpm check`                            | 型別、lint、格式、單元測試、Worker 測試、Rust 測試。跟 `main` 比沒有改到 Rust，或同樣的內容在這台電腦通過過，就略過 Rust，加 `--rust` 就一定跑 |
 | `pnpm verify`                           | `check` 加上 build 和瀏覽器測試，WebGPU 和 WebGL2 都跑。平常由 CI 跑，CI 不能用時才在本機跑 |
 | `pnpm fix`                              | 自動修正格式                                           |
 | `pnpm dev`                              | 開發伺服器，沒有 Worker，修圖頁在 `/edit-page`         |
