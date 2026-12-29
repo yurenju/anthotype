@@ -214,7 +214,7 @@ export class Outbox<F extends object = PhotoFields> {
       let unsent = entriesOf(values).filter(([, { sent }]) => !sent);
       if (unsent.length === 0) continue;
       // The cloud would say that it has no such photo.
-      if (!queue.isRead && !isListed(id)) continue;
+      if (!queue.isRead && !isFirst?.(id) && !isListed(id)) continue;
       waiting ??= notAnnounced(queue);
       if (waiting.has(id)) continue;
       // The rest of its fields comes with the next request.

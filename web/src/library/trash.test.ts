@@ -402,7 +402,7 @@ test('a cloud whose numbers never fit together does not keep a device busy', asy
   // Each answer has a newer one, and they say nothing.
   const next = (more: boolean) => () =>
     Response.json({ library: cloud.libraryId, photos: [], change: ++cloud.change, more });
-  const stop = cloud.override(/changes/, next(false));
+  const stop = cloud.override(/(photos|trash)\/changes/, next(false));
   phone.list = null;
   const first = await phone.open();
   assert.ok((await countRequests(first.library.refreshAgain)) < 40);
@@ -410,7 +410,7 @@ test('a cloud whose numbers never fit together does not keep a device busy', asy
   // Or it says that there is more, but not what.
   const change = library.shownAt?.change;
   const again = { library: cloud.libraryId, photos: [], change, more: true };
-  const stopAgain = cloud.override(/changes/, () => Response.json(again));
+  const stopAgain = cloud.override(/(photos|trash)\/changes/, () => Response.json(again));
   assert.ok((await countRequests(library.refreshAgain)) < 40);
   assert.equal(library.state.confirmed, false);
   stopAgain();
