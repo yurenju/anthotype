@@ -4,6 +4,7 @@ import type { Photo } from '../../../shared/library.ts';
 import { tryApi } from '../cloud/api.ts';
 import { type Database, tryUse } from '../database.ts';
 import { syncing } from '../sync/status.ts';
+import { editing } from './edit-status.ts';
 import { KnownPhotos, type KnownSurroundings } from './known-photos.ts';
 import { isListKept } from './list-kept.ts';
 
@@ -34,6 +35,7 @@ const store: KnownSurroundings['store'] = {
 export const known = new KnownPhotos({
   store,
   edited: () => syncing.get().photos,
+  isOpen: (id) => editing.get().step === 'open' && editing.get().photo === id,
   mayKeep: isListKept,
   tryApi,
 });

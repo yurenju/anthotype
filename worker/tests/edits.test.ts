@@ -199,44 +199,47 @@ async function addFile(name: string, kind: FileKind): Promise<string> {
   return file.hash;
 }
 
-test('another RAW of the photo has the same steps', async () => {
-  const other = await addFile('a.orf', 'raw');
-  await store(edits('oa'));
-  const batch = await read<EditsBatch>(await device.request(editsPath(other)));
-  expect(idsOf(batch)).toBe('oa');
-  expect((await device.photo(photo)).edits?.file).toBe(hash);
-});
-
-test('the steps of a RAW and of an image never mix, whichever was first', async () => {
-  const image = await addFile('a.jpg', 'jpeg');
-  const refusesAll = async (file: string, after: string | null) => {
-    for (const response of [
-      await device.request(editsPath(file)),
-      await device.post(`${editsPath(file)}/steps`, { steps: [step('x')] }),
-      await put(edits('ox'), file),
-      // Not even when it knows the last write.
-      await put(edits('ox', { after }), file),
-    ]) {
-      expect([response.status, await codeOf(response)]).toEqual([409, 'EDITS_OF_OTHER_FILE']);
-    }
-  };
+test('every file of a photo has steps of its own, also a second RAW', async () => {
   const first = edits('oa');
-  await read<StoredEdits>(await put(first, image));
-  await refusesAll(hash, first.write);
-  const heic = await addFile('a.heic', 'other');
-  const batch = await read<EditsBatch>(await device.request(editsPath(heic)));
-  expect(idsOf(batch)).toBe('oa');
-  expect((await device.photo(photo)).edits).toMatchObject({ file: image, revision: 1 });
+  await store(first);
+  const others = [await addFile('a.jpg', 'jpeg'), await addFile('a.orf', 'raw')];
+  for (const [i, other] of others.entries()) {
+    const readOther = async () => read<EditsBatch>(await device.request(editsPath(other)));
+    expect(await readOther()).toMatchObject({ revision: 0, write: null, steps: [] });
+    // Both begin with a step of the same id, but not with the same one.
+    const theirs = edits('ox', { editedAt: NOON + 1 + i });
+    theirs.steps = [step('o', { sharpen: 40 }), step('x')];
+    await read<StoredEdits>(await put(theirs, other));
+    const batch = await readOther();
+    expect([batch.revision, batch.write, batch.steps]).toEqual([1, theirs.write, theirs.steps]);
+  }
+  // Nothing has happened to the first one, and it goes on where it was.
+  expect(await get()).toMatchObject({ revision: 1, write: first.write });
+  expect((await get()).steps).toEqual([step('o'), step('a')]);
+  expect(await store(edits('b', { after: first.write, keep: 2, current: 2 }))).toMatchObject({
+    revision: 2,
+  });
+  const { edits: last, files } = await device.photo(photo);
+  expect(last).toEqual({ file: others[1], revision: 1, current: 1, isShown: false });
+  expect(files.map(({ name, edits }) => [name, edits])).toEqual([
+    ['a.dng', { revision: 2, current: 2, editedAt: NOON, look: null }],
+    ['a.jpg', { revision: 1, current: 1, editedAt: NOON + 1, look: null }],
+    ['a.orf', { revision: 1, current: 1, editedAt: NOON + 2, look: null }],
+  ]);
 });
 
-test('steps that only came early do not keep the other file away', async () => {
+test('steps that came early for one file are none of the other', async () => {
   const image = await addFile('a.jpg', 'jpeg');
   await stage([step('o', { sharpen: 40 }), step('a')]);
   await read<StoredEdits>(await put(edits('ob'), image));
-  expect((await device.photo(photo)).edits?.file).toBe(image);
-  // Both begin with a step of the same id, but not with the same one.
-  const { steps } = await read<EditsBatch>(await device.request(editsPath(image)));
-  expect(steps).toEqual([step('o'), step('b')]);
+  const answer = await device.photo(photo);
+  expect(answer.edits?.file).toBe(image);
+  expect(answer.files.map(({ name, edits }) => [name, edits?.revision])).toEqual([
+    ['a.dng', undefined],
+    ['a.jpg', 1],
+  ]);
+  await store(edits('oa', { steps: [] }));
+  expect((await get()).steps).toEqual([step('o', { sharpen: 40 }), step('a')]);
 });
 
 test('a file that is not in the library has no steps', async () => {

@@ -40,10 +40,14 @@ beforeEach(async () => {
 });
 
 /** These are all steps now. */
-async function store(ids: string, current = ids.length - 1): Promise<StoredEdits> {
+async function store(
+  ids: string,
+  current = ids.length - 1,
+  editedAt = EVENING,
+): Promise<StoredEdits> {
   const write = crypto.randomUUID();
   const body: SendEdits = {
-    ...{ write, after: last, keep: 0, ids: ids.split(''), current, editedAt: EVENING },
+    ...{ write, after: last, keep: 0, ids: ids.split(''), current, editedAt },
     steps: ids.split('').map((id) => ({ id })),
   };
   const response = await device.request(editsPath(hash), {
@@ -203,4 +207,91 @@ test('a RAW that only the editor can draw has a thumbnail from then on', async (
   expect(await inList()).toEqual([photo, EVENING, 1500, 1, null, 1 + 2, 'a.dng']);
   await read(await show('a', 2));
   expect((await inList())?.[5]).toBe(1 + 4);
+});
+
+// -- Several files of one photo --
+
+/** From now on, the helpers above are about another file of the photo. */
+async function addJpeg(): Promise<() => void> {
+  const { file } = await createFile({ name: 'a.jpg', kind: 'jpeg' });
+  const [added] = await device.add([file]);
+  expect(added?.photoId).toBe(photo);
+  const raw = { hash, last };
+  const jpeg: typeof raw = { hash: file.hash, last: null };
+  let now = jpeg;
+  ({ hash, last } = now);
+  return () => {
+    now.last = last;
+    now = now === jpeg ? raw : jpeg;
+    ({ hash, last } = now);
+  };
+}
+/** What the list, the changes and the photo itself say, which has to be the same. */
+async function shown(change: number): Promise<string | null | undefined> {
+  const row = await inList();
+  expect((await device.changes(change)).photos).toEqual([row]);
+  const { thumbnail, preview, ratio, edits } = await device.photo(photo);
+  expect([thumbnail, ratio]).toEqual([row?.[4], (row?.[2] ?? 0) / 1000]);
+  if (preview) expect(await statusOf(previewPath(photo, preview))).toBe(200);
+  expect(edits?.isShown).toBe(((row?.[5] ?? 0) & 4) > 0);
+  return thumbnail;
+}
+
+test('of several edited files, the library shows the one that was edited last', async () => {
+  await store('oa', 1, 2000);
+  await read(await show('a', 2));
+  const other = await addJpeg();
+  await store('ob', 1, 1000);
+  let { change } = await device.first();
+  // It was edited earlier, on a device without a network, and only arrives now.
+  await read(await show('b', 3));
+  expect(await shown(change)).toBe(await nameOf(5000, 2));
+  ({ change } = await device.first());
+  await store('obc', 2, 3000);
+  await read(await show('c', 4));
+  expect(await shown(change)).toBe(await nameOf(5000, 4));
+  expect((await device.photo(photo)).edits).toMatchObject({ file: hash, revision: 2 });
+  // Both looks are there, and so is the original.
+  const { files, originalThumbnail } = await device.photo(photo);
+  expect(originalThumbnail).toBe(before.thumbnail);
+  expect(files.map(({ name, edits }) => [name, edits?.look?.thumbnail])).toEqual([
+    ['a.dng', await nameOf(5000, 2)],
+    ['a.jpg', await nameOf(5000, 4)],
+  ]);
+  expect(files[0]?.edits?.look).toEqual({
+    ...{ thumbnail: await nameOf(5000, 2), preview: await nameOf(20_000, 2) },
+    ...{ ratio: 0.8, color: 255 },
+  });
+
+  // The last one looks like the original again: first a reset, then a step back.
+  ({ change } = await device.first());
+  await store('obcr', 3, 4000);
+  await read(await showOriginal('r'));
+  expect(await shown(change)).toBe(await nameOf(5000, 2));
+  expect((await device.photo(photo)).edits?.isShown).toBe(true);
+  ({ change } = await device.first());
+  other();
+  await store('oa', 0, 5000);
+  expect(await shown(change)).toBe(before.thumbnail);
+  expect(await inList()).toEqual([...originalRow().slice(0, 5), 1]);
+  // Forward again.
+  ({ change } = await device.first());
+  await store('oa', 1, 6000);
+  expect(await shown(change)).toBe(await nameOf(5000, 2));
+});
+
+test('a preview that another file still shows stays', async () => {
+  await store('oa');
+  await read(await show('a', 2));
+  const other = await addJpeg();
+  await store('ob');
+  await read(await show('b', 2));
+  await store('obc');
+  await read(await show('c', 3));
+  expect(await statusOf(previewPath(photo, await nameOf(20_000, 2)))).toBe(200);
+  other();
+  await store('oad');
+  await read(await showOriginal('d'));
+  expect(await statusOf(previewPath(photo, await nameOf(20_000, 2)))).toBe(404);
+  expect(await statusOf(previewPath(photo, await nameOf(20_000, 3)))).toBe(200);
 });

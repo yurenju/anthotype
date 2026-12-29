@@ -18,16 +18,18 @@ interface Names {
   photo: string;
   /** Of the original. */
   preview: string | null;
-  edited_preview: string | null;
+  /** The previews of all its files after their edits, as JSON. */
+  edited: string;
 }
 
 /** Null when the library does not know the file. */
 async function find(DB: D1Database, hash: string): Promise<Names | null> {
   if (!isHash(hash)) return null;
   return DB.prepare(
-    `SELECT photos.id AS photo, preview, edited_preview
+    `SELECT photos.id AS photo,
+            (SELECT json_group_array(edited_preview) FROM edits WHERE edits.photo_id = photos.id)
+              AS edited, preview
      FROM files JOIN photos ON photos.id = files.photo_id
-       LEFT JOIN edits ON edits.photo_id = photos.id
      WHERE hash = ? AND erase_at IS NULL`,
   )
     .bind(hash)
@@ -41,11 +43,11 @@ async function find(DB: D1Database, hash: string): Promise<Names | null> {
  */
 async function removePreview(
   { FILES }: Env,
-  { photo, preview, edited_preview }: Names,
+  { photo, preview, edited }: Names,
   name: string,
 ): Promise<void> {
-  // The same content has the same name.
-  if (name === preview || name === edited_preview) return;
+  // The same content has the same name, also for another file of the photo.
+  if (name === preview || (JSON.parse(edited) as (string | null)[]).includes(name)) return;
   const removed = await tryStorage(() => FILES.delete(imageKey('preview', photo, name)));
   if (!removed.ok) console.warn(removed.error);
 }
@@ -83,23 +85,25 @@ async function tryShow(
   { thumbnail, preview, ratio, color }: Pictures,
 ): Promise<Result<object>> {
   const { DB } = c.env;
-  const isCurrent = `EXISTS (SELECT 1 FROM edits JOIN edit_steps USING (photo_id)
-    WHERE photo_id = ?1 AND edit_steps.id = ?2 AND position = current)`;
+  const isCurrent = `EXISTS (SELECT 1 FROM edits JOIN edit_steps USING (file)
+    WHERE file = ?1 AND edit_steps.id = ?2 AND position = current)`;
   const [before, , , shown] = await DB.batch([
     // What was there until now, also when another device was faster.
-    DB.prepare('SELECT edited_preview FROM edits WHERE photo_id = ?').bind(photo),
-    DB.prepare(nextChange(isCurrent)).bind(photo, step),
-    DB.prepare(`UPDATE photos SET change = ${LAST_CHANGE} WHERE id = ?1 AND ${isCurrent}`).bind(
-      photo,
+    DB.prepare('SELECT edited_preview FROM edits WHERE file = ?').bind(file),
+    DB.prepare(nextChange(isCurrent)).bind(file, step),
+    DB.prepare(`UPDATE photos SET change = ${LAST_CHANGE} WHERE id = ?3 AND ${isCurrent}`).bind(
+      file,
       step,
+      photo,
     ),
     DB.prepare(
       `UPDATE edits SET pictured = ?2, edited_thumbnail = ?3, edited_preview = ?4,
-         edited_ratio = ?5, edited_color = ?6 WHERE photo_id = ?1 AND ${isCurrent}`,
-    ).bind(photo, step, thumbnail, preview, ratio, color),
+         edited_ratio = ?5, edited_color = ?6 WHERE file = ?1 AND ${isCurrent}`,
+    ).bind(file, step, thumbnail, preview, ratio, color),
   ]);
   const isShown = (shown?.meta.changes ?? 0) > 0;
-  const last = (before?.results[0] as Pick<Names, 'edited_preview'> | undefined)?.edited_preview;
+  const last = (before?.results[0] as { edited_preview: string | null } | undefined)
+    ?.edited_preview;
   const unused = isShown ? last : preview;
   const names = await find(DB, file);
   if (names && unused) await removePreview(c.env, names, unused);

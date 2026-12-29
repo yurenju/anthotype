@@ -1,0 +1,67 @@
+.files {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  overflow-x: auto;
+  touch-action: pan-x;
+  transform: translateX(-50%);
+  border-radius: var(--radius-large);
+  background: var(--color-overlay);
+  transition: opacity 0.12s;
+}
+
+/* Someone wants to see what a drag does to the photo. */
+.files[data-hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.files button {
+  flex: none;
+  min-width: 48px;
+  height: 58px;
+  padding: 0 2px;
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: 18px;
+}
+
+.files button[aria-pressed='true'] {
+  background: none;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.files img,
+.none {
+  display: block;
+  width: 44px;
+  height: 38px;
+  margin: 1px auto;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.none {
+  background: var(--color-placeholder);
+}
+
+.files [aria-pressed='true'] > :first-child {
+  outline: 2px solid var(--color-text);
+}
+
+/* The file has edits. */
+.dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--color-text);
+  vertical-align: middle;
+}

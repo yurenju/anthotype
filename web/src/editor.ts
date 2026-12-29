@@ -56,6 +56,8 @@ export interface State {
   section: Section | null;
   /** Goes up with every opened file. */
   opened: number;
+  /** The last one is another file of the photo from before. The page looks at the same place. */
+  keepsPlace: boolean;
   /** What is drawn. During a drag, this is ahead of the last step. */
   params: Params;
   history: History;
@@ -133,6 +135,8 @@ export interface Beginning {
   /** Of the file. */
   name: string;
   history: History;
+  /** See `State.keepsPlace`. */
+  keepsPlace?: boolean;
 }
 /** Without anything from before. */
 export const asNew = (file: Blob, kind: PhotoKind): Beginning => ({
@@ -162,6 +166,7 @@ export class Editor {
     fullSize: null,
     section: null,
     opened: 0,
+    keepsPlace: false,
     params: defaultParams(),
     history: newHistory(defaultParams()),
     comparing: false,
@@ -269,13 +274,15 @@ export class Editor {
       const decoded = performance.now();
       const beginning = await begin(photo.value.info.kind);
       if (!beginning) return;
-      const { name, history } = beginning;
+      const { name, history, keepsPlace = false } = beginning;
       this.#fileName = name;
       this.store.set({
         params: currentParams(history),
         history,
         comparing: false,
-        opened: this.state.opened + 1,
+        ...{ opened: this.state.opened + 1, keepsPlace },
+        // They were about the last photo.
+        ...{ cropping: false, masking: false },
         timings: null,
         updateRate: null,
       });
@@ -301,6 +308,7 @@ export class Editor {
       this.store.set({
         params,
         history: newHistory(params),
+        keepsPlace: false,
         comparing: false,
         cropping: false,
         masking: false,

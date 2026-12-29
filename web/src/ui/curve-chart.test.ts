@@ -3,6 +3,7 @@ import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { undo } from '../actions.ts';
+import { editor } from '../app.ts';
 import { removeSelected, selectChannel, selection } from '../curve-editing.ts';
 import type { Channel } from '../params.ts';
 import { Hand, keyEvent, openPhoto, params, steps, toLevels } from '../testing/edit-page.ts';
@@ -120,4 +121,16 @@ test('points work with the keyboard', () => {
   // The focus is on what is now the second point, although nothing is selected.
   press('ArrowDown', 1, { shiftKey: true });
   assert.deepEqual(curve()[1], [255, 245]);
+});
+
+test('a drag that began with another photo does not change this one', async () => {
+  for (const end of ['up', 'cancel'] as const) {
+    mouse.down(at(128, 128));
+    mouse.move(at(128, 178));
+    await editor.loadFile(new File([], 'other.dng'));
+    mouse.move(at(128, 200));
+    mouse[end](at(128, 200));
+    assert.deepEqual(params().curve.all, STRAIGHT);
+    assert.deepEqual(steps(), ['打開照片']);
+  }
 });

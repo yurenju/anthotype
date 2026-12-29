@@ -1,4 +1,5 @@
 import type { PointerEvent } from 'react';
+import { editor } from '../app.ts';
 import { DOUBLE_TAP_MS } from '../view.ts';
 
 /** Pixels before a touch counts as a drag. */
@@ -16,11 +17,14 @@ export interface DragHandlers {
   onDoubleTap: () => void;
   /** The browser took the touch, for example to scroll. */
   onCancel: () => void;
+  /** Another photo came in the middle of it. Nothing may change that one. */
+  onLost?: () => void;
 }
 
 /** What is remembered between the events of one element. */
 export interface DragState {
-  current: { id: number; x: number; y: number; moved: boolean } | null;
+  /** `opened`: the photo that it began with, see `State.opened`. */
+  current: { id: number; x: number; y: number; moved: boolean; opened: number } | null;
   lastTap: number;
 }
 export const newDrag = (): DragState => ({ current: null, lastTap: Number.NEGATIVE_INFINITY });
@@ -30,16 +34,27 @@ export const newDrag = (): DragState => ({ current: null, lastTap: Number.NEGATI
  * moves. Returns the event handlers for the element.
  */
 export function dragEvents(drag: DragState, handlers: DragHandlers) {
+  /** The drag of this pointer, unless it is about a photo that is gone. */
+  const find = ({ pointerId }: PointerEvent) => {
+    const { current } = drag;
+    if (current?.id !== pointerId) return null;
+    if (current.opened === editor.state.opened) return current;
+    Object.assign(drag, newDrag());
+    handlers.onLost?.();
+    return null;
+  };
   return {
     onPointerDown(event: PointerEvent) {
       // A second finger or another mouse button does not start over.
       if (drag.current || event.button !== 0 || !handlers.onStart(event)) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      const { opened } = editor.state;
+      const at = { x: event.clientX, y: event.clientY };
+      drag.current = { id: event.pointerId, ...at, moved: false, opened };
     },
     onPointerMove(event: PointerEvent) {
-      const current = drag.current;
-      if (current?.id !== event.pointerId) return;
+      const current = find(event);
+      if (!current) return;
       if (!current.moved) {
         const [dx, dy] = [event.clientX - current.x, event.clientY - current.y];
         const distance = Math.hypot(dx, dy);
@@ -52,8 +67,8 @@ export function dragEvents(drag: DragState, handlers: DragHandlers) {
       handlers.onMove(event.clientX - current.x, event.clientY - current.y);
     },
     onPointerUp(event: PointerEvent) {
-      const current = drag.current;
-      if (current?.id !== event.pointerId) return;
+      const current = find(event);
+      if (!current) return;
       drag.current = null;
       if (current.moved) {
         drag.lastTap = Number.NEGATIVE_INFINITY;
@@ -67,7 +82,7 @@ export function dragEvents(drag: DragState, handlers: DragHandlers) {
       }
     },
     onPointerCancel(event: PointerEvent) {
-      if (drag.current?.id !== event.pointerId) return;
+      if (!find(event)) return;
       drag.current = null;
       handlers.onCancel();
     },

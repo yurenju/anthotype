@@ -1,4 +1,4 @@
-// The steps of the photos. How devices use this is in shared/edits.ts.
+// The steps of the files. How devices use this is in shared/edits.ts.
 import {
   type EditsBatch,
   isStepId,
@@ -28,33 +28,20 @@ interface EditsRow {
   current: number;
   edited_at: number;
   pictured: string | null;
-  /** The steps are for a RAW and this is none, or the other way round. */
-  is_apart: 0 | 1;
 }
-
-/**
- * The numbers in the steps of a RAW mean something else for an image, so they
- * never mix. Files of the same kind share them. Not before the first write,
- * because until then nothing counts.
- */
-const IS_APART = `ifnull(revision > 0
-  AND (files.kind = 'raw') <> (SELECT edited.kind = 'raw' FROM files AS edited
-                               WHERE edited.hash = edits.file), 0)`;
 
 /** Null when the library does not know the file. */
 async function find(DB: D1Database, hash: string): Promise<EditsRow | null> {
   if (!isHash(hash)) return null;
   return DB.prepare(
     `SELECT files.photo_id AS photo, (SELECT library_id FROM library) AS library, revision, write, steps, current, edited_at,
-            pictured, ${IS_APART} AS is_apart
+            pictured
      FROM files JOIN photos ON photos.id = files.photo_id AND erase_at IS NULL
-       LEFT JOIN edits ON edits.photo_id = files.photo_id WHERE hash = ?`,
+       LEFT JOIN edits ON edits.file = files.hash WHERE hash = ?`,
   )
     .bind(hash)
     .first<EditsRow>();
 }
-const otherFile = () =>
-  failure('EDITS_OF_OTHER_FILE', 'The steps of this photo are for its other file.');
 const conflict = () => failure('EDITS_CONFLICT', 'Another device has written in the meantime.');
 
 /** JSON, because the Worker does not have the time to read all steps. */
@@ -67,7 +54,6 @@ export async function tryReadEdits(
   if (!/^\d{1,6}$/.test(from)) return invalid('This is not a position.');
   const row = await find(DB, hash);
   if (!row) return unknownFile();
-  if (row.is_apart) return otherFile();
   const { library } = row;
   const answer = (batch: Omit<EditsBatch, 'steps' | 'library'>, steps: string) =>
     ok(`{"steps":${steps},${JSON.stringify({ library, ...batch }).slice(1)}`);
@@ -84,16 +70,16 @@ export async function tryReadEdits(
   // Read together, or a write could come in between.
   const [edits, batch] = await DB.batch([
     DB.prepare(
-      `SELECT revision, write, steps, current, edited_at, pictured FROM edits WHERE photo_id = ?`,
-    ).bind(row.photo),
+      `SELECT revision, write, steps, current, edited_at, pictured FROM edits WHERE file = ?`,
+    ).bind(hash),
     // At least one step, however large it is.
     DB.prepare(
       `SELECT '[' || ifnull(group_concat(data, ',' ORDER BY position), '') || ']' AS steps,
               count(*) AS amount
        FROM (SELECT data, position, sum(length(data)) OVER (ORDER BY position) AS total
-             FROM edit_steps WHERE photo_id = ?1 AND position >= ?2)
+             FROM edit_steps WHERE file = ?1 AND position >= ?2)
        WHERE total <= ?3 OR position = ?2`,
-    ).bind(row.photo, Number(from), MAX_BATCH),
+    ).bind(hash, Number(from), MAX_BATCH),
   ]);
   const now = edits?.results[0] as EditsRow | undefined;
   if (!now) return unknownFile();
@@ -122,28 +108,18 @@ function tryReadRequest(body: unknown): Result<SendEdits> {
   return ok(request as SendEdits);
 }
 
-/**
- * A row with revision 0 holds steps that have arrived early. Those of a RAW go
- * away when an image comes first, and the other way round: both begin with a
- * step of the same id. Whoever sent them is told that steps are missing.
- */
-const prepareRow = (DB: D1Database, photo: string, file: string) => [
+/** A row with revision 0 holds steps that have arrived early. */
+const prepareRow = (DB: D1Database, photo: string, file: string) =>
   DB.prepare(
-    `DELETE FROM edits WHERE photo_id = ?1 AND revision = 0
-       AND (SELECT kind = 'raw' FROM files WHERE hash = edits.file)
-         <> (SELECT kind = 'raw' FROM files WHERE hash = ?2)`,
-  ).bind(photo, file),
-  DB.prepare(
-    `INSERT INTO edits (photo_id, file, revision, steps, current, edited_at)
+    `INSERT INTO edits (file, photo_id, revision, steps, current, edited_at)
      VALUES (?, ?, 0, 0, 0, 0) ON CONFLICT DO NOTHING`,
-  ).bind(photo, file),
-];
+  ).bind(file, photo);
 /** What is there stays: the content of a step never changes. */
-const addSteps = (DB: D1Database, photo: string, steps: SendSteps['steps']) =>
+const addSteps = (DB: D1Database, file: string, steps: SendSteps['steps']) =>
   DB.prepare(
-    `INSERT INTO edit_steps (photo_id, id, data)
+    `INSERT INTO edit_steps (file, id, data)
      SELECT ?, value ->> 'id', value FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`,
-  ).bind(photo, JSON.stringify(steps));
+  ).bind(file, JSON.stringify(steps));
 
 /** For steps that are too large for one request. */
 export async function tryStageSteps(
@@ -155,8 +131,7 @@ export async function tryStageSteps(
   if (!isSteps(steps)) return invalid('A step needs an id.');
   const row = await find(DB, hash);
   if (!row) return unknownFile();
-  if (row.is_apart) return otherFile();
-  await DB.batch([...prepareRow(DB, row.photo, hash), addSteps(DB, row.photo, steps)]);
+  await DB.batch([prepareRow(DB, row.photo, hash), addSteps(DB, hash, steps)]);
   return ok({});
 }
 
@@ -180,39 +155,38 @@ export async function tryStoreEdits(
   const { library } = row;
   const answer = ({ revision, pictured }: Pick<EditsRow, 'revision' | 'pictured'>) =>
     ok({ revision: revision ?? 0, library, pictured });
-  if (row.is_apart) return otherFile();
   if (row.write === write) return answer(row);
   if (row.write !== after) return conflict();
   const { photo } = row;
   try {
     const results = await DB.batch<EditsRow>([
-      ...prepareRow(DB, photo, hash),
+      prepareRow(DB, photo, hash),
       // NULL stops the transaction when another write was faster.
       DB.prepare(
         `UPDATE edits SET revision = CASE WHEN write IS ?2 THEN revision + 1 END, write = ?3,
-           file = ?4, current = ?5, edited_at = ?6 WHERE photo_id = ?1`,
-      ).bind(photo, after, write, hash, current, editedAt),
-      addSteps(DB, photo, steps),
-      DB.prepare('UPDATE edit_steps SET position = NULL WHERE photo_id = ? AND position >= ?').bind(
-        photo,
+           current = ?4, edited_at = ?5 WHERE file = ?1`,
+      ).bind(hash, after, write, current, editedAt),
+      addSteps(DB, hash, steps),
+      DB.prepare('UPDATE edit_steps SET position = NULL WHERE file = ? AND position >= ?').bind(
+        hash,
         keep,
       ),
       DB.prepare(
         `UPDATE edit_steps SET position = ?2 + key FROM json_each(?3)
-         WHERE photo_id = ?1 AND edit_steps.id = value`,
-      ).bind(photo, keep, JSON.stringify(ids)),
+         WHERE file = ?1 AND edit_steps.id = value`,
+      ).bind(hash, keep, JSON.stringify(ids)),
       // Also steps that came early and are not needed. Whoever sent them did not
       // know this write, and has to start over.
-      DB.prepare('DELETE FROM edit_steps WHERE photo_id = ? AND position IS NULL').bind(photo),
+      DB.prepare('DELETE FROM edit_steps WHERE file = ? AND position IS NULL').bind(hash),
       // The same when a step is missing.
       DB.prepare(
         `UPDATE edits SET steps = CASE
-           WHEN (SELECT count(*) FROM edit_steps WHERE photo_id = ?1) = ?2 THEN ?2 END
-         WHERE photo_id = ?1`,
-      ).bind(photo, keep + ids.length),
+           WHEN (SELECT count(*) FROM edit_steps WHERE file = ?1) = ?2 THEN ?2 END
+         WHERE file = ?1`,
+      ).bind(hash, keep + ids.length),
       DB.prepare(nextChange('true')),
       DB.prepare(`UPDATE photos SET change = ${LAST_CHANGE} WHERE id = ?`).bind(photo),
-      DB.prepare('SELECT revision, pictured FROM edits WHERE photo_id = ?').bind(photo),
+      DB.prepare('SELECT revision, pictured FROM edits WHERE file = ?').bind(hash),
     ]);
     const now = results.at(-1)?.results[0];
     return now ? answer(now) : unknownFile();

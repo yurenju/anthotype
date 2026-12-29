@@ -84,18 +84,21 @@ async function createPhoto(name = 'IMG_1', capturedAt = EVENING) {
     await read(await sendImage(id, 'thumbnail', seed));
     await read(await sendImage(id, 'preview', seed));
   }
-  const edits = `/api/files/${raw.file.hash}/edits`;
-  const write = {
-    ...{ write: crypto.randomUUID(), after: null, keep: 0, ids: ['s1'], steps: [{ id: 's1' }] },
-    ...{ current: 0, editedAt: EVENING },
-  };
-  await read(await device.request(edits, { method: 'PUT', body: JSON.stringify(write) }));
-  for (const seed of [3, 4]) {
-    const image = createContent(300, seed);
-    const hash = await sha256(image);
-    await device.send('PUT', `${edits}/preview?hash=${hash}`, image, 'image/webp');
-    const query = `step=s1&preview=${hash.slice(0, 8)}&hash=${hash}&ratio=1&color=1`;
-    await read(await device.send('PUT', `${edits}/thumbnail?${query}`, image, 'image/webp'));
+  // Both files are edited, each with pictures old and new.
+  for (const [i, { file }] of [jpg, raw].entries()) {
+    const edits = `/api/files/${file.hash}/edits`;
+    const write = {
+      ...{ write: crypto.randomUUID(), after: null, keep: 0, ids: ['s1'], steps: [{ id: 's1' }] },
+      ...{ current: 0, editedAt: EVENING },
+    };
+    await read(await device.request(edits, { method: 'PUT', body: JSON.stringify(write) }));
+    for (const seed of [3 + 2 * i, 4 + 2 * i]) {
+      const image = createContent(300, seed);
+      const hash = await sha256(image);
+      await device.send('PUT', `${edits}/preview?hash=${hash}`, image, 'image/webp');
+      const query = `step=s1&preview=${hash.slice(0, 8)}&hash=${hash}&ratio=1&color=1`;
+      await read(await device.send('PUT', `${edits}/thumbnail?${query}`, image, 'image/webp'));
+    }
   }
   return { id, jpg, raw };
 }
@@ -112,7 +115,7 @@ describe('all of it goes', () => {
     const others = await objects();
     const { id, jpg, raw } = await createPhoto();
     // Two originals, and thumbnails and previews also of earlier times.
-    expect((await objects()).length - others.length).toBeGreaterThanOrEqual(2 + 4 + 3);
+    expect((await objects()).length - others.length).toBeGreaterThanOrEqual(2 + 4 + 6);
     await update({ id, trashed: true });
     const { change } = await device.first();
     expect(await begin(id)).toEqual({ refused: [] });
@@ -120,8 +123,8 @@ describe('all of it goes', () => {
 
     expect(await objects()).toEqual(others);
     expect(await count('files')).toBe(2);
-    expect(await count('edits')).toBe(1);
-    expect(await count('edit_steps')).toBe(1);
+    expect(await count('edits')).toBe(2);
+    expect(await count('edit_steps')).toBe(2);
     expect(await count('imports')).toBe(1);
     expect(await download(kept.raw.file.hash)).toBe(kept.raw.file.hash);
     expect(await trashed()).toEqual([]);

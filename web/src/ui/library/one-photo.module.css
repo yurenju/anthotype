@@ -130,7 +130,7 @@
 /* Why the photo is not sharp. */
 .state {
   position: absolute;
-  bottom: 16px;
+  bottom: calc(16px + var(--above-files, 0px));
   left: 50%;
   display: flex;
   gap: 8px;
@@ -152,6 +152,10 @@
 .state svg,
 .state button {
   flex: none;
+}
+
+.state button svg {
+  display: block;
 }
 
 /* What a finger that goes up or down would choose. Its rows are ROW in library/swipe.ts. */
@@ -194,7 +198,7 @@
 .hints {
   position: absolute;
   right: 0;
-  bottom: 76px;
+  bottom: calc(76px + var(--above-files, 0px));
   left: 0;
   display: grid;
   justify-items: center;
@@ -222,7 +226,7 @@
   flex-direction: column-reverse;
   gap: 8px;
   align-items: center;
-  padding-bottom: 16px;
+  padding-bottom: calc(16px + var(--above-files, 0px));
 }
 
 .states[data-stacked] > * {

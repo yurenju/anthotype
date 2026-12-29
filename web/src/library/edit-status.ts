@@ -1,33 +1,47 @@
-import type { PhotoEdits } from '../../../shared/edits.ts';
 // What the library shows while someone wants to edit a photo. Small, because
 // the button for it is there from the start; everything else comes later.
 import type { ErrorCode } from '../../../shared/errors.ts';
-import type { FileKind } from '../../../shared/library.ts';
+import type { FileKind, Photo } from '../../../shared/library.ts';
 import { Store, useStore } from '../store.ts';
 import { describeEdits, type SyncStatus } from '../sync/status.ts';
 import { describeFormat } from './details.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
 
-export interface EditStatus {
-  /** What the rest is about. It says nothing about other photos. */
-  photo: string | null;
-  /** `open` once the edit page has the photo, also when it says why it cannot be edited. */
-  step: 'idle' | 'preparing' | 'downloading' | 'open';
+/** Of a file on its way to the edit page. */
+export interface Progress {
+  /** `loading`: the edit page has it, and says itself that it is busy. */
+  step: 'preparing' | 'downloading' | 'loading';
   /** Bytes of the original, while it is downloaded. */
   done: number;
   all: number;
-  /** Why it was not opened the last time. */
-  error: ErrorCode | null;
 }
 
-export const NOTHING: EditStatus = { photo: null, step: 'idle', done: 0, all: 0, error: null };
+export interface EditStatus extends Omit<Progress, 'step'> {
+  /** What the rest is about. It says nothing about other photos. */
+  photo: string | null;
+  /** `open` once the edit page has the photo, also when it says why it cannot be edited. */
+  step: Progress['step'] | 'idle' | 'open';
+  /** Why it was not opened the last time. */
+  error: ErrorCode | null;
+  /** The file that is edited, by its hash. */
+  file: string | null;
+  /** Another file on its way, while that one stays open. */
+  switching: (Progress & { hash: string }) | null;
+  /** Why someone could not switch to another file. */
+  refused: { hash: string; code: ErrorCode } | null;
+}
+
+export const NOTHING: EditStatus = {
+  ...{ photo: null, step: 'idle', done: 0, all: 0, error: null },
+  ...{ file: null, switching: null, refused: null },
+};
 export const editing = new Store<EditStatus>(NOTHING);
 export const useEditing = <S>(select: (status: EditStatus) => S): S => useStore(editing, select);
 
 /** Among those that have no kind of their own. Browsers show more than the editor opens. */
 const OPENS = /\.(png|webp|avif|heic|heif|hif)$/i;
-const canOpen = ({ kind, name }: ShownFile) => kind !== 'other' || OPENS.test(name);
+export const canOpen = ({ kind, name }: ShownFile) => kind !== 'other' || OPENS.test(name);
 
 /**
  * The file of a photo that is edited: the one that was edited before (`edited`),
@@ -46,25 +60,24 @@ export const hasRaw = (files: readonly ShownFile[]): boolean =>
   files.some(({ kind }) => kind === 'raw');
 
 /**
- * How many steps the photo has, and whether all devices have them. Null while
- * nothing is known, and for a photo that nothing opens.
+ * How many steps each file has, and whether all devices have them, by its hash.
+ * Without those that nothing opens, or nothing is known about.
  */
 export function describeSteps(
   files: readonly ShownFile[],
-  edits: PhotoEdits | null | undefined,
+  photo: Pick<Photo, 'files' | 'edits'> | null | undefined,
   { photos, problems, trouble }: SyncStatus,
-): string | null {
-  const stepsOf = ({ hash }: ShownFile) => photos?.get(hash)?.current ?? 0;
-  const edited = edits?.file ?? files.find((file) => stepsOf(file) > 0)?.hash;
-  const file = findEditable(files, edited);
-  if (!file) return null;
-  const { hash } = file;
-  const text = describeEdits(photos?.get(hash), edits, problems.get(hash) ?? trouble);
-  // The library does not open these, so nobody would know that they are there.
-  const kept = files
-    .filter((other) => other !== file && problems.get(other.hash) === 'EDITS_OF_OTHER_FILE')
-    .map((other) => `${other.name} 的 ${stepsOf(other)} 步只留在這台裝置`);
-  return [text, ...kept].filter(Boolean).join('。') || null;
+): Map<string, string> {
+  const texts = new Map<string, string>();
+  for (const { hash } of files.filter(canOpen)) {
+    const own = photo?.files.find((file) => file.hash === hash)?.edits;
+    // An older answer only says it about one file.
+    const older = photo?.edits?.file === hash ? photo.edits : null;
+    const edits = photo ? (own === undefined ? older : own) : undefined;
+    const text = describeEdits(photos?.get(hash), edits, problems.get(hash) ?? trouble);
+    if (text) texts.set(hash, text);
+  }
+  return texts;
 }
 
 type Known = Pick<Opened, 'state' | 'photo' | 'files'>;
@@ -84,7 +97,11 @@ export function describeObstacle(opened: Known | undefined): string | null {
 const inMegabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 
 /** What stands below the photo. Null when there is nothing to say. */
-export function describeEditing({ step, done, all }: EditStatus): string | null {
+export function describeEditing({
+  step,
+  done,
+  all,
+}: Pick<EditStatus, 'step' | 'done' | 'all'>): string | null {
   if (step === 'preparing') return '處理中…';
   if (step === 'downloading') return `下載原檔 ${inMegabytes(done)} / ${inMegabytes(all)} MB`;
   return null;

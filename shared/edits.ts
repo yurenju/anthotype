@@ -1,5 +1,7 @@
 // How the steps of a photo get to the cloud and to other devices. All routes
-// need the login, and name the photo by the hash of the file that is edited.
+// need the login. Every file of a photo has steps of its own, and the routes
+// name it by its hash: the numbers in the steps of a RAW mean something else
+// for an image, and two RAWs do not look alike either.
 //
 // 1. A device writes every step for itself first.
 // 2. `PUT /api/files/:hash/edits` sends what is new. It says which write the
@@ -25,12 +27,11 @@
 // a picture that comes late never replaces a newer one. Until a new one comes,
 // the library shows the last one.
 //
+// When several files of a photo look edited, the library shows the one that was
+// edited last, by `editedAt`.
+//
 // The Worker does not know what is in a step. A newer version of the page may
 // put more into it, and gets that back as it was.
-
-// All files of a photo share its steps, but a RAW and an image never do, because
-// the numbers in them mean something else. Whichever was edited first keeps the
-// photo. For the other one, all requests about steps get EDITS_OF_OTHER_FILE.
 
 /** The step that opens the photo. The same on all devices, so that their steps fit together. */
 export const FIRST_STEP = 'open';
@@ -44,9 +45,12 @@ export const MAX_STEPS = 10_000;
 
 export const editsPath = (hash: string): string => `/api/files/${hash}/edits`;
 
-/** What `GET /api/photos/:id` says about them. */
+/**
+ * What `GET /api/photos/:id` says about the steps of one file: the one that the
+ * library shows, or else the one that was edited last.
+ */
 export interface PhotoEdits {
-  /** The hash of the file that was edited last. */
+  /** Its hash. */
   file: string;
   /** Goes up with every write. */
   revision: number;
@@ -54,6 +58,24 @@ export interface PhotoEdits {
   current: number;
   /** Whether the thumbnail and the preview are the edited ones. */
   isShown: boolean;
+}
+/** The same for each file. */
+export interface FileEdits {
+  revision: number;
+  current: number;
+  /** Milliseconds since 1970. */
+  editedAt: number;
+  /** Null when it looks like the original, or its pictures have not arrived. */
+  look: StoredLook | null;
+}
+/** How a file looks after its edits, for `thumbnailPath` and `previewPath`. */
+export interface StoredLook {
+  thumbnail: string;
+  preview: string;
+  /** Width / height. */
+  ratio: number;
+  /** 0xRRGGBB. */
+  color: number;
 }
 
 /** `POST /api/files/:hash/edits/steps` */

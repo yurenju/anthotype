@@ -6,6 +6,7 @@ import { useEditing } from '../../library/edit-status.ts';
 import { session } from '../../library/edit.ts';
 import { useStore } from '../../store.ts';
 import { EditScreen } from '../EditScreen.tsx';
+import { FileThumbs } from './FileThumbs.tsx';
 import { SwitchButton } from './PhotoStage.tsx';
 import styles from './one-photo.module.css';
 
@@ -28,7 +29,8 @@ interface Props {
 export function EditPhoto(props: Props) {
   const { id, isDesktop, picture, state, actions, hasPrevious, hasNext, onSwitch } = props;
   const isOpen = useEditing(({ photo, step }) => photo === id && step === 'open');
-  const isDrawn = useEditor((state) => state.size !== null);
+  // Until another file of the photo is there, the last one can still be seen.
+  const isDrawn = useEditor(({ size, busy, keepsPlace }) => size !== null || (busy && keepsPlace));
   const hasProblem = useDevice((state) => (state.open?.problem ?? null) !== null);
   const hasError = useEditor((state) => state.error !== null && !state.busy);
   const cropping = useEditor(isCropping);
@@ -46,6 +48,7 @@ export function EditPhoto(props: Props) {
     >
       {isCovered && <div className={styles.cover}>{picture}</div>}
       {state}
+      {!cropping && isOpen && <FileThumbs id={id} onSwitch={session.switchTo} />}
       {/* Swiping would get in the way of the controls, so a phone has none. */}
       {isDesktop && !cropping && (
         <>

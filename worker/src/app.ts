@@ -38,7 +38,6 @@ const STATUS_CODES: Partial<Record<ErrorCode, ContentfulStatusCode>> = {
   LIST_OUTDATED: 409,
   EDITS_CONFLICT: 409,
   EDITS_INCOMPLETE: 409,
-  EDITS_OF_OTHER_FILE: 409,
   STORAGE_FAILED: 503,
 };
 

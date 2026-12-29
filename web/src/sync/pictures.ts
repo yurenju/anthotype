@@ -11,6 +11,8 @@ export interface EditedPicture extends ShownLook {
   /** The id of the step that it shows. */
   step: string;
   madeAt: number;
+  /** Of these steps. Missing when an older version has made it. */
+  editedAt?: number;
 }
 
 /** One for each photo, by the hash of its original. */

@@ -10,7 +10,7 @@ import { boxOf, setRatio, wholeCrop } from '../crop.ts';
 import type { Crop, Ratio } from '../params.ts';
 import { Store } from '../store.ts';
 import { nextFrame } from '../testing/browser.ts';
-import { FakeStage, openPhoto, params, settle, steps } from '../testing/edit-page.ts';
+import { FakeStage, file, openPhoto, params, settle, steps } from '../testing/edit-page.ts';
 import { followCrop, type ShownFrame } from './use-crop-gestures.ts';
 
 const SIZE = { width: 96, height: 64 };
@@ -288,4 +288,19 @@ test('a crop from somewhere else ends the drag', () => {
   writeCrop(setRatio(wholeCrop(SIZE), SIZE, '1:1'));
   stage.move([100, 0]);
   assert.deepEqual(box(), [0, 0, 64, 64]);
+});
+
+test('a drag that the browser takes away while a file is decoded ends', async () => {
+  const slow = Promise.withResolvers<void>();
+  stage.down([480, -100]);
+  stage.move([240, -100]);
+  assert.equal(editor.isChanging, true);
+  file.before = slow.promise;
+  const opened = editor.loadFile(new File([], 'other.dng'));
+  await new Promise(setImmediate);
+  stage.cancel([240, -100]);
+  assert.equal(editor.isChanging, false);
+  slow.resolve();
+  file.before = null;
+  await opened;
 });

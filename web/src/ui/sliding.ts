@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 import { type Adjustment, snap } from '../adjustments.ts';
-import { asShotLight, canEdit, editor } from '../app.ts';
+import { asShotLight, canEdit, editor, soak } from '../app.ts';
 import { dragEvents, newDrag } from './drag.ts';
 
 const DIRECTIONS: Record<string, number> = {
@@ -29,9 +29,10 @@ export function slidingEvents(
 ) {
   const { min, max, step } = adjustment;
   const read = () => adjustment.get(editor.state.params, asShotLight(editor.state));
-  const write = (next: number) => {
-    if (!canEdit()) return;
+  const set = (next: number) =>
     editor.setParams(adjustment.set(editor.state.params, next, asShotLight(editor.state)));
+  const write = (next: number) => {
+    if (canEdit()) set(next);
   };
   const commit = () => {
     sliding.pending = null;
@@ -64,7 +65,11 @@ export function slidingEvents(
     },
     onCancel: () => {
       sliding.pending = null;
-      write(sliding.start);
+      // Also while another file is decoded, which waits for the end of the drag.
+      if (editor.state.photo && !soak.store.get().running) set(sliding.start);
+    },
+    onLost: () => {
+      sliding.pending = null;
     },
   });
 

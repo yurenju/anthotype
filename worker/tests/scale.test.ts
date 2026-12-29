@@ -85,6 +85,47 @@ test('a library of 22,000 photos stays small to send and cheap to read', async (
   console.log(`22,000 photos\n${report.join('\n')}`);
 });
 
+test('the list stays cheap to read when every file of every photo was edited', async () => {
+  const meter = createMeter();
+  const device = createDevice(await createLoggedIn({ DB: meter.DB }));
+  const library = createFakeLibrary({ photos: PHOTOS });
+  await fillLibrary(library);
+  // And a second file for each photo, so that there is something to choose from.
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO files (hash, photo_id, name, size, modified_at, kind, displayable, details)
+       SELECT 'other ' || id, id, 'other', 1, 0, 'raw', 0, '{}' FROM photos`,
+    ),
+    env.DB.prepare(
+      `INSERT INTO edits (file, photo_id, revision, write, steps, current, edited_at, pictured,
+         edited_thumbnail, edited_preview, edited_ratio, edited_color)
+       SELECT hash, photo_id, 1, 'w', 2, 1, 1, 's', '11112222', '33334444', 1500, 255 FROM files`,
+    ),
+  ]);
+  const files = await env.DB.prepare('SELECT count(*) AS n FROM files').first<{ n: number }>();
+  const perPhoto = (files?.n ?? 0) / PHOTOS;
+  const report: string[] = [`${perPhoto.toFixed(2)} files for each photo`];
+  const get = async (path: string) => {
+    const start = performance.now();
+    const [text, usage] = await meter.measure(async () => (await device.request(path)).text());
+    const ms = Math.round(performance.now() - start);
+    report.push(`${path.slice(0, 20)}: ${usage.read} rows read, ${ms} ms`);
+    return { ...usage, ...(JSON.parse(text) as FirstBatch) };
+  };
+  const first = await get('/api/photos');
+  expect(first.photos).toHaveLength(500);
+  expect(first.photos.every((row) => row[4] === '11112222')).toBe(true);
+  const second = await get(`/api/photos?before=${first.next}`);
+  expect(second.photos).toHaveLength(2500);
+  console.log(`everything edited\n${report.join('\n')}`);
+  // Of each photo: its row and its place in the index of the list. Of each file:
+  // its edits, their place in the index, and once more to sort them. And then the
+  // one that is shown.
+  const rows = (photos: number) => photos * (3 + 3 * perPhoto) + 200;
+  expect(first.read).toBeLessThan(rows(500));
+  expect(second.read).toBeLessThan(rows(2500));
+});
+
 test('names that repeat all the time do not make an import expensive', async () => {
   const meter = createMeter();
   const device = createDevice(await createLoggedIn({ DB: meter.DB }));

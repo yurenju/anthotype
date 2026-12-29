@@ -48,10 +48,16 @@ export const LAST_CHANGE = '(SELECT last_change FROM library)';
 export const TAKE_CHANGES = `UPDATE library SET last_change = (SELECT max(change) FROM photos)
   WHERE last_change < (SELECT max(change) FROM photos)`;
 
-/** Everything that is needed to know how photos look now. */
-export const PHOTOS_WITH_EDITS = 'photos LEFT JOIN edits ON edits.photo_id = photos.id';
 /** At the opened photo, it is the original again, whatever the last picture was. */
 export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NULL)';
+/**
+ * Everything that is needed to know how photos look now. Of the files with
+ * steps, only the one that the library shows: the last one that looks edited.
+ * When none does, it is the one that was edited last.
+ */
+export const PHOTOS_WITH_EDITS = `photos LEFT JOIN edits ON edits.file =
+  (SELECT file FROM edits WHERE edits.photo_id = photos.id
+   ORDER BY ${IS_EDITED} DESC, edited_at DESC, file LIMIT 1)`;
 
 // SQLite writes the JSON. In the Worker, thousands of rows would take too much
 // of the 10 ms.

@@ -121,9 +121,10 @@ test('the thumbnail is there at once, and the preview takes its place without mo
   const photos = await open(page, 60);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
+  let isFailing = true;
   await page.route('**/preview/*', async (route) => {
     await held;
-    await route.continue();
+    await (isFailing ? route.fulfill({ status: 503, json: {} }) : route.continue());
   });
   // Several shapes, because the thumbnails of each are rounded in another way.
   const shapes = new Map(photos.slice(0, 30).map((photo) => [photo.ratio, photo]));
@@ -154,6 +155,9 @@ test('the thumbnail is there at once, and the preview takes its place without mo
   await expect(statusOf(page)).toHaveText('載入中…');
 
   release();
+  await expect(statusOf(page)).toContainText('現在看到的是縮圖。雲端檔案空間沒有回應');
+  isFailing = false;
+  await button(page, '再試一次').click();
   await hasPreview(page, photo?.id);
   expect(await boxOf(page)).toEqual(before);
   await expect(statusOf(page)).toBeEmpty();
@@ -880,21 +884,4 @@ test('new and deleted photos do not change which one is open', async ({ page }) 
   await expect(one(page)).toBeHidden();
   await expect(tile(page, photos[4]?.id)).toBeFocused();
   expect(page.url()).not.toContain('#');
-});
-
-test('without the preview it says so, and tries again', async ({ page }) => {
-  const photos = await open(page, 20);
-  // Not `unroute`, which leaves requests that are on their way without an answer.
-  let isFailing = true;
-  await page.route('**/preview/*', (route) =>
-    isFailing ? route.fulfill({ status: 503, json: {} }) : route.continue(),
-  );
-  await tile(page, photos[2]?.id).click();
-  const status = statusOf(page);
-  await expect(status).toContainText('現在看到的是縮圖。雲端檔案空間沒有回應');
-  await expect(picture(page).locator('img')).toHaveCount(1);
-  isFailing = false;
-  await button(page, '再試一次').click();
-  await hasPreview(page, photos[2]?.id);
-  await expect(status).toBeEmpty();
 });

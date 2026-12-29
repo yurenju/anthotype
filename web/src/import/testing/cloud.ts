@@ -45,11 +45,9 @@ const bytesOf = async (body: BodyInit | null | undefined) =>
 const isSameSecond = (one: number | null, other: number | null) =>
   one !== null && other !== null && startOfSecond(one) === startOfSecond(other);
 
-/** The steps of one photo. */
+/** The steps of one file. */
 interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more' | 'library'> {
   ids: string[];
-  /** The hash of the one that was edited last. */
-  file: string | null;
   /** Also those that arrived early. */
   contents: Map<string, { id: string }>;
   /** What the library shows of it, or null for the original. */
@@ -63,7 +61,7 @@ type Answer = (init: RequestInit) => Response | Promise<Response>;
 export class FakeCloud {
   readonly files = new Map<string, CloudFile>();
   readonly photos = new Map<string, CloudPhoto>();
-  /** By the photo, like the real one. */
+  /** By the hash of the file, like the real one. */
   readonly edits = new Map<string, CloudEdits>();
   /** The ids of photos in the trash. */
   readonly trashed = new Set<string>();
@@ -109,6 +107,7 @@ export class FakeCloud {
     for (const [hash, file] of this.files) {
       if (file.photoId !== photoId) continue;
       this.files.delete(hash);
+      this.edits.delete(hash);
       this.#erasedFiles.add(hash);
     }
   }
@@ -157,7 +156,6 @@ export class FakeCloud {
     if (kind === 'files' && !id) return this.#add(json<AddFiles>());
     if (kind === 'files' && action === 'edits') {
       if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
-      if (number !== 'pictures' && this.#isApart(id)) return refusal('EDITS_OF_OTHER_FILE', 409);
       if (number === 'steps') return this.#stageSteps(id, json<SendSteps>());
       if (number) return this.#setPicture(id, number, searchParams, body);
       if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
@@ -221,15 +219,17 @@ export class FakeCloud {
     return Response.json({ files: states, photos, trashed, erased } satisfies CheckedFiles);
   }
 
-  /** The steps are for a RAW and this is none, or the other way round. */
-  #isApart(hash: string): boolean {
-    const file = this.files.get(hash);
-    const edited = this.files.get(this.edits.get(file?.photoId ?? '')?.file ?? '');
-    return edited !== undefined && (edited.kind === 'raw') !== (file?.kind === 'raw');
+  /** The hash of the file of a photo that the library shows. Null for the original. */
+  shownFile(photoId: string): string | null {
+    const [last] = [...this.edits]
+      .filter(([hash, { look, current }]) => {
+        return look && current > 0 && this.files.get(hash)?.photoId === photoId;
+      })
+      .toSorted(([, a], [, b]) => b.editedAt - a.editedAt);
+    return last?.[0] ?? null;
   }
   #editsOf(hash: string): CloudEdits {
     const none = {
-      file: null,
       revision: 0,
       write: null,
       current: 0,
@@ -238,13 +238,12 @@ export class FakeCloud {
       pictured: null,
       look: null,
     };
-    const photo = this.files.get(hash)?.photoId ?? '';
-    const edits = this.edits.get(photo) ?? { ...none, contents: new Map() };
-    this.edits.set(photo, edits);
+    const edits = this.edits.get(hash) ?? { ...none, contents: new Map() };
+    this.edits.set(hash, edits);
     return edits;
   }
   #readEdits(hash: string, from: number, known: string[]): Response {
-    const { ids, contents, look: _, file: __, ...edits } = this.#editsOf(hash);
+    const { ids, contents, look: _, ...edits } = this.#editsOf(hash);
     const steps = ids.slice(from, from + BATCH).map((id) => contents.get(id));
     const library = this.libraryId;
     const more = from + BATCH < ids.length;
@@ -266,15 +265,13 @@ export class FakeCloud {
     const all = new Map([...steps.map((step) => [step.id, step] as const), ...contents]);
     const next = [...edits.ids.slice(0, keep), ...ids];
     if (next.some((id) => !all.has(id))) return refusal('EDITS_INCOMPLETE', 409);
-    const photo = this.files.get(hash)?.photoId ?? '';
-    this.edits.set(photo, {
+    this.edits.set(hash, {
       ...edits,
       ...to,
       write,
       revision: revision + 1,
       ids: next,
       contents: all,
-      file: hash,
     });
     return Response.json({ revision: revision + 1, library, pictured });
   }

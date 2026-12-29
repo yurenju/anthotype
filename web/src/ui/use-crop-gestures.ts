@@ -126,7 +126,9 @@ export function followCrop(
   };
   /** Changes the crop and says how it is shown. By default, in the middle. */
   const write = (crop: Crop, next?: Camera) => {
-    if (!canEdit()) return;
+    if (canEdit()) put(crop, next);
+  };
+  const put = (crop: Crop, next?: Camera) => {
     const { photo } = current();
     camera = next ?? fitFrame(boxOf(crop, photo), stageSize(), padding);
     // The listener below must not take this for a change from somewhere else.
@@ -269,7 +271,8 @@ export function followCrop(
     if (event.type === 'pointercancel') {
       drop();
       showToast(null);
-      if (before) write(before);
+      // Also while another file is decoded, which waits for the end of the drag.
+      if (before) put(before);
       return;
     }
     const from = gesture.kind === 'line' && gesture.from;

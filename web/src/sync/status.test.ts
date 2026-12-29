@@ -41,9 +41,9 @@ test('only photos that the cloud takes are still to be sent', () => {
   ]);
   const problems = new Map<string, ErrorCode>([
     ['c', 'FILE_UNKNOWN'],
-    ['d', 'EDITS_OF_OTHER_FILE'],
+    ['d', 'EDITS_TOO_NEW'],
   ]);
-  assert.equal(countUnsynced({ photos, trouble: null, problems }), 1);
+  assert.equal(countUnsynced({ photos, trouble: null, problems }), 2);
 });
 
 test('only originals that are here take space', () => {

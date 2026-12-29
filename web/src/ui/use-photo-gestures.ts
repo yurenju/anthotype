@@ -1,7 +1,10 @@
 import { type RefObject, useEffect } from 'react';
 import { editor } from '../app.ts';
+import { clamp } from '../clamp.ts';
 import { startMixPull } from '../color-mix-editing.ts';
+import { cropOf } from '../crop-editing.ts';
 import { startCurvePull } from '../curve-editing.ts';
+import { type Spot, spotOf, viewOf } from '../mask-drag.ts';
 import {
   isMasking,
   maskCursor,
@@ -60,6 +63,12 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   let { opened, size, fullSize, section } = editor.state;
   /** Also known while the photo is prepared again. */
   let lastSize = size;
+  let last = editor.state;
+  /**
+   * Another file of the photo is on its way. Until it can be drawn, the last one
+   * stays on the canvas. `spot`: where someone was looking, unless they saw all of it.
+   */
+  let kept: { spot: Spot | null; isGone: boolean } | null = null;
   let gesture: Gesture | null = null;
   let lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
   const pointers = new Map<number, Point>();
@@ -237,16 +246,41 @@ export function followPhoto(stage: HTMLElement, photo: HTMLElement, padding: num
   addEventListener('resize', refresh);
   const observer = new ResizeObserver(refresh);
   observer.observe(stage);
+  /** The same place on the file that has just arrived. */
+  const returnTo = (spot: Spot): View => {
+    const { crop, photo } = cropOf(editor.state);
+    const next = viewOf(spot, crop, photo, fittedSize());
+    const scale = clamp(next.scale, 1, maxScale(full()));
+    return zoom(next, scale, { x: 0, y: 0 }, scale);
+  };
   const unsubscribe = editor.store.subscribe(() => {
     const { state } = editor;
+    const before = last;
+    last = state;
+    const isNew = state.opened !== opened;
+    if (isNew && state.keepsPlace && size) {
+      const isZoomed = view.scale > 1;
+      const shown = { view, fitted: fittedSize() };
+      kept = { spot: isZoomed ? spotOf(maskPlacing(before, shown)) : null, isGone: false };
+    } else if (isNew) kept = null;
+    ({ opened } = state);
+    if (kept) {
+      kept.isGone ||= !state.size;
+      if (!kept.isGone || (!state.size && state.busy)) return;
+      const { spot } = kept;
+      kept = null;
+      ({ size, section, fullSize } = state);
+      lastSize = size ?? lastSize;
+      show(spot && size ? returnTo(spot) : FITTED);
+      return;
+    }
     const isMoved = state.section !== section;
     ({ section, fullSize } = state);
-    if (state.size === size && state.opened === opened) {
+    if (state.size === size && !isNew) {
       if (isMoved) place();
       return;
     }
-    const isNew = state.opened !== opened;
-    ({ size, opened } = state);
+    ({ size } = state);
     // A crop with another shape has other places to look at.
     const isReshaped = size && (size.width !== lastSize?.width || size.height !== lastSize.height);
     lastSize = size ?? lastSize;

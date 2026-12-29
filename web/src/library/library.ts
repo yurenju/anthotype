@@ -29,7 +29,7 @@ import { DAYS_IN_TRASH, daysLeft } from '../../../shared/trash.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
 import { clock } from '../page.ts';
 import { Store, useStore } from '../store.ts';
-import { nameOf, type ShownLook } from '../sync/look.ts';
+import { isStored, nameOf, type OwnLook } from '../sync/look.ts';
 import {
   type SavedLibrary,
   type SavedTrash,
@@ -98,7 +98,7 @@ interface State {
   confirmed: boolean;
   local: ReadonlyMap<string, LocalPhoto>;
   /** How photos look that were edited in this tab, until the server shows it too. */
-  looks: ReadonlyMap<string, ShownLook>;
+  looks: ReadonlyMap<string, OwnLook>;
   /** Photos that are not backed up, and this device can do nothing for them. */
   waitingElsewhere: number;
 }
@@ -115,8 +115,8 @@ interface Shown {
   thumbnail: string | null;
   edited: boolean;
 }
-interface OwnLook {
-  look: ShownLook;
+interface Laid {
+  look: OwnLook;
   url: string;
   /** Null while the list does not have the photo. */
   before: Shown | null;
@@ -276,7 +276,7 @@ export class Library {
   readonly #revisions = new Map<string, number>();
   /** Of the local thumbnails. */
   readonly #urls = new Map<string, { blob: Blob; url: string }>();
-  readonly #looks = new Map<string, OwnLook>();
+  readonly #looks = new Map<string, Laid>();
   /** When less days are left of some photo, for the clock of this device. */
   #nextDay = Infinity;
   /** Someone looks at the trash. */
@@ -642,11 +642,12 @@ export class Library {
   /**
    * Someone has just edited the photo here. The library shows it at once, and
    * everyone else when it has arrived in the cloud. Null: what the server says.
+   * Which file of the photo it is of is decided in file-looks.ts.
    */
-  showLook(id: string, look: ShownLook | null): void {
+  showLook(id: string, look: OwnLook | null): void {
     const last = this.#looks.get(id);
     const now = this.#saved && shownIn(id, ...restoreBoth(this.#saved));
-    if (!look || (look.isOriginal && now && !now.edited)) {
+    if (!look || (!isStored(look) && look.isOriginal && now && !now.edited)) {
       this.#dropLook(id);
       this.#merge();
       return;
@@ -654,7 +655,9 @@ export class Library {
     const earlier = new Set(last && [...last.earlier, nameOf(last.look.thumbnail)]);
     const before = last?.before ?? now;
     this.#dropLook(id);
-    const url = URL.createObjectURL(look.thumbnail.blob);
+    const url = isStored(look)
+      ? thumbnailPath(id, look.thumbnail)
+      : URL.createObjectURL(look.thumbnail.blob);
     this.#looks.set(id, { look, url, before, earlier });
     this.#merge();
   }

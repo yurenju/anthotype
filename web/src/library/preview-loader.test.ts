@@ -12,7 +12,7 @@ import { type ImportStatus, imports } from '../import/status.ts';
 import { refusal } from '../import/testing/cloud.ts';
 import { Device, EVENING } from '../import/testing/device.ts';
 import { Store } from '../store.ts';
-import { nameOf, type ShownLook } from '../sync/look.ts';
+import { nameOf, type OwnLook } from '../sync/look.ts';
 import { FakeClock } from '../testing/clock.ts';
 import { PhotoList } from './photo-list.ts';
 import { Previews, SLOW_MS } from './preview-loader.ts';
@@ -31,7 +31,7 @@ function setUp() {
     list: PhotoList.empty.with(ids.map(row)),
     trash: PhotoList.empty,
     local: new Map(),
-    looks: new Map<string, ShownLook>(),
+    looks: new Map<string, OwnLook>(),
   });
   const clock = new FakeClock(0);
   const records: DiagnosticEvent[] = [];
@@ -316,7 +316,7 @@ test('a photo that is still uploading is shown from this device, also when it ar
 test('an edited photo is shown at once, and not loaded again when the cloud has it', async () => {
   await all.look(A);
   const look = { ...lookOf(1), isOriginal: false };
-  const show = (looks: Map<string, ShownLook>, thumbnail: string) => {
+  const show = (looks: Map<string, OwnLook>, thumbnail: string) => {
     const row: PhotoRow = [A, EVENING, 1500, 0, thumbnail, 5];
     const list = (all.library.get().list ?? PhotoList.empty).with([row]);
     all.library.set({ list, looks });
@@ -379,18 +379,6 @@ test('a photo that nobody knows is gone, unless this device cannot say', async (
   assert.equal(all.show(unknown).state, 'gone');
 });
 
-test('the cloud can be asked again about a photo that is known', async () => {
-  const all = setUp();
-  await all.look(A);
-  const asked = () => all.cloud.count(/^GET \/api\/photos/);
-  const before = asked();
-  all.loader.reload(A);
-  assert.equal(all.loader.store.get().opened.get(A)?.state, 'loading');
-  await all.device.settle();
-  assert.equal(asked(), before + 1);
-  assert.equal(all.loader.store.get().opened.get(A)?.state, 'done');
-});
-
 /** The cloud shows it differently from now on, and the list has heard of it. */
 function showInCloud(preview: string, isEdited: boolean) {
   const thumbnail = isEdited ? 'eeeeeeee' : THUMBNAIL;
@@ -400,12 +388,12 @@ function showInCloud(preview: string, isEdited: boolean) {
   else all.edited.delete(A);
   return changeList([A, EVENING, 1500, 0, thumbnail, isEdited ? 5 : 1]);
 }
-function changeList(row: PhotoRow, looks = new Map<string, ShownLook>()): Promise<void> {
+function changeList(row: PhotoRow, looks = new Map<string, OwnLook>()): Promise<void> {
   all.revisions.set(A, (all.revisions.get(A) ?? 0) + 1);
   all.library.set({ list: all.library.get().list.with([row]), looks });
   return all.device.settle();
 }
-function showLook(look: ShownLook): Promise<void> {
+function showLook(look: OwnLook): Promise<void> {
   const row: PhotoRow = [A, EVENING, 1500, 0, nameOf(look.thumbnail), 5];
   return changeList(row, new Map([[A, look]]));
 }
@@ -463,7 +451,7 @@ test('an image that has arrived counts when only something else has changed', as
   const arrive = hold(all.slow, A);
   await all.look(A);
   // Such as the network that was back for a moment.
-  all.loader.reload(A);
+  all.loader.retry();
   all.cloud.isOnline = false;
   await arrive();
   assert.match(all.show(A).src ?? '', /v1$/);
@@ -539,4 +527,19 @@ test('a preview that nobody waits for anymore leaves a record when it was slow',
   const [end] = all.records;
   assert.ok(end?.is === 'end');
   assert.equal(end.result, 'cancelled');
+});
+
+test('after a reset, the preview of the other edited file comes from the cloud', async () => {
+  await showLook({ ...lookOf(1), isOriginal: false });
+  await all.look(A);
+  assert.equal(all.show(A).src, 'blob');
+  const seen = watch();
+  const other = { thumbnail: 'bbbbbbbb', preview: 'v2', ratio: 1.5, color: 0 };
+  // The answer of the cloud is still about the other steps.
+  await showLook(other);
+  assert.match(all.show(A).src ?? '', /v2$/);
+  assert.equal(
+    seen.some((now) => /v1/.test(now)),
+    false,
+  );
 });

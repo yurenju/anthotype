@@ -10,7 +10,7 @@ import type { QueuedFile } from '../import/queue.ts';
 import type { ImportStatus } from '../import/status.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
-import { nameOf } from '../sync/look.ts';
+import { isStored, nameOf } from '../sync/look.ts';
 import type { address } from './address.ts';
 import { mergeFiles, type ShownFile } from './files.ts';
 import type { KnownPhotos } from './known-photos.ts';
@@ -192,12 +192,6 @@ export class Previews {
     }
   };
 
-  /** Someone knows that the cloud has more to say about it than it did. */
-  reload = (id: string): void => {
-    const entry = this.#entries.get(id);
-    if (entry) void this.#load(entry);
-  };
-
   /** The open photo does not share the network with the others. */
   readonly #advance = (): void => {
     for (const id of this.#wanted) {
@@ -258,8 +252,9 @@ export class Previews {
     // Someone has just edited it here, and comes back from that.
     const look = this.#around.library.state.looks.get(id);
     if (look && entry.source !== nameOf(look.preview)) {
-      const { preview, isOriginal } = look;
-      await this.#showBlob(entry, preview.blob, nameOf(preview), signal, isOriginal);
+      const name = nameOf(look.preview);
+      if (isStored(look)) await this.#showStored(entry, name, signal);
+      else await this.#showBlob(entry, look.preview.blob, name, signal, look.isOriginal);
       if (signal.aborted) return 'done';
     }
     // The edits may be gone again, and then only the file has the photo.
@@ -354,6 +349,18 @@ export class Previews {
       const look = this.#lookOf(entry.id);
       Object.assign(entry, { image, source: photo.preview, look });
     }
+  }
+
+  /** Another file of the photo, whose edits are in the cloud already. */
+  async #showStored(entry: Entry, preview: string, signal: AbortSignal): Promise<void> {
+    const look = this.#lookOf(entry.id);
+    this.#dropImage(entry);
+    this.#publish();
+    // The browser may still have it.
+    const image = await this.#around.loadImage(previewPath(entry.id, preview), signal);
+    if (signal.aborted || !image) return;
+    Object.assign(entry, { image, source: preview, look });
+    this.#publish();
   }
 
   async #showBlob(
