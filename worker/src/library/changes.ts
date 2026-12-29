@@ -39,6 +39,13 @@ const BATCH = 2500;
 export const nextChange = (condition: string) =>
   `UPDATE library SET last_change = last_change + 1 WHERE ${condition}`;
 export const LAST_CHANGE = '(SELECT last_change FROM library)';
+/**
+ * For a statement that writes many photos, each with a number of its own:
+ * `change = (LAST_CHANGE) + 1` and so on. Put this right after it, in the same
+ * batch. It writes nothing when no photo has got a number.
+ */
+export const TAKE_CHANGES = `UPDATE library SET last_change = (SELECT max(change) FROM photos)
+  WHERE last_change < (SELECT max(change) FROM photos)`;
 
 /** Everything that is needed to know how photos look now. */
 export const PHOTOS_WITH_EDITS = 'photos LEFT JOIN edits ON edits.photo_id = photos.id';
@@ -47,7 +54,8 @@ export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NU
 
 // SQLite writes the JSON. In the Worker, thousands of rows would take too much
 // of the 10 ms.
-const FLAGS = `(waiting > 0) + 2 * (NOT (displayable OR ${IS_EDITED})) + 4 * ${IS_EDITED}`;
+const FLAGS = `(waiting > 0) + 2 * (NOT (displayable OR ${IS_EDITED})) + 4 * ${IS_EDITED}
+  + 8 * (flag = 1) + 16 * (flag = -1) + 32 * stars`;
 const ROW = `CASE
   WHEN ${IS_EDITED}
     THEN json_array(id, taken_at, edited_ratio, edited_color, edited_thumbnail, ${FLAGS})

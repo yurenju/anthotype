@@ -277,6 +277,17 @@ test('an open photo gets the preview that another device sends', async () => {
   assert.equal(all.show(A).src, `/api/photos/${A}/preview/v2`);
 });
 
+test('what someone says about the open photo loads nothing again', async () => {
+  await all.look(A);
+  all.cloud.isOnline = false;
+  const requests = all.cloud.requests.length;
+  const { list } = all.library.get();
+  all.library.set({ list: list.withFields(new Map([[A, { flag: 1, stars: 4 }]])) });
+  assert.equal(all.show(A).state, 'done');
+  await all.device.settle();
+  assert.deepEqual([all.show(A).state, all.cloud.requests.length], ['done', requests]);
+});
+
 test('a photo that is still uploading is shown from this device, also when it arrives', async () => {
   const { device, library, previews } = all;
   const file = device.add('IMG_1.jpg', 'photo');

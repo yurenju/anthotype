@@ -6,6 +6,7 @@
     'bar' auto
     'view' minmax(0, 1fr)
     'panel' auto
+    'marks' auto
     'actions' auto
     / minmax(0, 1fr);
   background: var(--color-canvas);
@@ -153,8 +154,44 @@
   flex: none;
 }
 
+/* What a finger that goes up or down would choose. Its rows are ROW in library/swipe.ts. */
+.choice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 168px;
+  padding: 6px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-large);
+  background: var(--color-over-photo);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.choice > * {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 56px;
+  padding: 0 16px;
+  border-radius: var(--radius);
+}
+
+.choice > [data-chosen] {
+  background: var(--color-text);
+  color: var(--color-on-primary);
+  font-weight: 600;
+}
+
+.choice small {
+  margin-left: auto;
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
 /* Above what stands at the bottom of the photo: why it is not sharp, and how large it is. */
-.update {
+.hints {
   position: absolute;
   right: 0;
   bottom: 76px;
@@ -164,8 +201,37 @@
   pointer-events: none;
 }
 
-.update > * {
+/* As wide as the photo, because a hint takes its largest width from it. */
+.hints > * {
+  display: grid;
+  justify-items: center;
+  justify-self: stretch;
+}
+
+.hints > :not(:empty) + :not(:empty) {
+  margin-top: 8px;
+}
+
+.hints > * > * {
   pointer-events: auto;
+}
+
+/* However high the state is, the hints are above it. */
+.states[data-stacked] {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 16px;
+}
+
+.states[data-stacked] > * {
+  position: static;
+  transform: none;
+}
+
+.states[data-stacked] > .hints {
+  align-self: stretch;
 }
 
 /* The way of the original to the editor. It hides what is said about the preview. */
@@ -206,7 +272,71 @@
   }
 }
 
-/* -- What can be done with it. Rating and deleting come here later. -- */
+/* -- What someone says about it -- */
+
+.marks {
+  grid-area: marks;
+  display: flex;
+  align-items: center;
+  padding: 4px max(4px, env(safe-area-inset-right)) 4px max(4px, env(safe-area-inset-left));
+  border-top: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
+.marks button {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 5px;
+  color: var(--color-text-muted);
+}
+
+.marks button[aria-pressed='true'] {
+  background: var(--color-selected);
+}
+
+.marks button[aria-pressed='true'],
+.marks button[data-filled] {
+  color: var(--color-text);
+}
+
+.marks button[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.stars {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+}
+
+.marks .stars button {
+  flex: 1;
+  max-width: 56px;
+  padding: 0;
+}
+
+.marks kbd {
+  display: none;
+}
+
+/* On the smallest phones, each star still needs its 44px. */
+@media (min-width: 380px) {
+  .marks {
+    gap: 4px;
+  }
+
+  .marks button {
+    padding: 0 8px;
+  }
+}
+
+/* -- What can be done with it -- */
 
 .actions {
   grid-area: actions;
@@ -386,6 +516,7 @@
     grid-template:
       'bar bar bar' auto
       'view panel actions' minmax(0, 1fr)
+      'marks panel actions' auto
       / minmax(0, 1fr) auto auto;
   }
 
@@ -396,6 +527,36 @@
   .previous,
   .next {
     display: grid;
+  }
+
+  .marks {
+    justify-content: center;
+  }
+
+  .marks button {
+    padding: 0 12px;
+  }
+
+  .marks .stars {
+    flex: none;
+    gap: 4px;
+    align-items: center;
+    margin-left: 24px;
+  }
+
+  .marks .stars button {
+    width: 44px;
+  }
+
+  .marks kbd {
+    display: block;
+    padding: 2px 5px;
+    border: 1px solid var(--color-line);
+    border-radius: 4px;
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--text-small);
+    line-height: 1;
   }
 
   .actions {

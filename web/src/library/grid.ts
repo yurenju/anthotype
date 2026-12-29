@@ -23,6 +23,7 @@ import {
   type ThumbnailSize,
   yearAway,
 } from './layout.ts';
+import { describeMarks } from './marking.ts';
 import type { PhotoList } from './photo-list.ts';
 import styles from './grid.module.css';
 
@@ -60,6 +61,8 @@ interface Tile {
   button: HTMLButtonElement;
   image: HTMLImageElement;
   badge: SVGSVGElement;
+  /** Its flag, the number of its stars, and a star. */
+  marks: HTMLSpanElement;
   file: HTMLSpanElement;
   /** Null when there is no image to show. */
   url: string | null;
@@ -79,12 +82,13 @@ function createIcon(className: string | undefined): SVGSVGElement {
 const setIcon = (icon: SVGSVGElement, name: string) =>
   icon.firstElementChild?.setAttribute('href', `#icon-${name}`);
 
-const describe = ({ takenAt, name, displayable, backedUp }: ListedPhoto, hasFailed: boolean) =>
+const describe = (photo: ListedPhoto, hasFailed: boolean) =>
   [
-    `${describeDay(takenAt)} ${describeTime(takenAt)}`,
-    name,
-    !displayable && '不能顯示',
-    hasFailed ? '沒有傳上去' : !backedUp && '還沒備份',
+    `${describeDay(photo.takenAt)} ${describeTime(photo.takenAt)}`,
+    photo.name,
+    !photo.displayable && '不能顯示',
+    ...describeMarks(photo),
+    hasFailed ? '沒有傳上去' : !photo.backedUp && '還沒備份',
   ]
     .filter(Boolean)
     .join('，');
@@ -438,10 +442,17 @@ export class Grid {
     image.decoding = 'async';
     image.draggable = false;
     const badge = createIcon(styles.badge);
-    button.append(file, image, badge);
+    const marks = document.createElement('span');
+    marks.className = `${styles.marks}`;
+    marks.append(createIcon(undefined), document.createElement('span'), createIcon(undefined));
+    setIcon(marks.lastElementChild as SVGSVGElement, 'star');
+    const badges = document.createElement('span');
+    badges.className = `${styles.badges}`;
+    badges.append(marks, badge);
+    button.append(file, image, badges);
     const tile: Tile = {
       ...{ id: '', row: 0, url: null, state: 'waiting', failures: 0 },
-      ...{ button, image, badge, file },
+      ...{ button, image, badge, marks, file },
     };
     image.addEventListener('load', () => {
       if (tile.state !== 'loading') return;
@@ -462,7 +473,7 @@ export class Grid {
   /** Everything but the image, which waits for `#load`. */
   #fill(tile: Tile, list: PhotoList, index: number, row: number): void {
     const photo = list.at(index);
-    const { button, image, badge, file } = tile;
+    const { button, image, badge, marks, file } = tile;
     const hasFailed = this.#options.hasFailed(photo.id);
     const url = this.#options.thumbnailOf(photo);
     if (tile.id !== photo.id) button.dataset.photo = photo.id;
@@ -484,8 +495,17 @@ export class Grid {
     }
     badge.toggleAttribute('hidden', photo.backedUp && !hasFailed);
     if (!photo.backedUp || hasFailed) setIcon(badge, hasFailed ? 'cloud-alert' : 'cloud-upload');
+    const { flag, stars } = photo;
+    const [flagIcon, amount, star] = marks.children as unknown as [SVGSVGElement, Element, Element];
+    marks.hidden = !flag && !stars;
+    flagIcon.toggleAttribute('hidden', !flag);
+    if (flag) setIcon(flagIcon, flag > 0 ? 'flag' : 'flag-off');
+    for (const part of [amount, star]) part.toggleAttribute('hidden', !stars);
+    amount.textContent = stars ? `${stars}` : '';
+    button.toggleAttribute('data-rejected', flag < 0);
+    // A dark photo on its own color would hardly look darker.
     button.style.backgroundColor =
-      photo.color === null ? '' : `#${photo.color.toString(16).padStart(6, '0')}`;
+      photo.color === null || flag < 0 ? '' : `#${photo.color.toString(16).padStart(6, '0')}`;
     button.setAttribute('aria-label', describe(photo, hasFailed));
   }
 

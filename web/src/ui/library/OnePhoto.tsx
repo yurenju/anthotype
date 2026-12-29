@@ -20,6 +20,8 @@ import { tryDownload } from '../../library/download.ts';
 import { describeEditing, describeObstacle, useEditing } from '../../library/edit-status.ts';
 import type { ShownFile } from '../../library/files.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { marksForKey } from '../../library/marking.ts';
+import { isTyping, marking, marksOf } from '../../library/marks.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
@@ -29,6 +31,8 @@ import { Later } from '../Later.tsx';
 import { ProgressBar } from '../ProgressBar.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { cancelEditing, EditPart, retryEditing, startEditing } from './edit-part.ts';
+import { MarkBar } from './MarkBar.tsx';
+import { MarkHint } from './MarkHint.tsx';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
 import { PhotoStage, Slide, type StagePhoto } from './PhotoStage.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
@@ -62,6 +66,13 @@ function switchBy(direction: -1 | 1): void {
   const index = list?.indexOf(address.get().photo ?? '') ?? -1;
   if (!list || index < 0 || index + direction < 0 || index + direction >= list.length) return;
   switchPhoto(list.id(index + direction));
+}
+
+function markWith(key: string): void {
+  const { photo } = address.get();
+  const now = photo && marksOf(library.state.list, photo);
+  const marks = now && marksForKey(key, now);
+  if (marks) marking.mark(photo, marks);
 }
 
 /** One photo over the grid, which stays as it is. */
@@ -119,6 +130,7 @@ export function OnePhoto({ id }: { id: string }) {
       if (event.key === 'Escape') closeNext();
       else if (event.key === 'ArrowLeft') switchBy(-1);
       else if (event.key === 'ArrowRight') switchBy(1);
+      else if (!event.repeat && !isTyping(event)) markWith(event.key);
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
@@ -200,16 +212,17 @@ export function OnePhoto({ id }: { id: string }) {
       </button>
     </div>
   );
+  const marks = marksOf(list, id);
+  const hasState = isOnItsWay && !isEditing;
   const editState = (
-    <>
+    <div className={styles.states} data-stacked={hasState || undefined}>
       <EditState id={id} />
-      {/* What was asked for comes first, and it is in the same place. */}
-      {!(isOnItsWay && !isEditing) && (
-        <div className={styles.states}>
-          <UpdateHint className={styles.update} />
-        </div>
-      )}
-    </>
+      <div className={styles.hints}>
+        {!isEditing && <MarkHint />}
+        {/* What was asked for comes first. */}
+        {!hasState && <UpdateHint />}
+      </div>
+    </div>
   );
   if (isEditing) {
     return (
@@ -260,13 +273,16 @@ export function OnePhoto({ id }: { id: string }) {
         previous={withoutBroken(slides.previous)}
         next={withoutBroken(slides.next)}
         opened={allOpened}
+        flag={marks && marks.flag}
         onSwitch={switchBy}
+        onFlag={(flag) => marking.mark(id, { flag })}
         onBroken={onBroken}
       />
       {!isOnItsWay && (
         <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
       )}
       {editState}
+      <MarkBar marks={marks} onMark={(marks) => marking.mark(id, marks)} />
       {actionButtons}
       {panel === 'info' && <InfoPanel takenAt={takenAt} opened={opened} />}
       {panel === 'original' && (
@@ -315,7 +331,7 @@ function EditState({ id }: { id: string }) {
   const error = isShown && status.step === 'idle' ? status.error : null;
   const isDownloading = status.step === 'downloading';
   return (
-    <div className={styles.states}>
+    <>
       {text && (
         <div key={status.step} className={`${styles.state} ${styles.wait}`} data-step={status.step}>
           <p role={isDownloading ? undefined : 'status'}>{text}</p>
@@ -334,7 +350,7 @@ function EditState({ id }: { id: string }) {
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

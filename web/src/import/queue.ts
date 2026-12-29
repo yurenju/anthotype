@@ -101,6 +101,11 @@ class Queue {
     });
   }
 
+  /** Whether it is known what waits on this device. */
+  get isRead(): boolean {
+    return this.#early === null;
+  }
+
   /** Call it once, before anything else. */
   async tryRead(): Promise<Result<null>> {
     type Read = [files: QueuedFile[], images: (QueuedImages & { id: string })[]];

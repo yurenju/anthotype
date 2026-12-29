@@ -28,6 +28,11 @@ export const PART_SIZE = 8 * 1024 * 1024;
 export const MAX_FILE_SIZE = 4 * 1024 ** 3;
 export const MAX_FILES_PER_CHECK = 1000;
 export const MAX_FILES_PER_REQUEST = 100;
+/**
+ * D1 takes 2 MB for one parameter and the free plan of Cloudflare gives a
+ * request 10 ms, so this leaves room for more fields.
+ */
+export const MAX_PHOTOS_PER_UPDATE = 1000;
 export const MAX_THUMBNAIL_SIZE = 512 * 1024;
 export const MAX_PREVIEW_SIZE = 16 * 1024 * 1024;
 
@@ -188,7 +193,11 @@ export type PhotoRow = [
   ratio: number | null,
   color: number | null,
   thumbnail: string | null,
-  /** The sum of 1: some originals are not backed up yet, 2: this app cannot draw it, 4: edited. */
+  /**
+   * The sum of 1: some originals are not backed up yet, 2: this app cannot draw
+   * it, 4: edited, 8: kept, 16: rejected, and 32 for each star. A page that is
+   * older than a number here has to ignore it.
+   */
   flags: number,
   /** Only without a thumbnail. */
   name?: string,
@@ -211,6 +220,8 @@ export interface ListedPhoto {
   displayable: boolean;
   /** Whether the thumbnail shows the edits. */
   edited: boolean;
+  flag: Flag;
+  stars: Stars;
   name: string | null;
 }
 
@@ -251,6 +262,40 @@ export interface Changes {
   more: boolean;
 }
 
+// -- What someone says about photos --
+
+/** 1: keep it, -1: rejected, which does not delete it, 0: nobody has said anything. */
+export type Flag = 1 | 0 | -1;
+/** How good it is. 0: nobody has said anything. */
+export type Stars = 0 | 1 | 2 | 3 | 4 | 5;
+
+export const isFlag = (value: unknown): value is Flag => value === 1 || value === 0 || value === -1;
+export const isStars = (value: unknown): value is Stars =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 5;
+
+/** What a device may change. Each field on its own: the last one that arrives counts. */
+export interface PhotoFields {
+  flag: Flag;
+  stars: Stars;
+}
+/** Only the fields that change, with what they are going to be. */
+export type PhotoUpdate = { id: string } & Partial<PhotoFields>;
+
+/**
+ * `PATCH /api/photos`: up to MAX_PHOTOS_PER_UPDATE photos, each of them once.
+ * All or none. Sending it again does no harm.
+ */
+export interface UpdatePhotos {
+  photos: PhotoUpdate[];
+}
+export interface UpdatedPhotos {
+  library: string;
+  /** Whoever has the changes up to here has seen all of these. */
+  change: number;
+  /** The library does not have these, or not anymore. */
+  unknown: string[];
+}
+
 // -- One photo --
 
 export interface PhotoFile {
@@ -281,6 +326,8 @@ export interface Photo {
   thumbnail: string | null;
   /** For `previewPath`. */
   preview: string | null;
+  flag: Flag;
+  stars: Stars;
   files: PhotoFile[];
   /** Null when nobody has edited it. */
   edits: PhotoEdits | null;

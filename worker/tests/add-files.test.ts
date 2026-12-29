@@ -184,6 +184,8 @@ test('names, times and camera data come back as they were', async () => {
     ratio: 1.5,
     thumbnail: null,
     preview: null,
+    flag: 0,
+    stars: 0,
     edits: null,
     files: [
       {

@@ -12,17 +12,19 @@ import {
   type FirstBatch,
   type ListedPhoto,
   type PhotoBatch,
+  type PhotoFields,
   type PhotoRow,
   thumbnailPath,
 } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
+import { clock } from '../page.ts';
 import { Store, useStore } from '../store.ts';
 import { nameOf, type ShownLook } from '../sync/look.ts';
 import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
 import { type Months, monthsMissing } from './layout.ts';
 import { isListKept, LIST_KEPT, setListKept } from './list-kept.ts';
-import { PhotoList, type SavedList } from './photo-list.ts';
+import { PhotoList, rowFlagsOf, type SavedList } from './photo-list.ts';
 
 /**
  * A photo whose files are still on this device. Use the id that the server has
@@ -39,6 +41,22 @@ export interface LocalPhoto {
   thumbnail: Blob | null;
   state: 'waiting' | 'failed';
 }
+
+/** How much of what the server has said a list contains. */
+export interface Position {
+  library: string;
+  change: number;
+  /**
+   * On the clock of this device: when the list was begun, or when the server
+   * has said this. The only order between databases, when one was put back.
+   */
+  time: number;
+}
+/**
+ * What this device has changed and a list at this position does not have yet,
+ * by the id. Null: the list does not say what it has.
+ */
+export type OwnValues = (at: Position | null) => ReadonlyMap<string, Partial<PhotoFields>>;
 
 interface State {
   /** Null until there is something to show. */
@@ -93,6 +111,7 @@ export interface LibrarySurroundings {
   onReturn(work: () => void): void;
   /** The network is back. */
   onOnline(work: () => void): void;
+  now(): number;
 }
 
 const browser: LibrarySurroundings = {
@@ -115,16 +134,22 @@ const browser: LibrarySurroundings = {
     });
   },
   onOnline: (work) => addEventListener('online', work),
+  now: () => clock.now(),
 };
 
-const copyOf = (first: FirstBatch): SavedLibrary => ({
+const copyOf = (first: FirstBatch, now: number): SavedLibrary => ({
   copy: crypto.randomUUID(),
+  since: now,
   library: first.library,
   change: first.change,
   next: first.next,
   months: first.months,
   list: PhotoList.empty.with(first.photos).save(),
 });
+
+const positionOf = ({ library, change, since, list }: SavedLibrary): Position | null =>
+  // An older page has left out some of what it was told.
+  PhotoList.hasAllFields(list) ? { library, change, time: since } : null;
 
 function shownIn(saved: SavedList, id: string): Shown | null {
   const list = PhotoList.restore(saved);
@@ -148,6 +173,8 @@ export class Library {
   readonly #around: LibrarySurroundings;
   /** What the server has, without the photos that only this device knows. */
   #saved: SavedLibrary | null = null;
+  #savedAt: Position | null = null;
+  #ownValues: OwnValues = () => new Map();
   #refreshing: Promise<void> | null = null;
   /** Changes with every logout, so that what is still running then stops. */
   #visit = 0;
@@ -173,8 +200,17 @@ export class Library {
     return this.#refreshing !== null;
   }
 
-  /** Call it once. */
-  async start(): Promise<void> {
+  /** Of the list on the screen. Null when there is none, or when it is from an older page. */
+  get shownAt(): Position | null {
+    return this.#saved && positionOf(this.#saved);
+  }
+  /** The same for the list that this device keeps, which the next visit begins with. */
+  get savedAt(): Position | null {
+    return this.#savedAt;
+  }
+
+  /** Call it once. Waits for `ready` before it shows something. */
+  async start(ready?: Promise<unknown>): Promise<void> {
     this.#around.onReturn(() => this.#returned());
     // A request that still runs may be one that the old network has lost.
     this.#around.onOnline(() => void this.refreshAgain());
@@ -182,9 +218,10 @@ export class Library {
       if (cloud.get().state === 'logged-in' && !this.state.list) void this.refresh();
     });
 
-    const saved = await this.#around.tryRead();
+    const [saved] = await Promise.all([this.#around.tryRead(), ready]);
     if (saved.ok && saved.value && this.#around.isKept()) {
       this.#isKept = true;
+      this.#savedAt = positionOf(saved.value);
       this.#show(saved.value);
     }
     await this.refresh();
@@ -229,7 +266,9 @@ export class Library {
 
   async #update(): Promise<void> {
     const visit = this.#visit;
-    let result = await (this.#saved ? this.#tryCatchUp(visit) : this.#tryStartOver(visit));
+    // The changes would only say something about photos that have changed since.
+    const isUsable = this.#saved !== null && PhotoList.hasAllFields(this.#saved.list);
+    let result = await (isUsable ? this.#tryCatchUp(visit) : this.#tryStartOver(visit));
     if (!result.ok && result.error.code === 'LIST_OUTDATED' && visit === this.#visit) {
       // What is on the screen stays until the new list is there.
       result = await this.#tryStartOver(visit);
@@ -242,7 +281,7 @@ export class Library {
     const first = await tryApi<FirstBatch>('/api/photos');
     if (!first.ok) return first;
     if (visit !== this.#visit) return ok(null);
-    this.#show(copyOf(first.value));
+    this.#show(copyOf(first.value, this.#around.now()));
     await this.#save(true);
     return this.#tryCatchUp(visit);
   }
@@ -289,15 +328,18 @@ export class Library {
 
   async #save(isNew: boolean): Promise<void> {
     const visit = this.#visit;
-    if (!this.#saved) return;
-    const result = await this.#around.trySave(this.#saved, isNew);
+    const saved = this.#saved;
+    if (!saved) return;
+    const result = await this.#around.trySave(saved, isNew);
     if (visit !== this.#visit) {
       // The logout came while it was being written.
       if (isNew) void this.#around.tryRemove().then(() => {});
       return;
     }
     if (!result.ok) return console.warn(result.error);
+    // Another tab was faster, and looks after it.
     if (!result.value) return;
+    this.#savedAt = positionOf(saved);
     this.#around.setKept(true);
     this.#isKept = true;
   }
@@ -323,12 +365,22 @@ export class Library {
     // The server may know the photo, but not yet the file that waits here.
     const all = theirs.withWaiting(both).with(mine.map(toRow));
     this.store.set({
-      list: all.with(this.#rowsWithLooks(all)),
+      list: all.with(this.#rowsWithLooks(all)).withFields(this.#ownValues(positionOf(this.#saved))),
       looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
       local,
       waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
     });
+  }
+
+  /** Asks again whenever the list is new. */
+  layOver(values: OwnValues): void {
+    this.#ownValues = values;
+    this.showOwnValues();
+  }
+  /** They have changed. */
+  showOwnValues(): void {
+    if (this.#saved) this.#merge();
   }
 
   /** All photos that are still on their way to the cloud. Replaces the last ones. */
@@ -387,9 +439,9 @@ export class Library {
     return [...this.#looks].flatMap(([id, { look }]): PhotoRow[] => {
       const index = list.indexOf(id);
       if (index < 0) return [];
-      const { takenAt, backedUp } = list.at(index);
+      const { takenAt, backedUp, ...marks } = list.at(index);
       const { thumbnail, ratio, color } = look;
-      const flags = (backedUp ? 0 : 1) + 4;
+      const flags = (backedUp ? 0 : 1) + 4 + rowFlagsOf(marks);
       return [[id, takenAt, Math.round(ratio * 1000), color, nameOf(thumbnail), flags]];
     });
   }
@@ -437,6 +489,7 @@ export class Library {
   #forget(): void {
     this.#visit++;
     this.#saved = null;
+    this.#savedAt = null;
     this.#isKept = false;
     this.#refreshing = null;
     for (const { url } of this.#urls.values()) URL.revokeObjectURL(url);

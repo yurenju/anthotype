@@ -8,6 +8,8 @@ import type { SavedList } from './photo-list.ts';
 export interface SavedLibrary {
   /** Random. Whoever finds another one here must not write, see `trySaveLibrary`. */
   copy: string;
+  /** When this device has begun with it, see `Position`. */
+  since: number;
   /** The rest is what the server has said, see shared/library.ts. */
   library: string;
   change: number;

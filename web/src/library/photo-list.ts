@@ -1,10 +1,13 @@
 // The list of all photos, small enough to keep and to save as a whole: about
-// 38 bytes for each photo, instead of some hundred for an object.
+// 39 bytes for each photo, instead of some hundred for an object.
 import {
   type DeletedRow,
+  type Flag,
   isDeleted,
   type ListedPhoto,
+  type PhotoFields,
   type PhotoRow,
+  type Stars,
 } from '../../../shared/library.ts';
 
 const WAITING = 1;
@@ -14,6 +17,20 @@ const HAS_COLOR = 8;
 const EDITED = 16;
 /** In a row that the server sends. */
 const EDITED_ROW = 4;
+/** What someone has said about the photo follows after these bits. */
+const MARKS_FROM = 3;
+
+// In one byte, the same way as in a row.
+const KEPT = 1;
+const REJECTED = 2;
+const STARS_FROM = 2;
+const ALL_MARKS = 0b11111;
+const flagIn = (marks: number): Flag => (marks & KEPT ? 1 : marks & REJECTED ? -1 : 0);
+const starsIn = (marks: number) => (marks >> STARS_FROM) as Stars;
+const pack = (flag: Flag, stars: Stars): number =>
+  (flag === 1 ? KEPT : flag === -1 ? REJECTED : 0) | (stars << STARS_FROM);
+/** For a row that this device makes up. */
+export const rowFlagsOf = ({ flag, stars }: PhotoFields): number => pack(flag, stars) << MARKS_FROM;
 
 /** One array for each field. It can go into IndexedDB as it is. */
 interface Columns {
@@ -26,10 +43,12 @@ interface Columns {
   /** The name of the image is a number with eight hex digits. */
   thumbnails: Uint32Array<ArrayBuffer>;
   flags: Uint8Array<ArrayBuffer>;
+  marks: Uint8Array<ArrayBuffer>;
   /** By id. Only photos without a thumbnail have one. */
   names: Map<string, string>;
 }
-export type SavedList = Columns;
+/** An older page knows nothing of the marks, and leaves them out when it saves. */
+export type SavedList = Omit<Columns, 'marks'> & Partial<Pick<Columns, 'marks'>>;
 
 const createColumns = (length: number, names = new Map<string, string>()): Columns => ({
   ids: new Uint32Array(length * 4),
@@ -38,6 +57,7 @@ const createColumns = (length: number, names = new Map<string, string>()): Colum
   colors: new Uint32Array(length),
   thumbnails: new Uint32Array(length),
   flags: new Uint8Array(length),
+  marks: new Uint8Array(length),
   names,
 });
 
@@ -49,6 +69,23 @@ function readId(id: string): [number, number, number, number] | null {
   const part = (start: number) => Number.parseInt(digits.slice(start, start + 8), 16);
   return [part(0), part(8), part(16), part(24)];
 }
+/** For looking up many photos in one pass. */
+const lookUpIn = <T>(entries: Iterable<readonly [string, T]>) => {
+  const all: { id: [number, number, number, number]; value: T }[] = [];
+  for (const [text, value] of entries) {
+    const id = readId(text);
+    if (id) all.push({ id, value });
+  }
+  const groups = Map.groupBy(all, ({ id }) => id[0]);
+  /** For the photo at this index of a list. */
+  return (ids: Uint32Array, index: number): T | undefined => {
+    const at = index * 4;
+    return groups
+      .get(ids[at] ?? 0)
+      ?.find(({ id: [, b, c, d] }) => ids[at + 1] === b && ids[at + 2] === c && ids[at + 3] === d)
+      ?.value;
+  };
+};
 const hex = (value: number | undefined) => (value ?? 0).toString(16).padStart(8, '0');
 
 type Row = { row: PhotoRow; id: [number, number, number, number] };
@@ -71,7 +108,10 @@ export class PhotoList {
   }
 
   save = (): SavedList => this.#columns;
-  static restore = (saved: SavedList): PhotoList => new PhotoList(saved);
+  static restore = (saved: SavedList): PhotoList =>
+    new PhotoList({ ...saved, marks: saved.marks ?? new Uint8Array(saved.flags.length) });
+  /** Otherwise it is from an older page, and has to come from the server again. */
+  static hasAllFields = (saved: SavedList): boolean => saved.marks !== undefined;
 
   id(index: number): string {
     const { ids } = this.#columns;
@@ -85,7 +125,7 @@ export class PhotoList {
   }
 
   at(index: number): ListedPhoto {
-    const { takenAt, ratios, colors, thumbnails, flags, names } = this.#columns;
+    const { takenAt, ratios, colors, thumbnails, flags, marks, names } = this.#columns;
     const id = this.id(index);
     const flag = flags[index] ?? 0;
     return {
@@ -97,6 +137,8 @@ export class PhotoList {
       backedUp: !(flag & WAITING),
       displayable: !(flag & UNDISPLAYABLE),
       edited: Boolean(flag & EDITED),
+      flag: flagIn(marks[index] ?? 0),
+      stars: starsIn(marks[index] ?? 0),
       name: names.get(id) ?? null,
     };
   }
@@ -114,6 +156,22 @@ export class PhotoList {
     const flags = this.#columns.flags.slice();
     for (const index of indexes) flags[index] = (flags[index] ?? 0) | WAITING;
     return new PhotoList({ ...this.#columns, flags });
+  }
+
+  /** The same list, in which these photos have other values. Those it lacks are left out. */
+  withFields(values: ReadonlyMap<string, Partial<PhotoFields>>): PhotoList {
+    if (values.size === 0) return this;
+    const { ids } = this.#columns;
+    const marks = this.#columns.marks.slice();
+    const find = lookUpIn(values);
+    for (let index = 0; index < this.length; index++) {
+      const own = find(ids, index);
+      if (!own) continue;
+      const now = marks[index] ?? 0;
+      const { flag = flagIn(now), stars = starsIn(now) } = own;
+      marks[index] = pack(flag, stars);
+    }
+    return new PhotoList({ ...this.#columns, marks });
   }
 
   /** -1 when there is no such photo. */
@@ -150,14 +208,10 @@ export class PhotoList {
     // Later rows are newer.
     const latest = new Map(rows.map((row) => [row[0], row]));
     const added: Row[] = [];
-    const changed = new Map<number, [number, number, number, number][]>();
     for (const row of latest.values()) {
       const id = readId(row[0]);
       if (!id) continue;
       names.delete(row[0]);
-      const alike = changed.get(id[0]);
-      if (alike) alike.push(id);
-      else changed.set(id[0], [id]);
       if (isDeleted(row)) continue;
       added.push({ row, id });
       if (row[6] !== undefined) names.set(row[0], row[6]);
@@ -166,15 +220,7 @@ export class PhotoList {
 
     const old = this.#columns;
     const next = createColumns(this.length + added.length, names);
-    const isChanged = (index: number): boolean => {
-      const at = index * 4;
-      const alike = changed.get(old.ids[at] ?? 0);
-      return (
-        alike?.some(
-          ([, b, c, d]) => old.ids[at + 1] === b && old.ids[at + 2] === c && old.ids[at + 3] === d,
-        ) ?? false
-      );
-    };
+    const findChanged = lookUpIn(latest);
     const isNewer = ({ row, id }: Row, index: number): boolean => {
       const time = old.takenAt[index] ?? 0;
       if (row[1] !== time) return row[1] > time;
@@ -199,6 +245,7 @@ export class PhotoList {
         (flags & EDITED_ROW ? EDITED : 0) |
         (thumbnail ? HAS_THUMBNAIL : 0) |
         (color === null ? 0 : HAS_COLOR);
+      next.marks[to] = (flags >> MARKS_FROM) & ALL_MARKS;
       to++;
     };
     const keep = () => {
@@ -210,11 +257,12 @@ export class PhotoList {
       next.colors[to] = old.colors[from] ?? 0;
       next.thumbnails[to] = old.thumbnails[from] ?? 0;
       next.flags[to] = old.flags[from] ?? 0;
+      next.marks[to] = old.marks[from] ?? 0;
       to++;
     };
     let position = 0;
     for (; from < this.length; from++) {
-      if (isChanged(from)) continue;
+      if (findChanged(old.ids, from)) continue;
       for (; position < added.length; position++) {
         const row = added[position] as Row;
         if (!isNewer(row, from)) break;
@@ -231,6 +279,7 @@ export class PhotoList {
       colors: next.colors.slice(0, to),
       thumbnails: next.thumbnails.slice(0, to),
       flags: next.flags.slice(0, to),
+      marks: next.marks.slice(0, to),
       names,
     });
   }

@@ -26,6 +26,7 @@ class FakeLock {
       });
     tab.lead = createLead(
       { request },
+      'work',
       () => (tab.isLeader = true),
       () => (tab.isLeader = false),
     );

@@ -9,6 +9,7 @@ import { known } from '../../library/known.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
+import { outbox } from '../../outbox/this-page.ts';
 import { syncing } from '../../sync/status.ts';
 import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
@@ -116,7 +117,11 @@ function LogOut() {
       await recorder.look();
     };
     const around = { kept, problems, tryLogOut, clear };
-    const left = await tryLeave(around, unsent, staying !== null);
+    const left = await tryLeave(
+      around,
+      { unsent, unsentMarks: outbox.countUnsent() },
+      staying !== null,
+    );
     setRunning(false);
     if (left.ok) setStaying(left.value);
     else setError(left.error);
@@ -140,7 +145,8 @@ function LogOut() {
   );
 }
 
-function describeStaying({ unsent, unsynced, apart, notStored, isUnsure }: Staying): string[] {
+function describeStaying(staying: Staying): string[] {
+  const { unsent, unsentMarks, unsynced, apart, notStored, isUnsure } = staying;
   const texts = [];
   if (unsent > 0) {
     texts.push(`還有 ${unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。`);
@@ -148,6 +154,11 @@ function describeStaying({ unsent, unsynced, apart, notStored, isUnsure }: Stayi
   if (unsynced > 0) {
     texts.push(
       `還有 ${unsynced} 張照片的修改沒有同步。登出後它們會留在這台裝置，再登入才會接著送。`,
+    );
+  }
+  if (unsentMarks > 0) {
+    texts.push(
+      `還有 ${unsentMarks} 張照片的標記沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
     );
   }
   if (apart > 0) {

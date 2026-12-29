@@ -19,8 +19,10 @@ const idsOf = (list: PhotoList) => Array.from({ length: list.length }, (_, i) =>
 
 test('keeps everything the server has sent about a photo', () => {
   const list = PhotoList.empty.with([
-    row('1', NOON, 4),
-    [id('2'), NOON - 1, null, null, null, 3, 'IMG_0001.HEIC'],
+    // Edited, kept and three stars.
+    row('1', NOON, 4 + 8 + 3 * 32),
+    // Waiting, nothing to look at, and rejected.
+    [id('2'), NOON - 1, null, null, null, 3 + 16, 'IMG_0001.HEIC'],
   ]);
   assert.deepEqual(list.at(0), {
     id: id('1'),
@@ -31,6 +33,8 @@ test('keeps everything the server has sent about a photo', () => {
     backedUp: true,
     displayable: true,
     edited: true,
+    flag: 1,
+    stars: 3,
     name: null,
   });
   assert.deepEqual(list.at(1), {
@@ -42,6 +46,8 @@ test('keeps everything the server has sent about a photo', () => {
     backedUp: false,
     displayable: false,
     edited: false,
+    flag: -1,
+    stars: 0,
     name: 'IMG_0001.HEIC',
   });
 });
@@ -106,6 +112,55 @@ test('knows which photos are not backed up', () => {
   const marked = list.withWaiting([1]);
   assert.equal(marked.at(1).backedUp, false);
   assert.equal(list.at(1).backedUp, true);
+});
+
+test('marks lie over what the server has sent, one field at a time', () => {
+  const list = PhotoList.empty.with([
+    row('1', 30, 8 + 2 * 32),
+    row('2', 20, 16),
+    row('3', 10, 5 * 32),
+  ]);
+  const marked = list.withFields(
+    new Map([
+      [id('1'), { stars: 5 }],
+      [id('3'), { flag: -1, stars: 0 }],
+      // Not in the list, and not even an id.
+      [id('9'), { stars: 1 }],
+      ['nonsense', { stars: 1 }],
+    ]),
+  );
+  const marksOf = (of: PhotoList) => [0, 1, 2].map((i) => [of.at(i).flag, of.at(i).stars]);
+  assert.deepEqual(marksOf(marked), [
+    [1, 5],
+    [-1, 0],
+    [-1, 0],
+  ]);
+  assert.deepEqual(marksOf(list), [
+    [1, 2],
+    [-1, 0],
+    [0, 5],
+  ]);
+  // The other photos keep theirs when something new arrives.
+  assert.deepEqual(marksOf(marked.with([row('2', 20, 8)])), [
+    [1, 5],
+    [1, 0],
+    [-1, 0],
+  ]);
+});
+
+test('ignores what a newer server says in addition', () => {
+  const list = PhotoList.empty.with([row('1', 30, 8 + 4 * 32 + 256 + 512)]);
+  const { flag, stars, backedUp, edited } = list.at(0);
+  assert.deepEqual([flag, stars, backedUp, edited], [1, 4, true, false]);
+});
+
+test('a list from before the marks can be shown, and says that it lacks them', () => {
+  const saved = PhotoList.empty.with([row('1', 30, 8)]).save();
+  assert.equal(PhotoList.hasAllFields(saved), true);
+  const { marks: _, ...old } = saved;
+  assert.equal(PhotoList.hasAllFields(old), false);
+  const { flag, stars, takenAt } = PhotoList.restore(old).at(0);
+  assert.deepEqual([flag, stars, takenAt], [0, 0, 30]);
 });
 
 test('finds the place of a time', () => {

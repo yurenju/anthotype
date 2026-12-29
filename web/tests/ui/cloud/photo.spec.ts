@@ -39,6 +39,29 @@ const waitForPreviews = (page: Page, amount: number) =>
     amount,
   );
 
+const markButton = (page: Page, name: string) =>
+  one(page).getByRole('group', { name: '標記' }).getByRole('button', { name, exact: true });
+/** Pressed ones. */
+const marksOf = (page: Page) =>
+  one(page).getByRole('group', { name: '標記' }).getByRole('button', { pressed: true });
+
+/** How many photos have marks that are only on this device. */
+const storedMarks = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open('anthotype-outbox');
+        open.onerror = () => reject(open.error ?? new Error('no database'));
+        open.onsuccess = () => {
+          const count = open.result.transaction('photos').objectStore('photos').count();
+          count.onsuccess = () => {
+            open.result.close();
+            resolve(count.result);
+          };
+        };
+      }),
+  );
+
 const nextFrame = (page: Page) =>
   page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
 
@@ -68,10 +91,12 @@ class Fingers {
   static async of(page: Page) {
     return new Fingers(await page.context().newCDPSession(page));
   }
-  async #send(type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[]) {
+  async #send(type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', points: Point[]) {
     const touchPoints = points.map((point, id) => ({ ...point, id }));
     await this.#session.send('Input.dispatchTouchEvent', { type, touchPoints });
   }
+  /** The browser or the system has taken over. */
+  cancel = () => this.#send('touchCancel', []);
   down = (...points: Point[]) => this.#send('touchStart', points);
   move = (...points: Point[]) => this.#send('touchMove', points);
   up = () => this.#send('touchEnd', []);
@@ -153,48 +178,78 @@ test('the thumbnail is there at once, and the preview takes its place without mo
   expect(files.filter((url) => /wasm|decoder|engine/.test(url))).toEqual([]);
 });
 
-test('a finger pulls the next photo onto the screen', { tag: '@phone' }, async ({ page }) => {
-  const photos = await open(page, 40);
-  await tile(page, photos[1]?.id).click();
-  await waitForPreviews(page, 3);
-  // The buttons are only for a mouse.
-  await expect(button(page, '下一張')).toBeHidden();
-  const fingers = await Fingers.of(page);
-  const start = { x: 300, y: 400 };
-  await fingers.drag(start, -180);
-  await nextFrame(page);
-  // Both are visible, side by side, and still the same one is open.
-  const [left, right] = await Promise.all([
-    boxOf(page),
-    page.locator('[data-box]:not([data-current] *)').last().boundingBox(),
-  ]);
-  expect(left.x).toBeLessThan(-100);
-  expect(right?.x).toBeGreaterThan(left.x + 390);
-  expect(right?.x).toBeLessThan(390);
-  expect(page.url()).toContain(photos[1]?.id);
-  await fingers.up();
-  await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
-  await hasPreview(page, photos[2]?.id);
-  await expect.poll(() => page.url()).toContain(photos[2]?.id);
+test(
+  'a finger pulls the next photo onto the screen, or chooses a flag',
+  { tag: '@phone' },
+  async ({ page }) => {
+    const photos = await open(page, 40);
+    await tile(page, photos[1]?.id).click();
+    await waitForPreviews(page, 3);
+    // The buttons are only for a mouse.
+    await expect(button(page, '下一張')).toBeHidden();
+    const fingers = await Fingers.of(page);
+    const start = { x: 300, y: 400 };
+    await fingers.drag(start, -180);
+    await nextFrame(page);
+    // Both are visible, side by side, and still the same one is open.
+    const [left, right] = await Promise.all([
+      boxOf(page),
+      page.locator('[data-box]:not([data-current] *)').last().boundingBox(),
+    ]);
+    expect(left.x).toBeLessThan(-100);
+    expect(right?.x).toBeGreaterThan(left.x + 390);
+    expect(right?.x).toBeLessThan(390);
+    expect(page.url()).toContain(photos[1]?.id);
+    await fingers.up();
+    await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
+    await hasPreview(page, photos[2]?.id);
+    await expect.poll(() => page.url()).toContain(photos[2]?.id);
 
-  // Too short, and it goes back.
-  await fingers.drag({ x: 200, y: 400 }, 40);
-  await page.waitForTimeout(200);
-  await fingers.up();
-  await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
-  await hasPreview(page, photos[2]?.id);
+    // Too short, and it goes back.
+    await fingers.drag({ x: 200, y: 400 }, 40);
+    await page.waitForTimeout(200);
+    await fingers.up();
+    await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
+    await hasPreview(page, photos[2]?.id);
 
-  // Quick ones, before the last has come to rest.
-  await fingers.swipe({ x: 100, y: 400 }, 120);
-  await fingers.swipe({ x: 100, y: 400 }, 120);
-  await hasPreview(page, photos[0]?.id);
-  // There is nothing before the newest.
-  await fingers.swipe({ x: 100, y: 400 }, 200);
-  await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
-  await hasPreview(page, photos[0]?.id);
-});
+    // Quick ones, before the last has come to rest.
+    await fingers.swipe({ x: 100, y: 400 }, 120);
+    await fingers.swipe({ x: 100, y: 400 }, 120);
+    await hasPreview(page, photos[0]?.id);
+    // There is nothing before the newest.
+    await fingers.swipe({ x: 100, y: 400 }, 200);
+    await expect.poll(async () => (await boxOf(page)).x).toBeCloseTo(0, 0);
+    await hasPreview(page, photos[0]?.id);
 
-test('keys and buttons switch, up to both ends', async ({ page }) => {
+    // Up and down moves nothing. It goes through the flags.
+    const middle = { x: 200, y: 400 };
+    const chosen = one(page).locator('[data-chosen]');
+    const before = await boxOf(page);
+    await fingers.drag(middle, 0, 60);
+    await expect(chosen).toHaveText('淘汰');
+    expect(await boxOf(page)).toEqual(before);
+    await fingers.cancel();
+    await expect(chosen).toBeHidden();
+    await expect(marksOf(page)).toHaveCount(0);
+    await fingers.drag(middle, 0, -60);
+    await expect(chosen).toHaveText('保留');
+    await fingers.up();
+    await expect(chosen).toBeHidden();
+    await expect(marksOf(page)).toHaveAccessibleName('保留');
+    // Not `tap`: right after a quick finger, Chrome takes it for the end of a fling.
+    await button(page, '復原').click();
+    await expect(marksOf(page)).toHaveCount(0);
+    for (const target of await one(page)
+      .getByRole('group', { name: '標記' })
+      .getByRole('button')
+      .all()) {
+      const box = await target.boundingBox();
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    }
+  },
+);
+
+test('keys and buttons switch, up to both ends, and mark', async ({ page }) => {
   const photos = await open(page, 5);
   await tile(page, photos[3]?.id).click();
   await page.keyboard.press('ArrowRight');
@@ -218,6 +273,35 @@ test('keys and buttons switch, up to both ends', async ({ page }) => {
   // They are close to the edges, in the middle.
   const box = await previous.boundingBox();
   expect(box?.x).toBeLessThan(20);
+
+  // Marks are on the screen and on this device, before the cloud has heard of them.
+  let isAway = true;
+  await page.route('**/api/photos', (route) =>
+    isAway && route.request().method() === 'PATCH' ? route.abort() : route.continue(),
+  );
+  await page.keyboard.press('p');
+  await page.keyboard.press('3');
+  await markButton(page, '4 顆星').click();
+  await page.keyboard.press('Control+z');
+  await expect(markButton(page, '3 顆星')).toHaveAttribute('aria-pressed', 'true');
+  await expect(markButton(page, '保留')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  const marked = tile(page, photos[0]?.id);
+  await expect(marked).toHaveAccessibleName(/保留，3 顆星/);
+  // Long enough to be written, and to fail in the cloud.
+  await expect.poll(() => storedMarks(page)).toBe(1);
+  await page.reload();
+  await waitUntilRefreshed(page);
+  await expect(marked).toHaveAccessibleName(/保留，3 顆星/);
+  isAway = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  // The list on this device has them now.
+  await expect.poll(() => storedMarks(page)).toBe(0);
+  await expect(marked).toHaveAccessibleName(/保留，3 顆星/);
+  const inCloud = withDatabase((database) =>
+    database.prepare('SELECT flag, stars FROM photos WHERE id = ?').get(photos[0]?.id ?? ''),
+  );
+  expect({ ...inCloud }).toEqual({ flag: 1, stars: 3 });
 });
 
 test(
@@ -259,6 +343,11 @@ test(
       const { x, width } = await boxOf(page);
       expect(x + width).toBeCloseTo(stage.x + stage.width, 0);
       expect(page.url()).toContain(photos[index]?.id);
+      // The same goes for up and down, which says nothing about the photo now.
+      await fingers.drag({ x: 200, y: 300 }, 0, 150);
+      await expect(one(page).locator('[data-chosen]')).toBeHidden();
+      await fingers.up();
+      await expect(marksOf(page)).toHaveCount(0);
       // Two taps show all of it again, and then zoom in.
       const tap = async (point: Point) => {
         await fingers.down(point);

@@ -1,6 +1,8 @@
 // Moves the open photo and the ones next to it: zooming, dragging and swiping.
+// A finger that goes up or down moves nothing and chooses a flag.
 // It works on the elements directly, so that they follow a finger without
 // waiting for React.
+import type { Flag } from '../../../shared/library.ts';
 import { pinchOf, placeOn } from '../ui/pointers.ts';
 import {
   DETAIL_SCALE,
@@ -17,7 +19,7 @@ import {
   wheelScale,
   zoom,
 } from '../view.ts';
-import { resist, swipeTo } from './swipe.ts';
+import { flagAt, gestureFor, resist, swipeTo } from './swipe.ts';
 
 /** Between two photos while they move. The same as in one-photo.module.css. */
 const GAP = 16;
@@ -29,6 +31,15 @@ const ALMOST_FITTED = 1.05;
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+export interface StageOptions {
+  onSwitch: (direction: -1 | 1) => void;
+  /** Of the open photo. Null while nobody knows it. */
+  flagOf: () => Flag | null;
+  /** What a finger is about to choose. Null: nothing anymore. */
+  onChoose: (flag: Flag | null) => void;
+  onFlag: (flag: Flag) => void;
+}
+
 interface Shown {
   id: string;
   hasPrevious: boolean;
@@ -38,6 +49,7 @@ interface Shown {
 type Gesture =
   | { kind: 'press'; from: Point; start: number }
   | { kind: 'swipe'; from: Point; start: number; dx: number; moves: { at: number; x: number }[] }
+  | { kind: 'flag'; from: Point; now: Flag; flag: Flag }
   | { kind: 'pan'; from: Point; view: View }
   | { kind: 'pinch'; from: Spread; view: View }
   /** Nothing that means something here. */
@@ -46,7 +58,7 @@ type Gesture =
 export class Stage {
   readonly #stage: HTMLElement;
   readonly #track: HTMLElement;
-  readonly #onSwitch: (direction: -1 | 1) => void;
+  readonly #options: StageOptions;
   readonly #resizes: ResizeObserver;
   readonly #listeners = new AbortController();
   #shown: Shown | null = null;
@@ -60,10 +72,10 @@ export class Stage {
   readonly #pointers = new Map<number, Point>();
   #lastTap = { at: Number.NEGATIVE_INFINITY, point: { x: 0, y: 0 } };
 
-  constructor(stage: HTMLElement, track: HTMLElement, onSwitch: (direction: -1 | 1) => void) {
+  constructor(stage: HTMLElement, track: HTMLElement, stageOptions: StageOptions) {
     this.#stage = stage;
     this.#track = track;
-    this.#onSwitch = onSwitch;
+    this.#options = stageOptions;
     const options = { signal: this.#listeners.signal };
     stage.addEventListener('pointerdown', this.#onDown, options);
     stage.addEventListener('pointermove', this.#onMove, options);
@@ -86,6 +98,7 @@ export class Stage {
     const isOther = shown.id !== this.#shown?.id;
     this.#shown = shown;
     if (isOther) {
+      this.#stopChoosing();
       this.#gesture = this.#pointers.size ? { kind: 'other' } : null;
       for (const box of this.#track.querySelectorAll<HTMLElement>('[data-box]')) {
         box.style.transform = '';
@@ -113,7 +126,9 @@ export class Stage {
     const box = this.#box;
     this.#stage.toggleAttribute('data-zoomed', box !== null && this.#view.scale > 1);
     if (!box) return;
-    const fitted = { width: box.offsetWidth, height: box.offsetHeight };
+    // Not `offsetWidth`, which is a whole number. Enlarged, the rest would show at the edge.
+    const { width, height } = getComputedStyle(box);
+    const fitted = { width: Number.parseFloat(width), height: Number.parseFloat(height) };
     this.#view = keepInside(view, fitted, this.#size);
     const { x, y, scale } = this.#view;
     this.#stage.toggleAttribute('data-zoomed', scale > 1);
@@ -158,6 +173,7 @@ export class Stage {
     this.#pointers.set(event.pointerId, point);
     const from = this.#pointers.size === 2 && this.#fingers();
     if (from) {
+      this.#stopChoosing();
       this.#move(0);
       this.#gesture = { kind: 'pinch', from, view: this.#view };
     } else if (this.#pointers.size === 1) {
@@ -175,13 +191,18 @@ export class Stage {
     if (gesture?.kind === 'press') {
       const [dx, dy] = [point.x - gesture.from.x, point.y - gesture.from.y];
       if (Math.hypot(dx, dy) <= TAP_DISTANCE) return;
-      const isSwipe = event.pointerType !== 'mouse' && Math.abs(dx) > Math.abs(dy);
-      if (this.#view.scale > 1) gesture = { kind: 'pan', from: gesture.from, view: this.#view };
+      const [isZoomed, isMouse] = [this.#view.scale > 1, event.pointerType === 'mouse'];
+      const kind = gestureFor({ dx, dy, isZoomed, isMouse });
+      const now = kind === 'flag' ? this.#options.flagOf() : null;
+      const { from } = gesture;
+      if (kind === 'pan') gesture = { kind, from, view: this.#view };
       // From here, so that nothing jumps.
-      else if (isSwipe) gesture = { ...gesture, kind: 'swipe', from: point, dx: 0, moves: [] };
+      else if (kind === 'swipe') gesture = { ...gesture, kind, from: point, dx: 0, moves: [] };
+      else if (now !== null) gesture = { kind: 'flag', from, now, flag: now };
       else gesture = { kind: 'other' };
       this.#gesture = gesture;
-      if (gesture.kind === 'other') this.#settle();
+      if (gesture.kind === 'other' || gesture.kind === 'flag') this.#settle();
+      if (gesture.kind === 'flag') this.#options.onChoose(gesture.flag);
     }
     if (gesture?.kind === 'pinch') {
       const to = this.#fingers();
@@ -189,6 +210,10 @@ export class Stage {
     } else if (gesture?.kind === 'pan') {
       const { from, view } = gesture;
       this.#show({ ...view, x: view.x + point.x - from.x, y: view.y + point.y - from.y });
+    } else if (gesture?.kind === 'flag') {
+      const flag = flagAt(gesture.now, point.y - gesture.from.y);
+      if (flag !== gesture.flag) this.#options.onChoose(flag);
+      gesture.flag = flag;
     } else if (gesture?.kind === 'swipe' && this.#shown) {
       gesture.dx = point.x - gesture.from.x;
       gesture.moves.push({ at: event.timeStamp, x: point.x });
@@ -212,13 +237,21 @@ export class Stage {
       return;
     }
     const gesture = this.#gesture;
+    this.#stopChoosing();
     this.#gesture = null;
     if (this.#view.scale < ALMOST_FITTED) this.#show(FITTED);
     const isDone = event.type === 'pointerup';
     if (gesture?.kind === 'swipe' && isDone && this.#swiped(gesture, event.timeStamp)) return;
     this.#settle();
     if (gesture?.kind === 'press' && isDone) this.#tapped(event);
+    if (gesture?.kind === 'flag' && isDone && gesture.flag !== gesture.now) {
+      this.#options.onFlag(gesture.flag);
+    }
   };
+
+  #stopChoosing(): void {
+    if (this.#gesture?.kind === 'flag') this.#options.onChoose(null);
+  }
 
   #swiped({ dx, moves }: Extract<Gesture, { kind: 'swipe' }>, now: number): boolean {
     if (!this.#shown) return false;
@@ -231,7 +264,7 @@ export class Stage {
     if (!direction) return false;
     // The photo that comes is next to the old one, wherever that is now.
     this.#carry = direction * (width + GAP);
-    this.#onSwitch(direction);
+    this.#options.onSwitch(direction);
     return true;
   }
 

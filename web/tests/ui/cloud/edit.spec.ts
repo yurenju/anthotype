@@ -3,7 +3,7 @@
 // about the network, the storage and the screen of a real browser.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { root } from '../../../../scripts/tools.ts';
 import { logIn, test } from '../../cloud.ts';
 import { expect, getState, openMenu, slider } from '../../fixtures.ts';
@@ -70,6 +70,17 @@ async function waitUntilDeployed(page: Page, commit: string) {
   }
 }
 
+/** A mark can also be taken back while something is said about the original. */
+async function expectHintAbove(page: Page, state: Locator) {
+  await button(page, '保留').click();
+  const hint = one(page).getByRole('status').filter({ hasText: '保留' });
+  await expect(hint).toBeVisible();
+  const [above, below] = [await hint.boundingBox(), await state.boundingBox()];
+  expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual(below?.y ?? 0);
+  await button(page, '復原').click();
+  await expect(button(page, '保留')).toHaveAttribute('aria-pressed', 'false');
+}
+
 const thumbnail = (page: Page) => page.locator('main [data-photo] img').first();
 async function backToLibrary(page: Page) {
   await closeSteps(page);
@@ -105,11 +116,13 @@ test(
     await edit.click();
     await expect(one(page).getByText(/^下載原檔 0\.0 \/ 0\.\d MB$/)).toBeVisible();
     await expect(one(page).getByRole('progressbar', { name: '下載原檔' })).toBeVisible();
+    await expectHintAbove(page, one(page).locator('[data-step="downloading"]'));
     await button(page, '取消').click();
     await expect(one(page).getByText(/^下載原檔/)).toBeHidden();
     answer = 'fail';
     await edit.click();
     await expect(one(page).getByRole('alert')).toContainText('沒有網路，不能下載原檔');
+    await expectHintAbove(page, one(page).getByRole('alert'));
     answer = 'send';
     await button(page, '再試一次').click();
     await waitUntilEditing(page);
