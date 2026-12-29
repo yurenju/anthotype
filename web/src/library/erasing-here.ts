@@ -6,7 +6,7 @@ import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { uploads } from '../copies.ts';
 import { begin } from '../diagnostics/diagnostics.ts';
 import { queue } from '../import/queue.ts';
-import { photoIds } from '../import/rules.ts';
+import { filesGoneWith } from '../import/rules.ts';
 import { outbox } from '../outbox/this-page.ts';
 import { clock } from '../page.ts';
 import { address, closePhoto, switchPhoto } from './address.ts';
@@ -30,12 +30,13 @@ async function whenSent(ids: readonly string[]): Promise<void> {
   }
 }
 
-/** Files that still wait for their upload, also those that only stay to count them. */
+/**
+ * Files that still wait for their upload, also those that only stay to count
+ * them. What someone has chosen again becomes a new photo.
+ */
 async function forgetQueued(ids: readonly string[]): Promise<void> {
   const files = [...queue.files.values()];
-  const idOf = photoIds(files);
-  const erased = new Set(ids);
-  const remove = files.filter((file) => erased.has(idOf(file))).map(({ id }) => id);
+  const remove = filesGoneWith(files, new Set(ids)).map(({ id }) => id);
   if (remove.length === 0) return;
   const removed = await queue.tryChange({ remove });
   if (!removed.ok) return console.warn(removed.error);

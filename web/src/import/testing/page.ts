@@ -79,10 +79,11 @@ export class Page {
 
   constructor(device: Device) {
     this.device = device;
-    const { copies, files, storage, tabs, begin } = device;
+    const { copies, files, images, storage, tabs, begin } = device;
     const around: CopierSurroundings & ChooserSurroundings = {
       queue: {
         files,
+        images,
         tryChange: async (changes) => {
           const changed = device.change(changes);
           device.tick();

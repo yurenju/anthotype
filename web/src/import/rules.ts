@@ -6,15 +6,31 @@ import type { QueuedFile } from './queue.ts';
 /** Then a file is left for later, and someone has to look at it. */
 export const MAX_ATTEMPTS = 4;
 
-/** Says how the library calls the photo of each file, see `LocalPhoto`. */
-export function photoIds(files: Iterable<QueuedFile>): (file: QueuedFile) => string {
+type OfPhoto = Pick<QueuedFile, 'photo' | 'photoId' | 'joins'>;
+
+/** Says which photo of the library each file belongs to, or null when nobody knows. */
+export function knownPhotos(files: Iterable<QueuedFile>): (file: OfPhoto) => string | null {
   // One file of a photo may be announced and the other one not yet.
   const ids = new Map<string, string>();
   for (const { photo, photoId, joins } of files) {
     const id = photoId ?? joins;
     if (id && (photoId || !ids.has(photo))) ids.set(photo, id);
   }
-  return ({ photo, photoId, joins }) => photoId ?? joins ?? ids.get(photo) ?? photo;
+  return ({ photo, photoId, joins }) => photoId ?? joins ?? ids.get(photo) ?? null;
+}
+/** Says how the library calls the photo of each file, see `LocalPhoto`. */
+export function photoIds(files: Iterable<QueuedFile>): (file: OfPhoto) => string {
+  const knownOf = knownPhotos(files);
+  return (file) => knownOf(file) ?? file.photo;
+}
+
+/** What goes when these photos were deleted for good. Not what someone has chosen again. */
+export function filesGoneWith(
+  files: readonly QueuedFile[],
+  photos: ReadonlySet<string>,
+): QueuedFile[] {
+  const idOf = photoIds(files);
+  return files.filter((file) => photos.has(idOf(file)) && file.outlives !== idOf(file));
 }
 
 /** Nothing left to do. The record only stays to count it. */
@@ -26,18 +42,25 @@ export const hasToSend = ({ stored, imagesToSend }: QueuedFile): boolean =>
 /** The copy on this device must stay. */
 export const needsCopy = ({ stored, needsImages }: QueuedFile): boolean => !stored || needsImages;
 
+/**
+ * The library has said that it has this content, so announcing it sends nothing
+ * new. For a photo in the trash, that is not final: see `Uploader.#tryNote`.
+ */
+export const isInLibrary = ({ stored, trashed = false }: QueuedFile): boolean => stored || trashed;
+
 /** Everything that was sent has to be sent again. */
 const REFUSED = new Set<ErrorCode>(['UPLOAD_GONE', 'UPLOAD_CORRUPT', 'UPLOAD_INCOMPLETE']);
 
 /** What a failed upload changes in the record. */
 export function afterRefusal(
-  { refusals }: Pick<QueuedFile, 'refusals'>,
+  { refusals, photoId, joins }: Pick<QueuedFile, 'refusals' | 'photoId' | 'joins'>,
   code: ErrorCode,
 ): Partial<QueuedFile> {
   return {
     // An upload with missing parts goes on. The other two are over.
     ...((code === 'UPLOAD_GONE' || code === 'UPLOAD_CORRUPT') && { uploadId: null }),
-    ...(code === 'FILE_UNKNOWN' && { photoId: null }),
+    // Its photo may have been deleted for good, and then it must not come back.
+    ...(code === 'FILE_UNKNOWN' && { photoId: null, joins: photoId ?? joins }),
     // In the record, because parts that arrive say nothing about the whole
     // file. Otherwise a damaged one would be sent again and again.
     ...(REFUSED.has(code) && { refusals: refusals + 1 }),
@@ -77,9 +100,9 @@ export function nextAnnouncement(
     const request: QueuedFile[] = [];
     for (const [photo, group] of Map.groupBy(sameImport, ({ photo }) => photo)) {
       const isComplete = group.length === waitsFor.get(photo);
-      // The library knows already where a stored one belongs.
+      // The library knows already where these belong.
       const going = group.filter(
-        ({ capturedAt, stored }) => isComplete || capturedAt !== null || stored,
+        (file) => isComplete || file.capturedAt !== null || isInLibrary(file),
       );
       if (request.length > 0 && request.length + going.length > MAX_FILES_PER_REQUEST) break;
       request.push(...going);

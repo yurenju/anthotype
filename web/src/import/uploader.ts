@@ -15,7 +15,8 @@
 // shown with the photo that they are going to belong to.
 //
 // A photo in the trash goes on like any other. When someone has deleted it for
-// good, the cloud says so, and then its files leave this device as well.
+// good, the cloud says so, and then its files leave this device as well. Only a
+// file that someone has chosen after that stays, and becomes a new photo.
 //
 // Everything that is done is written down, so it goes on there after a reload.
 // See shared/library.ts for what the Worker expects.
@@ -42,7 +43,10 @@ import type { Images, ImagesRequest } from './images.worker.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
 import {
   afterRefusal,
+  filesGoneWith,
   hasToSend,
+  isInLibrary,
+  knownPhotos,
   MAX_ATTEMPTS,
   needsCopy,
   nextAnnouncement,
@@ -245,9 +249,9 @@ export class Uploader {
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
     for (const file of this.#around.queue.files.values()) {
-      const { photoId, stored } = file;
+      const { photoId } = file;
       if (file.failure || this.#busy.has(file.id) || (photoId && !hasToSend(file))) continue;
-      if (this.#paused && (photoId || !stored)) continue;
+      if (this.#paused && (photoId || !isInLibrary(file))) continue;
       const from = this.#troubles.get(file.id)?.from ?? 0;
       if (from > now) next = Math.min(next, from);
       // The others are announced above.
@@ -330,14 +334,18 @@ export class Uploader {
         const file = this.#around.queue.files.get(id);
         // It was announced in the meantime.
         if (!file || file.photoId || file.stored) return [];
-        const joins = answer?.photos[index] ?? file.joins;
+        const joins = answer?.photos[index];
+        if (!joins) return [{ ...file, checked: true }];
+        // An older Worker has no trash.
+        const isTrashed = answer?.trashed?.[index] === joins;
         const isThere = answer?.files[index] === 'stored';
-        return [
-          {
-            ...{ ...file, checked: true, joins },
-            ...(isThere && { stored: true, duplicate: true, uploadId: null, failure: null }),
-          },
-        ];
+        const { outlives: _, ...rest } = file;
+        const noted = { ...rest, checked: true, joins };
+        // Someone may empty the trash before the announcement gets there, and
+        // this may be the last copy. It stays until then.
+        if (isTrashed) return [{ ...noted, outlives: joins, ...(isThere && { trashed: true }) }];
+        if (!isThere) return [noted];
+        return [{ ...noted, stored: true, duplicate: true, uploadId: null, failure: null }];
       });
       return this.#around.queue.tryChange({ put });
     });
@@ -475,10 +483,10 @@ export class Uploader {
       [...this.#around.queue.files.values()],
       // What is stored already sends nothing, and the answer says whether the
       // library needs its images.
-      ({ id, needsImages, stored }) =>
-        (stored || (!this.#paused && (!needsImages || this.cannotDraw))) &&
-        !this.#busy.has(id) &&
-        (this.#troubles.get(id)?.from ?? 0) <= now,
+      (file) =>
+        (isInLibrary(file) || (!this.#paused && (!file.needsImages || this.cannotDraw))) &&
+        !this.#busy.has(file.id) &&
+        (this.#troubles.get(file.id)?.from ?? 0) <= now,
       this.#alone,
     );
     const [first] = files;
@@ -489,7 +497,11 @@ export class Uploader {
     const operation = this.#around.begin('upload-add', { files: files.length, attempt });
     try {
       const { signal } = this.#stop;
-      const request: AddFiles = { importId: first.importId, files: files.map(toNewFile) };
+      const knownOf = knownPhotos(this.#around.queue.files.values());
+      const request: AddFiles = {
+        importId: first.importId,
+        files: files.map((file) => toNewFile(file, knownOf(file))),
+      };
       operation.step('request');
       const init = { ...json(request), signal };
       const added = await this.#ask<AddedFiles>(operation, '/api/files', init);
@@ -530,20 +542,40 @@ export class Uploader {
       const imagesToSend = file.imagesToSend.filter(isWanted);
       const needsImages = file.needsImages && (isWanted('thumbnail') || isWanted('preview'));
       const answered = { photoId, joins: null, checked: true, stored, duplicate };
-      // Only once, or it would come back after someone has deleted it again.
-      const { giveBack: _, ...rest } = file;
+      const { giveBack: _, outlives: __, ...rest } = file;
       const trashed = answer.trashed ?? false;
       return [{ ...rest, ...answered, trashed, imagesToSend, needsImages }];
     };
     const erased = files.filter(({ hash }) => byHash.get(hash)?.erased);
     for (const { id } of erased) report(await this.#forgetPhotoOf(id));
     if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
-    const written = await this.#inTurn(() =>
-      this.#around.queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
-    );
+    const written = await this.#inTurn(() => {
+      const put = files.flatMap(({ id }) => accept(id));
+      return this.#around.queue.tryChange({ put: [...put, ...this.#givenBackWith(files, put)] });
+    });
     if (!written.ok) return written;
     for (const { id } of files) await this.#dropCopy(id);
     return ok(null);
+  }
+
+  /**
+   * The other files of photos that have come back from the trash with these.
+   * Once is enough: later, someone may have deleted the photo again.
+   */
+  #givenBackWith(sent: readonly QueuedFile[], accepted: readonly QueuedFile[]): QueuedFile[] {
+    const all = [...this.#around.queue.files.values()];
+    const knownOf = knownPhotos(all);
+    const asked = new Set(sent.filter(({ giveBack }) => giveBack).map(({ id }) => id));
+    const back = accepted.filter(({ id }) => asked.has(id));
+    const groups = new Set(back.map(({ photo }) => photo));
+    const ids = new Set(back.map(({ photoId }) => photoId));
+    const done = new Set(accepted.map(({ id }) => id));
+    return all.flatMap((file) => {
+      const isSame = groups.has(file.photo) || ids.has(knownOf(file));
+      if (!file.giveBack || !isSame || done.has(file.id)) return [];
+      const { giveBack: _, ...rest } = file;
+      return [rest];
+    });
   }
 
   /** Someone has deleted it for good. Its other files on this device must not bring it back. */
@@ -553,8 +585,8 @@ export class Uploader {
       const files = [...queue.files.values()];
       const file = queue.files.get(id);
       if (!file) return ok(null);
-      const idOf = photoIds(files);
-      const remove = files.filter((other) => idOf(other) === idOf(file)).map(({ id }) => id);
+      const others = filesGoneWith(files, new Set([photoIds(files)(file)]));
+      const remove = [...new Set([id, ...others.map(({ id }) => id)])];
       const removed = await queue.tryChange({ remove });
       if (removed.ok) for (const id of remove) await this.#around.removeCopy(id);
       return removed;
@@ -844,7 +876,8 @@ const isStored = ({ state }: Upload): Result<null> =>
         new AppError({ code: 'UPLOAD_INCOMPLETE', stage: 'upload', message: 'not stored yet' }),
       );
 
-const toNewFile = (file: QueuedFile): NewFile => ({
+/** `known`: the photo that it belongs to, as far as this device knows. */
+const toNewFile = (file: QueuedFile, known: string | null): NewFile => ({
   hash: file.hash,
   photoId: file.id,
   name: file.name,
@@ -858,4 +891,5 @@ const toNewFile = (file: QueuedFile): NewFile => ({
   ratio: file.ratio,
   details: file.details,
   ...(file.giveBack && { giveBack: true }),
+  ...(known !== null && { belongsTo: known, orNew: file.outlives === known }),
 });

@@ -6,6 +6,7 @@ import type { ErrorCode } from '../../../../shared/errors.ts';
 import {
   type AddedFile,
   type AddFiles,
+  type CheckedFiles,
   type CheckFiles,
   type FileKind,
   type FileState,
@@ -68,6 +69,8 @@ export class FakeCloud {
   readonly trashed = new Set<string>();
   /** Someone has deleted these for good. */
   readonly #erased = new Set<string>();
+  /** The hashes of their files. */
+  readonly #erasedFiles = new Set<string>();
   /** Another one after an older copy of the database was put back. */
   libraryId = 'library';
   change = 0;
@@ -103,7 +106,11 @@ export class FakeCloud {
     this.#erased.add(photoId);
     this.trashed.delete(photoId);
     this.photos.delete(photoId);
-    for (const [hash, file] of this.files) if (file.photoId === photoId) this.files.delete(hash);
+    for (const [hash, file] of this.files) {
+      if (file.photoId !== photoId) continue;
+      this.files.delete(hash);
+      this.#erasedFiles.add(hash);
+    }
   }
   photoOf(name: string): CloudPhoto | undefined {
     const file = [...this.files.values()].find((file) => file.name === name);
@@ -184,30 +191,34 @@ export class FakeCloud {
               isSameSecond(capturedAt, file.capturedAt),
           ),
     );
-    // For content that nobody has sent, the same shot in the same second.
-    const photos = files.map((file, index) => {
-      if (known[index] || !('hash' in file)) return known[index]?.photoId ?? null;
-      const { name = '', capturedAt = null } = file;
-      const partner = [...this.files.values()].find(
+    // For content that nobody has sent, the same shot in the same second. A
+    // photo in the trash comes last.
+    const partners = files.map(({ name = '', capturedAt = null }) => {
+      const alike = [...this.files.values()].filter(
         (other) =>
           shotOf(other.name) === shotOf(name) && isSameSecond(other.capturedAt, capturedAt),
       );
-      return partner?.photoId ?? null;
+      return (alike.find(({ photoId }) => !this.trashed.has(photoId)) ?? alike[0])?.photoId ?? null;
+    });
+    const photos = files.map((file, index) => {
+      if (known[index] || !('hash' in file)) return known[index]?.photoId ?? null;
+      const partner = partners[index] ?? null;
+      return partner !== null && this.trashed.has(partner) ? null : partner;
     });
     const states = known.map((file): FileState =>
       file ? (file.stored ? 'stored' : 'waiting') : 'new',
     );
     // The same shot is enough to say that a photo is in the trash.
-    const trashed = files.map((file, index) => {
-      const { name = '', capturedAt = null } = file;
-      const partner = [...this.files.values()].find(
-        (other) =>
-          shotOf(other.name) === shotOf(name) && isSameSecond(other.capturedAt, capturedAt),
-      );
-      const { photoId = '' } = known[index] ?? partner ?? {};
+    const trashed = files.map((_, index) => {
+      const photoId = known[index]?.photoId ?? partners[index] ?? '';
       return this.trashed.has(photoId) ? photoId : null;
     });
-    return Response.json({ files: states, photos, trashed });
+    const erased = files.flatMap((file) =>
+      'hash' in file && this.#erasedFiles.has(file.hash) && !this.files.has(file.hash)
+        ? [file.hash]
+        : [],
+    );
+    return Response.json({ files: states, photos, trashed, erased } satisfies CheckedFiles);
   }
 
   /** The steps are for a RAW and this is none, or the other way round. */
@@ -296,8 +307,8 @@ export class FakeCloud {
   }
 
   announce(file: NewFile, importId = 'import'): AddedFile {
-    const { hash, name, size, kind, capturedAt, displayable } = file;
-    if (this.#erased.has(file.photoId)) {
+    const { hash, name, size, kind, capturedAt, displayable, belongsTo = '' } = file;
+    if (this.#erased.has(file.photoId) || (this.#erased.has(belongsTo) && !file.orNew)) {
       const nothing = { stored: false, thumbnail: false, preview: false };
       return { hash, photoId: file.photoId, ...nothing, erased: true };
     }
@@ -318,6 +329,7 @@ export class FakeCloud {
   }
 
   #partnerOf(file: NewFile, importId: string): string | undefined {
+    if (file.belongsTo && this.trashed.has(file.belongsTo)) return file.belongsTo;
     const photos = [...Map.groupBy(this.files.values(), ({ photoId }) => photoId)].map(
       ([photoId, files]) => ({
         photoId,
@@ -326,7 +338,9 @@ export class FakeCloud {
         sameImport: files.some((other) => other.importId === importId),
       }),
     );
-    return findPhoto(file, photos)?.photoId;
+    const kept = photos.filter(({ photoId }) => !this.trashed.has(photoId));
+    const partner = findPhoto(file, kept) ?? (file.giveBack ? findPhoto(file, photos) : null);
+    return partner?.photoId;
   }
 
   #unknown = (photo: string | null | undefined): Response =>

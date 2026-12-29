@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { QueuedFile } from './queue.ts';
 import {
   afterRefusal,
+  filesGoneWith,
   isFinished,
   nextAnnouncement,
   photoIds,
@@ -59,7 +60,9 @@ test('counts how often everything had to be sent again', () => {
   assert.deepEqual(afterRefusal(sent, 'UPLOAD_GONE'), { uploadId: null, refusals: 2 });
   // The same upload goes on.
   assert.deepEqual(afterRefusal(sent, 'UPLOAD_INCOMPLETE'), { refusals: 2 });
-  assert.deepEqual(afterRefusal(sent, 'FILE_UNKNOWN'), { photoId: null });
+  // Its photo may be gone, and then the file must not become a new one.
+  const known = { ...sent, photoId: 'known' };
+  assert.deepEqual(afterRefusal(known, 'FILE_UNKNOWN'), { photoId: null, joins: 'known' });
   assert.deepEqual(afterRefusal(sent, 'OFFLINE'), {});
 });
 
@@ -108,6 +111,20 @@ test('files of one photo have the id that the library knows', () => {
   assert.deepEqual(ids({ ...jpeg, photoId: 'known' }, raw), ['known', 'known']);
   // Not announced, but the library has said where it belongs.
   assert.deepEqual(ids(jpeg, { ...raw, joins: 'known' }), ['known', 'known']);
+});
+
+test('a photo that is gone takes its files along, but not those that were chosen again', () => {
+  const [jpeg, raw, other] = [
+    file('jpeg', { photo: 'p', photoId: 'known' }),
+    file('raw', { photo: 'p' }),
+    file('other', { photoId: 'another' }),
+  ];
+  const gone = (...files: QueuedFile[]) =>
+    filesGoneWith(files, new Set(['known'])).map(({ id }) => id);
+  assert.deepEqual(gone(jpeg, raw, other), ['jpeg', 'raw']);
+  assert.deepEqual(gone(jpeg, { ...raw, outlives: 'known' }, other), ['jpeg']);
+  // It has become part of another photo since then.
+  assert.deepEqual(gone(jpeg, { ...raw, joins: 'known', outlives: 'p' }), ['jpeg', 'raw']);
 });
 
 test('content is only in the library when the original has arrived there', () => {

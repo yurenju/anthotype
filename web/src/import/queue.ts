@@ -30,8 +30,15 @@ export interface QueuedFile {
   joins: string | null;
   /** Someone knew that its photo is in the trash, and wants it back. Until the cloud has heard it. */
   giveBack?: boolean;
-  /** The cloud has said that its photo is in the trash. Records of older pages have neither. */
+  /** The cloud has said that its photo is in the trash. */
   trashed?: boolean;
+  /**
+   * Someone has chosen this file when it already belonged to this photo, by the
+   * id that `photoIds` says. If that one was deleted for good, the choice still
+   * counts, and the file becomes a new photo. Until the cloud has said where it
+   * belongs. Records of older pages have none of these three.
+   */
+  outlives?: string;
   /** Whether the library was asked if it has this content. */
   checked: boolean;
   importId: string;
@@ -133,9 +140,15 @@ class Queue {
     this.#listeners.add(listener);
   }
 
-  /** Resolves when it is really on the disk. */
+  /**
+   * Resolves when it is really on the disk. A record that someone else has
+   * removed in the meantime does not come back: its copy is gone as well.
+   */
   async tryChange(changes: Changes): Promise<Result<null>> {
     const { put = [], images = [], remove = [] } = changes;
+    const ids = [...put.map(({ id }) => id), ...images.map(([id]) => id)];
+    const known = new Set(ids.filter((id) => this.files.has(id)));
+    const gone = new Set<string>();
     const result = await tryUse<null>(
       DATABASE,
       'readwrite',
@@ -144,9 +157,17 @@ class Queue {
           IDBObjectStore,
           IDBObjectStore,
         ];
-        for (const file of put) files.put(file, file.id);
+        const unlessGone = (id: string, write: () => void) => {
+          if (!known.has(id)) return write();
+          const count = files.count(id);
+          count.onsuccess = () => {
+            if (count.result > 0) write();
+            else gone.add(id);
+          };
+        };
+        for (const file of put) unlessGone(file.id, () => files.put(file, file.id));
         for (const [id, value] of images) {
-          if (value) pictures.put({ ...value, id }, id);
+          if (value) unlessGone(id, () => pictures.put({ ...value, id }, id));
           else pictures.delete(id);
         }
         for (const id of remove) {
@@ -158,8 +179,13 @@ class Queue {
       'strict',
     );
     if (!result.ok) return result;
-    this.#apply(changes);
-    this.#channel.postMessage(changes);
+    const written: Changes = {
+      put: put.filter(({ id }) => !gone.has(id)),
+      images: images.filter(([id]) => !gone.has(id)),
+      remove,
+    };
+    this.#apply(written);
+    this.#channel.postMessage(written);
     return ok(null);
   }
 

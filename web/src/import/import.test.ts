@@ -6,6 +6,7 @@ import { bytesNeeded, choice } from './chooser.ts';
 import { filesToImport, placeOf } from './chosen.ts';
 import { measureWithClearable } from './space.ts';
 import { imports } from './status.ts';
+import { refusal } from './testing/cloud.ts';
 import { Device, EVENING, MINUTE } from './testing/device.ts';
 import { Page } from './testing/page.ts';
 
@@ -337,19 +338,21 @@ test('a file without a record is not on this device', async () => {
 
 test('the same content is not copied twice, and a damaged copy is replaced', async () => {
   await importAll(page.file('P1.JPG', 'photo', EVENING));
-  const { id, photo } = device.record('P1.JPG');
+  const { photo } = device.record('P1.JPG');
   await importAll(page.file('copy.JPG', 'photo', EVENING));
   assert.deepEqual(names(), ['P1.JPG']);
   assert.deepEqual(
     page.copier.duplicates.map(({ name }) => name),
     ['copy.JPG'],
   );
-  assert.deepEqual([...device.copies.keys()], [id]);
+  // The one that was here may belong to a photo that is gone by now, see below.
+  const { id: next } = device.record('P1.JPG');
+  assert.deepEqual([...device.copies.keys()], [next]);
 
   device.change({ put: [{ ...device.record('P1.JPG'), failure: 'UPLOAD_CORRUPT', refusals: 4 }] });
   await importAll(page.file('P1.JPG', 'photo', EVENING));
   const fresh = device.record('P1.JPG');
-  assert.notEqual(fresh.id, id);
+  assert.notEqual(fresh.id, next);
   assert.deepEqual([fresh.photo, fresh.failure, fresh.refusals], [photo, null, 0]);
   assert.deepEqual([...device.copies.keys()], [fresh.id]);
 });
@@ -606,6 +609,142 @@ test('someone who takes it after this device has met it here before gets it as w
   await importAll(page.file('P1.dng', 'raw 1', EVENING));
   await device.until(() => device.cloud.trashed.size === 0);
   assert.equal(device.files.size, 1);
+});
+
+/** Someone has deleted the photo for good on another device. This one has not heard of it. */
+const eraseElsewhere = (name: string) =>
+  device.cloud.erase(device.record(name).photoId ?? assert.fail());
+
+test('a file that someone chooses again is kept when its photo is gone by now', async () => {
+  const states = {
+    waiting: {},
+    damaged: { failure: 'UPLOAD_CORRUPT', refusals: 4 },
+    stored: { stored: true },
+    'without pictures': { stored: true, failure: 'STORAGE_FAILED', imagesToSend: ['preview'] },
+  } as const;
+  for (const [state, change] of Object.entries(states)) {
+    device = new Device();
+    page = new Page(device);
+    const file = () => page.file('P1.JPG', 'photo', EVENING);
+    const stop = device.cloud.override(/PUT \/api\/files/, () => refusal('CLOUD_UNAVAILABLE', 503));
+    await importAll(file());
+    let tab = await device.open();
+    await device.until(() => device.record('P1.JPG').photoId !== null);
+    await device.settle();
+    tab.close();
+    const record = { ...device.record('P1.JPG'), ...change, imagesToSend: [] };
+    device.change({ put: [{ ...record, ...change } as typeof record] });
+    if (record.stored) device.copies.clear();
+    eraseElsewhere('P1.JPG');
+    await importAll(file());
+    assert.equal(device.copies.size, 1, state);
+    stop();
+    tab = await device.open();
+    await device.until(nothingLeft);
+    await device.settle();
+    assert.deepEqual(device.cloud.stored, ['P1.JPG'], state);
+    assert.deepEqual(names(), ['P1.JPG'], state);
+    assert.deepEqual(device.summary(tab).failed, [], state);
+  }
+});
+
+test('nor does what is already on its way take it along', async () => {
+  const file = () => page.file('P1.JPG', 'photo', EVENING);
+  const answers: (() => void)[] = [];
+  device.cloud.override(
+    /PUT \/api\/files/,
+    () => new Promise((resolve) => answers.push(() => resolve(refusal('PHOTO_ERASED', 410)))),
+    1,
+  );
+  await importAll(file());
+  await device.open();
+  await device.until(() => answers.length > 0);
+  eraseElsewhere('P1.JPG');
+  await importAll(file());
+  for (const answer of answers) answer();
+  await device.until(nothingLeft);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+});
+
+test('nor another file of the old photo, or one whose answer got lost', async () => {
+  const jpeg = () => page.file('P1.JPG', 'photo', EVENING);
+  const raw = () => page.file('P1.dng', 'raw', EVENING);
+  for (const isLost of [false, true]) {
+    device = new Device();
+    page = new Page(device);
+    await importAll(jpeg(), raw());
+    const old = device.record('P1.JPG');
+    const photoId = isLost ? null : old.id;
+    for (const name of ['P1.JPG', 'P1.dng']) {
+      const record = device.record(name);
+      device.cloud.announce({ ...record, photoId: old.id });
+      device.change({ put: [{ ...record, photoId, checked: true, needsImages: false }] });
+    }
+    device.cloud.erase(old.id);
+    // Only the JPEG, and its RAW from before is still here.
+    await importAll(jpeg());
+    await device.open();
+    await device.until(isStored('P1.JPG'));
+    await device.pass(MINUTE);
+    if (!isLost) assert.deepEqual(names(), ['P1.JPG']);
+    assert.equal(device.copies.size, 0);
+  }
+});
+const isStored = (name: string) => () => device.cloud.stored.includes(name);
+
+test('a RAW that is chosen while its JPEG waits here is not lost with it', async () => {
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  const stop = device.cloud.override(/PUT \/api\/files/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  await device.open();
+  await device.until(() => device.record('P1.JPG').photoId !== null);
+  eraseElsewhere('P1.JPG');
+  await importAll(page.file('P1.ORF', 'raw', EVENING));
+  assert.equal(device.record('P1.ORF').photo, device.record('P1.JPG').photo);
+  stop();
+  await device.until(nothingLeft);
+  assert.deepEqual([device.cloud.stored, names()], [['P1.ORF'], ['P1.ORF']]);
+});
+
+test('without being chosen again, a photo that is gone leaves this device', async () => {
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  const stop = device.cloud.override(/PUT \/api\/files/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  await device.open();
+  await device.until(() => device.record('P1.JPG').photoId !== null);
+  eraseElsewhere('P1.JPG');
+  stop();
+  await device.until(nothingLeft);
+  assert.deepEqual([device.cloud.stored, names()], [[], []]);
+});
+
+test('a photo of the trash comes back although its file has failed here before', async () => {
+  const file = () => page.file('P1.JPG', 'photo', EVENING);
+  await importAll(file());
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  await device.settle();
+  const { photoId } = device.record('P1.JPG');
+  // Only its pictures did not arrive.
+  device.change({ put: [{ ...device.record('P1.JPG'), failure: 'STORAGE_FAILED' }] });
+  device.cloud.trashed.add(photoId ?? assert.fail());
+  await importAll(file());
+  await device.until(() => device.cloud.trashed.size === 0);
+  await device.until(nothingLeft);
+  assert.deepEqual([device.cloud.photos.size, device.record('P1.JPG').photoId], [1, photoId]);
+  assert.deepEqual(device.summary(tab).withoutImages, []);
+});
+
+test('a file that is still being copied does not give its photo back a second time', async () => {
+  deleted('P1.JPG', 'photo', EVENING);
+  await device.open();
+  page.held.add('P1.dng');
+  await importAll(page.file('P1.JPG', 'photo', EVENING), page.file('P1.dng', 'raw', EVENING));
+  await device.until(() => device.cloud.trashed.size === 0);
+  await device.settle();
+  device.cloud.trashed.add('photo of P1.JPG');
+  page.release();
+  await device.until(isStored('P1.dng'));
+  assert.deepEqual([...device.cloud.trashed], ['photo of P1.JPG']);
+  assert.equal(device.cloud.photos.size, 1);
 });
 
 test('an older cloud that says nothing about a trash is no problem', async () => {
