@@ -16,19 +16,21 @@ const TYPES = LIMITS.preview.types;
 
 interface Names {
   photo: string;
-  /** Of the original. */
+  /** Of the import. */
   preview: string | null;
-  /** The previews of all its files after their edits, as JSON. */
-  edited: string;
+  /** The previews of all its files, before and after their edits, as JSON. */
+  others: string;
 }
 
 /** Null when the library does not know the file. */
-async function find(DB: D1Database, hash: string): Promise<Names | null> {
+export async function findNames(DB: D1Database, hash: string): Promise<Names | null> {
   if (!isHash(hash)) return null;
   return DB.prepare(
     `SELECT photos.id AS photo,
-            (SELECT json_group_array(edited_preview) FROM edits WHERE edits.photo_id = photos.id)
-              AS edited, preview
+            (SELECT json_group_array(name) FROM (
+               SELECT edited_preview AS name FROM edits WHERE edits.photo_id = photos.id
+               UNION ALL SELECT own_preview FROM files AS one WHERE one.photo_id = photos.id
+             )) AS others, preview
      FROM files JOIN photos ON photos.id = files.photo_id
      WHERE hash = ? AND erase_at IS NULL`,
   )
@@ -41,13 +43,13 @@ async function find(DB: D1Database, hash: string): Promise<Names | null> {
  * shows go away. A device that still wants one asks for the photo again. The
  * thumbnails stay: lists on other devices may still name them.
  */
-async function removePreview(
+export async function removePreview(
   { FILES }: Env,
-  { photo, preview, edited }: Names,
+  { photo, preview, others }: Names,
   name: string,
 ): Promise<void> {
   // The same content has the same name, also for another file of the photo.
-  if (name === preview || (JSON.parse(edited) as (string | null)[]).includes(name)) return;
+  if (name === preview || (JSON.parse(others) as (string | null)[]).includes(name)) return;
   const removed = await tryStorage(() => FILES.delete(imageKey('preview', photo, name)));
   if (!removed.ok) console.warn(removed.error);
 }
@@ -59,11 +61,11 @@ export async function tryStoreEditedPreview(
 ): Promise<Result<StoredImage>> {
   const received = tryReadNewImage(c, LIMITS.preview);
   if (!received.ok) return received;
-  const names = await find(c.env.DB, file);
+  const names = await findNames(c.env.DB, file);
   if (!names) return unknownFile();
   const stored = await tryPutImage(c.env.FILES, 'preview', names.photo, received.value);
   if (!stored.ok) return stored;
-  if (await find(c.env.DB, file)) return ok({ image: stored.value });
+  if (await findNames(c.env.DB, file)) return ok({ image: stored.value });
   await removeErased(c.env, 'preview', names.photo, stored.value);
   return unknownFile();
 }
@@ -105,7 +107,7 @@ async function tryShow(
   const last = (before?.results[0] as { edited_preview: string | null } | undefined)
     ?.edited_preview;
   const unused = isShown ? last : preview;
-  const names = await find(DB, file);
+  const names = await findNames(DB, file);
   if (names && unused) await removePreview(c.env, names, unused);
   // The photo was erased in the meantime, so nobody else removes these.
   if (!names && thumbnail) await removeErased(c.env, 'thumbnail', photo, thumbnail);
@@ -122,7 +124,7 @@ export async function tryShowEdits(c: AppContext, file: string): Promise<Result<
   if (!received.ok) return received;
   const shape = tryReadShape(c);
   if (!shape.ok) return shape;
-  const names = await find(c.env.DB, file);
+  const names = await findNames(c.env.DB, file);
   if (!names) return unknownFile();
   const stored = await tryPutImage(c.env.FILES, 'thumbnail', names.photo, received.value);
   if (!stored.ok) return stored;
@@ -135,6 +137,6 @@ export async function tryShowEdits(c: AppContext, file: string): Promise<Result<
 export async function tryShowOriginal(c: AppContext, file: string): Promise<Result<object>> {
   const { step } = c.req.query();
   if (!isStepId(step)) return invalid('There is no step.');
-  const names = await find(c.env.DB, file);
+  const names = await findNames(c.env.DB, file);
   return names ? tryShow(c, file, names, step, NONE) : unknownFile();
 }

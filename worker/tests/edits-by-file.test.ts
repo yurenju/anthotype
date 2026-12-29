@@ -41,6 +41,7 @@ beforeEach(async () => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   const steps = 'INSERT INTO edit_steps (photo_id, id, position, data) VALUES (?, ?, ?, ?)';
   const [a, b] = [files['a.jpg'], files['b.dng']];
+  await run("UPDATE photos SET preview = 'aaaabbbb' WHERE id = ?", a?.photoId);
   // The JPG, with what the library shows of it, and a step that came early.
   await run(
     ...([insert, a?.photoId, a?.hash, 7, 'w7', 3, 2, 5000] as const),
@@ -74,6 +75,10 @@ test('the steps stay with their file, with everything about them', async () => {
   ]);
   // Nothing of it looks new to other devices.
   expect(await device.first()).toMatchObject({ change, photos });
+  // Which file its preview shows was not written down until now.
+  const photo = await device.photo(a?.photoId ?? '');
+  expect(photo).toMatchObject({ thumbnail: '11112222', originalPreview: 'aaaabbbb' });
+  expect(photo.files.map(({ preview }) => preview)).toEqual([null, null]);
   const batch = await read<EditsBatch>(await device.request(editsPath(a?.hash ?? '')));
   expect(batch).toMatchObject({ revision: 7, write: 'w7', current: 2, editedAt: 5000 });
   expect(batch.pictured).toBe('y');

@@ -49,6 +49,23 @@ export function keepInside(view: View, fitted: Size, stage: Size): View {
   return { scale: view.scale, x: clamp(view.x, -x, x), y: clamp(view.y, -y, y) };
 }
 
+/**
+ * Another picture of the same photo, which may have another shape. The same part
+ * stays at the same place. Its long side stays as long on the screen as it was.
+ */
+export function sameSpot(view: View, before: Size, after: Size): View {
+  if (view.scale === 1) return view;
+  const long = ({ width, height }: Size) => Math.max(width, height);
+  const scale = Math.max((view.scale * long(before)) / Math.max(long(after), 1), 1);
+  const move = (from: number, was: number, is: number) =>
+    was ? (from * is * scale) / (was * view.scale) : 0;
+  return {
+    scale,
+    x: move(view.x, before.width, after.width),
+    y: move(view.y, before.height, after.height),
+  };
+}
+
 /** Zooms so that the part of the photo under `at` stays there. */
 export function zoom(view: View, scale: number, at: Point, max = MAX_SCALE): View {
   const next = clamp(scale, 1, max);

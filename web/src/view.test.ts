@@ -10,6 +10,7 @@ import {
   MAX_SCALE,
   pinch,
   placeSection,
+  sameSpot,
   spread,
   toPhoto,
   visibleSection,
@@ -143,4 +144,19 @@ test('a part from before stays on its place while zooming', () => {
   assert.equal(place.scale, 2);
   // Twice as large around the middle.
   assert.deepEqual([place.x, place.y], [-400, -600]);
+});
+
+test('another file of the photo stays at the same place, also with another shape', () => {
+  const before = { width: 400, height: 300 };
+  // Twice as large, with the middle of the right half in the middle of the stage.
+  const view = { scale: 2, x: -200, y: 60 };
+  assert.deepEqual(sameSpot(view, before, before), view);
+  // The other one is a little higher, so it is smaller as a whole.
+  const after = { width: 200, height: 160 };
+  const next = sameSpot(view, before, after);
+  assert.deepEqual(next, { scale: 4, x: -200, y: 64 });
+  assert.equal(after.width * next.scale, before.width * view.scale);
+  // The same fraction of the photo is in the middle.
+  assert.equal(next.y / (after.height * next.scale), view.y / (before.height * view.scale));
+  assert.deepEqual(sameSpot(FITTED, before, after), FITTED);
 });

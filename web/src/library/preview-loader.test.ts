@@ -4,7 +4,7 @@ import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import type { DiagnosticEvent } from '../../../shared/diagnostics.ts';
-import type { Photo, PhotoRow } from '../../../shared/library.ts';
+import type { Photo, PhotoFile, PhotoRow } from '../../../shared/library.ts';
 import { tryApi } from '../cloud/api.ts';
 import { lookOf } from '../device/testing/device.ts';
 import { createBegin } from '../diagnostics/operation.ts';
@@ -14,8 +14,9 @@ import { Device, EVENING } from '../import/testing/device.ts';
 import { Store } from '../store.ts';
 import { nameOf, type OwnLook } from '../sync/look.ts';
 import { FakeClock } from '../testing/clock.ts';
+import { usualFile } from './file-pictures.ts';
 import { PhotoList } from './photo-list.ts';
-import { Previews, SLOW_MS } from './preview-loader.ts';
+import { type Opened, Previews, SLOW_MS } from './preview-loader.ts';
 
 const ids = [1, 2, 3, 4].map((digit) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`);
 const [A, B, C, D] = ids as [string, string, string, string];
@@ -51,6 +52,8 @@ function setUp() {
   /** Photos that the cloud shows with their edits. */
   const edited = new Set<string>();
   const thumbnails = new Map<string, string>();
+  /** What the cloud says about the files of a photo. */
+  const files = new Map<string, Partial<PhotoFile>[]>();
   /** The addresses of images that cannot be loaded. */
   const broken = new Set<RegExp>();
   cloud.override(/GET \/api\/photos/, () => {
@@ -59,7 +62,8 @@ function setUp() {
     if (preview === undefined) return refusal('NOT_FOUND', 404);
     const edits = edited.has(id) ? { file: HASH, isShown: true } : null;
     const thumbnail = thumbnails.get(id) ?? THUMBNAIL;
-    const photo = { id, thumbnail, preview, ratio: 1.5, files: [], takenByCamera: true, edits };
+    const rest = { edits, files: files.get(id) ?? [] };
+    const photo = { id, thumbnail, preview, ratio: 1.5, takenByCamera: true, ...rest };
     return Response.json(photo as unknown as Photo);
   });
   const loader = new Previews({
@@ -117,6 +121,7 @@ function setUp() {
       slowToDecode,
       edited,
       thumbnails,
+      files,
       records,
       clock,
       broken,
@@ -304,6 +309,7 @@ test('a photo that is still uploading is shown from this device, also when it ar
   // It arrives while it is open.
   const before = all.show(file.id).image;
   previews.set(file.id, 'v1');
+  all.files.set(file.id, [{ hash: file.hash, preview: 'v1' }]);
   await all.changeQueue(() =>
     device.change({ put: [{ ...file, photoId: file.id, stored: true }] }),
   );
@@ -344,7 +350,9 @@ test('a photo that gets another id in the cloud stays open', async () => {
   const before = all.show(file.id).image;
   // The cloud says that it belongs to a photo that was there before.
   library.set({ list: PhotoList.empty.with([row(A)]) });
-  await all.changeQueue(() => device.change({ put: [{ ...file, photoId: A }] }));
+  await all.changeQueue(() =>
+    device.change({ put: [{ ...file, photoId: A, imagesToSend: ['preview'] }] }),
+  );
   assert.equal(all.open, A);
   assert.equal(all.show(A).image, before);
   assert.equal(all.loader.store.get().opened.has(file.id), false);
@@ -542,4 +550,59 @@ test('after a reset, the preview of the other edited file comes from the cloud',
     seen.some((now) => /v1/.test(now)),
     false,
   );
+});
+
+/** A photo of the cloud with one file, and another one that is imported now. */
+async function addTo(photo: string, theirs: string, mine: string, preview: string | null) {
+  const { device, files } = all;
+  const kind = theirs.endsWith('.jpg') ? 'jpeg' : 'raw';
+  files.set(photo, [
+    { hash: theirs, name: theirs, kind, stored: true, displayable: true, preview },
+  ]);
+  const file = device.add(mine, mine, { joins: photo });
+  device.images.set(file.id, pictures);
+  await all.look(photo);
+  const usual = () => {
+    const { files, photo: known, coming } = all.show(photo) as unknown as Opened;
+    return usualFile({ files: files ?? [], photo: known, coming });
+  };
+  return { file, usual };
+}
+
+test('a RAW on its way does not take the place of the JPG that the library shows', async () => {
+  for (const [id, preview] of [
+    [A, 'v1'],
+    // From a version that did not say whose preview it is.
+    [B, null],
+  ] as const) {
+    const { file, usual } = await addTo(id, 'theirs.jpg', `${id}.dng`, preview);
+    const src = `/api/photos/${id}/preview/v1`;
+    assert.deepEqual([all.show(id).src, usual()], [src, 'theirs.jpg']);
+    // The cloud has taken it, and does not want its picture.
+    all.files.get(id)?.push({ hash: file.hash, kind: 'raw', stored: false, displayable: true });
+    await all.changeQueue(() =>
+      all.device.change({
+        put: [{ ...file, joins: null, photoId: id }],
+        images: [[file.id, null]],
+      }),
+    );
+    all.loader.retry();
+    await all.device.settle();
+    assert.deepEqual([all.show(id).src, usual()], [src, 'theirs.jpg']);
+  }
+  assert.equal(all.images.includes('blob'), false);
+});
+
+test('a JPG on its way takes the place of the RAW that the library shows, and stays', async () => {
+  const { file, usual } = await addTo(A, 'theirs.dng', 'mine.jpg', 'v1');
+  assert.deepEqual([all.show(A).src, usual()], ['blob', file.hash]);
+  const before = all.show(A).image;
+  all.files.get(A)?.push({ hash: file.hash, kind: 'jpeg', stored: true, preview: 'v2' });
+  all.previews.set(A, 'v2');
+  await all.changeQueue(() =>
+    all.device.change({ put: [{ ...file, joins: null, photoId: A, stored: true }] }),
+  );
+  await changeList(row(A));
+  assert.equal(all.show(A).image, before);
+  assert.equal(usual(), file.hash);
 });

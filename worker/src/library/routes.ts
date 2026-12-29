@@ -10,6 +10,7 @@ import { tryShowEdits, tryShowOriginal, tryStoreEditedPreview } from './edited-p
 import { tryReadEdits, tryStageSteps, tryStoreEdits } from './edits.ts';
 import { tryBeginErasing, tryEraseSome } from './erase.ts';
 import { failure, invalid } from './failure.ts';
+import { tryStoreFilePreview } from './file-previews.ts';
 import { tryReadImage, tryStoreImage } from './images.ts';
 import { tryReadOriginal } from './original.ts';
 import { tryReadPhoto } from './photo.ts';
@@ -85,6 +86,10 @@ library.put('/api/files/:hash/edits/thumbnail', async (c) =>
 );
 library.delete('/api/files/:hash/edits/pictures', async (c) =>
   answer(c, await tryShowOriginal(c, c.req.param('hash'))),
+);
+
+library.put('/api/files/:hash/preview', async (c) =>
+  answer(c, await tryStoreFilePreview(c, c.req.param('hash'))),
 );
 
 library.put('/api/uploads/:id', limited, async (c) => {

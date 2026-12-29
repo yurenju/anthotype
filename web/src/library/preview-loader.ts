@@ -12,10 +12,11 @@ import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import { isStored, nameOf } from '../sync/look.ts';
 import type { address } from './address.ts';
+import { comingFile, fromImport, usualFile } from './file-pictures.ts';
 import { mergeFiles, type ShownFile } from './files.ts';
 import type { KnownPhotos } from './known-photos.ts';
 import type { Library } from './library.ts';
-import { newIdOf, type Queued, queuedFilesOf, queuedPreviewOf } from './queued.ts';
+import { newIdOf, type Queued, queuedFilesOf, queuedPreviewsOf } from './queued.ts';
 
 export interface Opened {
   /** `done` without an image: there is none. */
@@ -27,6 +28,12 @@ export interface Opened {
   photo: Photo | null;
   /** Null until they are known. */
   files: ShownFile[] | null;
+  /** What the import still has, by the hash of the file. */
+  imported: ReadonlyMap<string, Blob>;
+  /** Which of them the library shows, or is going to, see `comingFile`. */
+  coming: string | null;
+  /** Which preview `image` is: its name, or `fromImport` of its file. */
+  source: string | null;
   /** No camera has said when it was taken, so its time is the one of the file. */
   hasFileTime: boolean;
 }
@@ -59,8 +66,6 @@ export interface PreviewSurroundings {
 
 interface Entry extends Opened {
   id: string;
-  /** Which preview `image` is. */
-  source: string | null;
   /** The look of the photo that `image` belongs to, see `describeLook`. */
   look: string | null;
   /** `image` comes from the edit page, and the cloud may not have it. */
@@ -142,7 +147,7 @@ export class Previews {
     const row = this.#findRow(id);
     if (!image || !look || !row || look === describeLook(row)) return false;
     // These show the photo as it is without any edits.
-    return row.edited || !(isReset || source === 'device');
+    return row.edited || !(isReset || source?.startsWith(fromImport('')));
   }
 
   /**
@@ -199,8 +204,10 @@ export class Previews {
       if (!entry) {
         entry = {
           ...{ id, state: 'loading', image: null, error: null, photo: null, files: null },
+          imported: new Map(),
           hasFileTime: false,
           ...{
+            coming: null,
             source: null,
             look: null,
             isLook: false,
@@ -258,13 +265,11 @@ export class Previews {
       if (signal.aborted) return 'done';
     }
     // The edits may be gone again, and then only the file has the photo.
-    const isKnown = entry.image && (look || !entry.isLook || entry.isReset);
+    const isKnown = entry.image && (!entry.isLook || entry.isReset);
     entry.isLook = Boolean(look);
-    const blob = isKnown ? null : queuedPreviewOf(this.#around.queue, entry.queued);
-    if (blob) {
-      await this.#showBlob(entry, blob, 'device', signal);
-      if (signal.aborted) return 'done';
-    }
+    entry.coming = this.#comingOf(entry);
+    if (!look && !(isKnown && entry.isReset)) await this.#showComing(entry, signal);
+    if (signal.aborted) return 'done';
     // Nobody else knows it yet.
     const isUnknown = ({ photoId, joins }: QueuedFile) => !photoId && !joins;
     if (entry.queued.length && entry.queued.every(isUnknown)) return 'done';
@@ -282,9 +287,17 @@ export class Previews {
       entry.photo = photo.value;
       this.#around.known.note(photo.value);
       const before = this.#lookOf(id);
-      const { preview, edits } = photo.value;
+      const { preview, edits, files } = photo.value;
+      entry.coming = this.#comingOf(entry);
+      if (!look) await this.#showComing(entry, signal);
+      if (signal.aborted) return 'done';
+      const { coming } = entry;
+      const usual = usualFile({
+        files: mergeFiles(files, entry.queued),
+        ...{ photo: photo.value, coming },
+      });
       // The one of this device shows the same, unless someone has edited the photo.
-      const isSame = entry.source === 'device' && !edits?.isShown;
+      const isSame = usual !== null && entry.source === fromImport(usual) && !edits?.isShown;
       const isCurrent = entry.image && (look || isSame || entry.source === preview);
       // The list has the new thumbnail already, which may have another shape.
       if (!isCurrent && !(entry.isReset && !edits?.isShown)) this.#dropImage(entry);
@@ -305,6 +318,16 @@ export class Previews {
       }
     }
   }
+
+  /** The picture of the import, unless the cloud has said that the library shows another one. */
+  async #showComing(entry: Entry, signal: AbortSignal): Promise<void> {
+    const { photo, coming, queued, source } = entry;
+    const blob = coming && queuedPreviewsOf(this.#around.queue, queued).get(coming);
+    if (!blob || photo?.edits?.isShown || source === fromImport(coming)) return;
+    await this.#showBlob(entry, blob, fromImport(coming), signal);
+  }
+  readonly #comingOf = ({ queued, photo }: Entry): string | null =>
+    comingFile(this.#around.queue, queued, photo);
 
   #dropImage(entry: Entry): void {
     Object.assign(entry, { image: null, source: null, look: null, isReset: false });
@@ -417,7 +440,8 @@ export class Previews {
         entry.queued = queued;
         hasNews = true;
       }
-      if (this.#describeRow(entry.id) !== entry.seen) void this.#load(entry);
+      const isOther = this.#comingOf(entry) !== entry.coming;
+      if (isOther || this.#describeRow(entry.id) !== entry.seen) void this.#load(entry);
     }
     if (hasNews) this.#publish();
   }
@@ -440,15 +464,16 @@ export class Previews {
   }
 
   #publish(): void {
-    const opened = [...this.#entries.values()].map(
-      ({ id, state, image, error, photo, queued }): [string, Opened] => {
-        const files = photo || queued.length ? mergeFiles(photo?.files ?? [], queued) : null;
-        const hasFileTime = photo
-          ? !photo.takenByCamera
-          : queued.length > 0 && queued.every(({ capturedAt }) => capturedAt === null);
-        return [id, { state, image, error, photo, files, hasFileTime }];
-      },
-    );
+    const opened = [...this.#entries.values()].map(({ queued, ...entry }): [string, Opened] => {
+      const { id, state, image, error, photo, coming, source } = entry;
+      const files = photo || queued.length ? mergeFiles(photo?.files ?? [], queued) : null;
+      const hasFileTime = photo
+        ? !photo.takenByCamera
+        : queued.length > 0 && queued.every(({ capturedAt }) => capturedAt === null);
+      const imported = queuedPreviewsOf(this.#around.queue, queued);
+      const seen = { state, image, error, photo, files, imported, coming, source };
+      return [id, { ...seen, hasFileTime }];
+    });
     this.store.set({ opened: new Map(opened) });
   }
 }

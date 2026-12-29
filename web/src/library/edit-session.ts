@@ -9,42 +9,31 @@
 //   that has unsaved steps, the address of the library goes back to it.
 // - Someone can switch to another file of the photo. The one that is open stays
 //   until the other one can take its place.
-import type { Amounts, ShortId } from '../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Browser } from '../device/address.ts';
 import type { DevicePhotos } from '../device/photos.ts';
-import type { Begin, Operation } from '../diagnostics/operation.ts';
+import type { Begin } from '../diagnostics/operation.ts';
 import type { Exporter } from '../export.ts';
-import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
-import {
-  areAllKnown,
-  canOpen,
-  type EditStatus,
-  findEditable,
-  hasRaw,
-  type Progress,
-} from './edit-status.ts';
+import { canOpen, type EditStatus, findEditable } from './edit-status.ts';
 import type { ShownFile } from './files.ts';
-import type { Opened } from './preview-loader.ts';
+import {
+  Originals,
+  type OriginalSurroundings,
+  type Recorded,
+  type Report,
+  type Wanted,
+} from './originals.ts';
 
 /** Everything around it that a test replaces. The real one is in edit.ts. */
-export interface EditSurroundings {
+export interface EditSurroundings extends OriginalSurroundings {
   status: Store<EditStatus>;
   device: Pick<
     DevicePhotos,
-    | 'close'
-    | 'findEdited'
-    | 'has'
-    | 'isHere'
-    | 'open'
-    | 'openOriginal'
-    | 'store'
-    | 'switchTo'
-    | 'whenDrawn'
+    'close' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store' | 'switchTo'
   >;
   /** The steps of other devices. */
   sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
@@ -53,28 +42,12 @@ export interface EditSurroundings {
   openPhoto: (id: string) => void;
   switchPhoto: (id: string) => void;
   closeNext: () => void;
-  /** What the library knows about its open photos. */
-  previews: {
-    store: Store<{ opened: ReadonlyMap<string, Opened> }>;
-    retry: () => void;
-    whenQueueIsKnown: () => Promise<ErrorCode | null>;
-  };
-  /** The file whose edits the library shows. Null when there is none. */
-  shownFile: (photo: string) => Promise<string | null>;
+  /** The file that is on the screen. Null when nobody knows. */
+  viewedFile: (photo: string) => Promise<string | null>;
   /** What the server calls a photo now that this device has announced. */
   newIdOf: (photo: string) => string | null;
   /** Does nothing when it runs already. */
   tryStartEngine: () => Promise<Result<null>>;
-  /** From the import, all of it. Null when it is not there anymore. */
-  readCopy: (copy: string, name: string) => Promise<File | null>;
-  tryFetch: (
-    photo: string,
-    file: ShownFile,
-    onBytes: (bytes: number) => void,
-    signal: AbortSignal,
-    /** The one that it is a part of. */
-    operation: ShortId,
-  ) => Promise<Result<File>>;
   /** How it went, once a photo should be on the screen. */
   getOutcome: () => {
     error: ErrorCode | null;
@@ -84,23 +57,6 @@ export interface EditSurroundings {
   exporter: Pick<Exporter, 'isOpen' | 'store'>;
   /** For the diagnostic records. */
   begin: Begin;
-  clock: Pick<Clock, 'now'>;
-}
-
-/** Of one time that someone wants to edit. */
-interface Recorded {
-  operation: Operation;
-  /** What is known so far. */
-  amounts: Amounts;
-}
-
-/** What someone waits for. */
-interface Wanted {
-  /** May get another id on the way. */
-  photo: string;
-  /** One of its files. Null: the usual one. */
-  hash: string | null;
-  controller: AbortController;
 }
 
 /** What is needed to open a file. */
@@ -110,9 +66,6 @@ interface Brought {
   prepared: Prepared;
 }
 type Prepared = Extract<Awaited<ReturnType<Syncer['tryPrepare']>>, { ok: true }>['value'];
-
-/** How far it is. */
-type Report = (change: Partial<Progress>) => void;
 
 /** The address of a page that only has the photo and the list before it. */
 export class EditPlace implements Browser {
@@ -167,6 +120,7 @@ export class EditPlace implements Browser {
 export class EditSession {
   readonly place: EditPlace;
   readonly #around: EditSurroundings;
+  readonly #originals: Originals;
   #wanted: Wanted | null = null;
   /** Another file of the photo that is open. */
   #switching: Wanted | null = null;
@@ -184,6 +138,7 @@ export class EditSession {
 
   constructor(around: EditSurroundings, place = new EditPlace()) {
     this.#around = around;
+    this.#originals = new Originals(around);
     this.place = place;
     this.place.onShow = () => this.#onShow();
     this.place.onBack = () => this.#onBack();
@@ -394,7 +349,7 @@ export class EditSession {
     // Both take a while, and need nothing from each other.
     const starting = tryStartEngine();
     operation.step('files');
-    const files = await this.#tryFindFiles(wanted);
+    const files = await this.#originals.tryFindFiles(wanted);
     if (!files.ok) return files;
     const original = await this.#choose(wanted, files.value);
     if (!original) return ok('nothing');
@@ -417,20 +372,11 @@ export class EditSession {
     return ok('open');
   }
 
-  /** The file that the library shows with its edits, or else the usual one. */
+  /** The one on the screen. */
   async #choose({ photo, hash }: Wanted, files: readonly ShownFile[]): Promise<ShownFile | null> {
     if (hash) return files.find((file) => file.hash === hash) ?? null;
-    const { device, previews, shownFile } = this.#around;
     if (files.filter(canOpen).length < 2) return findEditable(files);
-    // The last picture of another visit may still be on its way.
-    await device.whenDrawn();
-    const shown = await shownFile(photo);
-    if (shown) return findEditable(files, shown);
-    // Its pictures may be missing, or it was reset and nothing else was edited.
-    const edits = previews.store.get().opened.get(photo)?.photo?.edits;
-    if (edits && edits.current > 0) return findEditable(files, edits.file);
-    // The cloud may not know yet what was edited here.
-    return findEditable(files, await device.findEdited(files.map(({ hash }) => hash)));
+    return findEditable(files, (await this.#around.viewedFile(photo)) ?? undefined);
   }
 
   /** Brings a file and its steps to this device, unless they are here. */
@@ -439,10 +385,10 @@ export class EditSession {
     original: ShownFile,
     starting: Promise<Result<null>>,
     report: Report,
-    { operation, amounts }: Recorded,
+    recorded: Recorded,
   ): Promise<Result<Brought>> {
-    const { device, sync, readCopy } = this.#around;
-    const { signal } = wanted.controller;
+    const { device, sync } = this.#around;
+    const { operation } = recorded;
     const { hash } = original;
     operation.name(hash);
     const isHere = await device.isHere(hash);
@@ -450,27 +396,11 @@ export class EditSession {
     const isEdited = this.#isEditedInCloud(wanted.photo, hash);
     const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited });
     const preparing = wasEdited ? prepare() : null;
-    let queueProblem: ErrorCode | null = null;
-    if (!isHere && original.state !== 'stored' && !original.copy) {
-      // After a reload, the import may not have said yet that it is here.
-      queueProblem = await this.#whenQueueIsKnown(signal);
-      const files = await this.#tryFindFiles(wanted);
-      original = (files.ok && files.value.find((file) => file.hash === hash)) || original;
-    }
-    let file = !isHere && original.copy ? await readCopy(original.copy, original.name) : null;
-    if (!isHere && !file && !signal.aborted) {
-      operation.step('download');
-      const startedAt = this.#around.clock.now();
-      const fetched = await this.#tryDownload(wanted, original, starting, report, operation);
-      amounts.downloadMs = this.#around.clock.now() - startedAt;
-      if (!fetched.ok) {
-        const isElsewhere = fetched.error.code === 'ORIGINAL_ELSEWHERE';
-        if (!isElsewhere || !queueProblem) return fetched;
-        // It may be here all the same.
-        const error = { code: queueProblem, stage: 'library-edit', message: 'no queue' };
-        return failed(new AppError(error));
-      }
-      file = fetched.value;
+    let file: File | null = null;
+    if (!isHere) {
+      const found = await this.#originals.tryBring(wanted, original, starting, report, recorded);
+      if (!found.ok) return found;
+      file = found.value.file;
     }
     operation.step('engine');
     const started = await starting;
@@ -486,78 +416,6 @@ export class EditSession {
     const edits = known?.files?.find((file) => file.hash === hash)?.edits;
     // An older answer only says it about one file.
     return edits === undefined ? known?.edits?.file === hash : edits !== null;
-  }
-
-  /** Ends early when the engine does not start, because nobody could see the photo. */
-  async #tryDownload(
-    { photo, controller: { signal } }: Wanted,
-    original: ShownFile,
-    starting: Promise<Result<null>>,
-    report: Report,
-    operation: Operation,
-  ): Promise<Result<File>> {
-    const { tryFetch } = this.#around;
-    report({ step: 'downloading', done: 0, all: original.size });
-    const download = new AbortController();
-    const stop = () => download.abort();
-    signal.addEventListener('abort', stop);
-    void starting.then((started) => started.ok || stop());
-    const onBytes = (done: number) => {
-      operation.touch();
-      if (!download.signal.aborted) report({ done });
-    };
-    const fetched = await tryFetch(photo, original, onBytes, download.signal, operation.id);
-    signal.removeEventListener('abort', stop);
-    if (signal.aborted) return fetched;
-    report({ step: 'preparing' });
-    if (fetched.ok || !download.signal.aborted) return fetched;
-    const started = await starting;
-    return started.ok ? fetched : started;
-  }
-
-  /** Resolves to why nobody can know it, or to null. */
-  #whenQueueIsKnown(signal: AbortSignal): Promise<ErrorCode | null> {
-    return new Promise((resolve) => {
-      if (signal.aborted) return resolve(null);
-      signal.addEventListener('abort', () => resolve(null), { once: true });
-      void this.#around.previews.whenQueueIsKnown().then(resolve);
-    });
-  }
-
-  /**
-   * Waits for the cloud, which knows all files and which one was edited. Without
-   * it, a RAW on this device is enough.
-   */
-  #tryFindFiles(wanted: Wanted): Promise<Result<ShownFile[]>> {
-    const { signal } = wanted.controller;
-    const { store, retry } = this.#around.previews;
-    const find = (): Result<ShownFile[]> | null => {
-      const opened = store.get().opened.get(wanted.photo);
-      const { files, error = null } = opened ?? {};
-      if (files && opened && (areAllKnown(opened) || (error && hasRaw(files)))) return ok(files);
-      return error && failed(error);
-    };
-    // It may have failed long ago.
-    if (find()?.ok === false) retry();
-    return new Promise((resolve) => {
-      let stop = () => {};
-      const end = (result: Result<ShownFile[]>) => {
-        stop();
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      };
-      // Nobody reads it then.
-      const onAbort = () => end(ok([]));
-      const look = () => {
-        const found = find();
-        if (found) end(found);
-        return found;
-      };
-      if (signal.aborted) return onAbort();
-      if (look()) return;
-      stop = store.subscribe(look);
-      signal.addEventListener('abort', onAbort);
-    });
   }
 
   // ---- The address of the library

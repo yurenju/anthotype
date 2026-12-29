@@ -73,6 +73,18 @@ export const needsCopy = ({ stored, needsImages }: QueuedFile): boolean => !stor
 /** The library has said that it has this content, so announcing it sends nothing new. */
 export const isInLibrary = ({ stored, duplicate }: QueuedFile): boolean => stored || duplicate;
 
+/**
+ * Whether its picture may be the one of the photo, as far as this device knows.
+ * The library has one already of a photo that was there before, and only a JPEG
+ * replaces that. Once the cloud has answered, only a wanted picture is left.
+ */
+export const mayDecideLook = ({
+  kind,
+  photoId,
+  joins,
+}: Pick<QueuedFile, 'kind' | 'photoId' | 'joins'>): boolean =>
+  photoId !== null || kind === 'jpeg' || joins === null;
+
 /** Everything that was sent has to be sent again. */
 const REFUSED = new Set<ErrorCode>(['UPLOAD_GONE', 'UPLOAD_CORRUPT', 'UPLOAD_INCOMPLETE']);
 

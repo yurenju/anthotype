@@ -33,5 +33,14 @@ export function notAnnounced(queue: Queued): Set<string> {
   return new Set(files.map(idOf).filter((id) => !known.has(id)));
 }
 
-export const queuedPreviewOf = (queue: Queued, files: readonly QueuedFile[]): Blob | null =>
-  files.map(({ id }) => queue.images.get(id)?.preview).find(Boolean) ?? null;
+/** By the hash of the file. */
+export const queuedPreviewsOf = (
+  queue: Queued,
+  files: readonly QueuedFile[],
+): ReadonlyMap<string, Blob> =>
+  new Map(
+    files.flatMap(({ id, hash }) => {
+      const preview = queue.images.get(id)?.preview;
+      return preview ? [[hash, preview] as const] : [];
+    }),
+  );

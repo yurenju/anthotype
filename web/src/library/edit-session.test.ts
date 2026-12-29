@@ -20,6 +20,7 @@ import { file as decoder, gpus, settle } from '../testing/edit-page.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditPlace, EditSession } from './edit-session.ts';
 import { editing, NOTHING } from './edit-status.ts';
+import { fromImport } from './file-pictures.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
 import { type FakeHistory, visit, openNow } from './testing/history.ts';
@@ -37,6 +38,7 @@ const shown = (name: string, change: Partial<ShownFile> = {}): ShownFile => ({
 });
 const opened = (files: ShownFile[] | null, change: Partial<Opened> = {}): Opened => ({
   ...{ state: 'done', image: null, error: null, photo: null, hasFileTime: false, files },
+  ...{ imported: new Map(), coming: null, source: null },
   ...change,
 });
 
@@ -60,8 +62,8 @@ let engine: Promise<Result<null>>;
 let prepared: { id: string; isHere: boolean; isEdited: boolean }[];
 let cloud: Awaited<ReturnType<Syncer['tryPrepare']>>;
 let pulled: string[];
-/** The file whose edits the library shows, by its photo. */
-let shownFiles: Map<string, string>;
+/** The file on the screen, by its photo. */
+let viewedFiles: Map<string, string>;
 let stop: () => void;
 /** The diagnostic records. */
 let records: DiagnosticEvent[];
@@ -102,7 +104,8 @@ beforeEach(async () => {
   pulled = [];
   records = [];
   clock = new FakeClock(0);
-  shownFiles = new Map();
+  // Most of this is about a RAW that has to be downloaded.
+  viewedFiles = new Map([[A, hashOf('a.dng')]]);
   cloud = ok({ cloud: null, mayBeOld: false });
   engine = Promise.resolve(ok(null));
   device = new Device();
@@ -129,7 +132,7 @@ beforeEach(async () => {
       },
       ...{ openPanel, openPhoto, switchPhoto, closeNext },
       previews: { store: previews, retry() {}, whenQueueIsKnown: () => queueKnown },
-      shownFile: async (id) => shownFiles.get(id) ?? null,
+      viewedFile: async (id) => viewedFiles.get(id) ?? null,
       newIdOf: (id) => renamed.get(id) ?? null,
       tryStartEngine: () => engine,
       readCopy: async (copy, name) => {
@@ -449,15 +452,8 @@ const editedJpg = () => {
   return opened([shown('a.jpg'), shown('a.dng')], { photo: { edits } as Photo });
 };
 
-test('a JPG that was edited stays the one, also when there is a RAW', async () => {
-  decoder.kind = 'image';
-  setPhoto(A, editedJpg());
-  await start(A);
-  isEditing(A);
-  assert.deepEqual(fetched, ['a.jpg']);
-});
-
-test('a RAW that was just imported waits until it is known which file was edited', async () => {
+test('a RAW that was just imported waits until all files are known', async () => {
+  viewedFiles.set(A, hashOf('a.jpg'));
   decoder.kind = 'image';
   copies.set('queued', 'a.dng');
   const raw = shown('a.dng', { state: 'waiting', copy: 'queued' });
@@ -470,27 +466,17 @@ test('a RAW that was just imported waits until it is known which file was edited
   assert.deepEqual(fetched, ['a.jpg']);
 });
 
-test('without a network, a RAW on this device is enough', async () => {
+test('without a network, a RAW of the import is enough when its picture is on the screen', async () => {
   copies.set('queued', 'a.dng');
   const raw = shown('a.dng', { state: 'waiting', copy: 'queued' });
   const error = new AppError({ code: 'OFFLINE', stage: 'test', message: '' });
+  // The screen shows the thumbnail of a JPG that nobody else can tell about now.
   setPhoto(A, opened([raw], { state: 'failed', error }));
   await start(A);
-  isEditing(A);
-});
-
-test('a JPG that was only edited here stays the one when a RAW comes', async () => {
-  decoder.kind = 'image';
-  setPhoto(A, opened([shown('a.jpg')]));
-  await start(A);
-  await tab.edit(0.5);
-  closeNext();
-  await rest();
-  setPhoto(A, opened([shown('a.jpg'), shown('a.dng')]));
+  assert.deepEqual([status().step, status().error], ['idle', 'OFFLINE']);
+  setPhoto(A, opened([raw], { state: 'failed', error, source: fromImport(raw.hash) }));
   await start(A);
   isEditing(A);
-  assert.equal(tab.params.exposure, 0.5);
-  assert.deepEqual(fetched, ['a.jpg']);
 });
 
 test('a photo that another tab edits says so, and can be taken over', async () => {
@@ -570,15 +556,6 @@ test('when its steps do not arrive, the photo is not opened', async () => {
   assert.equal(device.stored.size, 0);
 });
 
-test('of two RAWs, it is the one that was edited before', async () => {
-  const files = [shown('b.dng'), shown('b.orf')];
-  setPhoto(B, opened(files, { photo: editedElsewhere(hashOf('b.orf')) }));
-  openPhoto(B);
-  await start(B);
-  isEditing(B);
-  assert.deepEqual(fetched, ['b.orf']);
-});
-
 test('steps that may be old are asked for again once the photo is open', async () => {
   await start(A);
   closeNext();
@@ -589,14 +566,19 @@ test('steps that may be old are asked for again once the photo is open', async (
   assert.deepEqual(pulled, [hashOf('a.dng')]);
 });
 
-test('the file that the library shows is edited first', async () => {
+test('the file on the screen is edited, whatever was edited before', async () => {
   decoder.kind = 'image';
+  viewedFiles.set(A, hashOf('a.jpg'));
   // Another one was edited later, but nothing is left of that.
   setPhoto(A, { ...editedJpg(), photo: editedElsewhere(hashOf('a.dng')) });
-  shownFiles.set(A, hashOf('a.jpg'));
+  await start(A);
+  closeNext();
+  await rest();
+  assert.deepEqual(fetched, ['a.jpg']);
+  viewedFiles.set(A, hashOf('a.dng'));
   await start(A);
   isEditing(A);
-  assert.deepEqual(fetched, ['a.jpg']);
+  assert.deepEqual(fetched, ['a.jpg', 'a.dng']);
 });
 
 // -- Another file of the photo --
@@ -816,7 +798,6 @@ test('a file that another tab edits says so, and the way back is open', async ()
   const other = await device.open();
   await other.choose('a.jpg');
   await other.edit(1);
-  shownFiles.set(A, RAW);
   await start(A);
   await tab.edit(0.5);
   await switchTo(JPG);

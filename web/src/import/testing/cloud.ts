@@ -61,6 +61,8 @@ type Answer = (init: RequestInit) => Response | Promise<Response>;
 export class FakeCloud {
   readonly files = new Map<string, CloudFile>();
   readonly photos = new Map<string, CloudPhoto>();
+  /** The previews of single files, by their hash. */
+  readonly filePreviews = new Map<string, Blob>();
   /** By the hash of the file, like the real one. */
   readonly edits = new Map<string, CloudEdits>();
   /** The ids of photos in the trash. */
@@ -161,6 +163,11 @@ export class FakeCloud {
       if (request.startsWith('PUT')) return this.#storeEdits(id, json<SendEdits>());
       const known = searchParams.get('known')?.split(',') ?? [];
       return this.#readEdits(id, Number(searchParams.get('from')), known);
+    }
+    if (kind === 'files' && action === 'preview') {
+      if (!this.files.has(id)) return refusal('FILE_UNKNOWN', 404);
+      if (!this.filePreviews.has(id)) this.filePreviews.set(id, new Blob([body]));
+      return Response.json({ image: sha256(body).slice(0, 8) });
     }
     if (kind === 'files') return this.#store(id, body, searchParams.get('photo'));
     if (kind === 'trash') {
@@ -396,7 +403,10 @@ export class FakeCloud {
     if (query.get('hash') !== sha256(content) || !isComplete) {
       return refusal('REQUEST_INVALID', 400);
     }
-    photo[kind as 'thumbnail' | 'preview'] = new Blob([content], { type });
+    const image = new Blob([content], { type });
+    photo[kind as 'thumbnail' | 'preview'] = image;
+    const file = query.get('file');
+    if (kind === 'preview' && file) this.filePreviews.set(file, image);
     return Response.json({});
   }
 }

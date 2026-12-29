@@ -185,6 +185,7 @@ test('names, times and camera data come back as they were', async () => {
     thumbnail: null,
     originalThumbnail: null,
     preview: null,
+    originalPreview: null,
     flag: 0,
     stars: 0,
     edits: null,
@@ -201,6 +202,7 @@ test('names, times and camera data come back as they were', async () => {
         details: { model: 'Camera X', exposureTime: 0.004, iso: 200 },
         stored: false,
         edits: null,
+        preview: null,
       },
     ],
   });

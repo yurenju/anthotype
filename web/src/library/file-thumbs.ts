@@ -1,5 +1,5 @@
 // The small images below a photo that has several files, to switch between them.
-import { type Photo, thumbnailPath } from '../../../shared/library.ts';
+import { type Photo, previewPath, thumbnailPath } from '../../../shared/library.ts';
 import { nameOf } from '../sync/look.ts';
 import type { EditedPicture } from '../sync/pictures.ts';
 import { describeFormat } from './details.ts';
@@ -23,6 +23,15 @@ export const inOrder = (files: readonly ShownFile[]): ShownFile[] => {
   return files.filter(canOpen).toSorted((a, b) => isRaw(a) - isRaw(b));
 };
 
+/** Those that someone can switch between. None for a single one, or in the trash. */
+export function filesToSwitch(
+  files: readonly ShownFile[] | null | undefined,
+  isInTrash: boolean,
+): ShownFile[] {
+  const all = inOrder(files ?? []);
+  return isInTrash || all.length < 2 ? [] : all;
+}
+
 /** What to call each file: its format, unless another one has the same. */
 export function labelFiles(files: readonly ShownFile[]): string[] {
   const isAlone = (label: (file: ShownFile) => string, file: ShownFile) =>
@@ -41,19 +50,29 @@ export interface FileThumb {
   isEdited: boolean;
 }
 
-/** `own` is what this device has made of the file, and `local` the photo while it is imported. */
+/**
+ * `own` is what this device has made of the edits, `made` of the file without
+ * any, and `local` the photo while it is imported.
+ */
 export function thumbOfFile(
   id: string,
   photo: Photo | null,
   hash: string,
   own: EditedPicture | undefined,
   local: Blob | null,
+  made: Blob | null = null,
 ): FileThumb {
   const look = lookOfFile(photo, hash, own)?.look ?? null;
   const isEdited = look !== null;
   // After a reset, it still is the picture of exactly this file.
   if (own && isNewer(photo, hash, own)) return { image: own.thumbnail.blob, isEdited };
   if (look) return { image: thumbnailPath(id, nameOf(look.thumbnail)), isEdited };
+  if (made) return { image: made, isEdited };
+  // It is large, but is wanted as soon as someone taps on it.
+  const preview = photo?.files.find((file) => file.hash === hash)?.preview;
+  if (preview && preview !== photo?.originalPreview) {
+    return { image: previewPath(id, preview), isEdited };
+  }
   // An older answer does not say how the photo was before its edits.
   const unedited = photo?.edits?.isShown ? null : (photo?.thumbnail ?? null);
   const original = photo?.originalThumbnail ?? unedited;

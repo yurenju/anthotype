@@ -1,34 +1,35 @@
 import { useEffect, useRef } from 'react';
-import { editor, useEditor } from '../../app.ts';
-import { useEditing } from '../../library/edit-status.ts';
-import { inOrder, labelFiles, thumbOfFile } from '../../library/file-thumbs.ts';
+import { useIsInTrash } from '../../library/address.ts';
+import { filesToSwitch, labelFiles, thumbOfFile } from '../../library/file-thumbs.ts';
 import { useLibrary } from '../../library/library.ts';
 import { looks, useOwnLooks } from '../../library/looks.ts';
 import { useOpened } from '../../library/previews.ts';
-import { sameParams } from '../../params.ts';
+import { plain } from '../../library/viewing.ts';
+import { useStore } from '../../store.ts';
 import styles from './FileThumbs.module.css';
 
 interface Props {
   id: string;
+  /** The hashes of the file that is shown, and of the one that is on its way. */
+  current: string | null;
+  next: string | null;
+  /** What is known better about the current one than about the others. */
+  isEdited?: boolean;
+  /** Someone wants to see the photo below them. */
+  isHidden?: boolean;
   onSwitch: (hash: string) => void;
 }
 
-/** The files of a photo that can be edited. Nothing when there is only one. */
-export function FileThumbs({ id, onSwitch }: Props) {
+/** The files of a photo that someone can look at and edit, see `filesToSwitch`. */
+export function FileThumbs({ id, current, next, isEdited, isHidden, onSwitch }: Props) {
   const opened = useOpened().get(id);
   const local = useLibrary((state) => state.local.get(id)?.thumbnail ?? null);
   const own = useOwnLooks(id);
-  const current = useEditing(({ file }) => file);
-  const next = useEditing(({ switching }) => switching?.hash ?? null);
-  const isEdited = useEditor(({ params, history }) => {
-    const [first] = history.steps;
-    return first !== undefined && !sameParams(params, first.params);
-  });
-  const isHidden = useEditor(() => editor.isChanging);
-  const files = inOrder(opened?.files ?? []);
+  const made = useStore(plain.store, ({ made }) => made);
+  const files = filesToSwitch(opened?.files, useIsInTrash());
   const hashes = files.map(({ hash }) => hash).join();
   useEffect(() => void looks.open(id), [id, hashes]);
-  if (files.length < 2) return null;
+  if (files.length === 0) return null;
   const labels = labelFiles(files);
   return (
     <div
@@ -39,8 +40,11 @@ export function FileThumbs({ id, onSwitch }: Props) {
       data-hidden={isHidden || undefined}
     >
       {files.map(({ hash, name }, index) => {
-        const thumb = thumbOfFile(id, opened?.photo ?? null, hash, own.get(hash), local);
-        const hasEdits = hash === current ? isEdited : thumb.isEdited;
+        const thumb = thumbOfFile(
+          ...([id, opened?.photo ?? null, hash, own.get(hash), local] as const),
+          made.get(hash),
+        );
+        const hasEdits = (hash === current ? isEdited : null) ?? thumb.isEdited;
         return (
           <button
             key={hash}
@@ -72,5 +76,5 @@ function Thumb({ image }: { image: Blob | string | null }) {
   const src = image instanceof Blob ? {} : { src: image };
   // Another element each time, or React would not know what the last one shows.
   const key = image instanceof Blob ? 'blob' : image;
-  return <img key={key} ref={element} {...src} alt="" draggable={false} />;
+  return <img key={key} ref={element} {...src} alt="" draggable={false} fetchPriority="low" />;
 }

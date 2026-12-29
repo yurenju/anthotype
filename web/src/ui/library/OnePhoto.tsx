@@ -1,6 +1,6 @@
 import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AppError } from '../../../../shared/errors.ts';
+import type { AppError, ErrorCode } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError } from '../../errors.ts';
@@ -18,11 +18,18 @@ import {
 } from '../../library/address.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
 import { tryDownload } from '../../library/download.ts';
-import { describeEditing, describeObstacle, useEditing } from '../../library/edit-status.ts';
+import {
+  describeEditing,
+  describeObstacle,
+  editing,
+  type EditStatus,
+  useEditing,
+} from '../../library/edit-status.ts';
 import { eraseQuestion } from '../../library/erase-question.ts';
 import type { ShownFile } from '../../library/files.ts';
 import { isFiltering } from '../../library/filter.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { useOwnLooks } from '../../library/looks.ts';
 import { marksForKey } from '../../library/marking.ts';
 import { deletes, isTyping, marking, marksOf } from '../../library/marks.ts';
 import type { Opened } from '../../library/preview-loader.ts';
@@ -30,6 +37,7 @@ import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
 import { shown, useShown } from '../../library/showing.ts';
 import { moveOpenPhoto } from '../../library/trash.ts';
+import { useViewing, viewer } from '../../library/viewing.ts';
 import { useStore } from '../../store.ts';
 import { ICON } from '../icon.ts';
 import { laterPart } from '../later-part.ts';
@@ -37,6 +45,7 @@ import { Later } from '../Later.tsx';
 import { ProgressBar } from '../ProgressBar.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
 import { cancelEditing, EditPart, retryEditing, startEditing, switchFile } from './edit-part.ts';
+import { FileThumbs } from './FileThumbs.tsx';
 import { MarkBar } from './MarkBar.tsx';
 import { MarkHint } from './MarkHint.tsx';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
@@ -110,7 +119,13 @@ export function OnePhoto({ id }: { id: string }) {
   const onBroken = (thumbnail: string) => setBroken((broken) => new Set(broken).add(thumbnail));
   const withoutBroken = (photo: StagePhoto | null) =>
     photo?.thumbnail && broken.has(photo.thumbnail) ? { ...photo, thumbnail: null } : photo;
-  const photo = withoutBroken(slides.photo ?? (opened && fromDetails(opened)) ?? null);
+  const isInTrash = useIsInTrash();
+  const viewed = useViewing(({ photo, picture }) => (photo === id ? picture : null));
+  const asShown = withoutBroken(slides.photo ?? (opened && fromDetails(opened)) ?? null);
+  const photo =
+    asShown && viewed
+      ? { ...asShown, ratio: viewed.ratio, thumbnail: null, displayable: true }
+      : asShown;
   const retry = () => {
     setBroken(new Set());
     previews.retry();
@@ -122,6 +137,8 @@ export function OnePhoto({ id }: { id: string }) {
     previews.want([id, next, previous].filter((id) => id !== undefined));
   }, [id, next, previous]);
   useEffect(() => () => previews.want([]), []);
+  useEffect(() => viewer.open(isInTrash ? null : id), [id, isInTrash]);
+  useEffect(() => () => viewer.open(null), []);
 
   const isGone = opened?.state === 'gone';
   useEffect(() => {
@@ -133,7 +150,6 @@ export function OnePhoto({ id }: { id: string }) {
   }, [isGone]);
 
   // Another device has moved it, or an old address leads to it.
-  const isInTrash = useIsInTrash();
   const isElsewhere = useLibrary(({ list, trash }) =>
     isInTrash ? trash.indexOf(id) < 0 && (list?.indexOf(id) ?? -1) >= 0 : trash.indexOf(id) >= 0,
   );
@@ -245,13 +261,12 @@ export function OnePhoto({ id }: { id: string }) {
     </div>
   );
   const marks = marksOf(list, id);
-  const isSwitching = useEditing(
-    ({ switching, refused }) => switching !== null || refused !== null,
-  );
-  const hasState = isEditing ? isSwitching : isOnItsWay;
+  const isSwitching = useEditing(isUnderWay);
+  const isViewSwitching = useViewing((viewing) => viewing.photo === id && isUnderWay(viewing));
+  const hasState = isEditing ? isSwitching : isOnItsWay || isViewSwitching;
   const editState = (
     <div className={styles.states} data-stacked={hasState || undefined}>
-      <EditState id={id} />
+      {isViewSwitching && !isEditing && !isOnItsWay ? <ViewState /> : <EditState id={id} />}
       <div className={styles.hints}>
         {!isEditing && <TooLateHint />}
         {!isEditing && <MarkHint />}
@@ -273,7 +288,7 @@ export function OnePhoto({ id }: { id: string }) {
                 key={photo.id}
                 photo={photo}
                 position={0}
-                image={opened?.image ?? null}
+                image={viewed?.image ?? opened?.image ?? null}
                 onBroken={onBroken}
               />
             ),
@@ -312,12 +327,16 @@ export function OnePhoto({ id }: { id: string }) {
         previous={withoutBroken(slides.previous)}
         next={withoutBroken(slides.next)}
         opened={allOpened}
+        image={viewed?.image ?? null}
         flag={isInTrash ? null : marks && marks.flag}
         onSwitch={switchBy}
         onFlag={(flag) => marking.mark([id], { flag })}
         onBroken={onBroken}
       />
-      {!isOnItsWay && (
+      <div className={styles.thumbs}>
+        <ViewedFileThumbs id={id} />
+      </div>
+      {!hasState && !viewed && (
         <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
       )}
       {editState}
@@ -368,27 +387,85 @@ function useDownload(id: string) {
   };
 }
 
+/** Another file is on its way, or did not come. */
+const isUnderWay = ({ switching, refused }: Pick<EditStatus, 'switching' | 'refused'>) =>
+  switching !== null || refused !== null;
+
+/** Below a photo that is only looked at. */
+function ViewedFileThumbs({ id }: { id: string }) {
+  // What it looks at when nobody has chosen depends on these.
+  useOpened();
+  useOwnLooks(id);
+  const current = useViewing(({ photo }) => (photo === id ? viewer.current : null));
+  const next = useViewing(({ switching }) => switching?.hash ?? null);
+  const switchTo = (hash: string) => {
+    const { step, error } = editing.get();
+    if (step !== 'idle' || error) {
+      // It would open the last file.
+      cancelEditing();
+      editing.set({ error: null });
+    }
+    viewer.switchTo(hash);
+  };
+  return <FileThumbs {...{ id, current, next }} onSwitch={switchTo} />;
+}
+
+/** How far another file is on its way to the screen, or why it did not come. */
+function ViewState() {
+  const { switching, refused } = useViewing((viewing) => viewing);
+  return (
+    <WayState
+      progress={switching}
+      code={refused?.code ?? null}
+      offline="沒有網路，不能看這個檔案"
+      onCancel={viewer.cancel}
+      onRetry={() => refused && viewer.switchTo(refused.hash)}
+      isClosable
+    />
+  );
+}
+
 /** How far the original is on its way to the editor, or why it did not come. */
 function EditState({ id }: { id: string }) {
   const status = useEditing((status) => status);
-  const isShown = status.photo === id;
-  const { switching, refused } = status;
-  const progress = switching ?? status;
-  const text = isShown ? describeEditing(progress) : null;
-  const error = isShown && status.step === 'idle' ? status.error : null;
-  const isDownloading = progress.step === 'downloading';
-  const again = () => (refused ? switchFile(refused.hash) : void retryEditing(id));
-  const code = isShown && refused ? refused.code : error;
+  if (status.photo !== id) return null;
+  const { switching, refused, step, error } = status;
+  return (
+    <WayState
+      progress={switching ?? status}
+      code={refused?.code ?? (step === 'idle' ? error : null)}
+      offline="沒有網路，不能下載原檔"
+      onCancel={cancelEditing}
+      onRetry={() => (refused ? switchFile(refused.hash) : void retryEditing(id))}
+      isClosable={refused !== null}
+    />
+  );
+}
+
+interface WayProps {
+  progress: Pick<EditStatus, 'step' | 'done' | 'all'> | null;
+  /** Why it did not come. */
+  code: ErrorCode | null;
+  /** What that means without a network. */
+  offline: string;
+  onCancel: () => void;
+  onRetry: () => void;
+  isClosable: boolean;
+}
+
+function WayState({ progress, code, offline, onCancel, onRetry, isClosable }: WayProps) {
+  const text = progress && describeEditing(progress);
+  const isDownloading = progress?.step === 'downloading';
   return (
     <>
-      {text && (
+      {progress && text && (
         <div
           key={progress.step}
           className={`${styles.state} ${styles.wait}`}
           data-step={progress.step}
         >
           <p role={isDownloading ? undefined : 'status'}>{text}</p>
-          <button type="button" onClick={cancelEditing}>
+          <button type="button" onClick={onCancel}>
             取消
           </button>
           {isDownloading && <ProgressBar name="下載原檔" done={progress.done} all={progress.all} />}
@@ -397,12 +474,12 @@ function EditState({ id }: { id: string }) {
       {code && (
         <div className={styles.state} role="alert">
           <CircleAlert {...ICON} />
-          <p>{code === 'OFFLINE' ? '沒有網路，不能下載原檔' : describeError(code)}</p>
-          <button type="button" onClick={again}>
+          <p>{code === 'OFFLINE' ? offline : describeError(code)}</p>
+          <button type="button" onClick={onRetry}>
             再試一次
           </button>
-          {refused && (
-            <button type="button" aria-label="關閉" title="關閉" onClick={cancelEditing}>
+          {isClosable && (
+            <button type="button" aria-label="關閉" title="關閉" onClick={onCancel}>
               <X {...ICON} />
             </button>
           )}

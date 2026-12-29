@@ -35,7 +35,16 @@ export function prepareImages(): void {
   start();
 }
 
-export async function tryMakeImages(request: ImagesRequest): Promise<Result<Images>> {
+let last: Promise<unknown> = Promise.resolve();
+
+/** The import may ask for one while someone wants to look at another one. */
+export function tryMakeImages(request: ImagesRequest): Promise<Result<Images>> {
+  const made = last.then(() => tryMakeNext(request));
+  last = made;
+  return made;
+}
+
+async function tryMakeNext(request: ImagesRequest): Promise<Result<Images>> {
   clearTimeout(idle);
   const current = start();
   let timer: ReturnType<typeof setTimeout> | undefined;

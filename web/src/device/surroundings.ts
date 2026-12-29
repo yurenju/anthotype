@@ -103,6 +103,8 @@ export const browser: Omit<DeviceSurroundings, 'page'> = {
   pictures: openPictures(),
   drawLook,
   showLook: () => {},
+  needsPlain: () => false,
+  showPlain: () => {},
   persist: async () => {
     // Browsers without it, or that refuse, keep the photos as long as they can.
     await navigator.storage.persist?.().catch(() => false);

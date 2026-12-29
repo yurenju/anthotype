@@ -1,5 +1,6 @@
 // Which program can read which file.
 import { isHeic } from '../heic.ts';
+import type { PhotoKind } from '../params.ts';
 import type { ImagesRequest } from './images.worker.ts';
 
 /** `width` and `height` are of the whole photo, and `image` may be smaller. */
@@ -7,6 +8,8 @@ export interface Picture<Image = ImageBitmap> {
   image: Image;
   width: number;
   height: number;
+  /** Missing when the browser has read it. That is always an image. */
+  photoKind?: PhotoKind;
 }
 export interface SmallTiff {
   png: Uint8Array<ArrayBuffer>;

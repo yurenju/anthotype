@@ -1,7 +1,12 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, expect, test } from 'vitest';
 import { editsPath, type SendEdits, type StoredEdits } from '../../shared/edits.ts';
-import { previewPath, type StoredImage, thumbnailPath } from '../../shared/library.ts';
+import {
+  filePreviewPath,
+  previewPath,
+  type StoredImage,
+  thumbnailPath,
+} from '../../shared/library.ts';
 import { createLoggedIn } from './client.ts';
 import {
   codeOf,
@@ -294,4 +299,16 @@ test('a preview that another file still shows stays', async () => {
   await read(await showOriginal('d'));
   expect(await statusOf(previewPath(photo, await nameOf(20_000, 2)))).toBe(404);
   expect(await statusOf(previewPath(photo, await nameOf(20_000, 3)))).toBe(200);
+});
+
+test('a preview that shows another file without edits stays', async () => {
+  await store('oa');
+  await read(await show('a', 2));
+  const jpg = await createFile({ name: 'a.jpg' });
+  await device.add([jpg.file]);
+  const image = createContent(20_000, 2);
+  await read(await put(filePreviewPath(jpg.file.hash, await sha256(image)), image));
+  await store('oab');
+  await read(await show('b', 3));
+  expect(await statusOf(previewPath(photo, await nameOf(20_000, 2)))).toBe(200);
 });

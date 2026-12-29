@@ -13,6 +13,7 @@ interface PhotoRow {
   thumbnail: string | null;
   original_thumbnail: string | null;
   preview: string | null;
+  original_preview: string | null;
   flag: Flag;
   stars: Stars;
   /** 1: `ratio` and the images show the edits. */
@@ -32,6 +33,7 @@ interface FileRow {
   utc_offset: number | null;
   details: string;
   stored_at: number | null;
+  own_preview: string | null;
   /** Null without steps, and 0 while the first ones arrive. */
   revision: number | null;
   current: number;
@@ -72,13 +74,14 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
               iif(${IS_EDITED}, edited_ratio, ratio) AS ratio,
               iif(${IS_EDITED}, edited_thumbnail, thumbnail) AS thumbnail,
               thumbnail AS original_thumbnail,
-              iif(${IS_EDITED}, edited_preview, preview) AS preview
+              iif(${IS_EDITED}, edited_preview, preview) AS preview,
+              preview AS original_preview
        FROM ${PHOTOS_WITH_EDITS}
        WHERE id = ? AND deleted = 0 AND erase_at IS NULL`,
     ).bind(id),
     DB.prepare(
       `SELECT hash, name, size, modified_at, kind, displayable, captured_at, utc_offset, details,
-              stored_at, revision, current, edited_at, ${IS_EDITED} AS edited,
+              stored_at, own_preview, revision, current, edited_at, ${IS_EDITED} AS edited,
               edited_thumbnail, edited_preview, edited_ratio, edited_color
        FROM files LEFT JOIN edits ON edits.file = files.hash
        WHERE files.photo_id = ? ORDER BY name, hash`,
@@ -95,6 +98,7 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
     thumbnail: photo.thumbnail,
     originalThumbnail: photo.original_thumbnail,
     preview: photo.preview,
+    originalPreview: photo.original_preview,
     flag: photo.flag,
     stars: photo.stars,
     files: ((files?.results ?? []) as FileRow[]).map((file) => ({
@@ -109,6 +113,7 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
       details: JSON.parse(file.details) as FileDetails,
       stored: file.stored_at !== null,
       edits: editsOf(file),
+      preview: file.own_preview,
     })),
     edits:
       photo.file && photo.revision

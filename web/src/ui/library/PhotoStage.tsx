@@ -28,6 +28,8 @@ interface Props {
   previous: StagePhoto | null;
   next: StagePhoto | null;
   opened: ReadonlyMap<string, Opened>;
+  /** Of the photo in the middle, when it is not the one in `opened`. */
+  image: HTMLImageElement | null;
   onSwitch: (direction: -1 | 1) => void;
   /** Of the photo in the middle. Null while nobody knows it. */
   flag: Flag | null;
@@ -38,7 +40,7 @@ interface Props {
 
 /** The photo in the middle, and the ones next to it outside of the screen. */
 export function PhotoStage(props: Props) {
-  const { photo, previous, next, opened, flag, onSwitch, onFlag, onBroken } = props;
+  const { photo, previous, next, opened, image, flag, onSwitch, onFlag, onBroken } = props;
   const stageRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -61,9 +63,11 @@ export function PhotoStage(props: Props) {
     return () => stage.current?.destroy();
   }, [onSwitch]);
   const [id, hasPrevious, hasNext] = [photo?.id, previous !== null, next !== null];
+  // Another file of the same photo may have another shape.
+  const ratio = photo?.ratio;
   useLayoutEffect(() => {
     if (id) stage.current?.update({ id, hasPrevious, hasNext });
-  }, [id, hasPrevious, hasNext]);
+  }, [id, hasPrevious, hasNext, ratio]);
 
   const slides = [
     { photo: previous, position: -1 },
@@ -81,7 +85,7 @@ export function PhotoStage(props: Props) {
                   key={photo.id}
                   photo={photo}
                   position={position}
-                  image={opened.get(photo.id)?.image ?? null}
+                  image={(position === 0 && image) || (opened.get(photo.id)?.image ?? null)}
                   onBroken={onBroken}
                 />
               ),

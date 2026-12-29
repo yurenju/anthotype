@@ -10,7 +10,7 @@ import { known } from './known.ts';
 import { library } from './library.ts';
 import { type Opened, Previews } from './preview-loader.ts';
 
-async function loadImage(
+export async function loadImage(
   url: string,
   signal: AbortSignal,
   onDownload = () => {},

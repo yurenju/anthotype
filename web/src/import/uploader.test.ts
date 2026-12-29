@@ -819,3 +819,27 @@ test('nor is a pause a reason to keep it any longer', async () => {
   await device.until(nothingLeft);
   assert.deepEqual([cloud.trashed.size, cloud.count(/PUT/)], [0, 0]);
 });
+
+test('the cloud hears which file its preview shows, and gets none of the other one', async () => {
+  const { photo } = device.add('P1.JPG', 'jpeg');
+  device.add('P1.dng', 'raw', { photo });
+  const { cloud } = device;
+  await device.open();
+  await device.until(nothingLeft);
+  const [[hash = ''] = [], ...others] = cloud.filePreviews;
+  assert.equal(cloud.files.get(hash)?.name, 'P1.JPG');
+  assert.deepEqual(others, []);
+});
+
+test('the picture of a RAW goes when its photo has one already', async () => {
+  const pictures = drawn();
+  assert.ok(pictures.ok);
+  device.add('P1.jpg', 'photo');
+  const tab = await device.open();
+  await device.until(nothingLeft);
+  const raw = device.add('P1.dng', 'raw', { needsImages: false, imagesToSend: ['preview'] });
+  device.images.set(raw.id, pictures.value);
+  tab.uploader.tick();
+  await device.until(() => device.record('P1.dng').photoId !== null);
+  assert.equal(device.images.has(raw.id), false);
+});
