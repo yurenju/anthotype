@@ -62,6 +62,8 @@ const isWork = isOneOf([
   'sync-pull',
   /** How an edited photo looks. */
   'sync-picture',
+  /** What someone has chosen, until all of it has been looked at. An import may come before that. */
+  'choose',
   /** What someone has chosen, from the card to this device. */
   'import',
   /** The images of one file for the library. */
@@ -91,7 +93,7 @@ const isStep = isOneOf([
   'original',
   'preview',
   // Of `open`.
-  /** Waits until it is known which files the photo has. */
+  /** Waits until it is known which files the photo has. Of `choose`: looks into the files. */
   'files',
   'download',
   'engine',

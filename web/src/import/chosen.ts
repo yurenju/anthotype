@@ -12,7 +12,7 @@ export interface ChosenFile {
   displayable: boolean;
   /** `JPG`, `RAW`, … */
   label: string;
-  /** Null until the start of the file has been read. */
+  /** Null until the file has been read. An import may start before that. */
   metadata: Metadata | null;
   /** The quick look has found it in the library, with its original. */
   known: boolean;

@@ -1,21 +1,16 @@
 // Reads the starts of the chosen files, away from the page.
-import { type Metadata, readMetadata } from './exif.ts';
+import { type Metadata, readMetadata, UNKNOWN } from './exif.ts';
 
 /** In the order in which they are done. */
 export type ScanReply = { index: number; metadata: Metadata }[];
 
-/** Phones answer slowly, so waiting for one file at a time takes too long. */
-const AT_ONCE = 8;
+/**
+ * Android opens one chosen file after the other anyway, and five at once took
+ * twice as long as one by one.
+ */
+const AT_ONCE = /android/i.test(navigator.userAgent) ? 1 : 8;
 /** The first results come at once, and the page is not busy with each one. */
 const REPORT_MS = 100;
-
-const UNKNOWN: Metadata = {
-  capturedAt: null,
-  utcOffset: null,
-  orientation: 1,
-  details: {},
-  thumbnail: null,
-};
 
 self.addEventListener('message', async ({ data: files }: MessageEvent<File[]>) => {
   let next = 0;

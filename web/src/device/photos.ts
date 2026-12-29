@@ -1011,7 +1011,7 @@ export class DevicePhotos {
     const saver = new Saver(this.#around.startSaveWorker());
     const saved = await saver.trySave(request, () => {});
     saver.close();
-    return saved;
+    return saved.ok ? ok(saved.value.hash) : saved;
   }
 
   #keep(current: Current, copy: Copy): void {

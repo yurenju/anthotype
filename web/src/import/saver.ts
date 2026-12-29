@@ -2,7 +2,7 @@
 import { AppError, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { workerError } from '../program.ts';
-import type { SaveReply, SaveRequest } from './save.worker.ts';
+import type { Saved, SaveReply, SaveRequest } from './save.worker.ts';
 
 /** The part of a `Worker` that this needs. */
 export type SaveWorker = Pick<
@@ -29,13 +29,13 @@ export class Saver {
     this.#broken.catch(() => {});
   }
 
-  /** Resolves to the hash when the file is on the disk. */
-  async trySave(request: SaveRequest, onBytes: (bytes: number) => void): Promise<Result<string>> {
+  /** Resolves when the file is on the disk. */
+  async trySave(request: SaveRequest, onBytes: (bytes: number) => void): Promise<Result<Saved>> {
     const worker = this.#worker;
-    const saved = new Promise<string>((resolve, reject) => {
+    const saved = new Promise<Saved>((resolve, reject) => {
       worker.onmessage = ({ data }: MessageEvent<SaveReply>) => {
         if ('bytes' in data) onBytes(data.bytes);
-        else if ('hash' in data) resolve(data.hash);
+        else if ('hash' in data) resolve(data);
         else reject(new AppError(data.error));
       };
       worker.postMessage(request);

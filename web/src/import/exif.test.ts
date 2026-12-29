@@ -63,15 +63,12 @@ test('says how large the photo is when it stands upright', async () => {
   assert.deepEqual(await size(makeTiff(60, 40, { orientation: 3 })), [60, 40]);
 });
 
-test('finds the small picture inside without reading it', async () => {
+test('finds the small picture inside', async () => {
   const thumbnail = new Uint8Array(3000).fill(7);
   const file = new Blob([jpegWithExif(JPEG, { thumbnail })]);
   const found = (await readMetadata(file)).thumbnail;
-  assert.ok(found);
-  assert.deepEqual(
-    new Uint8Array(await file.slice(found.start, found.end).arrayBuffer()),
-    thumbnail,
-  );
+  assert.equal(found?.type, 'image/jpeg');
+  assert.deepEqual(new Uint8Array(await found.arrayBuffer()), thumbnail);
 });
 
 test('knows the names of other makers for a TIFF', async () => {
@@ -85,16 +82,78 @@ test('knows the names of other makers for a TIFF', async () => {
   assert.equal((await readMetadata(file)).capturedAt, TIME);
 });
 
-test('only reads a little of a large file', async () => {
-  const file = new Blob([tiffWithExif(sample('neutral.dng'), EVENING), new Uint8Array(30_000_000)]);
-  let bytes = 0;
+/** Counts how often a file is opened, and how much of it is read. */
+function watched(file: Blob) {
+  const seen = { opened: 0, bytes: 0 };
   const slice = file.slice.bind(file);
-  file.slice = (start = 0, end = file.size) => {
-    bytes += Math.min(end, file.size) - start;
-    return slice(start, end);
+  file.slice = (start = 0, end = file.size, type = '') => {
+    seen.opened++;
+    seen.bytes += Math.min(end, file.size) - start;
+    return slice(start, end, type);
   };
+  file.stream = () => {
+    seen.opened++;
+    let at = 0;
+    return new ReadableStream(
+      {
+        async pull(controller) {
+          const piece = new Uint8Array(await slice(at, at + 65_536).arrayBuffer());
+          at += piece.length;
+          seen.bytes += piece.length;
+          if (piece.length) controller.enqueue(piece);
+          else controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  };
+  return { file, seen };
+}
+/** A TIFF whose directory is only at `at`, after a gap. */
+function withDirectoryAt(at: number): Blob {
+  const block = exifBlock(EVENING);
+  const tiff = new Uint8Array(at + block.length);
+  tiff.set(block.subarray(0, 8));
+  tiff.set(block, at);
+  const view = new DataView(tiff.buffer);
+  const little = block[0] === 0x49;
+  const first = view.getUint32(4, little);
+  view.setUint32(4, at + first, little);
+  // Everything that points somewhere moves along.
+  const move = (place: number) => {
+    const count = view.getUint16(place, little);
+    for (let entry = place + 2; entry < place + 2 + count * 12; entry += 12) {
+      const tag = view.getUint16(entry, little);
+      const size = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8][view.getUint16(entry + 2, little)] ?? 0;
+      const value = view.getUint32(entry + 8, little);
+      if (tag === 0x8769 || size * view.getUint32(entry + 4, little) > 4) {
+        view.setUint32(entry + 8, value + at, little);
+      }
+      if (tag === 0x8769) move(value + at);
+    }
+  };
+  move(at + first);
+  return new Blob([tiff]);
+}
+
+test('opens a large file once and only reads its start', async () => {
+  const dng = tiffWithExif(sample('neutral.dng'), EVENING);
+  const { file, seen } = watched(new Blob([dng, new Uint8Array(30_000_000)]));
   assert.equal((await readMetadata(file)).capturedAt, TIME);
-  assert.ok(bytes < 300_000, `${bytes} bytes`);
+  assert.equal(seen.opened, 1);
+  assert.ok(seen.bytes < 300_000, `${seen.bytes} bytes`);
+});
+
+test('opens a file once when it has to go on for some megabytes', async () => {
+  const { file, seen } = watched(withDirectoryAt(5_000_000));
+  assert.equal((await readMetadata(file)).capturedAt, TIME);
+  assert.equal(seen.opened, 1);
+});
+
+test('does not read everything before a directory at the end', async () => {
+  const { file, seen } = watched(withDirectoryAt(20_000_000));
+  assert.equal((await readMetadata(file)).capturedAt, TIME);
+  assert.ok(seen.bytes < 300_000, `${seen.bytes} bytes`);
 });
 
 test('finds the time of a HEIC with thousands of tiles', async () => {
