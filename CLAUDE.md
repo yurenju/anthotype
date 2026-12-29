@@ -45,7 +45,7 @@
 - `crates/samples`：產生合成的 RAW 和一般圖檔。
 - `crates/cli`：命令列工具 `anthotype`。
 - `crates/web-*`：給網頁用的 WebAssembly 介面，分成引擎、解碼器、HEIC 解碼器和雜湊。`web-photo` 是兩個解碼器共用的部分。HEIC 的那個用到才下載（`web/src/heic.ts`）。
-- `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版、縮圖、過濾、選取和垃圾桶，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。`log-out.ts` 是登出，`earlier.ts` 帶入以前修過的照片。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
+- `web/index.html`：登入後的圖庫頁，不能載入引擎或解碼器。`web/src/library` 管清單、排版、縮圖、過濾、選取和垃圾桶，`web/src/ui/library` 是畫面，`web/src/import` 匯入和上傳，`web/src/ui/import` 是它的畫面，`web/src/cloud` 呼叫 API，`web/src/ui/login` 是登入畫面。`web/src/library/edit-session.ts` 從圖庫打開照片來修，按了「修圖」才載入。`file-looks.ts` 決定圖庫顯示哪一個檔案修過的樣子，`log-out.ts` 是登出，`earlier.ts` 帶入以前修過的照片。做法見 `docs/tech-stack.md` 的「圖庫頁」和「匯入和備份」。
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
 - `web/src/device`：存在裝置上的照片和步驟，圖庫和修圖頁共用，`kept.ts` 決定哪些原檔可以清掉，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。

@@ -41,6 +41,7 @@
 1. **備份和瀏覽**（[#28](https://github.com/yurenju/anthotype/issues/28)，完成）：部署、登入、匯入、瀏覽、放大看。在手機手動選檔匯入也在這一批。
 2. **挑片**（[#133](https://github.com/yurenju/anthotype/issues/133)，完成）：評分、保留或淘汰、過濾、一次標記很多張、垃圾桶。刪除的照片在垃圾桶留 30 天，時間到了自動永久刪除。
 3. **修圖存到雲端**（[#105](https://github.com/yurenju/anthotype/issues/105)，完成）：從圖庫打開照片來修並同步。已經可以從圖庫打開 RAW 和一般圖檔來修（[#125](https://github.com/yurenju/anthotype/issues/125)），每一步都會同步，兩台裝置都改過時步驟都留著，圖庫會顯示修過的樣子。以前在裝置上修過的照片可以帶進圖庫，空間不夠時自動清掉裝置上的原檔。圖庫可以安裝成 app，沒有網路也能打開、修留在裝置上的照片，也可以從選單檢查和更新版本。
+4. **切換同一張照片的檔案**（[#126](https://github.com/yurenju/anthotype/issues/126)，進行中）：一張照片有 JPG 和 RAW 時，用照片下方的小縮圖切換。修圖時已經可以切換，每個檔案有自己的步驟，圖庫顯示最後修的那一個（[#149](https://github.com/yurenju/anthotype/issues/149)）。接下來是放大看時也能切換。
 
 這樣排的理由：
 
@@ -70,7 +71,6 @@
   - 可以只備份某幾本相簿，但目錄仍然照年月分，因為一張照片可以在好幾本相簿裡。
 - 匯出相簿，另外複製成一個用相簿命名的目錄。要等相簿功能。
 - 不用 Cloudflare，只在電腦上把目錄當圖庫。跟備份用同樣的目錄格式。不直接接 Dropbox 這類服務的 API。
-- 在同一張照片裡切換 JPG 和 RAW（[#126](https://github.com/yurenju/anthotype/issues/126)）。參考 Google Photos，放大看時用照片下方的小縮圖切換。
 - 標記後自動換下一張。
 - 負片反轉。在那之前，底片只支援已經是正片的 JPEG 和 TIFF。
 
