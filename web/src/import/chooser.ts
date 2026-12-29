@@ -1,6 +1,6 @@
 // What someone has chosen, from the moment that the page gets the files until
 // they are imported or left out.
-import type { ErrorCode } from '../../../shared/errors.ts';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import {
   type CheckedFiles,
   type CheckFiles,
@@ -8,7 +8,8 @@ import {
   MAX_FILES_PER_CHECK,
 } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
-import { json } from '../cloud/api.ts';
+import { json, withOperation } from '../cloud/api.ts';
+import type { Begin, Operation } from '../diagnostics/operation.ts';
 import { workerError } from '../program.ts';
 import { Store, useStore } from '../store.ts';
 import {
@@ -29,6 +30,7 @@ const EXTRA_PER_PHOTO = 2_000_000;
 const SPARE = 100_000_000;
 
 export interface Choice {
+  /** All of them, from the start. What is not known yet comes later. */
   photos: ChosenPhoto[];
   /** Files whose start has been read and that the library was asked about. */
   filesDone: number;
@@ -62,6 +64,8 @@ export interface ChooserSurroundings {
   /** How many of these bytes still fit on this device, or null when nobody knows. */
   measureSpace(wanted: number, signal: AbortSignal): Promise<number | null>;
   tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>>;
+  /** For the diagnostic records. */
+  begin: Begin;
   /** The back button of the browser. */
   history: {
     /** Going back then calls `onBack`, once, instead of leaving the page. */
@@ -77,6 +81,8 @@ export class Chooser {
   #closing: PromiseWithResolvers<void> | null = null;
   #chosenFiles: readonly ChosenFile[] = [];
   #measuring: AbortController | null = null;
+  /** From the choice until all files have been looked at. */
+  #operation: Operation | null = null;
   readonly #around: ChooserSurroundings;
   readonly #copier: Pick<Copier, 'prepare' | 'release' | 'forget' | 'bytesLeft'>;
   /** Resolves to why nothing can be imported. */
@@ -99,13 +105,19 @@ export class Chooser {
       announce('裡面沒有照片');
       return;
     }
+    const operation = this.#around.begin('choose', {
+      files: chosen.files.length,
+      bytes: chosen.files.reduce((sum, { file }) => sum + file.size, 0),
+    });
     // The rest of the page may still be loading.
     const problem = await this.#start();
     // Or what closes now would take these files along.
     await this.#closing?.promise;
     this.#scan?.terminate();
+    this.#operation?.end('cancelled');
+    this.#operation = operation;
     const state: Choice = {
-      photos: [],
+      photos: groupFiles(chosen.files),
       filesDone: 0,
       files: chosen.files.length,
       videos: chosen.videos,
@@ -126,12 +138,16 @@ export class Chooser {
     // Without a network later, it would be too late to load it.
     this.#copier.prepare();
     this.#around.prepareImages();
-    if (chosen.files.length) this.#look(chosen);
+    if (chosen.files.length) this.#look(chosen, operation);
+    else operation.end('done');
   }
 
   readonly #cancelled = (): void => {
     this.#scan?.terminate();
     this.#scan = null;
+    // Also when the import starts before all is known.
+    this.#operation?.end('cancelled');
+    this.#operation = null;
     this.#chosenFiles = [];
     this.#measuring?.abort();
     choice.set({ value: null });
@@ -174,11 +190,14 @@ export class Chooser {
     this.#change({ freeBytes, isMeasuring: false });
   }
 
-  #look({ files }: Chosen): void {
+  #look({ files }: Chosen, operation: Operation): void {
+    operation.step('files');
     const worker = this.#around.startScanWorker();
     this.#scan = worker;
     const isCurrent = () => this.#scan === worker;
-    const looked: ChosenFile[] = [];
+    let looked = 0;
+    /** The first one. The record comes at the end, because it says how long all took. */
+    let problem: AppError | null = null;
     let unchecked: ChosenFile[] = [];
     let isAsking = false;
     const ask = async (): Promise<void> => {
@@ -186,7 +205,7 @@ export class Chooser {
       while (unchecked.length > 0 && isCurrent()) {
         const batch = unchecked.slice(0, MAX_FILES_PER_CHECK);
         unchecked = unchecked.slice(MAX_FILES_PER_CHECK);
-        const states = await this.#tryCheck(batch);
+        const states = await this.#tryCheck(batch, operation);
         if (!isCurrent()) return;
         if (states.ok) {
           for (const [index, state] of states.value.entries()) {
@@ -197,17 +216,26 @@ export class Chooser {
           this.#copier.forget(batch.filter(({ known }) => known));
         } else {
           this.#change({ checkFailed: states.error.code });
+          problem ??= states.error;
         }
-        looked.push(...batch);
-        this.#change({ photos: groupFiles(looked), filesDone: looked.length });
+        looked += batch.length;
+        operation.touch();
+        this.#change({ photos: groupFiles(files), filesDone: looked });
+      }
+      if (looked === files.length) {
+        if (problem) operation.fail(problem, { files: looked });
+        else operation.end('done', { files: looked });
       }
       isAsking = false;
     };
     worker.addEventListener('message', ({ data }: MessageEvent<ScanReply>) => {
-      for (const { index, metadata } of data) {
+      for (const { index, metadata, isUnreadable } of data) {
         const file = files[index];
         if (!file) continue;
         file.metadata = metadata;
+        if (isUnreadable) {
+          problem ??= new AppError({ code: 'FILE_UNREADABLE', stage: 'scan', message: '' });
+        }
         unchecked.push(file);
       }
       if (!isAsking) void ask();
@@ -215,6 +243,7 @@ export class Chooser {
     worker.addEventListener('error', (event) => {
       const error = workerError(event, 'scan');
       console.warn(error);
+      problem ??= error;
       // Without it, all photos would lose the time when they were taken.
       if (error.code === 'PROGRAM_NOT_LOADED') this.#change({ problem: error.code });
       // The names and sizes are known, and the hash decides anyway.
@@ -224,7 +253,10 @@ export class Chooser {
     worker.postMessage(files.map(({ file }) => file));
   }
 
-  async #tryCheck(files: readonly ChosenFile[]): Promise<Result<FileState[]>> {
+  async #tryCheck(
+    files: readonly ChosenFile[],
+    operation: Operation,
+  ): Promise<Result<FileState[]>> {
     // It cannot recognize files without a capture time.
     const asked = files.filter(({ metadata }) => metadata?.capturedAt != null);
     if (choice.get().value?.checkFailed || asked.length === 0) return ok(files.map(() => 'new'));
@@ -235,7 +267,10 @@ export class Chooser {
         capturedAt: metadata?.capturedAt ?? null,
       })),
     };
-    const checked = await this.#around.tryApi<CheckedFiles>('/api/files/check', json(request));
+    const checked = await this.#around.tryApi<CheckedFiles>(
+      '/api/files/check',
+      withOperation(operation.id, json(request)),
+    );
     if (!checked.ok) return checked;
     const states = new Map(asked.map((file, index) => [file, checked.value.files[index] ?? 'new']));
     return ok(files.map((file) => states.get(file) ?? 'new'));

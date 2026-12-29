@@ -46,6 +46,8 @@ interface Job {
     left: number;
     /** Its JPEG is in the library, so nobody needs a picture from the RAW. */
     hasPicture: boolean;
+    /** Of the first copied file that has one. */
+    capturedAt: number | null;
   };
 }
 
@@ -56,8 +58,6 @@ const STOPS_ALL = new Set<ErrorCode>([
   'PROGRAM_NOT_LOADED',
 ]);
 
-const keyOf = ({ name, capturedAt }: Pick<QueuedFile, 'name' | 'capturedAt'>) =>
-  capturedAt === null ? null : `${startOfSecond(capturedAt)} ${shotOf(name)}`;
 const ROOM_AT_ONCE = 200_000_000;
 
 const NOTHING: Copying = { running: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 };
@@ -123,33 +123,51 @@ export class Copier {
   }
 
   add(photos: readonly ChosenPhoto[]): void {
-    // The other file of a photo may still be waiting from an earlier import.
-    const known = new Map<string, string>();
-    for (const file of this.#around.queue.files.values()) {
-      const key = keyOf(file);
-      if (key && !file.stored) known.set(key, file.photo);
-    }
     // Without a capture time, only files of one import belong together, and
     // two folders may both have an IMG_1.
     const importIds = new Map<string, string>();
     const jobs = photos.flatMap((chosen) => {
       const files = filesToImport(chosen);
-      const capturedAt = files[0]?.metadata?.capturedAt ?? null;
-      const key = keyOf({ name: files[0]?.name ?? '', capturedAt });
       const photo = {
-        id: (key && known.get(key)) ?? null,
+        id: null,
         importId: null,
         left: files.length,
+        capturedAt: null,
         hasPicture: chosen.files.some((file) => file.known && file.displayable),
       };
       return files.map((file): Job => {
         const importId = importIds.get(file.folder) ?? crypto.randomUUID();
         importIds.set(file.folder, importId);
+        // The small picture was only for choosing, and there may be hundreds.
+        if (file.metadata) file.metadata = { ...file.metadata, thumbnail: null };
         return { id: crypto.randomUUID(), file, importId, photo };
       });
     });
     if (!this.isRunning) this.duplicates = [];
     this.#enqueue(jobs);
+  }
+
+  /**
+   * When an import starts early, only the name says to which photo a file
+   * belongs. When its time says something else, it gets a photo of its own.
+   */
+  #photoOf({ file, photo }: Job): Job['photo'] {
+    const capturedAt = file.metadata?.capturedAt ?? null;
+    if (capturedAt === null) return photo;
+    const second = startOfSecond(capturedAt);
+    const isOther = photo.capturedAt !== null && startOfSecond(photo.capturedAt) !== second;
+    const own = isOther ? { ...photo, id: null, importId: null, hasPicture: false } : photo;
+    own.capturedAt = capturedAt;
+    // The other file of a photo may still be waiting from an earlier import.
+    own.id ??=
+      [...this.#around.queue.files.values()].find(
+        (other) =>
+          !other.stored &&
+          other.capturedAt !== null &&
+          startOfSecond(other.capturedAt) === second &&
+          shotOf(other.name) === shotOf(file.name),
+      )?.photo ?? null;
+    return own;
   }
 
   /** Once more what did not work. The files are still where they were, hopefully. */
@@ -234,23 +252,25 @@ export class Copier {
     this.#onDone(this.#notImported.files.length === 0);
   }
 
-  async #trySave(
-    saver: Saver,
-    { file, importId, photo }: Job,
-    operation: Operation,
-  ): Promise<Result<null>> {
+  async #trySave(saver: Saver, job: Job, operation: Operation): Promise<Result<null>> {
+    const { file, importId } = job;
     const id = crypto.randomUUID();
+    const needsMetadata = file.metadata === null;
     const start = imports.get().copying?.bytesDone ?? 0;
-    const hash = await saver.trySave({ id, file: file.file, isKept: true }, (bytes) => {
+    const request = { id, file: file.file, isKept: true, needsMetadata };
+    const saved = await saver.trySave(request, (bytes) => {
       operation.touch();
       this.#report({ bytesDone: (imports.get().copying?.bytesDone ?? 0) + bytes });
     });
-    if (!hash.ok) {
+    if (!saved.ok) {
       this.#report({ bytesDone: start });
       await this.#around.removeCopy(id);
-      return hash;
+      return saved;
     }
-    const same = [...this.#around.queue.files.values()].find((other) => other.hash === hash.value);
+    const { hash, metadata } = saved.value;
+    if (metadata) file.metadata = metadata;
+    const photo = this.#photoOf(job);
+    const same = [...this.#around.queue.files.values()].find((other) => other.hash === hash);
     if (same) {
       photo.id ??= same.photo;
       // The library has seen it there, so its other files belong there too.
@@ -260,14 +280,14 @@ export class Copier {
     const isReplaced = same && !same.stored && (same.failure !== null || same.refusals > 0);
     if (same && !isReplaced) {
       await this.#around.removeCopy(id);
-      this.duplicates.push({ name: file.name, hash: hash.value });
+      this.duplicates.push({ name: file.name, hash });
       return ok(null);
     }
     const record: QueuedFile = {
       ...recordOf(file),
       id,
       importId: photo.importId ?? importId,
-      hash: hash.value,
+      hash,
       photo: photo.id ?? id,
       // Its images are made again, because the old ones are gone with the record.
       ...(same && { photo: same.photo, photoId: same.photoId, importId: same.importId }),

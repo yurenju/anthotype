@@ -55,8 +55,13 @@ export class Page {
   canLoad = true;
   /** Names of files that can no longer be read, because someone has pulled out the card. */
   readonly gone = new Set<string>();
+  /** The same, but before anyone has looked into them. */
+  readonly goneEarly = new Set<string>();
   /** Copying waits at these names, until someone removes them and calls `release`. */
   readonly held = new Set<string>();
+  /** Nobody has looked into the files yet, until someone calls `look`. */
+  isLooking = true;
+  #lookLater: (() => void)[] = [];
   /** Room on the device. */
   freeBytes = 1e12;
   /** What `makeRoom` can free. */
@@ -95,14 +100,18 @@ export class Page {
       holdPage: (isHeld) => (this.isHeld = isHeld),
       startSaveWorker: () => this.#start<SaveRequest, SaveReply>((...all) => this.#save(...all)),
       startScanWorker: () =>
-        this.#start<File[], ScanReply>((chosen, reply) =>
-          reply(
-            chosen.map(({ name }, index) => ({
-              index,
-              metadata: metadata({ capturedAt: this.#times.get(name) ?? null }),
-            })),
-          ),
-        ) as unknown as Worker,
+        this.#start<File[], ScanReply>((chosen, reply) => {
+          const look = () =>
+            reply(
+              chosen.map((file, index) =>
+                this.goneEarly.has(file.name)
+                  ? { index, metadata: metadata({}), isUnreadable: true }
+                  : { index, metadata: this.#metadataOf(file) },
+              ),
+            );
+          if (this.isLooking) look();
+          else this.#lookLater.push(look);
+        }),
       begin,
       prepareImages: () => {},
       measureSpace: async (wanted) => Math.min(wanted, this.freeBytes),
@@ -141,7 +150,18 @@ export class Page {
     return worker as unknown as Worker;
   }
 
-  async #save({ id, file }: SaveRequest, reply: (reply: SaveReply) => void): Promise<void> {
+  #metadataOf = ({ name }: File): Metadata =>
+    metadata({ capturedAt: this.#times.get(name) ?? null });
+  /** Looking into the files goes on. */
+  look(): void {
+    this.isLooking = true;
+    for (const look of this.#lookLater.splice(0)) look();
+  }
+
+  async #save(
+    { id, file, needsMetadata }: SaveRequest,
+    reply: (reply: SaveReply) => void,
+  ): Promise<void> {
     if (this.held.has(file.name)) await new Promise<void>((free) => this.#waiting.push(free));
     const refuse = (code: ErrorCode) =>
       reply({ error: { code, stage: 'copy', message: '' } satisfies ErrorInfo });
@@ -152,7 +172,8 @@ export class Page {
     this.device.copies.set(id, file);
     this.device.noteActivity();
     reply({ bytes: file.size });
-    reply({ hash: sha256(bytes) });
+    const hash = sha256(bytes);
+    reply(needsMetadata ? { hash, metadata: this.#metadataOf(file) } : { hash });
   }
 
   /** Copying goes on. */

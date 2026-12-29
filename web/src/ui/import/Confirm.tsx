@@ -118,9 +118,7 @@ function Screen({ choice }: { choice: Choice }) {
         <button
           type="button"
           className={libraryStyles.primary}
-          disabled={
-            isReading || isMeasuring || chosen.length === 0 || problem !== null || missing > 0
-          }
+          disabled={isMeasuring || chosen.length === 0 || problem !== null || missing > 0}
           onClick={() => importer.import(chosen)}
         >
           匯入 {describeAmount(chosen.length)}
@@ -277,9 +275,9 @@ function useThumbnail({ files }: ChosenPhoto) {
   const source = files.find(({ metadata }) => metadata?.thumbnail);
   const show = useCallback(
     (image: HTMLImageElement) => {
-      const range = source?.metadata?.thumbnail;
-      if (!range) return;
-      const url = URL.createObjectURL(source.file.slice(range.start, range.end, 'image/jpeg'));
+      const thumbnail = source?.metadata?.thumbnail;
+      if (!thumbnail) return;
+      const url = URL.createObjectURL(thumbnail);
       image.src = url;
       return () => URL.revokeObjectURL(url);
     },

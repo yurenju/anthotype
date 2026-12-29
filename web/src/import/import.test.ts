@@ -69,6 +69,30 @@ test('the screen comes before the answers, and photos can be left out', async ()
   assert.deepEqual(names(), ['P1.dng']);
 });
 
+test('all files are there at once, and what is known about them comes later', async () => {
+  page.isLooking = false;
+  await page.chooser.choose([
+    page.file('P1.JPG', 'photo', EVENING),
+    page.file('P1.ORF', 'raw', EVENING),
+    page.file('P2.JPG', 'other', LATER),
+  ]);
+  await device.settle();
+  assert.equal(chosen().filesDone, 0);
+  assert.deepEqual(
+    chosen()
+      .photos.map(({ files }) => files.length)
+      .toSorted((a, b) => a - b),
+    [1, 2],
+  );
+  page.look();
+  await device.settle();
+  assert.equal(chosen().filesDone, 3);
+  assert.deepEqual(
+    chosen().photos.map(({ files }) => files.map(({ name }) => name).join()),
+    ['P2.JPG', 'P1.JPG,P1.ORF'],
+  );
+});
+
 test('photos can be chosen before the page knows what waits on this device', async () => {
   let start = () => {};
   const started = new Promise<void>((resolve) => (start = resolve));
@@ -338,6 +362,38 @@ const inCloud = () =>
   );
 const nothingLeft = () => device.copies.size === 0;
 
+test('an import before anyone has looked into the files gets the same photos', async () => {
+  await device.open();
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  await device.until(nothingLeft);
+  page.isLooking = false;
+  await importAll(
+    // It is there already.
+    page.file('P1.JPG', 'photo', EVENING),
+    page.file('P1.ORF', 'raw', EVENING),
+    page.file('P2.JPG', 'other', LATER),
+    page.file('P2.ORF', 'other raw', LATER),
+    // The numbers of a camera repeat, so these are two.
+    page.file('P3.JPG', 'third', EVENING),
+    page.file('P3.ORF', 'fourth', LATER),
+  );
+  await device.until(nothingLeft);
+  assert.deepEqual(
+    inCloud().toSorted((a, b) => a.join().localeCompare(b.join())),
+    [['P1.JPG', 'P1.ORF'], ['P2.JPG', 'P2.ORF'], ['P3.JPG'], ['P3.ORF']],
+  );
+  assert.equal(device.record('P2.ORF').capturedAt, LATER);
+  // The RAW of P3 needs a picture of its own.
+  assert.notEqual(device.record('P3.JPG').photo, device.record('P3.ORF').photo);
+});
+
+test('a RAW belongs to the JPEG that still waits here, also when it is imported early', async () => {
+  await importAll(page.file('P1.JPG', 'photo', EVENING));
+  page.isLooking = false;
+  await importAll(page.file('P1.ORF', 'raw', EVENING + 400));
+  assert.equal(device.record('P1.ORF').photo, device.record('P1.JPG').photo);
+});
+
 test('a RAW that comes later joins its JPEG', async () => {
   const jpeg = page.file('P1.JPG', 'photo', EVENING);
   await device.open();
@@ -438,4 +494,59 @@ test('an import says how much arrived, and why the rest did not', async () => {
   assert.deepEqual([end.result, end.code], ['failed', 'FILE_UNREADABLE']);
   assert.deepEqual([end.files, end.photos, end.bytes, end.missed], [1, 1, 3, 1]);
   assert.doesNotMatch(JSON.stringify(device.records), /JPG/);
+});
+
+const choices = () =>
+  device.records.flatMap((record) =>
+    record.is === 'end' && record.work === 'choose' ? [record] : [],
+  );
+const results = () => choices().map(({ result, code }) => [result, code]);
+
+test('a choice says how long looking at all files took, and whether it was finished', async () => {
+  const file = page.file('P1.JPG', 'photo', EVENING);
+  page.isLooking = false;
+  await page.chooser.choose([file]);
+  await device.settle();
+  assert.deepEqual(results(), []);
+  await device.pass(3000);
+  page.look();
+  await device.settle();
+  page.chooser.cancel();
+  await device.settle();
+  assert.deepEqual(results(), [['done', undefined]]);
+  assert.deepEqual([choices()[0]?.slowest, choices()[0]?.slowestMs], ['files', 3000]);
+
+  // The import does not wait.
+  page.isLooking = false;
+  await importAll(file);
+  assert.deepEqual(results().at(-1), ['cancelled', undefined]);
+  assert.doesNotMatch(JSON.stringify(device.records), /JPG/);
+});
+
+test('a choice says at its end what went wrong', async () => {
+  page.goneEarly.add('P1.JPG');
+  await page.chooser.choose([page.file('P1.JPG', 'photo', EVENING)]);
+  await device.settle();
+  device.cloud.isOnline = false;
+  await page.chooser.choose([page.file('P2.JPG', 'photo', EVENING)]);
+  await device.settle();
+  assert.deepEqual(results(), [
+    ['failed', 'FILE_UNREADABLE'],
+    ['failed', 'OFFLINE'],
+  ]);
+  assert.deepEqual([choices()[1]?.step, choices()[1]?.files], ['files', 1]);
+});
+
+test('a choice while the screen closes is not recorded as cancelled', async () => {
+  page.isLooking = false;
+  await page.chooser.choose([page.file('P1.JPG', 'one', EVENING)]);
+  await device.settle();
+  page.chooser.cancel();
+  page.isLooking = true;
+  await page.chooser.choose([page.file('P2.JPG', 'two', EVENING)]);
+  await device.settle();
+  assert.deepEqual(results(), [
+    ['cancelled', undefined],
+    ['done', undefined],
+  ]);
 });

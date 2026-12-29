@@ -1,4 +1,4 @@
-// What a photo says about itself, from a few small reads. Choosing 300 photos
+// What a photo says about itself, from the start of its file. Choosing 300 photos
 // must not mean reading 5 GB. Whatever is strange in a file only makes this
 // know less.
 import { type FileDetails, isTime } from '../../../shared/library.ts';
@@ -12,11 +12,25 @@ export interface Metadata {
   orientation: number;
   details: FileDetails;
   /** A small JPEG inside the file, not turned. */
-  thumbnail: { start: number; end: number } | null;
+  thumbnail: Blob | null;
 }
 
-/** Most files say everything within this. */
-const FIRST_READ = 128 * 1024;
+/** Of a file that cannot be read. */
+export const UNKNOWN: Metadata = {
+  capturedAt: null,
+  utcOffset: null,
+  orientation: 1,
+  details: {},
+  thumbnail: null,
+};
+
+/**
+ * Up to here, a file is read from its start, without a gap. Android takes up
+ * to a second each time that a chosen file is opened, and every slice opens it
+ * again, while going on for a few megabytes takes almost no time. A DNG of a
+ * Pixel has its small picture between 5 and 7.5 MB.
+ */
+export const START = 8 * 1024 * 1024;
 const NEXT_READ = 16 * 1024;
 /** Damaged files may point anywhere, and in circles. */
 const MAX_READS = 40;
@@ -30,6 +44,10 @@ const MAX_THUMBNAIL = 3 * 1024 * 1024;
 
 class Reader {
   readonly #file: Blob;
+  #stream: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  /** The start of the file, as far as it has been read, with room for more. */
+  #start = new Uint8Array(256 * 1024);
+  #filled = 0;
   #reads = 0;
   readonly #known: { start: number; bytes: Uint8Array }[] = [];
 
@@ -43,20 +61,55 @@ class Reader {
 
   /** Null outside of the file. */
   async read(start: number, length: number): Promise<DataView | null> {
-    if (!(start >= 0) || start + length > this.#file.size) return null;
+    const end = start + length;
+    if (!(start >= 0) || end > this.#file.size) return null;
+    if (end <= START) {
+      await this.#fill(end);
+      return end <= this.#filled ? new DataView(this.#start.buffer, start, length) : null;
+    }
     let found = this.#known.find(
-      (known) => known.start <= start && start + length <= known.start + known.bytes.length,
+      (known) => known.start <= start && end <= known.start + known.bytes.length,
     );
     if (!found) {
       if (++this.#reads > MAX_READS) return null;
-      const wanted = Math.max(length, this.#reads === 1 ? FIRST_READ : NEXT_READ);
-      const piece = this.#file.slice(start, start + wanted);
+      const piece = this.#file.slice(start, start + Math.max(length, NEXT_READ));
       found = { start, bytes: new Uint8Array(await piece.arrayBuffer()) };
       this.#known.push(found);
       if (found.bytes.length < length) return null;
     }
     const { bytes } = found;
     return new DataView(bytes.buffer, bytes.byteOffset + start - found.start, length);
+  }
+
+  /** Goes on until this much of the start is there, or the file ends. */
+  async #fill(end: number): Promise<void> {
+    if (end <= this.#filled) return;
+    this.#stream ??= this.#file.stream().getReader();
+    while (this.#filled < end) {
+      const { done, value } = await this.#stream.read();
+      if (done) return;
+      const filled = this.#filled + value.length;
+      if (filled > this.#start.length) {
+        const larger = new Uint8Array(Math.max(filled, this.#start.length * 2));
+        larger.set(this.#start.subarray(0, this.#filled));
+        this.#start = larger;
+      }
+      this.#start.set(value, this.#filled);
+      this.#filled = filled;
+    }
+  }
+
+  /** A JPEG inside the file. Far from its start, it is only read when it is shown. */
+  async jpeg(start: number, end: number): Promise<Blob | null> {
+    const type = 'image/jpeg';
+    if (end > START) return this.#file.slice(start, end, type);
+    const view = await this.read(start, end - start);
+    return view && new Blob([view as DataView<ArrayBuffer>], { type });
+  }
+
+  close(): void {
+    // Nobody needs the rest. If it fails, there is nothing left to stop.
+    this.#stream?.cancel().catch(() => {});
   }
 }
 
@@ -209,7 +262,7 @@ class Findings {
   orientation: number | null = null;
   /** The largest picture in the file, not turned. */
   size: [width: number, height: number] = [0, 0];
-  thumbnail: Metadata['thumbnail'] = null;
+  thumbnail: { start: number; end: number } | null = null;
 
   addThumbnail(start: number, length: number | undefined, fileSize: number): void {
     if (!length || length < 500 || length > MAX_THUMBNAIL || start + length > fileSize) return;
@@ -223,12 +276,12 @@ class Findings {
     if (width * height > this.size[0] * this.size[1]) this.size = [width, height];
   }
 
-  get metadata(): Metadata {
+  get metadata(): Omit<Metadata, 'thumbnail'> {
     const orientation = this.orientation ?? 1;
     const [width, height] = orientation > 4 ? this.size.toReversed() : this.size;
     if (width && height) Object.assign(this.details, { width, height });
-    const { capturedAt, utcOffset, details, thumbnail } = this;
-    return { capturedAt, utcOffset, orientation, details, thumbnail };
+    const { capturedAt, utcOffset, details } = this;
+    return { capturedAt, utcOffset, orientation, details };
   }
 }
 
@@ -509,6 +562,17 @@ async function readFujifilm(reader: Reader, found: Findings): Promise<boolean> {
 /** Throws only when the file cannot be read at all, for example without its card. */
 export async function readMetadata(file: Blob): Promise<Metadata> {
   const reader = new Reader(file);
+  try {
+    const found = await find(reader);
+    const place = found.thumbnail;
+    const thumbnail = place && (await reader.jpeg(place.start, place.end));
+    return { ...found.metadata, thumbnail };
+  } finally {
+    reader.close();
+  }
+}
+
+async function find(reader: Reader): Promise<Findings> {
   const found = new Findings();
   for (const read of [
     () => readJpeg(reader, 0, found),
@@ -524,5 +588,5 @@ export async function readMetadata(file: Blob): Promise<Metadata> {
       break;
     }
   }
-  return found.metadata;
+  return found;
 }
