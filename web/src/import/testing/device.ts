@@ -10,6 +10,7 @@ import { FakeClock } from '../../testing/clock.ts';
 import type { Images, ImagesRequest } from '../images.worker.ts';
 import { isPaused, setPaused } from '../pause.ts';
 import type { Changes, QueuedFile, QueuedImages } from '../queue.ts';
+import { withoutGone } from '../rules.ts';
 import { summarize } from '../summary.ts';
 import { type UploaderSurroundings, Uploader } from '../uploader.ts';
 import { FakeCloud, sha256 } from './cloud.ts';
@@ -42,6 +43,7 @@ export class Device {
   readonly clock = new FakeClock(EVENING);
   readonly files = new Map<string, QueuedFile>();
   readonly images = new Map<string, QueuedImages>();
+  readonly #removed = new Set<string>();
   /** The originals on the device. */
   readonly copies = new Map<string, File>();
   /** `localStorage`. */
@@ -183,8 +185,10 @@ export class Device {
   }
 
   /** What the queue does, without a tab. */
-  change({ put = [], images = [], remove = [] }: Changes): Result<null> {
+  change(changes: Changes): Result<null> {
     if (this.queueProblem) return problem(this.queueProblem);
+    const { put = [], images = [], remove = [] } = withoutGone(changes, this.#removed);
+    for (const id of remove) this.#removed.add(id);
     for (const file of put) this.files.set(file.id, file);
     for (const [id, value] of images) {
       if (value) this.images.set(id, value);

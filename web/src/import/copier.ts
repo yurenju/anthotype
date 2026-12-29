@@ -9,7 +9,7 @@ import type { Begin, Operation } from '../diagnostics/operation.ts';
 import { type ChosenFile, type ChosenPhoto, filesToImport, placeOf, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
-import { knownPhotos, photoIds } from './rules.ts';
+import { knownPhotos } from './rules.ts';
 import { Saver, type SaveWorker } from './saver.ts';
 import { type Copying, imports } from './status.ts';
 
@@ -40,9 +40,11 @@ interface Job {
   /** The one that was chosen together with it. */
   importId: string;
   photo: {
+    /** See `QueuedFile`. */
+    choice: string;
     /** Of its first file in the queue. */
     id: string | null;
-    /** Of the import that a file of this photo already belongs to. */
+    /** Of its first file in the queue. All need the same one, or the library may keep them apart. */
     importId: string | null;
     /** Files that are still to be copied. */
     left: number;
@@ -135,6 +137,7 @@ export class Copier {
     const jobs = photos.flatMap((chosen) => {
       const files = filesToImport(chosen);
       const photo = {
+        choice: crypto.randomUUID(),
         id: null,
         importId: null,
         left: files.length,
@@ -164,9 +167,8 @@ export class Copier {
     if (capturedAt === null) return photo;
     const second = startOfSecond(capturedAt);
     const isOther = photo.capturedAt !== null && startOfSecond(photo.capturedAt) !== second;
-    const own = isOther
-      ? { ...photo, id: null, importId: null, hasPicture: false, giveBack: false, copied: [] }
-      : photo;
+    const nothing = { id: null, importId: null, hasPicture: false, giveBack: false, copied: [] };
+    const own = isOther ? { ...photo, ...nothing, choice: crypto.randomUUID() } : photo;
     own.capturedAt = capturedAt;
     // The other file of a photo may still be waiting from an earlier import.
     own.id ??=
@@ -280,19 +282,20 @@ export class Copier {
     const { hash, metadata } = saved.value;
     if (metadata) file.metadata = metadata;
     const photo = this.#photoOf(job);
-    const same = [...this.#around.queue.files.values()].find((other) => other.hash === hash);
-    if (same) {
-      photo.id ??= same.photo;
-      // The library has seen it there, so its other files belong there too.
-      photo.importId ??= same.importId;
-    }
+    const { files } = this.#around.queue;
+    const all = [...files.values()];
+    const same = all.find((other) => other.hash === hash);
+    // When one of its files has given it back, someone may have deleted it again.
+    const isBack = photo.copied.some((id) => files.get(id)?.photoId !== null);
     const record: QueuedFile = {
       ...this.#recordOf(file, same),
       id,
-      importId: same?.importId ?? photo.importId ?? importId,
+      choice: photo.choice,
+      joins: same ? knownPhotos(all)(same) : null,
+      importId: photo.importId ?? same?.importId ?? importId,
       hash,
-      photo: same?.photo ?? photo.id ?? id,
-      ...this.#fromBefore(photo, same),
+      photo: photo.id ?? same?.photo ?? id,
+      ...(((photo.giveBack && !isBack) || same?.giveBack) && { giveBack: true }),
     };
     if (photo.hasPicture && (file.known || file.kind === 'raw')) record.needsImages = false;
     const images = same && !isStartedOver(same) && this.#around.queue.images.get(same.id);
@@ -307,7 +310,8 @@ export class Copier {
       return recorded;
     }
     if (same) await this.#around.removeCopy(same.id);
-    photo.id ??= record.photo;
+    photo.id = record.photo;
+    photo.importId = record.importId;
     photo.copied.push(id);
     // The others say so themselves once the library has answered.
     if (same && !same.stored && !isStartedOver(same)) {
@@ -320,33 +324,13 @@ export class Copier {
    * The file may be in the queue already. Even then, it gets a new record and
    * the new copy: the photo of the old one may have been deleted for good on
    * another device, and then the old record goes away with its copy, perhaps
-   * right now. What was done for it goes on.
+   * right now. What was done for it goes on, but nothing says anymore that the
+   * cloud had accepted it, see `acceptedPhotos`.
    */
   #recordOf(file: ChosenFile, same: QueuedFile | undefined): Known {
     if (!same || isStartedOver(same)) return recordOf(file);
-    const { trashed: _, outlives: __, ...rest } = same;
-    return { ...rest, photoId: null, checked: false };
-  }
-
-  /** What the queue knew about the photo before someone has chosen this file. */
-  #fromBefore(
-    photo: Job['photo'],
-    same: QueuedFile | undefined,
-  ): Pick<QueuedFile, 'joins' | 'outlives' | 'giveBack'> {
-    const { files } = this.#around.queue;
-    const group = same?.photo ?? photo.id;
-    const before = [...files.values()].filter(
-      (other) => other.photo === group && !photo.copied.includes(other.id),
-    );
-    const of = same ?? { photo: group ?? '', photoId: null, joins: null };
-    // When one of its files has given it back, someone may have deleted it again.
-    const isBack = photo.copied.some((id) => files.get(id)?.photoId !== null);
-    return {
-      // Its other files find the photo by this.
-      joins: same ? knownPhotos(before)(same) : null,
-      ...(before.length > 0 && { outlives: photoIds(before)(of) }),
-      ...(((photo.giveBack && !isBack) || same?.giveBack) && { giveBack: true }),
-    };
+    const { acceptedInto: _, ...rest } = same;
+    return { ...rest, photoId: null, checked: false, duplicate: false };
   }
 }
 
@@ -363,7 +347,7 @@ const describe = (name: string, { size, lastModified }: File) => ({
   modifiedAt: lastModified,
 });
 
-type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo'>;
+type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
 
 function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Known {
   const { width, height } = metadata?.details ?? {};
@@ -372,7 +356,6 @@ function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Know
   const modifiedAt = isTime(modified) ? modified : 0;
   return {
     photoId: null,
-    joins: null,
     checked: false,
     name,
     size: file.size,

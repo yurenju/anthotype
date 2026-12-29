@@ -156,8 +156,9 @@ export interface NewFile {
    */
   belongsTo?: string;
   /**
-   * Someone has chosen the file after the device had met `belongsTo`. If that
-   * one was deleted for good, the file becomes a new photo.
+   * The cloud has never accepted the file into `belongsTo`, nor another one that
+   * was chosen together with it. If that photo was deleted for good, the file
+   * becomes a new one, because this may be the only copy.
    */
   orNew?: boolean;
 }
@@ -188,9 +189,9 @@ export interface AddedFile {
   /** The photo is in the trash and stays there. Its original is still wanted. */
   trashed?: true;
   /**
-   * The photo that this device knew the file by has been erased: the one with
-   * `photoId`, which it had announced before, or `belongsTo`. Nothing was
-   * added: forget the file.
+   * The photo that this device had announced the file for has been erased:
+   * `belongsTo`, or the one that had got the id of the file. `photoId` says
+   * which. Nothing was added: forget the file.
    */
   erased?: true;
 }

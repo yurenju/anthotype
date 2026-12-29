@@ -163,14 +163,19 @@ function toDrafts({ photos, known }: Awaited<ReturnType<typeof read>>): Draft[] 
 }
 
 /**
- * The hashes of files whose photo is gone, as far as the device knew it. For
- * good means that no device brings it back that had only not heard of it.
+ * The hashes of files whose photo is gone, and that photo. For good means that
+ * no device brings it back that had only not heard of it.
  */
 function erasedOf({ files }: AddFiles, taken: Awaited<ReturnType<typeof read>>['taken']) {
   const ids = new Set(taken.filter(({ erased }) => erased).map(({ id }) => id));
-  const isErased = ({ photoId, belongsTo, orNew }: NewFile) =>
-    ids.has(photoId) || (belongsTo !== undefined && !orNew && ids.has(belongsTo));
-  return new Set(files.filter(isErased).map(({ hash }) => hash));
+  const goneOf = ({ photoId, belongsTo, orNew }: NewFile) =>
+    (orNew ? [photoId] : [belongsTo ?? '', photoId]).find((id) => ids.has(id));
+  return new Map(
+    files.flatMap((file): [string, string][] => {
+      const gone = goneOf(file);
+      return gone ? [[file.hash, gone]] : [];
+    }),
+  );
 }
 
 /** Applies the rules in memory. Nothing is written yet. */
@@ -285,9 +290,11 @@ function tryPlan(request: AddFiles, state: Awaited<ReturnType<typeof read>>) {
   for (const [index, photo] of changed.entries()) photo.change = state.lastChange + index + 1;
   const imported = drafts.filter(({ sameImport, importKnown }) => sameImport && !importKnown);
   const trashed = new Set(drafts.filter((photo) => photo.trashed).map(({ id }) => id));
-  const answer = ({ hash, photoId }: NewFile): AddedFile => {
-    if (erased.has(hash)) {
-      return { hash, photoId, stored: false, thumbnail: false, preview: false, erased: true };
+  const answer = ({ hash }: NewFile): AddedFile => {
+    const gone = erased.get(hash);
+    if (gone) {
+      const nothing = { stored: false, thumbnail: false, preview: false };
+      return { hash, photoId: gone, ...nothing, erased: true };
     }
     const added = answers.get(hash) as AddedFile;
     return trashed.has(added.photoId) ? { ...added, trashed: true } : added;

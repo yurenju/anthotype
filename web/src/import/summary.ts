@@ -41,7 +41,7 @@ export function summarize(files: readonly QueuedFile[], progress: Progress): Upl
   const rest = progress.duplicates.filter(({ hash }) => !hashes.has(hash));
   const { inLibrary, waiting } = sortDuplicates(rest, files);
   const names = files
-    .filter(({ duplicate, hash }) => duplicate && !hashes.has(hash))
+    .filter(({ duplicate, stored, hash }) => duplicate && stored && !hashes.has(hash))
     .map(({ name }) => name);
   return {
     busy: files.some((file) => !file.stored && !file.failure),

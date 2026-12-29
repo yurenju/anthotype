@@ -772,13 +772,15 @@ test('a photo comes back once, not with each of its files', async () => {
   assert.deepEqual(photosInCloud(), [[photo, 'P1.JPG,P1.dng']]);
 });
 
-test('the copy of a photo from the trash stays until the cloud has given it back', async () => {
+test('the copy of a photo that the cloud has stays until the announcement is answered', async () => {
   for (const [giveBack, isTrashed] of [
     [true, true],
     // Nobody knew it, because of another name.
     [false, true],
     // Another device has already taken it out, and may delete it again.
     [true, false],
+    // It was in the library all the time.
+    [false, false],
   ]) {
     device = new Device();
     const { cloud } = device;
@@ -793,7 +795,7 @@ test('the copy of a photo from the trash stays until the cloud has given it back
     await device.open();
     await device.until(() => device.record('P1.JPG').checked);
     await device.settle();
-    // Someone empties the trash right now.
+    // Someone deletes it for good right now.
     assert.equal(device.copies.size, 1);
     cloud.erase('theirs');
     wait();
@@ -816,22 +818,4 @@ test('nor is a pause a reason to keep it any longer', async () => {
   await device.open();
   await device.until(nothingLeft);
   assert.deepEqual([cloud.trashed.size, cloud.count(/PUT/)], [0, 0]);
-});
-
-test('a photo that is deleted for good after the library was asked stays deleted', async () => {
-  const { cloud } = device;
-  const before = device.add('P1.JPG', 'photo');
-  cloud.announce({ ...before, photoId: 'theirs' });
-  (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
-  device.files.clear();
-  device.copies.clear();
-  device.add('P1.JPG', 'photo');
-  const wait = cloud.override(/POST \/api\/files$/, () => refusal('CLOUD_UNAVAILABLE', 503));
-  await device.open();
-  await device.until(nothingLeft);
-  cloud.erase('theirs');
-  wait();
-  await device.pass(HOUR);
-  // Not a photo without its original.
-  assert.deepEqual([cloud.files.size, device.files.size], [0, 0]);
 });

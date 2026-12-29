@@ -520,7 +520,7 @@ describe('a file whose photo the device knows already', () => {
       (await read<AddedFiles>(await announce({ ...other, belongsTo: id, ...more }))).files[0];
     await begin(id);
     for (const _ of ['while it is erased', 'after that']) {
-      expect(await announceOther({})).toMatchObject({ erased: true, stored: false });
+      expect(await announceOther({})).toMatchObject({ erased: true, photoId: id, stored: false });
       expect(await listed()).toEqual([]);
       await read(await goOn());
     }

@@ -14,31 +14,31 @@ import type { FileDetails, FileKind } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { uploads } from '../copies.ts';
 import { type Database, tryUse } from '../database.ts';
-import { needsCopy } from './rules.ts';
+import { needsCopy, withoutGone } from './rules.ts';
 
 export interface QueuedFile {
   /** A UUID: its name in OPFS, and the one that its photo gets if it is a new one. */
   id: string;
   /** The `id` of the first file of the same photo on this device. */
   photo: string;
+  /**
+   * What someone has chosen together with it, at the same time. Records of
+   * older pages have none, see `choiceOf`.
+   */
+  choice?: string;
   /** What the server calls the photo. Null until the file is announced. */
   photoId: string | null;
+  /** The last `photoId`, while the file has to be announced once more. */
+  acceptedInto?: string;
   /**
-   * The photo of the library that it belongs to, although it is not announced,
-   * or has to be announced once more. Null when nobody knows of one.
+   * The photo of the library that it seems to belong to, although the cloud has
+   * not accepted it there. Null when nobody knows of one.
    */
   joins: string | null;
   /** Someone knew that its photo is in the trash, and wants it back. Until the cloud has heard it. */
   giveBack?: boolean;
   /** The cloud has said that its photo is in the trash. */
   trashed?: boolean;
-  /**
-   * Someone has chosen this file when it already belonged to this photo, by the
-   * id that `photoIds` says. If that one was deleted for good, the choice still
-   * counts, and the file becomes a new photo. Until the cloud has said where it
-   * belongs. Records of older pages have none of these three.
-   */
-  outlives?: string;
   /** Whether the library was asked if it has this content. */
   checked: boolean;
   importId: string;
@@ -67,7 +67,7 @@ export interface QueuedFile {
   refusals: number;
   /** The original is safe in the cloud. The copy here only stays while `needsImages`. */
   stored: boolean;
-  /** The library had the same content before. */
+  /** The library had the same content before. Until it is `stored`, only the check has said so. */
   duplicate: boolean;
   /** Why it did not work several times. If it is `stored`, only its images are missing. */
   failure: ErrorCode | null;
@@ -149,6 +149,7 @@ class Queue {
     const ids = [...put.map(({ id }) => id), ...images.map(([id]) => id)];
     const known = new Set(ids.filter((id) => this.files.has(id)));
     const gone = new Set<string>();
+    let written = changes;
     const result = await tryUse<null>(
       DATABASE,
       'readwrite',
@@ -157,33 +158,32 @@ class Queue {
           IDBObjectStore,
           IDBObjectStore,
         ];
-        const unlessGone = (id: string, write: () => void) => {
-          if (!known.has(id)) return write();
+        const write = () => {
+          written = withoutGone(changes, gone);
+          for (const file of written.put ?? []) files.put(file, file.id);
+          for (const [id, value] of written.images ?? []) {
+            if (value) pictures.put({ ...value, id }, id);
+            else pictures.delete(id);
+          }
+          for (const id of remove) {
+            files.delete(id);
+            pictures.delete(id);
+          }
+        };
+        let left = known.size;
+        if (left === 0) write();
+        for (const id of known) {
           const count = files.count(id);
           count.onsuccess = () => {
-            if (count.result > 0) write();
-            else gone.add(id);
+            if (count.result === 0) gone.add(id);
+            if (--left === 0) write();
           };
-        };
-        for (const file of put) unlessGone(file.id, () => files.put(file, file.id));
-        for (const [id, value] of images) {
-          if (value) unlessGone(id, () => pictures.put({ ...value, id }, id));
-          else pictures.delete(id);
-        }
-        for (const id of remove) {
-          files.delete(id);
-          pictures.delete(id);
         }
         done(null);
       },
       'strict',
     );
     if (!result.ok) return result;
-    const written: Changes = {
-      put: put.filter(({ id }) => !gone.has(id)),
-      images: images.filter(([id]) => !gone.has(id)),
-      remove,
-    };
     this.#apply(written);
     this.#channel.postMessage(written);
     return ok(null);

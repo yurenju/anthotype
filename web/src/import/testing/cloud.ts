@@ -308,9 +308,11 @@ export class FakeCloud {
 
   announce(file: NewFile, importId = 'import'): AddedFile {
     const { hash, name, size, kind, capturedAt, displayable, belongsTo = '' } = file;
-    if (this.#erased.has(file.photoId) || (this.#erased.has(belongsTo) && !file.orNew)) {
+    const gone = file.orNew ? [file.photoId] : [belongsTo, file.photoId];
+    const erased = gone.find((id) => this.#erased.has(id));
+    if (erased) {
       const nothing = { stored: false, thumbnail: false, preview: false };
-      return { hash, photoId: file.photoId, ...nothing, erased: true };
+      return { hash, photoId: erased, ...nothing, erased: true };
     }
     const before = this.files.get(hash);
     const photoId = before?.photoId ?? this.#partnerOf(file, importId) ?? file.photoId;
