@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChosenFile, filesToImport, groupFiles, ratioOf, sortFiles } from './chosen.ts';
+import {
+  type ChosenFile,
+  filesToImport,
+  groupFiles,
+  isChosen,
+  NOTHING_PRESSED,
+  press,
+  ratioOf,
+  sortFiles,
+} from './chosen.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18);
 
@@ -107,4 +116,19 @@ test('thousands of files are grouped at once', () => {
   const ms = performance.now() - start;
   // Comparing all with all takes seconds.
   assert.ok(ms < 500, `${ms} ms`);
+});
+
+test('a photo left out stays out when it turns out to be in the trash', () => {
+  const [photo] = groupFiles(choose('a.jpg'));
+  assert.ok(photo?.files[0]);
+  assert.equal(isChosen(photo, NOTHING_PRESSED), true);
+  const left = press(NOTHING_PRESSED, photo);
+  assert.equal(isChosen(photo, left), false);
+
+  photo.files[0].inTrash = true;
+  assert.equal(isChosen(photo, NOTHING_PRESSED), false);
+  assert.equal(isChosen(photo, left), false);
+  const wanted = press(left, photo);
+  assert.equal(isChosen(photo, wanted), true);
+  assert.equal(isChosen(photo, press(wanted, photo)), false);
 });

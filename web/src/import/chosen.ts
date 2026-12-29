@@ -119,6 +119,27 @@ export const placeOf = (photo: ChosenPhoto): 'new' | 'library' | 'trash' => {
   return filesToImport(photo).length > 0 ? 'new' : 'library';
 };
 
+/** The keys of photos that someone has pressed, by what was known about them at that time. */
+export interface Pressed {
+  /** New photos are chosen until someone leaves them out. */
+  left: ReadonlySet<number>;
+  /** Those of the trash are not until someone wants them back. */
+  wanted: ReadonlySet<number>;
+}
+export const NOTHING_PRESSED: Pressed = { left: new Set(), wanted: new Set() };
+
+export const isChosen = (photo: ChosenPhoto, { left, wanted }: Pressed): boolean => {
+  const place = placeOf(photo);
+  return place === 'trash' ? wanted.has(photo.key) : place === 'new' && !left.has(photo.key);
+};
+
+export function press(pressed: Pressed, photo: ChosenPhoto): Pressed {
+  const name = placeOf(photo) === 'trash' ? 'wanted' : 'left';
+  const keys = new Set(pressed[name]);
+  if (!keys.delete(photo.key)) keys.add(photo.key);
+  return { ...pressed, [name]: keys };
+}
+
 /** The library refuses other values, and then the photo would not be backed up. */
 export function ratioOf(width: number | undefined, height: number | undefined): number | null {
   const ratio = (width ?? 0) / (height ?? 0);

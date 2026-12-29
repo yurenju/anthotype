@@ -159,7 +159,9 @@ export class Copier {
     if (capturedAt === null) return photo;
     const second = startOfSecond(capturedAt);
     const isOther = photo.capturedAt !== null && startOfSecond(photo.capturedAt) !== second;
-    const own = isOther ? { ...photo, id: null, importId: null, hasPicture: false, giveBack: false } : photo;
+    const own = isOther
+      ? { ...photo, id: null, importId: null, hasPicture: false, giveBack: false }
+      : photo;
     own.capturedAt = capturedAt;
     // The other file of a photo may still be waiting from an earlier import.
     own.id ??=

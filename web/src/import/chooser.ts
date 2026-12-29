@@ -262,10 +262,7 @@ export class Chooser {
     worker.postMessage(files.map(({ file }) => file));
   }
 
-  async #tryCheck(
-    files: readonly ChosenFile[],
-    operation: Operation,
-  ): Promise<Result<Seen[]>> {
+  async #tryCheck(files: readonly ChosenFile[], operation: Operation): Promise<Result<Seen[]>> {
     const unknown: Seen = { state: 'new', inTrash: false };
     // It cannot recognize files without a capture time.
     const asked = files.filter(({ metadata }) => metadata?.capturedAt != null);

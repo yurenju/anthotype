@@ -3,7 +3,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { describeError } from '../../errors.ts';
 import { layoutCells } from '../../import/cells.ts';
 import { bytesNeeded, type Choice, useChoice } from '../../import/chooser.ts';
-import { type ChosenPhoto, filesToImport, placeOf, takenAtOf } from '../../import/chosen.ts';
+import {
+  type ChosenPhoto,
+  filesToImport,
+  isChosen,
+  NOTHING_PRESSED,
+  placeOf,
+  press,
+  type Pressed,
+  takenAtOf,
+} from '../../import/chosen.ts';
 import { importer } from '../../import/importer.ts';
 import { describeAmount, describeDay, describeTime } from '../../library/dates.ts';
 import { ICON } from '../icon.ts';
@@ -29,9 +38,7 @@ export function Confirm() {
 function Screen({ choice }: { choice: Choice }) {
   const { photos, files, filesDone, freeBytes, isMeasuring, problem } = choice;
   const [tab, setTab] = useState<Place>('new');
-  // New photos are chosen until someone leaves them out, and those of the trash
-  // are not until someone wants them back.
-  const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
+  const [pressed, setPressed] = useState(NOTHING_PRESSED);
   const isReading = filesDone < files;
   const places = useMemo(() => {
     const places: Record<Place, ChosenPhoto[]> = { new: [], library: [], trash: [] };
@@ -39,8 +46,8 @@ function Screen({ choice }: { choice: Choice }) {
     return places;
   }, [photos]);
   const chosen = useMemo(
-    () => photos.filter((photo) => isChosen(photo, toggled)),
-    [photos, toggled],
+    () => photos.filter((photo) => isChosen(photo, pressed)),
+    [photos, pressed],
   );
   const bytes = chosen.flatMap(filesToImport).reduce((sum, { file }) => sum + file.size, 0);
   const missing = freeBytes === null ? 0 : Math.max(0, bytesNeeded(chosen) - freeBytes);
@@ -55,12 +62,7 @@ function Screen({ choice }: { choice: Choice }) {
     return () => removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const toggle = (key: number) =>
-    setToggled((toggled) => {
-      const next = new Set(toggled);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+  const toggle = (photo: ChosenPhoto) => setPressed((pressed) => press(pressed, photo));
   const tabs: [Place, string][] = [
     ['new', '新的'],
     ['library', '已經在圖庫'],
@@ -100,7 +102,7 @@ function Screen({ choice }: { choice: Choice }) {
         <Notes choice={choice} />
       </div>
       {shown.length > 0 ? (
-        <Cells key={tab} photos={shown} toggled={toggled} isReading={isReading} onToggle={toggle} />
+        <Cells key={tab} photos={shown} pressed={pressed} isReading={isReading} onToggle={toggle} />
       ) : (
         <div className={libraryStyles.message}>
           <p>{isReading ? '…' : describeNothing(tab, photos.length, places.trash.length)}</p>
@@ -135,11 +137,6 @@ function Screen({ choice }: { choice: Choice }) {
   );
 }
 
-const isChosen = (photo: ChosenPhoto, toggled: ReadonlySet<number>): boolean => {
-  const place = placeOf(photo);
-  return place !== 'library' && toggled.has(photo.key) === (place === 'trash');
-};
-
 const describeNothing = (tab: Place, photos: number, inTrash: number): string => {
   if (photos === 0) return '裡面沒有照片。';
   if (tab !== 'new') return '沒有已經在圖庫的照片。';
@@ -167,12 +164,12 @@ function Notes({ choice }: { choice: Choice }) {
 
 interface CellsProps {
   photos: readonly ChosenPhoto[];
-  toggled: ReadonlySet<number>;
+  pressed: Pressed;
   isReading: boolean;
-  onToggle: (key: number) => void;
+  onToggle: (photo: ChosenPhoto) => void;
 }
 
-function Cells({ photos, toggled, isReading, onToggle }: CellsProps) {
+function Cells({ photos, pressed, isReading, onToggle }: CellsProps) {
   const isDesktop = useIsDesktop();
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ width: 0, height: 0, top: 0 });
@@ -206,7 +203,7 @@ function Cells({ photos, toggled, isReading, onToggle }: CellsProps) {
               <Cell
                 key={photo.key}
                 {...{ photo, style, isReading, onToggle }}
-                isChosen={isChosen(photo, toggled)}
+                isChosen={isChosen(photo, pressed)}
               />
             );
           })}
@@ -221,10 +218,10 @@ interface CellProps {
   style: Record<'width' | 'height' | 'left' | 'top', number>;
   isChosen: boolean;
   isReading: boolean;
-  onToggle: (key: number) => void;
+  onToggle: (photo: ChosenPhoto) => void;
 }
 function Cell({ photo, style, isChosen, isReading, onToggle }: CellProps) {
-  const { files, key } = photo;
+  const { files } = photo;
   const [first] = files;
   const showThumbnail = useThumbnail(photo);
   const place = placeOf(photo);
@@ -248,7 +245,7 @@ function Cell({ photo, style, isChosen, isReading, onToggle }: CellProps) {
       aria-pressed={isKnown ? undefined : isChosen}
       aria-label={note ? `${name}，${note}` : name}
       title={files.map((file) => file.name).join('\n')}
-      onClick={() => onToggle(key)}
+      onClick={() => onToggle(photo)}
     >
       {showThumbnail ? (
         <img ref={showThumbnail} alt="" decoding="async" style={{ transform: turn }} />
