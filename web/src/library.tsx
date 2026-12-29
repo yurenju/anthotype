@@ -61,7 +61,9 @@ const api = {
   /** Whether the next visit needs no network, also to edit what is kept here. */
   isOfflineReady: async () => {
     await known.refresh();
-    return offline.state.files === 'ready';
+    const { step, file } = editing.get();
+    const isKept = step !== 'open' || file === null || (await known.isStored(file));
+    return isKept && offline.state.files === 'ready';
   },
 };
 declare global {
