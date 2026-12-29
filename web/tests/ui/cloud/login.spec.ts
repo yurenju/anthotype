@@ -4,7 +4,8 @@ import { addAuthenticator, expireSessions, logIn, test, withDatabase } from '../
 import { expect, openMenu } from '../../fixtures.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const loggedIn = (page: Page) => expect(page.getByRole('heading', { name: '相簿' })).toBeVisible();
+const loggedIn = (page: Page) =>
+  expect(page.getByRole('heading', { name: /^全部照片/ })).toBeVisible();
 
 async function setUp(page: Page) {
   await page.goto('./');
@@ -74,7 +75,7 @@ test('a link adds another device once', async ({ page, browser, baseURL }) => {
   await addAuthenticator(other);
   await other.goto(link);
   await expect(other.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();
-  expect(other.url()).not.toContain('#');
+  expect(other.url()).not.toContain('device');
   await button(other, '建立 passkey').click();
   await loggedIn(other);
   const token = link.split('=')[1] as string;
@@ -144,12 +145,12 @@ test('a link for a new device survives when the page has to open again', async (
   await page.route('**/LoginScreens*', (route) => route.fulfill({ status: 404 }));
   await page.goto('./#device=some-token');
   await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  expect(page.url()).not.toContain('#');
+  expect(page.url()).not.toContain('device');
   const opensAgain = page.waitForEvent('load');
   await button(page, '再試一次').click();
   await opensAgain;
   await expect(page.getByRole('alert')).toContainText('程式沒有載入');
-  expect(page.url()).not.toContain('#');
+  expect(page.url()).not.toContain('device');
   await page.unroute('**/LoginScreens*');
   await button(page, '再試一次').click();
   await expect(page.getByRole('heading', { name: '加入這台裝置' })).toBeVisible();

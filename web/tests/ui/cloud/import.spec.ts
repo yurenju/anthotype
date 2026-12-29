@@ -6,7 +6,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import { makeHeic, makeTiff } from '../../../../shared/testing/photo-files.ts';
 import { fillCloud, logIn, test, withDatabase } from '../../cloud.ts';
 import { expect, getState, openMenu, samplePath } from '../../fixtures.ts';
-import { drawJpeg, openAll, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
+import { drawJpeg, type Files, makeDng, sha256, writeFiles } from '../../photos.ts';
 
 const EVENING = '2026:12:24 18:30:05';
 const LATER = '2026:12:24 19:00:00';
@@ -110,7 +110,6 @@ test('a JPEG and a RAW become one photo, and both come back as they were', async
   await importNow(page).click();
   await waitUntilSafe(page);
 
-  await openAll(page);
   await expect(photos(page)).toHaveCount(1);
   await expect(photos(page)).toHaveAccessibleName('2026 年 12 月 24 日 週四 18:30');
   const rows = stored();

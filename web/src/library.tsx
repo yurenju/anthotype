@@ -12,6 +12,7 @@ import { editing } from './library/edit-status.ts';
 import { describeImportHolding } from './library/holding.ts';
 import { showWaitingLooks } from './library/known-photos.ts';
 import { known } from './library/known.ts';
+import { lastPlace } from './library/last-place.ts';
 import { library } from './library/library.ts';
 import { looks } from './library/looks.ts';
 import { previews } from './library/previews.ts';
@@ -144,7 +145,16 @@ if (!root) throw new Error('#root is missing in index.html');
 followAddress();
 startDiagnostics('library');
 // What was only said on this device belongs to the first list that is shown.
-void library.start(Promise.all([outbox.start(), albumOutbox.start(), albums.start()]));
+const own = Promise.all([outbox.start(), albumOutbox.start(), albums.start()]);
+// Where the page begins depends on the albums that this device knows.
+void library.start(own.then(() => lastPlace.start(albums.state.albums)));
+// The list only goes away with a logout, which may have been in another tab.
+let hadList = false;
+library.store.subscribe(() => {
+  const hasList = library.state.list !== null;
+  if (hadList && !hasList) lastPlace.forget();
+  hadList = hasList;
+});
 createRoot(root).render(
   <StrictMode>
     <CrashGuard text="雲端的照片不受影響，可以重新打開畫面。" onBug={recordBug}>

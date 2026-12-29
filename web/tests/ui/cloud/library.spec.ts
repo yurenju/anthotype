@@ -139,8 +139,7 @@ test('photos go into albums and out again, also without a network, and another d
   const cards = (page: Page) => page.locator('main li button');
   const panel = page.getByRole('dialog', { name: '相簿' });
   const isSent = () => page.waitForFunction(() => window.__library.getState().unsentAlbums === 0);
-  await expect(cards(page)).toHaveText([/^全部照片60 張$/]);
-  await cards(page).click();
+  // Without an album, the photos come first.
   await expect(photos(page).first()).toBeVisible();
 
   // The name comes from the days.
@@ -235,6 +234,8 @@ test('photos go into albums and out again, also without a network, and another d
   });
   const other = await context.newPage();
   await other.goto('./');
+  // It did not know yet that there are albums.
+  await other.getByRole('button', { name: '所有相簿' }).click();
   await expect(cards(other).nth(1)).toContainText(`${name}${amount} 張`);
 
   // Without a network, it shows what it knows, and one more photo goes in.
