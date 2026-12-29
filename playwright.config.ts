@@ -19,7 +19,11 @@ export default defineConfig<Options>({
   // Not tests, see playwright.measure.config.ts.
   testIgnore: '**/*.measure.ts',
   timeout: 60_000,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'line',
+  // Only keeps a flaky test from blocking others, see docs/agents/flaky-tests.md.
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI
+    ? [['list'], ['html', { open: 'never' }], ['./scripts/flaky-reporter.ts']]
+    : 'line',
   use: {
     baseURL: `http://localhost:${port}/`,
     screenshot: 'only-on-failure',
