@@ -308,6 +308,7 @@ export class Editor {
       this.store.set({
         params,
         history: newHistory(params),
+        keepsPlace: false,
         comparing: false,
         cropping: false,
         masking: false,

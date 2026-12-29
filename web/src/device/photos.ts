@@ -353,22 +353,23 @@ export class DevicePhotos {
     cloud: CloudEdits | null = null,
   ): Promise<Result<null>> => {
     const opened = await this.#runOpening(() =>
-      this.#tryOpenOriginalOf(id, file, isWanted, cloud, false),
+      this.#tryOpenOriginalOf(id, file, isWanted, cloud, null),
     );
     return opened.ok ? ok(null) : opened;
   };
   /**
    * Another file of the photo that is open, which stays until this one can be
-   * shown. `file` is null when it is on this device. Resolves to false when
-   * someone wants to stay after all. The rest is as in `openOriginal`.
+   * shown and nobody is in the middle of a change. `file` is null when it is on
+   * this device. Resolves to false when someone wants to stay after all, or
+   * `signal` has ended it in time. The rest is as in `openOriginal`.
    */
   switchTo = (
     id: string,
     file: File | null,
-    isWanted: () => boolean,
+    signal: AbortSignal,
     cloud: CloudEdits | null = null,
   ): Promise<Result<boolean>> =>
-    this.#runOpening(() => this.#tryOpenOriginalOf(id, file, isWanted, cloud, true));
+    this.#runOpening(() => this.#tryOpenOriginalOf(id, file, () => !signal.aborted, cloud, signal));
   async #runOpening(work: () => Promise<Result<boolean>>): Promise<Result<boolean>> {
     let opened: Result<boolean> = failed(problem('INTERNAL', 'it did not open'));
     await this.#run(async () => {
@@ -678,11 +679,60 @@ export class DevicePhotos {
     // It was not stored, and someone did not want to go on with it.
     // When it waits for room now, the list comes next, and nothing else.
     if (this.#current !== current) return this.#waitingPhoto === before;
+    return this.#mayLose(current);
+  }
+
+  /** Stores the last steps, or asks whether they can go. */
+  async #mayLose(current: Current): Promise<boolean> {
     if (current.photo) await this.#save(current);
     if (!this.#isAtRisk) return true;
     // Going back has changed it already, and going back again is an answer.
     this.#place.show(this.state.open?.id ?? null);
     return (await this.#ask('leave')) === 'yes';
+  }
+
+  /** Until nobody is in the middle of a change. False when nobody waits for that anymore. */
+  #whenStill(signal: AbortSignal): Promise<boolean> {
+    this.#around.page.finishEdits();
+    const { store } = this.#editor;
+    return new Promise((resolve) => {
+      const look = () => {
+        const isMoving = store.get().photo !== null && this.#editor.isChanging;
+        if (isMoving && !signal.aborted) return;
+        stop();
+        signal.removeEventListener('abort', look);
+        resolve(!signal.aborted);
+      };
+      const stop = store.subscribe(look);
+      signal.addEventListener('abort', look);
+      look();
+    });
+  }
+
+  /** Like `#mayLeave`, but not in the middle of a change. */
+  async #maySwitch(signal: AbortSignal): Promise<boolean> {
+    do {
+      if (!(await this.#whenStill(signal)) || !(await this.#mayLeave())) return false;
+    } while (this.#editor.state.photo !== null && this.#editor.isChanging);
+    return !signal.aborted;
+  }
+
+  /**
+   * Another file is decoded, and takes the place of this one next. A change that
+   * ended only now is a step that `#follow` has not seen. `asked`: the steps that
+   * are stored, or that someone does not need.
+   */
+  async #mayPutAway(signal: AbortSignal, asked: History | null): Promise<boolean> {
+    for (let known = asked; ;) {
+      if (!(await this.#whenStill(signal))) return false;
+      const current = this.#current;
+      const { history } = this.#editor.state;
+      if (!current || history === known) return true;
+      known = history;
+      current.latest = history;
+      this.#holdPage();
+      if (!(await this.#mayLose(current))) return false;
+    }
   }
 
   /** Another photo comes, or the list. */
@@ -816,15 +866,21 @@ export class DevicePhotos {
     return this.#trySave({ id: copy?.file ?? '', file, isKept: false });
   }
 
-  /** False when someone stays with the photo that is open. `isSwitch`: see `switchTo`. */
+  /**
+   * False when someone stays with the photo that is open. With `switching`, it
+   * is another file of the same photo, see `switchTo`.
+   */
   async #tryOpenOriginalOf(
     id: string,
     file: File | null,
     isWanted: () => boolean,
     cloud: CloudEdits | null,
-    isSwitch: boolean,
+    switching: AbortSignal | null,
   ): Promise<Result<boolean>> {
-    if (!(await this.#mayLeave())) return ok(false);
+    const isSwitch = switching !== null;
+    const mayLeave = isSwitch ? this.#maySwitch(switching) : this.#mayLeave();
+    if (!(await mayLeave)) return ok(false);
+    const asked = this.#current?.latest ?? null;
     const found = file ? ok(file) : await this.#tryFindOriginal(id);
     if (!found.ok) return found;
     const original = found.value;
@@ -847,6 +903,10 @@ export class DevicePhotos {
         else if (hash.value !== id) refusal = problem('ORIGINAL_CORRUPT', 'it has another hash');
       }
       if (refusal || !isWanted()) {
+        void copy?.discard();
+        return null;
+      }
+      if (switching && !(await this.#mayPutAway(switching, asked))) {
         void copy?.discard();
         return null;
       }

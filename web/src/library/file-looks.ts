@@ -8,7 +8,7 @@
 import type { Photo } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
 import { Store } from '../store.ts';
-import type { OwnLook } from '../sync/look.ts';
+import { isStored, nameOf, type OwnLook } from '../sync/look.ts';
 import type { EditedPicture } from '../sync/pictures.ts';
 
 export interface FileLooksSurroundings {
@@ -37,17 +37,31 @@ export const isNewer = (
   own: EditedPicture,
 ): boolean => timeOf(own) >= (editsOf(photo, hash)?.editedAt ?? Number.NEGATIVE_INFINITY);
 
-/** `own` is what this device has made of the file. Null when nobody has edited it. */
+/**
+ * `own` is what this device has made of the file. Null when nobody has edited it.
+ * Once the cloud has the same picture, its time counts: this device may have
+ * another one for the same steps, and then the two would show different files.
+ */
 export function lookOfFile(
   photo: Pick<Photo, 'files'> | null,
   hash: string,
   own: EditedPicture | null | undefined,
 ): FileLook | null {
+  const edits = editsOf(photo, hash);
   if (own && isNewer(photo, hash, own)) {
-    return { look: own.isOriginal ? null : own, editedAt: timeOf(own) };
+    const isSame = !own.isOriginal && edits?.look?.thumbnail === nameOf(own.thumbnail);
+    return { look: own.isOriginal ? null : own, editedAt: isSame ? edits.editedAt : timeOf(own) };
   }
-  return editsOf(photo, hash);
+  return edits;
 }
+
+/** Whether it was said before the other one. Answers can overtake each other. */
+const isOlder = (photo: Photo, other: Photo): boolean =>
+  photo.files.some(({ hash, edits }) => {
+    const { revision = 0, look = null } = editsOf(other, hash) ?? {};
+    const mine = edits?.revision ?? 0;
+    return mine < revision || (mine === revision && !edits?.look && look !== null);
+  });
 
 interface Chosen {
   hash: string;
@@ -64,6 +78,10 @@ export class FileLooks {
     own: new Map(),
   });
   readonly #around: FileLooksSurroundings;
+  /** What the cloud has said last, of the photos that this is about. */
+  readonly #heard = new Map<string, Photo>();
+  /** The thumbnails of this device that the library was told to show. */
+  readonly #shown = new Map<string, string>();
   /** One after the other, so that the last one stays. */
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -74,13 +92,46 @@ export class FileLooks {
   /** Someone is going to choose between the files of this photo. */
   open = (id: string): Promise<void> =>
     this.#run(async () => {
-      const { hashes } = await this.#around.find(id);
+      const { hashes } = await this.#find(id);
       this.store.set({ photo: id, own: await this.#readOwn(id, hashes) });
     });
 
   /** After a logout, nothing stays. */
   clear = (): Promise<void> =>
-    this.#run(async () => this.store.set({ photo: null, own: new Map() }));
+    this.#run(async () => {
+      this.#heard.clear();
+      this.#shown.clear();
+      this.store.set({ photo: null, own: new Map() });
+    });
+
+  /**
+   * The cloud has just said this. It decides which file comes first, also when
+   * this device has shown another one so far.
+   */
+  hear = (photo: Photo): Promise<void> =>
+    this.#run(async () => {
+      const { id } = photo;
+      const shown = this.#shown.get(id);
+      const before = this.#heard.get(id);
+      if (before ? isOlder(photo, before) : !shown && this.store.get().photo !== id) return;
+      this.#heard.set(id, photo);
+      // The answer may be from before the cloud got the picture, and comes late.
+      if (!shown || !photo.files.some(({ edits }) => edits?.look?.thumbnail === shown)) return;
+      const { hashes } = await this.#find(id);
+      const last = this.#choose(hashes, photo, await this.#readOwn(id, hashes));
+      if (last && nameOf(last.look.thumbnail) !== shown) this.#showLook(id, last.look);
+    });
+
+  async #find(id: string) {
+    const { hashes, photo } = await this.#around.find(id);
+    return { hashes, photo: this.#heard.get(id) ?? photo };
+  }
+
+  #showLook(id: string, look: OwnLook | null): void {
+    if (look && !isStored(look)) this.#shown.set(id, nameOf(look.thumbnail));
+    else this.#shown.delete(id);
+    this.#around.library.showLook(id, look);
+  }
 
   /**
    * The file has a new picture. Null: another device has gone on with it, and
@@ -88,7 +139,7 @@ export class FileLooks {
    */
   show = (id: string, hash: string, picture: EditedPicture | null): Promise<void> =>
     this.#run(async () => {
-      const { hashes, photo } = await this.#around.find(id);
+      const { hashes, photo } = await this.#find(id);
       const files = [hash, ...hashes.filter((other) => other !== hash)];
       const own = await this.#readOwn(id, files);
       const before = own.get(hash);
@@ -99,14 +150,14 @@ export class FileLooks {
       const last = this.#choose(files, photo, own);
       // Without a picture from here, the cloud already says what is right.
       const isKnown = !picture && !last?.isOwn;
-      this.#around.library.showLook(id, isKnown ? null : (last?.look ?? picture));
+      this.#showLook(id, isKnown ? null : (last?.look ?? picture));
     });
 
   /** The file whose edits the library shows. Null when nobody has edited any, or nobody knows. */
   shownFile = (id: string): Promise<string | null> => {
     let shown: string | null = null;
     return this.#run(async () => {
-      const { hashes, photo } = await this.#around.find(id);
+      const { hashes, photo } = await this.#find(id);
       const own = await this.#readOwn(id, hashes);
       shown = this.#choose(hashes, photo, own)?.hash ?? null;
     }).then(() => shown);
@@ -133,9 +184,16 @@ export class FileLooks {
       if (!read.ok) console.warn(read.error);
       return read.ok && read.value ? [[hash, read.value]] : [];
     });
+    const all = new Map((await Promise.all(waiting)).flat());
     const { photo, own } = this.store.get();
-    // Those that were just sent are not there anymore.
-    return new Map([...(await Promise.all(waiting)).flat(), ...(photo === id ? own : [])]);
+    if (photo !== id) return all;
+    // Those that were just sent are not there anymore. Another tab may have made
+    // a later one than this page has seen.
+    for (const [hash, picture] of own) {
+      const stored = all.get(hash);
+      if (!stored || timeOf(stored) <= timeOf(picture)) all.set(hash, picture);
+    }
+    return all;
   }
 
   #run(work: () => Promise<void>): Promise<void> {

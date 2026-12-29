@@ -4,7 +4,9 @@
 //
 // - Only photos with steps on this device are kept, and only as long as these
 //   are here.
-// - It is a copy that may be old. The cloud always comes first.
+// - It is a copy that may be old. The cloud always comes first. After the cloud
+//   has got steps or a picture, it is asked again, but not after every step of a
+//   photo that is still being edited.
 // - After a logout, nothing of it stays, also not from an answer that was on
 //   its way.
 import {
@@ -25,8 +27,13 @@ export interface KnownSurroundings {
     tryRemove(ids: readonly string[]): Promise<Result<null>>;
     tryClear(): Promise<Result<null>>;
   };
-  /** The originals that have steps here, by their hash. Null until that is known. */
-  edited: () => Pick<ReadonlyMap<string, unknown>, 'has' | 'keys'> | null;
+  /**
+   * The originals that have steps here, by their hash, with the revision that
+   * the cloud has. Null until that is known.
+   */
+  edited: () => ReadonlyMap<string, { revision: number }> | null;
+  /** Someone is editing this photo, so its steps are going to change again. */
+  isOpen: (id: string) => boolean;
   /** Whether someone is logged in on this device, as far as all tabs know. */
   mayKeep: () => boolean;
   tryApi: <T>(path: string, init?: RequestInit) => Promise<Result<T>>;
@@ -35,12 +42,20 @@ export interface KnownSurroundings {
 /** Someone may edit one of the photos that they have just looked at. */
 const MAX_SEEN = 20;
 
+/** Nobody waits for it. */
+const LOW = { priority: 'low' } as const;
+
 export class KnownPhotos {
   readonly #around: KnownSurroundings;
   readonly #photos = new Map<string, Photo>();
   readonly #seen = new Map<string, Photo>();
   /** The library does not have these, until something was uploaded. */
   readonly #foreign = new Set<string>();
+  /** Photos with a new picture in the cloud. */
+  readonly #renewed = new Set<string>();
+  /** The revisions that the cloud was asked about, by the hash. Once is enough. */
+  readonly #asked = new Map<string, number>();
+  readonly #listeners = new Set<(photo: Photo) => void>();
   #reading: Promise<void> | null = null;
   #refreshing: Promise<void> | null = null;
   #isStale = false;
@@ -75,8 +90,12 @@ export class KnownPhotos {
     return photos.find(({ files }) => files.some((file) => file.hash === hash)) ?? null;
   };
 
+  /** Hears of every answer of the cloud about a photo. */
+  onAnswer = (listener: (photo: Photo) => void): void => void this.#listeners.add(listener);
+
   /** The cloud has just said this. */
   note = (photo: Photo): void => {
+    for (const listener of this.#listeners) listener(photo);
     this.#seen.delete(photo.id);
     this.#seen.set(photo.id, photo);
     for (const id of this.#seen.keys()) {
@@ -93,6 +112,14 @@ export class KnownPhotos {
     return this.#refreshing;
   };
 
+  /** The cloud has got a picture of this original. */
+  renew = async (hash: string): Promise<void> => {
+    await this.#read();
+    const photo = [...this.#photos.values()].find((photo) => hashesOf(photo).includes(hash));
+    if (photo) this.#renewed.add(photo.id);
+    return this.refresh();
+  };
+
   /** The cloud may have photos now that it did not have before. */
   lookAgain = (): Promise<void> => {
     this.#foreign.clear();
@@ -104,6 +131,8 @@ export class KnownPhotos {
     this.#photos.clear();
     this.#seen.clear();
     this.#foreign.clear();
+    this.#renewed.clear();
+    this.#asked.clear();
     const cleared = await this.#around.store.tryClear();
     if (!cleared.ok) console.warn(cleared.error);
   }
@@ -144,8 +173,46 @@ export class KnownPhotos {
         if (seen) await this.#keep(seen, visit);
         else missing.push(hash);
       }
-      if (!(await this.#fetch(missing, visit))) return;
+      if (!(await this.#fetch(missing, visit)) || !(await this.#renew(visit))) return;
     }
+  }
+
+  /** Whether the cloud has got steps of the photo since it has said this. */
+  #isOld({ id, files }: Photo): boolean {
+    if (this.#around.isOpen(id)) return false;
+    return files.some(({ hash, edits }) => {
+      const revision = this.#around.edited()?.get(hash)?.revision ?? 0;
+      // After an older copy of the database was put back, it stays behind.
+      return revision > (edits?.revision ?? 0) && this.#asked.get(hash) !== revision;
+    });
+  }
+
+  /** Asks again about the photos that have changed. False as in `#fetch`. */
+  async #renew(visit: number): Promise<boolean> {
+    for (const photo of [...this.#photos.values()]) {
+      const { id, files } = photo;
+      if (!this.#renewed.has(id) && !this.#isOld(photo)) continue;
+      const revisions = files.map(
+        ({ hash }) => [hash, this.#around.edited()?.get(hash)?.revision ?? 0] as const,
+      );
+      // Not after the answer, or one that comes in the meantime is missed.
+      this.#renewed.delete(id);
+      if (!(await this.#fetchOne(id, visit))) {
+        if (visit === this.#visit) this.#renewed.add(id);
+        return false;
+      }
+      for (const [hash, revision] of revisions) this.#asked.set(hash, revision);
+    }
+    return true;
+  }
+
+  async #fetchOne(id: string, visit: number): Promise<boolean> {
+    const photo = await this.#around.tryApi<Photo>(`/api/photos/${id}`, LOW);
+    if (visit !== this.#visit) return false;
+    if (!photo.ok) return photo.error.code === 'NOT_FOUND';
+    for (const listener of this.#listeners) listener(photo.value);
+    await this.#keep(photo.value, visit);
+    return true;
   }
 
   async #removeUnedited(): Promise<void> {
@@ -161,19 +228,15 @@ export class KnownPhotos {
   /** False when the cloud does not answer. The next `refresh` goes on. */
   async #fetch(hashes: readonly string[], visit: number): Promise<boolean> {
     const { tryApi } = this.#around;
-    const low = { priority: 'low' } as const;
     for (let start = 0; start < hashes.length; start += MAX_FILES_PER_CHECK) {
       const batch = hashes.slice(start, start + MAX_FILES_PER_CHECK);
       const question: CheckFiles = { files: batch.map((hash) => ({ hash })) };
-      const checked = await tryApi<CheckedFiles>('/api/files/check', { ...json(question), ...low });
+      const checked = await tryApi<CheckedFiles>('/api/files/check', { ...json(question), ...LOW });
       if (!checked.ok || visit !== this.#visit) return false;
       const { photos } = checked.value;
       for (const [index, hash] of batch.entries()) if (!photos[index]) this.#foreign.add(hash);
       for (const id of new Set(photos.filter((id) => id !== null))) {
-        const photo = await tryApi<Photo>(`/api/photos/${id}`, low);
-        if (visit !== this.#visit) return false;
-        if (photo.ok) await this.#keep(photo.value, visit);
-        else if (photo.error.code !== 'NOT_FOUND') return false;
+        if (!(await this.#fetchOne(id, visit))) return false;
       }
     }
     return true;

@@ -96,6 +96,7 @@ export function chartEvents(memory: ReturnType<typeof newChartMemory>, chart: Ch
       selectPoint(null);
       editor.setParams(memory.grab.before);
     },
+    onLost: () => showToast(null),
   });
 
   const onKeyDown = (event: KeyboardEvent, index: number) => {

@@ -232,3 +232,19 @@ test('one tab sends the pictures of all of them', async () => {
   assert.equal(cloud.count(SENT), 2);
   assert.equal(first.arrived + page.arrived, 1);
 });
+
+test('the library asks the cloud again after someone came back to an earlier step', async () => {
+  const page = await edited(phone, 0.5);
+  await phone.wait(10_000);
+  assert.equal(page.arrived, 1);
+  await page.edit(1);
+  await phone.wait(1600);
+  page.tab.editor.goToStep(1);
+  await settled();
+  await phone.wait(10_000);
+  // Another picture of the step that the cloud has. Its time is one that the cloud never hears.
+  assert.equal(page.arrived, 2);
+  assert.deepEqual(page.tab.dropped, [hashOf('a.dng')]);
+  assert.equal(phone.pictures.size, 0);
+  assert.equal(cloud.count(SENT), 2);
+});

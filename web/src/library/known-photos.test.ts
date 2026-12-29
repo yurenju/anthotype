@@ -14,6 +14,9 @@ const photoOf = (id: string, preview = 'v1') =>
 
 let stored: Map<string, Photo>;
 let edited: Set<string> | null;
+/** What the cloud has of the steps, by the id. */
+let revisions: Map<string, number>;
+let openId: string | null;
 let library: Map<string, Photo>;
 let isOnline: boolean;
 let isLoggedIn: boolean;
@@ -40,7 +43,10 @@ const open = () =>
         return ok(null);
       },
     },
-    edited: () => edited && new Map([...edited].map((id) => [`hash of ${id}`, null])),
+    edited: () =>
+      edited &&
+      new Map([...edited].map((id) => [`hash of ${id}`, { revision: revisions.get(id) ?? 0 }])),
+    isOpen: (id) => id === openId,
     mayKeep: () => isLoggedIn,
     tryApi: async <T>(path: string, init?: RequestInit): Promise<Result<T>> => {
       requests.push(path);
@@ -65,6 +71,8 @@ beforeEach(() => {
   mock.method(console, 'warn', () => {});
   stored = new Map();
   edited = new Set();
+  revisions = new Map();
+  openId = null;
   library = new Map(['a', 'b', 'c'].map((id) => [id, photoOf(id)]));
   isOnline = true;
   isLoggedIn = true;
@@ -173,4 +181,40 @@ test('pictures that wait for the cloud are shown, for the photos that are known'
     ['a', 'hash of a', pictureOf(1)],
     ['b', 'hash of b', pictureOf(2)],
   ]);
+});
+
+/** The answer of the cloud after so many changes of the steps. */
+const editedPhoto = (id: string, revision: number, preview = 'v1') =>
+  ({ ...photoOf(id, preview), files: [{ hash: `hash of ${id}`, edits: { revision } }] }) as Photo;
+
+test('once the cloud has new steps or a new picture, it is asked again', async () => {
+  edited = new Set(['a', 'b']);
+  await known.refresh();
+  requests = [];
+  // Every step would be one more question.
+  openId = 'a';
+  revisions.set('a', 1);
+  await known.refresh();
+  assert.deepEqual(requests, []);
+  library.set('a', editedPhoto('a', 2));
+  revisions.set('a', 2);
+  openId = null;
+  await known.refresh();
+  await known.refresh();
+  assert.deepEqual(requests, ['/api/photos/a']);
+  assert.deepEqual(stored.get('a'), editedPhoto('a', 2));
+  library.set('a', editedPhoto('a', 2, 'v2'));
+  openId = 'a';
+  // Without a network, it is not forgotten.
+  isOnline = false;
+  await known.renew('hash of a');
+  isOnline = true;
+  await known.refresh();
+  assert.equal(stored.get('a')?.preview, 'v2');
+  // An older copy of the database was put back.
+  revisions.set('b', 7);
+  requests = [];
+  await known.refresh();
+  await known.refresh();
+  assert.deepEqual(requests, ['/api/photos/b']);
 });

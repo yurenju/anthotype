@@ -15,6 +15,7 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Browser } from '../device/address.ts';
 import type { DevicePhotos } from '../device/photos.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
+import type { Exporter } from '../export.ts';
 import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
@@ -79,6 +80,8 @@ export interface EditSurroundings {
     error: ErrorCode | null;
     timings: { decodeMs: number; prepareMs: number } | null;
   };
+  /** While it is open, the photo has to stay as it is. */
+  exporter: Pick<Exporter, 'isOpen' | 'store'>;
   /** For the diagnostic records. */
   begin: Begin;
   clock: Pick<Clock, 'now'>;
@@ -167,6 +170,8 @@ export class EditSession {
   #wanted: Wanted | null = null;
   /** Another file of the photo that is open. */
   #switching: Wanted | null = null;
+  /** Someone wants to stay with this file, but it may be too late for that. */
+  #staying: { hash: string } | null = null;
   /** The photo and the original that the edit page has. */
   #opened: { photo: string; hash: string } | null = null;
   /** Which photos the originals of this visit belong to. */
@@ -187,6 +192,10 @@ export class EditSession {
     around.device.store.subscribe(() => {
       // Someone went on to another photo, but this one has something to lose.
       if (around.device.store.get().question === 'leave' && this.place.isOpen) this.#comeBack();
+    });
+    // Its sizes are those of the file that is open.
+    around.exporter.store.subscribe(() => {
+      if (around.exporter.isOpen && this.#switching) this.#stopSwitching();
     });
   }
 
@@ -220,11 +229,12 @@ export class EditSession {
    * is open already ends the way to another one.
    */
   switchTo = (hash: string): Promise<void> => {
-    const { status } = this.#around;
+    const { status, exporter } = this.#around;
     if (this.#wanted || !this.#opened || status.get().step !== 'open') return this.#queue;
+    if (exporter.isOpen) return this.#queue;
     if (this.#switching?.hash === hash) return this.#queue;
     this.#stopSwitching();
-    if (hash === this.#opened.hash) return this.#queue;
+    if (hash === this.#opened.hash) return this.#stay(hash);
     const wanted = { photo: this.#opened.photo, hash, controller: new AbortController() };
     this.#switching = wanted;
     status.set({ switching: { hash, step: 'preparing', done: 0, all: 0 } });
@@ -232,8 +242,22 @@ export class EditSession {
     return this.#queue;
   };
 
+  /** Goes back to the file when the other one has already taken its place. */
+  #stay(hash: string): Promise<void> {
+    const staying = { hash };
+    this.#staying = staying;
+    this.#queue = this.#queue.then(() => {
+      if (this.#staying !== staying) return;
+      this.#staying = null;
+      // Not awaited, because it is the next one in the queue.
+      if (this.#opened?.hash !== hash) void this.switchTo(hash);
+    });
+    return this.#queue;
+  }
+
   /** Also what went wrong the last time does not matter anymore. */
   #stopSwitching(): void {
+    this.#staying = null;
     this.#switching?.controller.abort();
     this.#switching = null;
     this.#around.status.set({ switching: null, refused: null });
@@ -242,7 +266,11 @@ export class EditSession {
   /** Someone does not want to wait for it. */
   cancel = (): void => {
     // Someone who has read why the other file did not open stays as well.
-    if (this.#switching || this.#around.status.get().refused) return this.#stopSwitching();
+    if (this.#switching || this.#around.status.get().refused) {
+      this.#stopSwitching();
+      if (this.#opened) void this.#stay(this.#opened.hash);
+      return;
+    }
     this.#stop();
     if (this.#isEditing) this.#around.closeNext();
   };
@@ -324,7 +352,7 @@ export class EditSession {
     const { signal } = wanted.controller;
     const files = previews.store.get().opened.get(wanted.photo)?.files;
     const original = files?.find(({ hash }) => hash === wanted.hash);
-    if (!original) return ok(false);
+    if (!original || original.hash === this.#opened?.hash) return ok(false);
     const report: Report = (change) => {
       const { switching } = status.get();
       if (switching && !signal.aborted) status.set({ switching: { ...switching, ...change } });
@@ -338,7 +366,7 @@ export class EditSession {
     recorded.operation.step('load');
     // The edit page says that it is busy.
     report({ step: 'loading' });
-    const switched = await device.switchTo(hash, file, () => !signal.aborted, prepared.cloud);
+    const switched = await device.switchTo(hash, file, signal, prepared.cloud);
     if (!switched.ok || !switched.value) return switched;
     this.#opened = { photo: this.#opened?.photo ?? wanted.photo, hash };
     status.set({ file: hash });

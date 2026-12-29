@@ -4,6 +4,7 @@ import { cloud, tryApi, trySend } from '../cloud/api.ts';
 import { openRecords } from '../device/records.ts';
 import { tryHoldNow } from '../device/surroundings.ts';
 import { begin, recorder } from '../diagnostics/diagnostics.ts';
+import { known } from '../library/known.ts';
 import { library } from '../library/library.ts';
 import { me } from '../me.ts';
 import { clock, onHide } from '../page.ts';
@@ -30,7 +31,10 @@ export const surroundings: SyncSurroundings = {
   // Its own, so that it also hears of the changes in this tab.
   records: openRecords(),
   pictures: openPictures(),
-  onPicture: () => void library.refreshAgain(),
+  onPicture: (id) => {
+    void library.refreshAgain();
+    void known.renew(id);
+  },
   isHidden: () => document.visibilityState === 'hidden',
   onHide,
   send: (path, init) => {

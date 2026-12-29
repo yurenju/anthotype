@@ -8,6 +8,7 @@ import { reset } from './actions.ts';
 import { canEdit, editor, soak } from './app.ts';
 import { wholeCrop } from './crop.ts';
 import { createDiagnostics } from './diagnostics.ts';
+import { asNew } from './editor.ts';
 import { defaultParams, initialParams, type Params } from './params.ts';
 import { file, gpus, openPage, openPhoto, params, settle, steps } from './testing/edit-page.ts';
 
@@ -267,4 +268,16 @@ test('diagnostics leave out messages that could come from anywhere', async () =>
   const [own, other] = recentErrors.map((error) => ({ ...error, at: '' }));
   assert.deepEqual(own, { code: 'RAW_CORRUPT', stage: 'decode', message: 'no strips', at: '' });
   assert.deepEqual(other, { code: 'INTERNAL', stage: 'page', at: '' });
+});
+
+test('only another file of the same photo keeps the place', async () => {
+  await openPhoto();
+  await editor.loadFile(new File([], 'a.jpg'), async (kind) => ({
+    ...asNew(new Blob(), kind),
+    keepsPlace: true,
+  }));
+  assert.equal(editor.state.keepsPlace, true);
+  await editor.closePhoto();
+  // While the next one is decoded, the page has to know that nothing is there.
+  assert.equal(editor.state.keepsPlace, false);
 });

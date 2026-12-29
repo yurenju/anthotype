@@ -7,7 +7,7 @@ import { type Adjustment, COLOR, EFFECTS, LIGHT } from '../adjustments.ts';
 import { editor, soak } from '../app.ts';
 import { mixAdjustment } from '../color-mix.ts';
 import { defaultParams } from '../params.ts';
-import { AS_SHOT, Hand, keyEvent, openPhoto, params, steps } from '../testing/edit-page.ts';
+import { AS_SHOT, file, Hand, keyEvent, openPhoto, params, steps } from '../testing/edit-page.ts';
 import { newSliding, slidingEvents } from './sliding.ts';
 
 beforeEach(() => openPhoto());
@@ -197,4 +197,42 @@ test('a slider that is touched during the soak test makes no step', () => {
   reset();
   assert.equal(params().exposure, 0.7);
   assert.deepEqual(steps(), ['打開照片']);
+});
+
+/** Another file takes the place of the photo, once `decoded` resolves. */
+function openAnother() {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  file.before = promise;
+  const opened = editor.loadFile(new File([], 'other.dng'));
+  return async () => {
+    resolve();
+    file.before = null;
+    await opened;
+  };
+}
+
+test('a drag that began with another photo does not change this one', async () => {
+  const { hand, press, release } = slider('exposure');
+  for (const end of ['up', 'cancel'] as const) {
+    hand.drag([0, 0], [43, 0]);
+    hand.down([0, 0]);
+    await openAnother()();
+    hand.move([60, 0]);
+    hand[end]([60, 0]);
+    assert.deepEqual([params().exposure, steps()], [0, ['打開照片']]);
+  }
+  press('ArrowRight');
+  release();
+  assert.deepEqual(steps(), ['打開照片', '曝光 +0.05']);
+});
+
+test('a drag that the browser takes away while a file is decoded ends', async () => {
+  const { hand } = slider('exposure');
+  hand.down([0, 0]);
+  hand.move([43, 0]);
+  const decoded = openAnother();
+  await new Promise(setImmediate);
+  hand.cancel([43, 0]);
+  assert.equal(editor.isChanging, false);
+  await decoded();
 });

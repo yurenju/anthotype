@@ -116,3 +116,46 @@ test('without the files of an older answer, only what is here counts', async () 
   await looks.show('a', 'jpg', old);
   assert.equal(nameOfShown(), nameOfPicture(2));
 });
+
+test('of two pictures of the same file, the later one counts', async () => {
+  waiting.set('raw', picture(1, 100));
+  waiting.set('jpg', picture(3, 150));
+  await looks.open('a');
+  // Another tab has gone on with it.
+  waiting.set('raw', picture(2, 200));
+  assert.equal(await looks.shownFile('a'), 'raw');
+  await looks.open('a');
+  assert.equal(looks.store.get().own.get('raw')?.step, 's2');
+});
+
+test('once the cloud has the picture, the cloud decides which file comes first', async () => {
+  await looks.open('a');
+  // This device has put steps together, and says that they are newer.
+  waiting.set('raw', picture(1, 300));
+  const jpg = inCloud(200, stored('j'));
+  photo = { ...photoWith({ jpg, raw: inCloud(100, null) }), id: 'a' };
+  await looks.show('a', 'raw', picture(1, 300));
+  assert.equal(nameOfShown(), nameOfPicture(1));
+  await looks.hear(photo);
+  assert.equal(nameOfShown(), nameOfPicture(1));
+  waiting.clear();
+  // What the page knows is still the old answer.
+  const raw = inCloud(100, stored(nameOfPicture(1)));
+  await looks.hear({ ...photoWith({ jpg, raw }), id: 'a' });
+  assert.deepEqual(shown, stored('j'));
+  assert.equal(await looks.shownFile('a'), 'jpg');
+});
+
+test('an answer from before the picture was sent changes nothing, also when it is late', async () => {
+  const jpg = inCloud(100, stored('j'));
+  const old = { ...photoWith({ jpg, raw: inCloud(200, null) }), id: 'a' };
+  const raw = inCloud(200, stored(nameOfPicture(1)));
+  await looks.show('a', 'raw', picture(1, 200));
+  // It has been sent, so it does not wait here anymore.
+  await looks.hear(old);
+  assert.equal(nameOfShown(), nameOfPicture(1));
+  await looks.hear({ ...photoWith({ jpg, raw }), id: 'a' });
+  await looks.hear(old);
+  assert.equal(nameOfShown(), nameOfPicture(1));
+  assert.equal(await looks.shownFile('a'), 'raw');
+});

@@ -1,6 +1,6 @@
-import { useStore } from '../store.ts';
 // Which file of a photo the library shows, for this page. No decisions here,
 // see file-looks.ts.
+import { useStore } from '../store.ts';
 import { openPictures } from '../sync/pictures.ts';
 import type { EditedPicture } from '../sync/pictures.ts';
 import { FileLooks } from './file-looks.ts';
@@ -19,6 +19,7 @@ export const looks = new FileLooks({
   },
   library,
 });
+known.onAnswer((photo) => void looks.hear(photo));
 const NONE: ReadonlyMap<string, EditedPicture> = new Map();
 /** What this device has made of the files of an open photo, by their hash. */
 export const useOwnLooks = (id: string): ReadonlyMap<string, EditedPicture> =>

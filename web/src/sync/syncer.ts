@@ -76,8 +76,8 @@ export interface SyncSurroundings {
   status: Store<SyncStatus>;
   records: Records;
   pictures: Pictures;
-  /** The library in the cloud shows something new. */
-  onPicture: () => void;
+  /** The cloud has the picture of this original, so its library may show something new. */
+  onPicture: (id: string) => void;
   /** Nobody looks at the page. It may be over at any moment. */
   isHidden: () => boolean;
   onHide: (work: () => void) => void;
@@ -498,6 +498,11 @@ export class Syncer {
       const { sync } = photo.value ?? {};
       if (!photo.value || sync?.pictured === step) {
         await this.#removePicture(id, step);
+        // Someone came back to this step. Which file is shown is up to the cloud.
+        if (photo.value) {
+          if (isSynced(photo.value)) this.#edits?.dropLook(id);
+          onPicture(id);
+        }
         continue;
       }
       // For another step, there may never be one. It can still become the current one again.
@@ -530,7 +535,7 @@ export class Syncer {
         );
         if (!known.ok) console.warn(known.error);
         await this.#removePicture(id, step);
-        onPicture();
+        onPicture(id);
         continue;
       }
       const { code } = sent.error;

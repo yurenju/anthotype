@@ -64,7 +64,7 @@ export const session = new EditSession({
     error: device.state.open?.problem ?? editor.state.error?.code ?? null,
     timings: editor.state.timings,
   }),
-  ...{ begin, clock },
+  ...{ begin, clock, exporter },
 });
 holdings.add(() => describeEditHolding(device.settle(), exporter.state));
 syncer.connect(device);

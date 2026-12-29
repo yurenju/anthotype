@@ -9,13 +9,14 @@ import type { FileKind, Photo } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import { Device, type Tab } from '../device/testing/device.ts';
 import { createBegin } from '../diagnostics/operation.ts';
+import { Exporter } from '../export.ts';
 import { addStep, newHistory } from '../history.ts';
 import { sha256 } from '../import/testing/cloud.ts';
 import { defaultParams } from '../params.ts';
 import { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import { FakeClock } from '../testing/clock.ts';
-import { file as decoder, settle } from '../testing/edit-page.ts';
+import { file as decoder, gpus, settle } from '../testing/edit-page.ts';
 import { address, closeNext, openPanel, openPhoto, switchPhoto } from './address.ts';
 import { EditPlace, EditSession } from './edit-session.ts';
 import { editing, NOTHING } from './edit-status.ts';
@@ -65,6 +66,7 @@ let stop: () => void;
 /** The diagnostic records. */
 let records: DiagnosticEvent[];
 let clock: FakeClock;
+let exporter: Exporter;
 
 const status = () => editing.get();
 const setPhoto = (id: string, photo: Opened) =>
@@ -106,6 +108,7 @@ beforeEach(async () => {
   device = new Device();
   const place = new EditPlace();
   tab = await device.open('', true, place);
+  exporter = new Exporter(tab.editor, { save() {}, canShare: () => false, share: async () => {} });
   stop = () => {};
   session = new EditSession(
     {
@@ -150,7 +153,7 @@ beforeEach(async () => {
         timings: tab.editor.state.timings,
       }),
       begin: createBegin((event) => records.push(event), clock),
-      clock,
+      ...{ clock, exporter },
     },
     place,
   );
@@ -866,4 +869,123 @@ test('a photo that is not opened has the reason in its record', async () => {
   session.cancel();
   await rest();
   assert.equal(lastEnd().result, 'cancelled');
+});
+
+/** A slider that someone holds, and what happens when they let go. */
+const hold = (exposure: number) => tab.editor.setParams({ ...tab.params, exposure });
+const letGo = async () => {
+  tab.editor.commit('曝光');
+  await rest();
+};
+
+test('the other file waits for the end of a drag', async () => {
+  await start(A);
+  hold(0.5);
+  await switchTo(JPG);
+  assert.equal(tab.state.open?.id, RAW);
+  hold(0.7);
+  await letGo();
+  isEditingFile(JPG, 0);
+  assert.deepEqual(tab.steps, ['打開照片']);
+  await switchTo(RAW);
+  isEditingFile(RAW, 0.7);
+});
+
+test('a drag that ends while the other file is decoded is a step of the last one', async () => {
+  await start(A);
+  const slow = Promise.withResolvers<void>();
+  decoder.before = slow.promise;
+  await switchTo(JPG);
+  hold(0.5);
+  slow.resolve();
+  await rest();
+  assert.equal(tab.state.open?.id, RAW);
+  await letGo();
+  isEditingFile(JPG, 0);
+  await switchTo(RAW);
+  isEditingFile(RAW, 0.5);
+  assert.deepEqual(tab.steps, ['打開照片', '曝光']);
+});
+
+test('nobody has to let go to stay, to leave or to go on', async () => {
+  for (const isDecoding of [false, true]) {
+    for (const go of [() => session.cancel(), closeNext, () => switchPhoto(B)]) {
+      await start(A);
+      await switchTo(RAW);
+      const slow = Promise.withResolvers<void>();
+      if (isDecoding) {
+        decoder.before = slow.promise;
+        await switchTo(JPG);
+      }
+      hold(tab.params.exposure + 0.5);
+      if (!isDecoding) await switchTo(JPG);
+      slow.resolve();
+      decoder.before = null;
+      await rest();
+      go();
+      await rest();
+      assert.equal(status().switching, null);
+      assert.equal(tab.state.busy, false);
+      assert.notEqual(tab.state.open?.id, JPG);
+      if (tab.state.open?.id === RAW) await letGo();
+      closeNext();
+      await rest();
+      openPhoto(A);
+    }
+  }
+});
+
+test('a step from the time of decoding that cannot be stored is asked about', async () => {
+  await start(A);
+  for (const answer of ['no', 'yes'] as const) {
+    const slow = Promise.withResolvers<void>();
+    decoder.before = slow.promise;
+    await switchTo(JPG);
+    device.writeProblem = 'DEVICE_FULL';
+    tab.step(answer === 'no' ? 0.5 : 0.7);
+    slow.resolve();
+    await rest();
+    assert.equal(tab.state.question, 'leave');
+    device.writeProblem = null;
+    tab.photos.answer(answer);
+    await rest();
+    if (answer === 'no') isEditingFile(RAW, 0.5);
+  }
+  assert.equal(tab.state.open?.id, JPG);
+});
+
+test('the file does not change while it is exported', async () => {
+  await start(A);
+  const slow = Promise.withResolvers<void>();
+  network.before = slow.promise;
+  await switchTo(JPG);
+  exporter.open();
+  assert.equal(status().switching, null);
+  slow.resolve();
+  await rest();
+  isEditingFile(RAW, 0);
+  await switchTo(JPG);
+  isEditingFile(RAW, 0);
+  exporter.close();
+  await switchTo(JPG);
+  isEditingFile(JPG, 0);
+});
+
+test('someone who wants to stay when it is too late gets the last file back', async () => {
+  for (const stay of [() => void session.switchTo(RAW), () => session.cancel()]) {
+    await start(A);
+    await switchTo(RAW);
+    await tab.edit(0.5);
+    const slow = Promise.withResolvers<void>();
+    gpus.whileLoading = () => slow.promise;
+    await switchTo(JPG);
+    // It has already taken the place of the last one.
+    assert.equal(tab.state.open?.id, JPG);
+    stay();
+    slow.resolve();
+    gpus.whileLoading = null;
+    await rest();
+    await rest();
+    isEditingFile(RAW, 0.5);
+  }
 });

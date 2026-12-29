@@ -354,9 +354,11 @@ test('the JPG and the RAW of a photo are edited side by side', async ({ page }) 
   // Without its edits, the RAW is left.
   await page.getByRole('button', { name: '重設' }).click();
   await backToLibrary(page);
+  // Until the picture of the reset is drawn, the last one is still there.
+  await expect(thumbnail(page)).not.toHaveAttribute('src', jpg ?? '');
   await expect(thumbnail(page)).toHaveAttribute('src', /^\/api/);
   const raw = await thumbnail(page).getAttribute('src');
-  expect([original, jpg]).not.toContain(raw);
+  expect(raw).not.toBe(original);
   await page.reload();
   await expect(thumbnail(page)).toHaveAttribute('src', raw ?? '');
 });
