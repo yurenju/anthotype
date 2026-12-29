@@ -29,8 +29,13 @@ test('a mark is on the screen at once, and then on the device and in the cloud',
   assert.equal(tab.isHeld, false);
   assert.equal(phone.records.size, 1);
   assert.equal(tab.outbox.countUnsent(), 1);
+  assert.deepEqual(
+    [tab.outbox.hasUnsent([idOf(1), idOf(2)]), tab.outbox.hasUnsent([idOf(1)])],
+    [true, false],
+  );
 
   await phone.pass(SECOND);
+  assert.equal(tab.outbox.hasUnsent([idOf(2)]), false);
   assert.deepEqual(cloud.marksOf(2), [1, 0]);
   assert.deepEqual(cloud.updates, [[{ id: idOf(2), flag: 1 }]]);
   assert.equal(tab.outbox.countUnsent(), 0);
@@ -293,7 +298,7 @@ test('a database that was put back does not keep them here forever', async () =>
   assert.equal(phone.records.size, 1);
   stop();
   cloud.libraryId = 'older copy';
-  cloud.marks.set(idOf(2), { flag: 0, stars: 2, change: 2 });
+  cloud.marks.set(idOf(2), { flag: 0, stars: 2, trashed: false, change: 2 });
   await tab.library.refreshAgain();
   await settle();
   assert.deepEqual([tab.marksOf(2), phone.records.size], [[0, 2], 0]);

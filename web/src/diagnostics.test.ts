@@ -7,9 +7,9 @@ const hash = (digit: string) => digit.repeat(64);
 test('the state of the sync says what waits and why', () => {
   const state = describeSyncState({
     photos: new Map([
-      [hash('a'), { current: 3, revision: 2, isSynced: true, bytes: 0 }],
-      [hash('b'), { current: 1, revision: 0, isSynced: false, bytes: 0 }],
-      [hash('c'), { current: 1, revision: 4, isSynced: false, bytes: 0 }],
+      [hash('a'), { current: 3, revision: 2, isSynced: true, library: null, bytes: 0 }],
+      [hash('b'), { current: 1, revision: 0, isSynced: false, library: null, bytes: 0 }],
+      [hash('c'), { current: 1, revision: 4, isSynced: false, library: null, bytes: 0 }],
     ]),
     trouble: 'OFFLINE',
     problems: new Map([[hash('b'), 'FILE_UNKNOWN']]),

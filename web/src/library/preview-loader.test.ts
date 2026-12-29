@@ -29,6 +29,7 @@ function setUp() {
   const revisions = new Map<string, number>();
   const library = new Store({
     list: PhotoList.empty.with(ids.map(row)),
+    trash: PhotoList.empty,
     local: new Map(),
     looks: new Map<string, ShownLook>(),
   });
@@ -75,7 +76,7 @@ function setUp() {
       subscribe: (listener) => void listeners.add(listener),
     },
     imports: status,
-    address: { get: () => ({ photo: open, panel: null, isSelecting: false }) },
+    address: { get: () => ({ photo: open, panel: null, isSelecting: false, isInTrash: false }) },
     switchPhoto: (id) => (open = id),
     tryApi,
     known: {

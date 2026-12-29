@@ -11,14 +11,16 @@ export interface Usage {
 export function createMeter() {
   let usage: Usage = { queries: 0, read: 0, written: 0 };
   const count = <T extends D1Result>(result: T): T => {
-    usage.queries += 1;
     usage.read += result.meta.rows_read;
     usage.written += result.meta.rows_written;
     return result;
   };
   const originals = new WeakMap<object, D1PreparedStatement>();
   const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
-    const run = async () => count(await statement.run());
+    const run = async () => {
+      usage.queries += 1;
+      return count(await statement.run());
+    };
     const wrapped = {
       bind: (...values: unknown[]) => wrap(statement.bind(...values)),
       run,
@@ -30,12 +32,14 @@ export function createMeter() {
   };
   const DB = {
     prepare: (sql: string) => wrap(env.DB.prepare(sql)),
-    batch: async (statements: D1PreparedStatement[]) =>
-      (
-        await env.DB.batch(
-          statements.map((statement) => originals.get(statement) as D1PreparedStatement),
-        )
-      ).map(count),
+    batch: async (statements: D1PreparedStatement[]) => {
+      // Also when it fails.
+      usage.queries += statements.length;
+      const results = await env.DB.batch(
+        statements.map((statement) => originals.get(statement) as D1PreparedStatement),
+      );
+      return results.map(count);
+    },
   } as unknown as D1Database;
   return {
     DB,

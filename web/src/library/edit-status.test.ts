@@ -53,6 +53,7 @@ test('the information also tells about steps that stay on this device', () => {
     current,
     revision: 0,
     isSynced,
+    library: null,
   });
   const status = (photos: [string, SyncedPhoto][], problems: [string, ErrorCode][] = []) => ({
     ...{ photos: new Map(photos), trouble: null, problems: new Map(problems) },

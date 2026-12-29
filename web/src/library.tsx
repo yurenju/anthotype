@@ -33,10 +33,11 @@ if (await offline.switchToNewVersion()) await new Promise(() => {});
 /** For browser tests. */
 const api = {
   getState: () => {
-    const { list, missing, error, local } = library.state;
+    const { list, missing, error, local, trash } = library.state;
     return {
       photos: list?.length ?? null,
       shown: shown.state.list?.length ?? null,
+      trash: trash.length,
       missing: missing.reduce((sum, [, photos]) => sum + photos, 0),
       error: error?.toJSON() ?? null,
       local: local.size,
@@ -112,6 +113,10 @@ void whenReady
 void whenReady
   .then(() => import('./outbox/send.ts'))
   .then(({ sender }) => sender.start(), console.warn);
+// So does deleting for good, which may have stopped in the middle.
+void whenReady
+  .then(() => import('./library/erasing-here.ts'))
+  .then(({ start }) => start(), console.warn);
 // Several MB for the next visit without a network, which nobody waits for.
 void whenReady.then(() => offline.prepare()).then(() => updater.start());
 holdings.add(() => describeImportHolding(imports.get()));

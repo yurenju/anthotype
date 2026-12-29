@@ -52,6 +52,25 @@ test('keeps everything the server has sent about a photo', () => {
   });
 });
 
+test('a photo moves to another list as it is', () => {
+  const rows: PhotoRow[] = [
+    row('1', NOON, 4 + 8 + 3 * 32),
+    [id('2'), NOON - 1, null, null, null, 3 + 16, 'IMG_0001.HEIC'],
+  ];
+  const list = PhotoList.empty.with(rows);
+  assert.deepEqual([list.row(0), list.row(1)], rows);
+});
+
+test('after a photo comes the next one, or the one before the last', () => {
+  const list = PhotoList.empty.with([row('3', NOON + 2), row('2', NOON + 1), row('1', NOON)]);
+  assert.deepEqual(
+    ['3', '2', '1'].map((end) => list.neighborOf(id(end))),
+    [id('2'), id('1'), id('2')],
+  );
+  assert.equal(list.neighborOf(id('9')), null);
+  assert.equal(PhotoList.empty.with([row('1', NOON)]).neighborOf(id('1')), null);
+});
+
 test('has the newest first, and the id decides between equal times', () => {
   const list = PhotoList.empty.with([
     row('5', NOON - 1000),

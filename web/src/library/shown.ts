@@ -7,6 +7,8 @@
 // once whether it belongs to them: when the first photo was opened, or when the
 // photo arrived after that. Back in the library, the filter applies again.
 // The same goes for a selection, whose photos have to stay where they are.
+//
+// In the trash, these are the photos of the trash, and all of them.
 import { Store } from '../store.ts';
 import { isFiltering, matches, NO_FILTER, type PhotoFilter, readFilter } from './filter.ts';
 import type { Months } from './layout.ts';
@@ -26,8 +28,14 @@ type Source<T extends object> = Pick<Store<T>, 'get' | 'set' | 'subscribe'>;
 
 /** Everything around it that a test replaces. */
 export interface ShownSurroundings {
-  library: Source<Pick<State, 'list' | 'missing' | 'isComplete'> & { hasMarks: boolean }>;
-  address: Source<{ photo: string | null; isSelecting: boolean }>;
+  library: Source<
+    Pick<State, 'list' | 'missing' | 'isComplete'> & {
+      hasMarks: boolean;
+      trash: PhotoList;
+      isTrashKnown: boolean;
+    }
+  >;
+  address: Source<{ photo: string | null; isSelecting: boolean; isInTrash: boolean }>;
   /** For the next time this page is loaded. */
   storage: { get(): string | null; set(text: string): void };
   /** The id that an imported photo has by now. */
@@ -51,14 +59,17 @@ const NO_MONTHS: Months = [];
 export class ShownPhotos {
   readonly store: Store<State>;
   readonly #around: ShownSurroundings;
+  /** Of the library. The trash has none. */
+  #filter: PhotoFilter;
   #look: Look | null = null;
   /** What the shown list was made of. */
   #made: { all: PhotoList | null; open: string | null; isSelecting: boolean } | null = null;
 
   constructor(around: ShownSurroundings) {
     this.#around = around;
+    this.#filter = readFilter(around.storage.get());
     this.store = new Store<State>({
-      ...{ filter: readFilter(around.storage.get()), list: null, missing: [], isComplete: false },
+      ...{ filter: this.#filter, list: null, missing: [], isComplete: false },
     });
     around.library.subscribe(this.#update);
     around.address.subscribe(this.#update);
@@ -71,17 +82,23 @@ export class ShownPhotos {
 
   setFilter = (filter: PhotoFilter): void => {
     this.#look = null;
-    this.#show(filter);
+    this.#filter = filter;
+    this.#update();
     this.#around.storage.set(JSON.stringify(filter));
   };
   clearFilter = (): void => this.setFilter(NO_FILTER);
 
-  readonly #update = (): void => this.#show(this.state.filter);
+  /** What there is to show, without the filter. */
+  get #source(): Pick<State, 'list' | 'missing' | 'isComplete'> {
+    const { trash, isTrashKnown, ...library } = this.#around.library.get();
+    if (!this.#around.address.get().isInTrash) return library;
+    return { list: trash, missing: NO_MONTHS, isComplete: isTrashKnown };
+  }
 
-  #show(filter: PhotoFilter): void {
-    const { library, address } = this.#around;
-    const { list: all, missing: months, isComplete } = library.get();
-    const { photo: open, isSelecting } = address.get();
+  readonly #update = (): void => {
+    const { photo: open, isSelecting, isInTrash } = this.#around.address.get();
+    const { list: all, missing: months, isComplete } = this.#source;
+    const filter = isInTrash ? NO_FILTER : this.#filter;
     const isFiltered = isFiltering(filter);
     const missing = isFiltered ? NO_MONTHS : months;
     const [now, made] = [this.state, this.#made];
@@ -92,12 +109,12 @@ export class ShownPhotos {
     if (!isFiltered || !all) this.#look = null;
     let list = all;
     if (isSame) ({ list } = now);
-    else if (isFiltered && all) list = this.#filter(all, filter, isCurrent);
+    else if (isFiltered && all) list = this.#pick(all, filter, isCurrent);
     this.store.set({ filter, list, missing, isComplete });
-  }
+  };
 
   /** `isCurrent`: neither the photos nor the filter are new. */
-  #filter(all: PhotoList, filter: PhotoFilter, isCurrent: boolean): PhotoList {
+  #pick(all: PhotoList, filter: PhotoFilter, isCurrent: boolean): PhotoList {
     const { photo: open, isSelecting } = this.#around.address.get();
     const { list: shown } = this.state;
     const { hasMarks } = this.#around.library.get();

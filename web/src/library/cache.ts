@@ -16,6 +16,18 @@ export interface SavedLibrary {
   next: string | null;
   months: Months;
   list: SavedList;
+  /**
+   * Missing until all of it has arrived. An older page keeps it as it was, and
+   * goes on with the list alone.
+   */
+  trash?: SavedTrash;
+}
+export interface SavedTrash {
+  /** The same as that of the list, unless something came in between. */
+  change: number;
+  list: SavedList;
+  /** Of all originals, by the id of the photo. */
+  bytes: ReadonlyMap<string, number>;
 }
 
 const STORE = 'library';

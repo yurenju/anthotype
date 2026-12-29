@@ -5,7 +5,7 @@
 // - One that someone deletes elsewhere is not selected anymore, so the number on
 //   the screen is always what a mark would change.
 // - An entry in the history belongs to it, so the back button ends it.
-import type { PhotoFields } from '../../../shared/library.ts';
+import type { PhotoMarks } from '../../../shared/library.ts';
 import { Store } from '../store.ts';
 import type { PhotoList } from './photo-list.ts';
 
@@ -102,7 +102,7 @@ export class Selection {
   }
 
   /** Only what all of them have. */
-  get commonMarks(): Partial<PhotoFields> {
+  get commonMarks(): Partial<PhotoMarks> {
     const { mask } = this.state;
     return (mask && this.#list?.commonMarks(mask)) ?? {};
   }

@@ -1,5 +1,5 @@
 import { Flag, FlagOff, Star } from 'lucide-react';
-import type { PhotoFields, Stars } from '../../../../shared/library.ts';
+import type { PhotoMarks, Stars } from '../../../../shared/library.ts';
 import { describeStars, type Marks, toggled } from '../../library/marking.ts';
 import { ICON } from '../icon.ts';
 import styles from './one-photo.module.css';
@@ -8,7 +8,7 @@ const STARS: readonly Stars[] = [1, 2, 3, 4, 5];
 
 interface Props {
   /** Null while nobody knows them. */
-  marks: PhotoFields | null;
+  marks: PhotoMarks | null;
   onMark: (marks: Marks) => void;
 }
 

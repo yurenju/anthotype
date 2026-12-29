@@ -4,6 +4,8 @@ import type { AppError } from '../../../../shared/errors.ts';
 import { tryLogOut } from '../../cloud/session.ts';
 import { createLibraryDiagnostics } from '../../diagnostics.ts';
 import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
+import { openTrash } from '../../library/address.ts';
+import { describeAmount } from '../../library/dates.ts';
 import { kept } from '../../library/kept.ts';
 import { known } from '../../library/known.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
@@ -53,6 +55,12 @@ export function LibraryMenu({ size, onSize }: Props) {
         open={open}
         onOpenChange={setOpen}
       >
+        <TrashRow
+          onOpen={() => {
+            setOpen(false);
+            openTrash();
+          }}
+        />
         <div className={menuStyles.row}>
           縮圖大小
           <span className={menuStyles.backends} role="group" aria-label="縮圖大小">
@@ -98,6 +106,16 @@ export function LibraryMenu({ size, onSize }: Props) {
       <ClearKept open={clearing} onClose={() => setClearing(false)} />
       <AddDevice open={adding} onClose={() => setAdding(false)} />
     </>
+  );
+}
+
+function TrashRow({ onOpen }: { onOpen: () => void }) {
+  const photos = useLibrary(({ trash }) => trash.length);
+  return (
+    <button type="button" className={menuStyles.row} onClick={onOpen}>
+      垃圾桶
+      {photos > 0 && <span className={menuStyles.note}>{describeAmount(photos)}</span>}
+    </button>
   );
 }
 
@@ -158,7 +176,7 @@ function describeStaying(staying: Staying): string[] {
   }
   if (unsentMarks > 0) {
     texts.push(
-      `還有 ${unsentMarks} 張照片的標記沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
+      `還有 ${unsentMarks} 張照片的標記或刪除沒有送到雲端。登出後它們會留在這台裝置，再登入才會接著送。`,
     );
   }
   if (apart > 0) {

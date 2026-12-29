@@ -47,7 +47,7 @@ export function reconcile(local: LocalEdits, cloud: CloudEdits, me: Author): Rec
   if (known?.sending && write === known.sending.write) return know(known.sending);
   // Nobody has edited it, or someone has put back an older copy of the
   // database. Then everything has to be sent once more.
-  if (!theirs) return { history: null, editedAt, sync: { ...NOTHING_KNOWN, apart } };
+  if (!theirs) return { history: null, editedAt, sync: { ...NOTHING_KNOWN, library, apart } };
 
   const [mine, ids] = [idsOf(history), idsOf(theirs)];
   const { current } = theirs;

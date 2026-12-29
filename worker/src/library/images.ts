@@ -7,8 +7,9 @@ import {
 } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import type { AppContext } from '../app.ts';
+import type { Env } from '../env.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
-import { failure, invalid } from './failure.ts';
+import { erased, failure, invalid } from './failure.ts';
 import { imageKey, type ImageKind, tryStorage } from './storage.ts';
 import { isHash, isId, toThousandths } from './validate.ts';
 
@@ -26,6 +27,17 @@ interface NewImage {
   hash: string;
   body: ReadableStream;
   contentType: string;
+}
+
+/** An image that arrived while its photo was being erased. */
+export async function removeErased(
+  { FILES }: Env,
+  kind: ImageKind,
+  photoId: string,
+  name: string,
+): Promise<void> {
+  const removed = await tryStorage(() => FILES.delete(imageKey(kind, photoId, name)));
+  if (!removed.ok) console.warn(removed.error);
 }
 
 const noPhoto = () => failure('NOT_FOUND', 'There is no such photo.');
@@ -81,10 +93,14 @@ export async function tryStoreImage(
   const shape = kind === 'thumbnail' ? tryReadShape(c) : null;
   if (shape && !shape.ok) return shape;
 
-  const photo = await DB.prepare('SELECT 1 FROM photos WHERE id = ? AND deleted = 0')
-    .bind(photoId)
-    .first();
+  // Also for a photo in the trash: it may come back.
+  const find = async () =>
+    DB.prepare('SELECT deleted OR erase_at IS NOT NULL AS is_erased FROM photos WHERE id = ?')
+      .bind(photoId)
+      .first<{ is_erased: 0 | 1 }>();
+  const photo = await find();
   if (!photo) return noPhoto();
+  if (photo.is_erased) return erased();
   const stored = await tryPutImage(FILES, kind, photoId, received.value);
   if (!stored.ok) return stored;
   const image = stored.value;
@@ -111,7 +127,9 @@ export async function tryStoreImage(
       ).bind(...values),
     ]);
   }
-  return ok({ image });
+  if (!(await find())?.is_erased) return ok({ image });
+  await removeErased(c.env, kind, photoId, image);
+  return erased();
 }
 
 /** No query but the one of the login, because the library shows many at once. */

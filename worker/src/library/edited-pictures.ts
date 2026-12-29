@@ -8,7 +8,7 @@ import type { AppContext } from '../app.ts';
 import type { Env } from '../env.ts';
 import { LAST_CHANGE, nextChange } from './changes.ts';
 import { failure, invalid, unknownFile } from './failure.ts';
-import { LIMITS, tryPutImage, tryReadNewImage, tryReadShape } from './images.ts';
+import { LIMITS, removeErased, tryPutImage, tryReadNewImage, tryReadShape } from './images.ts';
 import { imageKey, tryStorage } from './storage.ts';
 import { isHash, toThousandths } from './validate.ts';
 
@@ -28,7 +28,7 @@ async function find(DB: D1Database, hash: string): Promise<Names | null> {
     `SELECT photos.id AS photo, preview, edited_preview
      FROM files JOIN photos ON photos.id = files.photo_id
        LEFT JOIN edits ON edits.photo_id = photos.id
-     WHERE hash = ?`,
+     WHERE hash = ? AND erase_at IS NULL`,
   )
     .bind(hash)
     .first<Names>();
@@ -60,7 +60,10 @@ export async function tryStoreEditedPreview(
   const names = await find(c.env.DB, file);
   if (!names) return unknownFile();
   const stored = await tryPutImage(c.env.FILES, 'preview', names.photo, received.value);
-  return stored.ok ? ok({ image: stored.value }) : stored;
+  if (!stored.ok) return stored;
+  if (await find(c.env.DB, file)) return ok({ image: stored.value });
+  await removeErased(c.env, 'preview', names.photo, stored.value);
+  return unknownFile();
 }
 
 interface Pictures {
@@ -98,8 +101,11 @@ async function tryShow(
   const isShown = (shown?.meta.changes ?? 0) > 0;
   const last = (before?.results[0] as Pick<Names, 'edited_preview'> | undefined)?.edited_preview;
   const unused = isShown ? last : preview;
-  const names = unused && (await find(DB, file));
-  if (names) await removePreview(c.env, names, unused);
+  const names = await find(DB, file);
+  if (names && unused) await removePreview(c.env, names, unused);
+  // The photo was erased in the meantime, so nobody else removes these.
+  if (!names && thumbnail) await removeErased(c.env, 'thumbnail', photo, thumbnail);
+  if (!names && preview) await removeErased(c.env, 'preview', photo, preview);
   return isShown ? ok({}) : failure('EDITS_CONFLICT', 'This is not the current step.');
 }
 

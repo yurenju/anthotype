@@ -3,12 +3,18 @@
 import { AppError } from '../../../../shared/errors.ts';
 import type {
   Changes,
+  DeletedRow,
   FirstBatch,
+  FirstTrashBatch,
   PhotoFields,
+  PhotoMarks,
   PhotoRow,
+  TrashBatch,
+  TrashChanges,
   UpdatedPhotos,
   UpdatePhotos,
 } from '../../../../shared/library.ts';
+import { isDeleted } from '../../../../shared/library.ts';
 import { failed, ok } from '../../../../shared/result.ts';
 import { trySend } from '../../cloud/api.ts';
 import { createBegin } from '../../diagnostics/operation.ts';
@@ -16,6 +22,7 @@ import type { QueuedFile } from '../../import/queue.ts';
 import { FakeCloud, refusal } from '../../import/testing/cloud.ts';
 import type { SavedLibrary } from '../../library/cache.ts';
 import { Library } from '../../library/library.ts';
+import type { PhotoList } from '../../library/photo-list.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import { Outbox, type OutboxMessage } from '../outbox.ts';
 import type { Records } from '../records.ts';
@@ -23,17 +30,25 @@ import { OutboxSender } from '../sender.ts';
 
 export const idOf = (number: number): string =>
   `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
-const rowOf = (id: string, { flag, stars }: PhotoFields): PhotoRow => {
+const rowOf = (id: string, { flag, stars }: PhotoMarks): PhotoRow => {
   const flags = (flag === 1 ? 8 : flag === -1 ? 16 : 0) + 32 * stars;
   return [id, Number(id.slice(0, 8)), 1500, 0, 'aabbccdd', flags];
 };
 
+/** How many photos of the trash come at once. */
+const TRASH_BATCH = 2;
+/** Of each photo. */
+export const BYTES = 1000;
+
 export class MarkedCloud extends FakeCloud {
   readonly marks = new Map<string, PhotoFields & { change: number }>();
-  change = 0;
   /** What was asked for, in the order in which it arrived. */
   readonly updates: UpdatePhotos['photos'][] = [];
 
+  /** Deleted for good, with the number of that change. */
+  readonly erased = new Map<string, number>();
+  /** Its changes end at the last photo, although later numbers belong to none. */
+  isOld = false;
   /** The next answers to updates are on their way until then. */
   delay: Promise<void> | null = null;
 
@@ -48,7 +63,7 @@ export class MarkedCloud extends FakeCloud {
     this.override(/^GET .*photos$/, () => {
       const first: FirstBatch = {
         ...{ library: this.libraryId, change: this.change, next: null },
-        ...{ photos: this.#after(-1), months: [] },
+        ...{ photos: this.#listed(-1).filter((row) => !isDeleted(row)) as PhotoRow[], months: [] },
       };
       return Response.json(first);
     });
@@ -56,18 +71,68 @@ export class MarkedCloud extends FakeCloud {
       const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
       if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
       const changes: Changes = {
-        ...{ library: this.libraryId, change: this.change, more: false },
-        photos: this.#after(Number(query.get('after'))),
+        ...{ library: this.libraryId, change: this.#end(query), more: false },
+        photos: this.#listed(Number(query.get('after'))),
+      };
+      return Response.json(changes);
+    });
+    this.override(/^GET .*trash(\?|$)/, () => {
+      const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
+      const start = Number(query.get('before') ?? 0);
+      const all = this.#trashed(-1).filter(([row]) => !isDeleted(row));
+      const end = start + TRASH_BATCH;
+      const batch: TrashBatch = {
+        library: this.libraryId,
+        photos: all.slice(start, end) as TrashBatch['photos'],
+        next: end < all.length ? String(end) : null,
+      };
+      const first: FirstTrashBatch = { ...batch, change: this.change };
+      return Response.json(start ? batch : first);
+    });
+    this.override(/trash\/changes/, () => {
+      const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
+      if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
+      const changes: TrashChanges = {
+        ...{ library: this.libraryId, change: this.#end(query), more: false },
+        photos: this.#trashed(Number(query.get('after'))),
       };
       return Response.json(changes);
     });
   }
 
-  addPhoto(id: string): void {
-    this.marks.set(id, { flag: 0, stars: 0, change: ++this.change });
+  #end(query: URLSearchParams): number {
+    if (!this.isOld) return this.change;
+    const numbers = [...this.marks.values()].map(({ change }) => change);
+    return Math.max(Number(query.get('after')), ...numbers, ...this.erased.values());
   }
-  #after = (after: number) =>
-    [...this.marks].filter(([, { change }]) => change > after).map(([id, own]) => rowOf(id, own));
+
+  /** Something was written that is about no photo, such as an import of files that are there. */
+  writeNothing(): void {
+    this.change++;
+  }
+
+  /** Someone has erased them, and all of it is done already. */
+  erase(...ids: string[]): void {
+    for (const id of ids) {
+      this.marks.delete(id);
+      this.erased.set(id, ++this.change);
+    }
+  }
+
+  addPhoto(id: string): void {
+    this.marks.set(id, { flag: 0, stars: 0, trashed: false, change: ++this.change });
+  }
+  #after(after: number, isWanted: (fields: PhotoFields) => boolean): (PhotoRow | DeletedRow)[] {
+    const known = [...this.marks].filter(([, { change }]) => change > after);
+    const erased = [...this.erased].filter(([, change]) => change > after);
+    return [
+      ...known.map(([id, own]) => (isWanted(own) ? rowOf(id, own) : ([id] as DeletedRow))),
+      ...erased.map(([id]): DeletedRow => [id]),
+    ];
+  }
+  #listed = (after: number) => this.#after(after, ({ trashed }) => !trashed);
+  #trashed = (after: number): TrashChanges['photos'] =>
+    this.#after(after, ({ trashed }) => trashed).map((row) => [row, isDeleted(row) ? 0 : BYTES]);
 
   #update({ body }: RequestInit): UpdatedPhotos {
     const { photos } = JSON.parse(body as string) as UpdatePhotos;
@@ -133,6 +198,9 @@ export class Machine {
     this.clock.goTo(until);
   }
 }
+
+const numbersOf = (list: PhotoList | null) =>
+  Array.from({ length: list?.length ?? 0 }, (_, index) => Number(list?.id(index).slice(0, 8)));
 
 export class MarkingTab {
   readonly library: Library;
@@ -248,6 +316,12 @@ export class MarkingTab {
     const index = list?.indexOf(idOf(number)) ?? -1;
     const photo = index < 0 ? undefined : list?.at(index);
     return photo ? [photo.flag, photo.stars] : null;
+  }
+
+  /** The numbers of the photos in the library, and of those in the trash. */
+  get places(): { library: number[]; trash: number[] } {
+    const { list, trash } = this.library.state;
+    return { library: numbersOf(list), trash: numbersOf(trash) };
   }
 
   /** The import goes on. */

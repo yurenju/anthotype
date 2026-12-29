@@ -7,6 +7,7 @@ import { loadImporter } from '../../import/load.ts';
 import { queue } from '../../import/queue.ts';
 import { useImports } from '../../import/status.ts';
 import { findEarlier, importEarlier } from '../../library/earlier.ts';
+import { library, useLibrary } from '../../library/library.ts';
 import { Store, useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
 import noteStyles from '../DeviceNotes.module.css';
@@ -28,10 +29,11 @@ export function EarlierPhotos() {
   // Changes with the queue.
   const uploading = useImports((imports) => imports.uploading);
   const isCopying = useImports(({ copying }) => copying?.running ?? false);
+  const now = useLibrary(({ list }) => list && library.shownAt?.library) ?? null;
   // Before the queue is known, some may already be on their way.
   if (!uploading || isCopying || isHidden) return null;
   const queued = new Set([...queue.files.values()].map(({ hash }) => hash));
-  const ids = findEarlier(status, queued);
+  const ids = findEarlier(status, queued, now);
   if (ids.length === 0 && !problem) return null;
 
   const start = async () => {

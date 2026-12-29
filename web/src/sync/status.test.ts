@@ -5,7 +5,7 @@ import { showsLogin } from '../cloud/api.ts';
 import { countKept, countUnsynced, describeEdits, describeSync } from './status.ts';
 
 const here = (current: number, revision: number, isSynced: boolean) => ({
-  ...{ current, revision, isSynced, bytes: 0 },
+  ...{ current, revision, isSynced, library: null, bytes: 0 },
 });
 
 test('it only says that it is synced when the cloud has said so', () => {

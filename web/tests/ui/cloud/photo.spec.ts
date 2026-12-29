@@ -415,6 +415,57 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await expect(tiles).toHaveCount(0);
   await page.getByRole('button', { name: '復原' }).click();
   await expect(tiles).toHaveCount(3);
+
+  // Still without a network: a deleted photo makes room for the next one.
+  await tile(page, photos[1]?.id).click();
+  await page.keyboard.press('Delete');
+  await expect(one(page).getByText('1 / 2')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(one(page).getByText('1 / 3')).toBeVisible();
+  await button(page, '刪除').click();
+  await expect(one(page).getByText('1 / 2')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tiles).toHaveCount(2);
+  const openTrash = async () => {
+    await page.getByRole('button', { name: '選單' }).click();
+    await menu.getByRole('button', { name: /^垃圾桶/ }).click();
+  };
+  await openTrash();
+  await expect(title).toHaveText('垃圾桶1 張');
+  await expect(page.getByRole('button', { name: '回到圖庫' })).toBeFocused();
+  await expect(tile(page, photos[1]?.id)).toBeVisible();
+  const empty = page.getByRole('button', { name: '清空' });
+  await expect(empty).toHaveAttribute('aria-disabled', 'true');
+  await empty.click({ force: true });
+  await expect(page.getByText('沒有網路，不能永久刪除')).toBeVisible();
+  await tile(page, photos[1]?.id).click();
+  await expect(one(page).getByRole('group')).toHaveAccessibleName('這張照片');
+  await button(page, '救回').click();
+  await expect(page.getByRole('heading', { name: '垃圾桶是空的' })).toBeVisible();
+  await page.goBack();
+  await expect(title).toContainText('圖庫');
+  await expect(tiles).toHaveCount(3);
+
+  // For good, with a network, and only after a question.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect(tiles).toHaveCount(0);
+  await page.context().setOffline(false);
+  await openTrash();
+  await expect(title).toHaveText('垃圾桶3 張');
+  await expect(empty).not.toHaveAttribute('aria-disabled');
+  await empty.click();
+  const question = page.getByRole('alertdialog', { name: '永久刪除 3 張照片？' });
+  await expect(question.getByRole('button', { name: '取消' })).toBeFocused();
+  await question.getByRole('button', { name: '永久刪除' }).click();
+  await expect(page.getByRole('heading', { name: '垃圾桶是空的' })).toBeVisible();
+  await expect(page.getByText('已永久刪除 3 張')).toBeVisible();
+  const left = () =>
+    withDatabase(
+      (database) =>
+        database.prepare('SELECT COUNT(*) AS photos FROM photos WHERE deleted = 0').get()?.photos,
+    );
+  await expect.poll(left).toBe(2);
 });
 
 test(

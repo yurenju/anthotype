@@ -5,13 +5,14 @@ import { cloud } from '../../cloud/api.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
 import { withImporter } from '../../import/load.ts';
 import { useImports } from '../../import/status.ts';
-import { address, useOpenPhoto } from '../../library/address.ts';
+import { address, useIsInTrash, useOpenPhoto } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
+import { eraseQuestion } from '../../library/erase-question.ts';
 import { isFiltering } from '../../library/filter.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
-import { isTyping, marking } from '../../library/marks.ts';
-import { markWithKey, selection, useSelection } from '../../library/selecting.ts';
+import { deletes, isTyping, marking } from '../../library/marks.ts';
+import { markWithKey, moveSelected, selection, useSelection } from '../../library/selecting.ts';
 import { shown, useShown } from '../../library/showing.ts';
 import { useStore } from '../../store.ts';
 import { useSyncing } from '../../sync/status.ts';
@@ -25,7 +26,7 @@ import { versions } from '../VersionRow.tsx';
 import { FilterBar } from './FilterBar.tsx';
 import { FilterButton } from './FilterButton.tsx';
 import { MarkHint } from './MarkHint.tsx';
-import { OnePhoto } from './OnePhoto.tsx';
+import { OnePhoto, TrashActions } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import { SelectionBar, SelectionFoot, SelectionStatus, StarPanel } from './Selecting.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
@@ -40,6 +41,11 @@ const LibraryMenu = laterPart(async () => (await import('./LibraryMenu.tsx')).Li
 const Versions = laterPart(async () => (await import('./Versions.tsx')).Versions);
 
 const EarlierPhotos = laterPart(async () => (await import('./EarlierPhotos.tsx')).EarlierPhotos);
+
+const TrashBar = laterPart(async () => (await import('./Trash.tsx')).TrashBar);
+const TrashFoot = laterPart(async () => (await import('./Trash.tsx')).TrashFoot);
+const NothingInTrash = laterPart(async () => (await import('./Trash.tsx')).NothingInTrash);
+const ErasePhotos = laterPart(async () => (await import('./ErasePhotos.tsx')).ErasePhotos);
 
 // The same goes for imports, until someone wants one.
 const Confirm = laterPart(async () => (await import('../import/Confirm.tsx')).Confirm);
@@ -61,6 +67,9 @@ export function Library() {
   const isEmpty = useShown(({ list }) => !list?.length);
   const isSelecting = useSelection((state) => state.mask !== null);
   const open = useOpenPhoto();
+  const isInTrash = useIsInTrash();
+  const hasTrash = useLibrary(({ trash }) => trash.length > 0);
+  const erasing = useStore(eraseQuestion, ({ ids }) => ids);
   const isConfirming = useImports((status) => status.confirming);
   // Photos may wait on this device. Until that is known, it only looks empty.
   const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
@@ -69,8 +78,9 @@ export function Library() {
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
-    void library.afterFirstScreen.then(LibraryMenu.load);
-    void library.afterFirstScreen.then(StarPanel.load);
+    const parts = [LibraryMenu, StarPanel, TrashBar, TrashFoot, NothingInTrash, ErasePhotos];
+    void library.afterFirstScreen.then(() => parts.forEach((part) => void part.load()));
+    void library.afterFirstScreen.then(TrashActions.load);
   }, []);
 
   useEffect(() => {
@@ -79,6 +89,7 @@ export function Library() {
       if (event.shiftKey || event.altKey || event.defaultPrevented || isTyping(event)) return;
       // The question for the passkey is over everything, and steps have their own undo.
       if (cloud.get().expired || address.get().panel === 'edit' || isConfirming) return;
+      if (eraseQuestion.get().ids) return;
       if (marking.undo()) event.preventDefault();
     };
     addEventListener('keydown', onKeyDown);
@@ -88,7 +99,7 @@ export function Library() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (cloud.get().expired || event.defaultPrevented || isTyping(event)) return;
-      if (isCovered || asksForVersion) return;
+      if (isCovered || asksForVersion || eraseQuestion.get().ids) return;
       if (event.altKey || event.shiftKey || event.repeat) return;
       const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
       const { mask, amount } = selection.state;
@@ -100,8 +111,9 @@ export function Library() {
         if (amount < photos) selection.pickAll();
       } else if (event.key === 'Escape') {
         if (mask && !isInDialog) selection.stop();
-      } else {
-        markWithKey(event.key);
+      } else if (!address.get().isInTrash) {
+        if (deletes(event)) moveSelected(true);
+        else markWithKey(event.key);
       }
     };
     addEventListener('keydown', onKeyDown);
@@ -119,6 +131,14 @@ export function Library() {
     const start = startButton.current;
     (start && !start.disabled ? start : top.current?.querySelector('button'))?.focus();
   }, [isSelecting]);
+  const wasInTrash = useRef(isInTrash);
+  useEffect(() => {
+    if (wasInTrash.current === isInTrash) return;
+    wasInTrash.current = isInTrash;
+    // The menu is the last one, and it is where the trash was opened.
+    const buttons = [...(top.current?.querySelectorAll('button') ?? [])];
+    buttons.at(isInTrash ? 0 : -1)?.focus();
+  }, [isInTrash]);
 
   const filterPlace = useRef<HTMLSpanElement>(null);
   const clearFilter = useCallback(() => {
@@ -132,6 +152,8 @@ export function Library() {
       <div ref={top} inert={isCovered}>
         {isSelecting ? (
           <SelectionBar />
+        ) : isInTrash ? (
+          <Later part={TrashBar} props={{ startButton }} />
         ) : (
           <header className={barStyles.bar}>
             <h1 className={styles.title}>
@@ -165,18 +187,32 @@ export function Library() {
             />
           </header>
         )}
-        {photos ? <FilterBar onClear={clearFilter} /> : null}
+        {photos && !isInTrash ? <FilterBar onClear={clearFilter} /> : null}
       </div>
-      {photos ? (
+      {isInTrash ? (
+        hasTrash ? (
+          <PhotoGrid
+            key="trash"
+            {...{ size, isDesktop, isCovered, isInTrash }}
+            onClearFilter={clearFilter}
+          />
+        ) : (
+          <Later part={NothingInTrash} props={{}} />
+        )
+      ) : photos ? (
         <PhotoGrid {...{ size, isDesktop, isCovered }} onClearFilter={clearFilter} />
       ) : (
         <Nothing isLoaded={photos === 0 && isQueueKnown} />
       )}
-      {isSelecting && !isCovered && <SelectionFoot />}
+      {isSelecting &&
+        !isCovered &&
+        (isInTrash ? <Later part={TrashFoot} props={{}} /> : <SelectionFoot />)}
       <SelectionStatus />
       {!isCovered && (
         <div className={styles.notes}>
-          {hasUnknown && <Later part={EarlierPhotos} props={{}} problem={() => null} />}
+          {hasUnknown && !isInTrash && (
+            <Later part={EarlierPhotos} props={{}} problem={() => null} />
+          )}
           <MarkHint className={styles.update} />
           <UpdateHint className={styles.update} />
         </div>
@@ -185,6 +221,13 @@ export function Library() {
       {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
       {asksForVersion && (
         <Later part={Versions} props={{}} onClose={() => versions.set({ open: null })} />
+      )}
+      {erasing && (
+        <Later
+          part={ErasePhotos}
+          props={{ ids: erasing }}
+          onClose={() => eraseQuestion.set({ ids: null })}
+        />
       )}
       <Message />
     </div>

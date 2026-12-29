@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChosenFile, filesToImport, groupFiles, ratioOf, sortFiles } from './chosen.ts';
+import {
+  type ChosenFile,
+  filesToImport,
+  groupFiles,
+  isChosen,
+  NOTHING_PRESSED,
+  press,
+  type Pressed,
+  ratioOf,
+  sortFiles,
+} from './chosen.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18);
 
@@ -107,4 +117,43 @@ test('thousands of files are grouped at once', () => {
   const ms = performance.now() - start;
   // Comparing all with all takes seconds.
   assert.ok(ms < 500, `${ms} ms`);
+});
+
+test('what someone has pressed stays when more is known about the files', () => {
+  // The RAW is read first, and then it is the one that finds the photo.
+  const files = choose('a.jpg', 'a.dng', 'b.jpg', 'b.dng');
+  const [jpeg, raw, , other] = files;
+  assert.ok(jpeg && raw && other);
+  const photoOf = (file: ChosenFile) =>
+    groupFiles(files).find((photo) => photo.files.includes(file)) ?? assert.fail();
+  const isIn = (file: ChosenFile, pressed: Pressed) => isChosen(photoOf(file), pressed);
+  const left = press(NOTHING_PRESSED, photoOf(jpeg));
+  const { key } = photoOf(jpeg);
+  takenAt([raw], EVENING);
+  assert.equal(photoOf(jpeg).key, key);
+  assert.deepEqual([isIn(jpeg, left), isIn(raw, left), isIn(other, left)], [false, false, true]);
+  // They turn out to be two photos.
+  takenAt([jpeg], EVENING + 60_000);
+  assert.notEqual(photoOf(jpeg), photoOf(raw));
+  assert.deepEqual([isIn(jpeg, left), isIn(raw, left)], [false, false]);
+  assert.equal(isIn(raw, press(left, photoOf(raw))), true);
+  // Files of the next choice have nothing to do with it.
+  const [next] = groupFiles(choose('a.jpg', 'a.dng'));
+  assert.ok(next);
+  assert.equal(isChosen(next, left), true);
+});
+
+test('a photo left out stays out when it turns out to be in the trash', () => {
+  const [photo] = groupFiles(choose('a.jpg'));
+  assert.ok(photo?.files[0]);
+  assert.equal(isChosen(photo, NOTHING_PRESSED), true);
+  const left = press(NOTHING_PRESSED, photo);
+  assert.equal(isChosen(photo, left), false);
+
+  photo.files[0].inTrash = true;
+  assert.equal(isChosen(photo, NOTHING_PRESSED), false);
+  assert.equal(isChosen(photo, left), false);
+  const wanted = press(left, photo);
+  assert.equal(isChosen(photo, wanted), true);
+  assert.equal(isChosen(photo, press(wanted, photo)), false);
 });

@@ -6,25 +6,39 @@
 //    someone comes back to the page.
 // 3. Without a list, the newest photos come first and are shown. The others
 //    follow in the background, after the first thumbnails.
-import type { AppError } from '../../../shared/errors.ts';
+//
+// The trash is a list of its own, which comes last. From then on, both go on
+// together, so a photo that moves is never in both or in none. What someone has
+// done here lies over both.
+import { AppError } from '../../../shared/errors.ts';
 import {
   type Changes,
   type FirstBatch,
+  type FirstTrashBatch,
+  isDeleted,
   type ListedPhoto,
   type PhotoBatch,
   type PhotoFields,
   type PhotoRow,
   thumbnailPath,
+  type TrashBatch,
+  type TrashChanges,
 } from '../../../shared/library.ts';
-import { ok, type Result } from '../../../shared/result.ts';
+import { failed, ok, type Result } from '../../../shared/result.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
 import { clock } from '../page.ts';
 import { Store, useStore } from '../store.ts';
 import { nameOf, type ShownLook } from '../sync/look.ts';
-import { type SavedLibrary, tryReadLibrary, tryRemoveLibrary, trySaveLibrary } from './cache.ts';
+import {
+  type SavedLibrary,
+  type SavedTrash,
+  tryReadLibrary,
+  tryRemoveLibrary,
+  trySaveLibrary,
+} from './cache.ts';
 import { type Months, monthsMissing } from './layout.ts';
 import { isListKept, LIST_KEPT, setListKept } from './list-kept.ts';
-import { PhotoList, rowFlagsOf, type SavedList } from './photo-list.ts';
+import { PhotoList, rowFlagsOf } from './photo-list.ts';
 
 /**
  * A photo whose files are still on this device. Use the id that the server has
@@ -67,6 +81,12 @@ interface State {
   isComplete: boolean;
   /** Not when an older version of the page has saved it. */
   hasMarks: boolean;
+  /** What is in the trash, as far as this device knows. */
+  trash: PhotoList;
+  /** The cloud has said what is in it. */
+  isTrashKnown: boolean;
+  /** Of all originals. Only the cloud says it, so one that was just deleted is missing. */
+  trashBytes: ReadonlyMap<string, number>;
   /** Why the last attempt to get photos or changes has failed. */
   error: AppError | null;
   /**
@@ -83,6 +103,7 @@ interface State {
 
 const NOTHING: State = {
   ...{ list: null, missing: [], isComplete: false, hasMarks: false },
+  ...{ trash: PhotoList.empty, isTrashKnown: false, trashBytes: new Map() },
   ...{ error: null, confirmed: false },
   ...{ local: new Map(), looks: new Map(), waitingElsewhere: 0 },
 };
@@ -103,6 +124,8 @@ interface OwnLook {
 
 /** If the thumbnails never arrive, the other photos should. */
 const LONGEST_WAIT = 5000;
+/** How often the list and the trash may end at different numbers. Usually, the second time fits. */
+const MAX_ROUNDS = 5;
 
 /** Everything around it that a test replaces. */
 export interface LibrarySurroundings {
@@ -152,15 +175,66 @@ const copyOf = (first: FirstBatch, now: number): SavedLibrary => ({
   list: PhotoList.empty.with(first.photos).save(),
 });
 
-const positionOf = ({ library, change, since, list }: SavedLibrary): Position | null =>
+const positionOf = ({ library, change, since, list, trash }: SavedLibrary): Position | null =>
   // An older page has left out some of what it was told.
-  PhotoList.hasAllFields(list) ? { library, change, time: since } : null;
+  PhotoList.hasAllFields(list)
+    ? { library, change: Math.min(change, trash?.change ?? change), time: since }
+    : null;
 
-function shownIn(saved: SavedList, id: string): Shown | null {
-  const list = PhotoList.restore(saved);
-  const index = list.indexOf(id);
-  return index < 0 ? null : list.at(index);
+const without = (list: PhotoList, ids: readonly string[]): PhotoList =>
+  list.with(ids.map((id) => [id]));
+/** The two lists after some photos have moved from one to the other. */
+function move(from: PhotoList, to: PhotoList, ids: readonly string[]): [PhotoList, PhotoList] {
+  const indexes = from.indexesOf(ids).filter((index) => index >= 0);
+  if (indexes.length === 0) return [from, to];
+  const rows = indexes.map((index) => from.row(index));
+  return [without(from, ids), to.with(rows)];
 }
+
+/** Both, as the server says. The one that is newer is right about a photo that is in both. */
+function restoreBoth({ list, change, trash }: SavedLibrary): [PhotoList, PhotoList] {
+  const photos = PhotoList.restore(list);
+  if (!trash) return [photos, PhotoList.empty];
+  const trashed = PhotoList.restore(trash.list);
+  if (trash.change === change) return [photos, trashed];
+  const ids = Array.from({ length: trashed.length }, (_, index) => trashed.id(index));
+  if (trash.change > change) return [without(photos, ids), trashed];
+  const places = photos.indexesOf(ids);
+  return [
+    photos,
+    without(
+      trashed,
+      ids.filter((_, index) => (places[index] ?? -1) >= 0),
+    ),
+  ];
+}
+
+function withTrashChanges(trash: SavedTrash, { photos, change }: TrashChanges): SavedTrash {
+  const bytes = new Map(trash.bytes);
+  for (const [row, amount] of photos) {
+    if (isDeleted(row)) bytes.delete(row[0]);
+    else bytes.set(row[0], amount);
+  }
+  const list = PhotoList.restore(trash.list).with(photos.map(([row]) => row));
+  return { change, list: list.save(), bytes };
+}
+
+function shownIn(id: string, ...lists: readonly PhotoList[]): Shown | null {
+  for (const list of lists) {
+    const index = list.indexOf(id);
+    if (index >= 0) return list.at(index);
+  }
+  return null;
+}
+
+/** For the next changes. */
+const since = ({ library }: SavedLibrary, change: number): string =>
+  `?after=${change}&library=${encodeURIComponent(library)}`;
+
+const outdated = (message = 'another library by now'): Result<never> =>
+  failed(new AppError({ code: 'LIST_OUTDATED', stage: 'library', message }));
+/** Asking again would go on forever. */
+const stuck = () => outdated('there is more, but it does not come');
 
 const toRow = (photo: LocalPhoto): PhotoRow => [
   photo.id,
@@ -189,6 +263,7 @@ export class Library {
   /** Of the local thumbnails. */
   readonly #urls = new Map<string, { blob: Blob; url: string }>();
   readonly #looks = new Map<string, OwnLook>();
+  readonly #goneListeners = new Set<(ids: readonly string[]) => void>();
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
 
@@ -296,7 +371,7 @@ export class Library {
       const late = new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT));
       await Promise.race([this.afterFirstScreen, late]);
     }
-    for (;;) {
+    for (let rounds = 1; ;) {
       const saved = this.#saved;
       if (visit !== this.#visit || !saved) return ok(null);
       if (saved.next) {
@@ -306,18 +381,93 @@ export class Library {
         );
         if (!batch.ok) return batch;
         const { photos, next } = batch.value;
+        if (next === saved.next) return stuck();
         await this.#replace(visit, { next }, photos);
-      } else {
-        const changes = await tryApi<Changes>(
-          `/api/photos/changes?after=${saved.change}&library=${encodeURIComponent(saved.library)}`,
-        );
-        if (!changes.ok) return changes;
-        const { photos, change, more } = changes.value;
-        for (const [id] of photos) this.#revisions.set(id, this.revisionOf(id) + 1);
-        if (change !== saved.change) await this.#replace(visit, { change }, photos);
-        if (!more) return ok(null);
+        continue;
       }
+      const changes = await tryApi<Changes>(`/api/photos/changes${since(saved, saved.change)}`);
+      if (!changes.ok) return changes;
+      const { photos, change, more } = changes.value;
+      for (const [id] of photos) this.#revisions.set(id, this.revisionOf(id) + 1);
+      const trash = await this.#tryFollowTrash(saved, changes.value);
+      if (!trash.ok) return trash;
+      if (change !== saved.change || trash.value !== saved.trash) {
+        await this.#replace(visit, { change, ...(trash.value && { trash: trash.value }) }, photos);
+        this.#tellGone(photos);
+      }
+      if (more && change <= saved.change) return stuck();
+      if (more) continue;
+      if (trash.value) {
+        const isTogether = trash.value.change === change;
+        // They have nothing more to say, even if their numbers differ.
+        const isOver = change === saved.change && trash.value.change === saved.trash?.change;
+        if (isTogether || isOver || rounds++ >= MAX_ROUNDS) return ok(null);
+        continue;
+      }
+      const first = await this.#tryStartTrash(visit);
+      if (!first.ok) return first;
     }
+  }
+
+  /** They are neither in the list nor in the trash anymore. */
+  onGone(listener: (ids: readonly string[]) => void): void {
+    this.#goneListeners.add(listener);
+  }
+  #tellGone(photos: Changes['photos']): void {
+    const trash = this.#saved?.trash;
+    // Until the trash is known, they may be in it.
+    if (!trash) return;
+    const ids = photos.filter(isDeleted).map(([id]) => id);
+    const places = PhotoList.restore(trash.list).indexesOf(ids);
+    const gone = ids.filter((_, index) => places[index] === -1);
+    if (gone.length > 0) for (const listener of this.#goneListeners) listener(gone);
+  }
+
+  /** What the trash looks like after these changes of the list. */
+  async #tryFollowTrash(
+    saved: SavedLibrary,
+    { photos, change }: Changes,
+  ): Promise<Result<SavedTrash | undefined>> {
+    const { trash } = saved;
+    if (!trash) return ok(undefined);
+    const inTrash = PhotoList.restore(trash.list);
+    const isAbout =
+      photos.some(isDeleted) ||
+      inTrash.indexesOf(photos.map(([id]) => id)).some((index) => index >= 0);
+    if (trash.change === saved.change && !isAbout) {
+      return ok(change === trash.change ? trash : { ...trash, change });
+    }
+    for (let now = trash; ;) {
+      const path = `/api/trash/changes${since(saved, now.change)}`;
+      const changes = await tryApi<TrashChanges>(path);
+      if (!changes.ok) return changes;
+      const next = withTrashChanges(now, changes.value);
+      if (!changes.value.more) return ok(next);
+      if (next.change <= now.change) return stuck();
+      now = next;
+    }
+  }
+
+  /** All of it for the first time. */
+  async #tryStartTrash(visit: number): Promise<Result<null>> {
+    const low = { priority: 'low' } as const;
+    const first = await tryApi<FirstTrashBatch>('/api/trash', low);
+    if (!first.ok) return first;
+    const { change, library } = first.value;
+    const photos = [...first.value.photos];
+    for (let { next } = first.value; next !== null;) {
+      const batch = await tryApi<TrashBatch>(`/api/trash?before=${encodeURIComponent(next)}`, low);
+      if (!batch.ok) return batch;
+      photos.push(...batch.value.photos);
+      if (batch.value.next === next) return stuck();
+      ({ next } = batch.value);
+    }
+    if (visit !== this.#visit || !this.#saved) return ok(null);
+    if (library !== this.#saved.library) return outdated();
+    const nothing: SavedTrash = { change, list: PhotoList.empty.save(), bytes: new Map() };
+    const trash = withTrashChanges(nothing, { library, photos, change, more: false });
+    await this.#replace(visit, { trash }, []);
+    return ok(null);
   }
 
   async #replace(
@@ -354,24 +504,31 @@ export class Library {
     this.#merge();
   }
 
-  /** Puts the photos of this device between the others. */
+  /** Puts the photos of this device between the others, and what was done here over all. */
   #merge(local = this.state.local): void {
-    if (!this.#saved) return this.store.set({ local });
-    const { list, months, next } = this.#saved;
-    const theirs = PhotoList.restore(list);
-    const mine: LocalPhoto[] = [];
-    const both: number[] = [];
-    for (const photo of local.values()) {
-      const index = theirs.indexOf(photo.id);
-      if (index < 0) mine.push(photo);
-      else both.push(index);
-    }
-    this.#dropOldLooks(theirs);
-    // The server may know the photo, but not yet the file that waits here.
-    const all = theirs.withWaiting(both).with(mine.map(toRow));
+    const saved = this.#saved;
+    if (!saved) return this.store.set({ local });
+    const { list, months, next, trash } = saved;
+    const [theirs, theirTrash] = restoreBoth(saved);
+    const isTheirs = (id: string) => theirs.indexOf(id) >= 0 || theirTrash.indexOf(id) >= 0;
+    const mine = [...local.values()].filter(({ id }) => !isTheirs(id));
+    this.#dropOldLooks(theirs, theirTrash);
+    const values = this.#ownValues(positionOf(saved));
+    const wants = (trashed: boolean) =>
+      [...values].filter(([, own]) => own.trashed === trashed).map(([id]) => id);
+    let [photos, trashed] = move(theirs.with(mine.map(toRow)), theirTrash, wants(true));
+    [trashed, photos] = move(trashed, photos, wants(false));
+    const finish = (all: PhotoList) => {
+      // The server may know the photo, but not yet the file that waits here.
+      const waiting = all.indexesOf([...local.keys()]).filter((index) => index >= 0);
+      const shown = waiting.length > 0 ? all.withWaiting(waiting) : all;
+      return shown.with(this.#rowsWithLooks(shown)).withFields(values);
+    };
     const hasMarks = PhotoList.hasAllFields(list);
     this.store.set({
-      list: all.with(this.#rowsWithLooks(all)).withFields(this.#ownValues(positionOf(this.#saved))),
+      list: finish(photos),
+      ...{ trash: finish(trashed), isTrashKnown: trash !== undefined },
+      trashBytes: trash?.bytes ?? NOTHING.trashBytes,
       looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
       isComplete: next === null && hasMarks,
@@ -408,7 +565,7 @@ export class Library {
    */
   showLook(id: string, look: ShownLook | null): void {
     const last = this.#looks.get(id);
-    const now = this.#saved && shownIn(this.#saved.list, id);
+    const now = this.#saved && shownIn(id, ...restoreBoth(this.#saved));
     if (!look || (look.isOriginal && now && !now.edited)) {
       this.#dropLook(id);
       this.#merge();
@@ -429,9 +586,9 @@ export class Library {
   }
 
   /** The server shows the same by now, or something newer from another device. */
-  #dropOldLooks(theirs: PhotoList): void {
+  #dropOldLooks(...theirs: PhotoList[]): void {
     for (const [id, own] of this.#looks) {
-      const now = shownIn(theirs.save(), id);
+      const now = shownIn(id, ...theirs);
       if (!now) continue;
       const hasArrived = now.edited && now.thumbnail === nameOf(own.look.thumbnail);
       const { thumbnail, edited } = own.before ?? now;

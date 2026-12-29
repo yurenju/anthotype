@@ -3,7 +3,7 @@ import {
   type Flag,
   isFlag,
   isStars,
-  type PhotoFields,
+  type PhotoMarks,
   type Stars,
 } from '../../../shared/library.ts';
 import { describeStars, FLAG_NAMES } from './marking.ts';
@@ -22,7 +22,7 @@ export const FILTER_FLAGS: readonly Flag[] = [1, 0, -1];
 export const isFiltering = ({ flags, stars }: PhotoFilter): boolean =>
   flags.length > 0 || stars > 0;
 
-export const matches = (filter: PhotoFilter, { flag, stars }: PhotoFields): boolean =>
+export const matches = (filter: PhotoFilter, { flag, stars }: PhotoMarks): boolean =>
   (filter.flags.length === 0 || filter.flags.includes(flag)) && stars >= filter.stars;
 
 export const toggleFlag = (filter: PhotoFilter, flag: Flag): PhotoFilter => ({

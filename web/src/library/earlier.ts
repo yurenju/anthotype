@@ -10,13 +10,19 @@ import type { Metadata } from '../import/exif.ts';
 import { sortFile } from '../import/format.ts';
 import type { SyncStatus } from '../sync/status.ts';
 
-/** The ids of those that nobody imports yet. `queued`: the hashes that an import has. */
+/**
+ * The ids of those that nobody imports yet. `queued`: the hashes that an import has.
+ * `library`: the id of the one that the cloud has now. When it had everything about a photo
+ * and does not know it anymore, someone has deleted it for good.
+ */
 export const findEarlier = (
   { photos, problems }: SyncStatus,
   queued: ReadonlySet<string>,
+  library: string | null,
 ): string[] =>
   [...(photos ?? [])]
     .filter(([id, { bytes }]) => bytes > 0 && problems.get(id) === 'FILE_UNKNOWN')
+    .filter(([, { isSynced, library: last }]) => !isSynced || last === null || last !== library)
     .map(([id]) => id)
     .filter((id) => !queued.has(id));
 

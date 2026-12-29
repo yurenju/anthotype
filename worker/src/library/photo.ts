@@ -44,7 +44,7 @@ export async function tryReadPhoto(DB: D1Database, id: string): Promise<Result<P
               iif(${IS_EDITED}, edited_thumbnail, thumbnail) AS thumbnail,
               iif(${IS_EDITED}, edited_preview, preview) AS preview
        FROM ${PHOTOS_WITH_EDITS}
-       WHERE id = ? AND deleted = 0`,
+       WHERE id = ? AND deleted = 0 AND erase_at IS NULL`,
     ).bind(id),
     DB.prepare(
       `SELECT hash, name, size, modified_at, kind, displayable, captured_at, utc_offset, details,

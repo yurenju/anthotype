@@ -1,5 +1,6 @@
 // What someone says about photos, one or many at once, and taking it back.
-import type { Flag, PhotoFields, Stars } from '../../../shared/library.ts';
+// Putting them into the trash and giving them back is part of it.
+import type { Flag, PhotoFields, PhotoMarks, Stars } from '../../../shared/library.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
 import { describeAmount } from './dates.ts';
@@ -45,12 +46,13 @@ export function marksForKey(key: string, now: Marks): Marks | null {
 
 export const FLAG_NAMES: Record<Flag, string> = { 1: '保留', 0: '無標記', [-1]: '淘汰' };
 export const describeStars = (stars: number): string => `${stars} 顆星`;
-export const describeMarks = ({ flag, stars }: PhotoFields): string[] => [
+export const describeMarks = ({ flag, stars }: PhotoMarks): string[] => [
   ...(flag ? [FLAG_NAMES[flag]] : []),
   ...(stars ? [describeStars(stars)] : []),
 ];
 /** `flags`: those that were there before. */
-function describeChange(flags: ReadonlySet<Flag>, { flag, stars }: Marks): string {
+function describeChange(flags: ReadonlySet<Flag>, { flag, stars, trashed }: Marks): string {
+  if (trashed !== undefined) return trashed ? '已移到垃圾桶' : '已救回';
   if (flag) return FLAG_NAMES[flag];
   // Of different ones, neither has to be named.
   const [before = 0] = flags;
@@ -62,7 +64,7 @@ export interface MarkingSurroundings {
   outbox: { set(values: ReadonlyMap<string, Marks>): void; idOf(id: string): string };
   /** What someone sees, without those that nobody knows. */
   marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoFields>;
-  /** If a photo is open, this one is from now on. */
+  /** If a photo is open, this one is from now on, unless it is somewhere else. */
   goTo: (id: string) => void;
   clock: Clock;
 }
@@ -118,6 +120,16 @@ export class Marking {
     this.#say({ text: '已復原', canUndo: false }, UNDONE_MS);
     return true;
   };
+
+  /** These have been deleted for good. */
+  forget(ids: readonly string[]): void {
+    if (!this.#last) return;
+    const erased = new Set(ids);
+    const before = new Map([...this.#last.before].filter(([id]) => !erased.has(id)));
+    if (before.size === this.#last.before.size) return;
+    this.#last = before.size > 0 ? { ...this.#last, before } : null;
+    if (!this.#last) this.#say({ text: null, canUndo: false }, 0);
+  }
 
   #say(hint: Hint, ms: number): void {
     this.#cancelTimer();

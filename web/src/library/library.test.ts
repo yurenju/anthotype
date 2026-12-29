@@ -57,6 +57,10 @@ beforeEach(() => {
       ? Response.json(changes)
       : refusal('LIST_OUTDATED', 409),
   );
+  // Nothing is in it. See trash.test.ts for the other cases.
+  cloud.override(/trash/, () =>
+    Response.json({ library: libraryId, change: changes.change, photos: [], next: null }),
+  );
   cloud.override(/photos$/, () => {
     const first: FirstBatch = { ...batch(0), change: 5, months: [[202612, photos.length]] };
     return Response.json(first);
@@ -151,7 +155,8 @@ test('coming back fetches only the changes', async () => {
   assert.equal(library.state.confirmed, false);
   await settle();
   assert.deepEqual(idsOf(library), [6, 4, 3, 2, 1]);
-  assert.equal(cloud.requests.length, 1);
+  // A photo that is gone may be in the trash.
+  assert.deepEqual([cloud.requests.length, cloud.count(/changes/)], [2, 2]);
   assert.equal(library.state.confirmed, true);
   assert.equal(library.revisionOf(idOf(3)), 1);
 });

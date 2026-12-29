@@ -1,7 +1,7 @@
-import { Flag, FlagOff, Star, X } from 'lucide-react';
+import { Flag, FlagOff, Star, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { describeAmount } from '../../library/dates.ts';
-import { pressMark, selection, useSelection } from '../../library/selecting.ts';
+import { moveSelected, pressMark, selection, useSelection } from '../../library/selecting.ts';
 import { useShown } from '../../library/showing.ts';
 import { ICON } from '../icon.ts';
 import { laterPart } from '../later-part.ts';
@@ -89,7 +89,7 @@ export function SelectionFoot() {
     </button>
   );
   return (
-    <footer className={styles.foot} role="group" aria-label="標記選到的照片">
+    <footer className={styles.foot} role="group" aria-label="選到的照片">
       <button
         type="button"
         className={barStyles.button}
@@ -120,6 +120,15 @@ export function SelectionFoot() {
       ) : (
         starButton
       )}
+      <button
+        type="button"
+        className={barStyles.button}
+        disabled={isNothing}
+        onClick={() => moveSelected(true)}
+      >
+        <Trash2 {...ICON} />
+        刪除
+      </button>
     </footer>
   );
 }

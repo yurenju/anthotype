@@ -3,11 +3,13 @@ import { test } from 'node:test';
 import type { QueuedFile } from './queue.ts';
 import {
   afterRefusal,
+  filesGoneWith,
   isFinished,
   nextAnnouncement,
   photoIds,
   retried,
   sortDuplicates,
+  withoutGone,
 } from './rules.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18);
@@ -59,7 +61,12 @@ test('counts how often everything had to be sent again', () => {
   assert.deepEqual(afterRefusal(sent, 'UPLOAD_GONE'), { uploadId: null, refusals: 2 });
   // The same upload goes on.
   assert.deepEqual(afterRefusal(sent, 'UPLOAD_INCOMPLETE'), { refusals: 2 });
-  assert.deepEqual(afterRefusal(sent, 'FILE_UNKNOWN'), { photoId: null });
+  // Its photo may be gone, and then the file must not become a new one.
+  const known = { ...sent, photoId: 'known' };
+  assert.deepEqual(afterRefusal(known, 'FILE_UNKNOWN'), {
+    photoId: null,
+    acceptedInto: 'known',
+  });
   assert.deepEqual(afterRefusal(sent, 'OFFLINE'), {});
 });
 
@@ -108,6 +115,52 @@ test('files of one photo have the id that the library knows', () => {
   assert.deepEqual(ids({ ...jpeg, photoId: 'known' }, raw), ['known', 'known']);
   // Not announced, but the library has said where it belongs.
   assert.deepEqual(ids(jpeg, { ...raw, joins: 'known' }), ['known', 'known']);
+});
+
+test('a photo that is gone takes along what the cloud had accepted, and its choice', () => {
+  const [jpeg, raw, other] = [
+    file('jpeg', { photo: 'p', choice: 'first', photoId: 'known' }),
+    file('raw', { photo: 'p', choice: 'first' }),
+    file('other', { photoId: 'another' }),
+  ];
+  const gone = (...files: QueuedFile[]) =>
+    filesGoneWith(files, new Set(['known'])).map(({ id }) => id);
+  assert.deepEqual(gone(jpeg, raw, other), ['jpeg', 'raw']);
+  assert.deepEqual(gone(jpeg, { ...raw, choice: 'second' }, other), ['jpeg']);
+  // The library or the trash has it, but the cloud did not hear of this choice.
+  assert.deepEqual(gone({ ...jpeg, photoId: null, joins: 'known' }, raw), []);
+  // It has to be announced once more.
+  const again = { ...jpeg, photoId: null, acceptedInto: 'known' };
+  assert.deepEqual(gone(again, raw), ['jpeg', 'raw']);
+  // Older pages do not know what a choice is. They removed copies early.
+  const { choice: _, ...old } = jpeg;
+  assert.deepEqual(gone(old, file('raw', { photo: 'p' })), ['jpeg', 'raw']);
+  const there = { ...old, photoId: null, joins: 'known', stored: true };
+  assert.deepEqual(gone(there, file('raw', { photo: 'p' })), ['jpeg']);
+});
+
+test('a file belongs where its choice is now, not where an earlier one was', () => {
+  const files = [
+    file('old', { photo: 'p', choice: 'first', photoId: 'gone' }),
+    file('jpeg', { photo: 'p', choice: 'second', photoId: 'new' }),
+    file('raw', { photo: 'p', choice: 'second', joins: 'gone' }),
+  ];
+  assert.deepEqual(files.map(photoIds(files)), ['gone', 'new', 'new']);
+});
+
+test('a record that was removed does not come back', () => {
+  const [here, gone] = [file('here'), file('gone')];
+  const images = { thumbnail: new Blob(), preview: new Blob() };
+  const changes = {
+    put: [here, gone],
+    images: [here, gone].map(({ id }): [string, typeof images] => [id, images]),
+    remove: ['other'],
+  };
+  assert.deepEqual(withoutGone(changes, new Set(['gone'])), {
+    put: [here],
+    images: [['here', images]],
+    remove: ['other'],
+  });
 });
 
 test('content is only in the library when the original has arrived there', () => {

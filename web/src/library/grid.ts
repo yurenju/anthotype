@@ -47,9 +47,13 @@ export interface Content {
   isDesktop: boolean;
   /** 1 for each selected photo of the list. Null while nobody selects. */
   picked: Uint8Array | null;
+  /** In the trash, only the photos count, and not what was said about them. */
+  isInTrash: boolean;
 }
 
 export interface GridOptions {
+  /** Where someone was, see `destroy`. */
+  anchor: Anchor | null;
   /** Null when the photo has none. */
   thumbnailOf: (photo: ListedPhoto) => string | null;
   hasFailed: (id: string) => boolean;
@@ -80,6 +84,8 @@ interface Tile {
   failures: number;
 }
 
+const NO_MARKS = { flag: 0, stars: 0 };
+
 const SVG = 'http://www.w3.org/2000/svg';
 /** The icons are defined once in ui/library/GridIcons.tsx. */
 function createIcon(className: string | undefined): SVGSVGElement {
@@ -101,13 +107,13 @@ function createCheck(): HTMLElement {
   return check;
 }
 
-const describe = (photo: ListedPhoto, hasFailed: boolean) =>
+const describe = (photo: ListedPhoto, hasFailed: boolean, isInTrash: boolean) =>
   [
     `${describeDay(photo.takenAt)} ${describeTime(photo.takenAt)}`,
     photo.name,
     !photo.displayable && '不能顯示',
-    ...describeMarks(photo),
-    hasFailed ? '沒有傳上去' : !photo.backedUp && '還沒備份',
+    ...(isInTrash ? [] : describeMarks(photo)),
+    !isInTrash && (hasFailed ? '沒有傳上去' : !photo.backedUp && '還沒備份'),
   ]
     .filter(Boolean)
     .join('，');
@@ -160,6 +166,7 @@ export class Grid {
     this.#scroller = scroller;
     this.#canvas = canvas;
     this.#options = options;
+    this.#anchor = options.anchor;
     const { signal } = this.#end;
     scroller.addEventListener('scroll', this.#onScroll, { passive: true, signal });
     canvas.addEventListener('keydown', this.#onKeyDown, { signal });
@@ -177,7 +184,10 @@ export class Grid {
     this.#resizes.observe(scroller);
   }
 
-  destroy(): void {
+  /** Returns where someone was, for the next one. */
+  destroy(): Anchor | null {
+    // The element may have left the page, and then it is at the top.
+    this.#follow(this.#lastTop);
     this.#resizes.disconnect();
     this.#end.abort();
     this.#press.cancel();
@@ -186,6 +196,7 @@ export class Grid {
     for (const tile of this.#tiles.values()) this.#cancel(tile);
     this.#tiles.clear();
     this.#canvas.replaceChildren();
+    return this.#anchor;
   }
 
   get #layout(): Layout | null {
@@ -194,16 +205,10 @@ export class Grid {
 
   /** What the photo at the top of the screen shows must not move away. */
   show(content: Content): void {
-    const { list, layout } = this.store.get();
-    const { scrollTop } = this.#scroller;
     this.#content = { ...content };
     const shape = this.#shape();
     if (!shape) return;
-    // Until someone scrolls, a few matches of a filter do not change where they were.
-    const isWhereItWas = Math.abs(scrollTop - (this.#anchoredTop ?? Infinity)) < 1;
-    if (layout && list?.length && !isWhereItWas) {
-      this.#anchor = anchorAt(layout, list, scrollTop);
-    }
+    this.#follow(this.#scroller.scrollTop);
     const next = layOut(content.list, content.missing, shape);
     // The size of the scrolled element first, or the position is cut off.
     this.#canvas.style.height = `${next.height}px`;
@@ -214,6 +219,16 @@ export class Grid {
     this.#anchoredTop = this.#scroller.scrollTop;
     this.#draw(true);
     if (day !== null) this.#focusDay(day);
+  }
+
+  /** Finds the anchor again after someone has scrolled. */
+  #follow(scrollTop: number): void {
+    const { list, layout } = this.store.get();
+    // Until then, a few matches of a filter do not change where they were.
+    const isWhereItWas = Math.abs(scrollTop - (this.#anchoredTop ?? Infinity)) < 1;
+    if (layout && list?.length && !isWhereItWas) {
+      this.#anchor = anchorAt(layout, list, scrollTop);
+    }
   }
 
   /** Other photos of the same list are selected. Nothing moves. */
@@ -568,6 +583,7 @@ export class Grid {
   #fill(tile: Tile, list: PhotoList, index: number, row: number): void {
     const photo = list.at(index);
     const { button, image, badge, marks, file } = tile;
+    const isInTrash = this.#content?.isInTrash ?? false;
     const hasFailed = this.#options.hasFailed(photo.id);
     const url = this.#options.thumbnailOf(photo);
     if (tile.id !== photo.id) button.dataset.photo = photo.id;
@@ -587,9 +603,9 @@ export class Grid {
       setIcon(file.firstElementChild as SVGSVGElement, photo.displayable ? 'image' : 'image-off');
       (file.lastElementChild as HTMLElement).textContent = photo.name;
     }
-    badge.toggleAttribute('hidden', photo.backedUp && !hasFailed);
+    badge.toggleAttribute('hidden', isInTrash || (photo.backedUp && !hasFailed));
     if (!photo.backedUp || hasFailed) setIcon(badge, hasFailed ? 'cloud-alert' : 'cloud-upload');
-    const { flag, stars } = photo;
+    const { flag, stars } = isInTrash ? NO_MARKS : photo;
     const [flagIcon, amount, star] = marks.children as unknown as [SVGSVGElement, Element, Element];
     marks.hidden = !flag && !stars;
     flagIcon.toggleAttribute('hidden', !flag);
@@ -600,7 +616,7 @@ export class Grid {
     // A dark photo on its own color would hardly look darker.
     button.style.backgroundColor =
       photo.color === null || flag < 0 ? '' : `#${photo.color.toString(16).padStart(6, '0')}`;
-    button.setAttribute('aria-label', describe(photo, hasFailed));
+    button.setAttribute('aria-label', describe(photo, hasFailed, isInTrash));
     this.#fillCheck(tile, index);
   }
 

@@ -189,7 +189,7 @@ test('a library from before the marks has none, and can be marked', async () => 
   device = createDevice(await createLoggedIn());
   ids = photos.map(({ id }) => id);
   const { results } = await env.DB.prepare('SELECT * FROM photos ORDER BY id').all();
-  expect(results).toEqual(saved.results.map((row) => ({ ...row, flag: 0, stars: 0 })));
+  expect(results).toMatchObject(saved.results.map((row) => ({ ...row, flag: 0, stars: 0 })));
   await update({ id: ids[1] as string, flag: 1 });
   expect((await marks())[1]).toEqual([1, 0]);
 });

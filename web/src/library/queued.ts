@@ -1,6 +1,6 @@
 // What the queue of the import knows about one photo.
 import type { QueuedFile, QueuedImages } from '../import/queue.ts';
-import { photoIds } from '../import/rules.ts';
+import { knownPhotos, photoIds } from '../import/rules.ts';
 
 export interface Queued {
   readonly files: ReadonlyMap<string, QueuedFile>;
@@ -28,8 +28,8 @@ export const newIdOf = (queue: Queued, id: string): string | null => newIds(queu
 export function notAnnounced(queue: Queued): Set<string> {
   const files = [...queue.files.values()];
   const idOf = photoIds(files);
-  const isKnown = (file: QueuedFile) => (file.photoId ?? file.joins) !== null;
-  const known = new Set(files.filter(isKnown).map(idOf));
+  const knownOf = knownPhotos(files);
+  const known = new Set(files.map(knownOf));
   return new Set(files.map(idOf).filter((id) => !known.has(id)));
 }
 

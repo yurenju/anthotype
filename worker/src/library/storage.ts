@@ -16,7 +16,9 @@ export type ImageKind = 'thumbnail' | 'preview';
  * has one for each photo, and only has to be unique within a photo.
  */
 export const imageKey = (kind: ImageKind, photoId: string, name: string) =>
-  `${kind}s/${photoId}/${name}`;
+  imageFolder(kind, photoId) + name;
+/** Old images stay in it when newer ones come. */
+export const imageFolder = (kind: ImageKind, photoId: string) => `${kind}s/${photoId}/`;
 
 const codeOf = (error: unknown): number => {
   const message = error instanceof Error ? error.message : '';

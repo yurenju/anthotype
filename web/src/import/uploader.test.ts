@@ -572,3 +572,250 @@ test('the other steps of a backup are recorded too, with their problems', async 
   assert.deepEqual(ends('upload-add'), ['done']);
   assert.deepEqual(ends('upload'), ['done']);
 });
+
+// ---- The trash
+
+test('a photo in the trash goes on until its original is safe', async () => {
+  device.add('P1.JPG', 'photo');
+  const stop = device.cloud.override(/PUT \/api\/files/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  await device.open();
+  await device.until(() => device.record('P1.JPG').photoId !== null);
+  device.cloud.trashed.add(device.record('P1.JPG').photoId ?? '');
+  stop();
+  await device.until(nothingLeft);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+});
+
+test('a photo that was deleted for good is not sent again, however far it was', async () => {
+  const sizes = { small: 'photo', large: large() };
+  for (const content of Object.values(sizes)) {
+    device = new Device();
+    const { cloud } = device;
+    const file = device.add('P1.JPG', content);
+    const raw = device.add('P1.dng', 'raw', { photo: file.id });
+    device.add('P2.JPG', 'other', { capturedAt: EVENING + MINUTE });
+    const stop = cloud.override(new RegExp(`${file.hash}|${raw.hash}|uploads`), () =>
+      refusal('CLOUD_UNAVAILABLE', 503),
+    );
+    await device.open();
+    await device.until(() => device.record('P1.JPG').photoId !== null);
+    cloud.erase(device.record('P1.JPG').photoId ?? '');
+    stop();
+    const announced = cloud.count(/POST \/api\/files$/);
+    await device.pass(2 * HOUR);
+    assert.deepEqual(
+      [...device.files.values()].map(({ name }) => name),
+      ['P2.JPG'],
+    );
+    assert.equal(device.copies.size, 0);
+    assert.deepEqual(cloud.stored, ['P2.JPG']);
+    assert.equal(cloud.count(/POST \/api\/files$/), announced);
+  }
+});
+
+test('nor when only its pictures are missing, or the answer about it got lost', async () => {
+  const { cloud } = device;
+  const file = device.add('P1.JPG', 'photo');
+  // It was announced before, but the page has never heard of that.
+  cloud.announce({ ...file, photoId: file.id });
+  cloud.erase(file.id);
+  const pictures = cloud.override(/thumbnail|preview/, () => refusal('CLOUD_UNAVAILABLE', 503));
+  device.add('P2.JPG', 'other', { capturedAt: EVENING + MINUTE });
+  await device.open();
+  await device.until(() => device.record('P2.JPG').stored);
+  cloud.erase(device.record('P2.JPG').photoId ?? '');
+  pictures();
+  await device.pass(HOUR);
+  assert.deepEqual([device.files.size, device.copies.size, cloud.files.size], [0, 0, 0]);
+});
+
+test('a file that is still being deleted in the cloud is sent once that is over', async () => {
+  device.add('P1.JPG', 'photo');
+  device.cloud.override(/POST \/api\/files$/, () => refusal('DATABASE_BUSY', 503), 4);
+  const tab = await device.open();
+  await device.pass(MINUTE / 60);
+  assert.equal(device.copies.size, 1);
+  await device.until(nothingLeft);
+  assert.deepEqual(device.cloud.stored, ['P1.JPG']);
+  assert.deepEqual(device.summary(tab).failed, []);
+});
+
+test('the result says how many photos are still in the trash', async () => {
+  const { cloud } = device;
+  for (const [name, content] of [
+    ['P1.JPG', 'one'],
+    ['P2.JPG', 'two'],
+  ] as const) {
+    const before = device.add(name, content);
+    cloud.announce({ ...before, photoId: name });
+    (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
+    cloud.trashed.add(name);
+    device.change({ remove: [before.id] });
+    device.copies.clear();
+  }
+  // Their names say nothing. For one of them, someone knew that it was there.
+  device.add('renamed 1.JPG', 'one', { capturedAt: null });
+  device.add('renamed 2.JPG', 'two', { capturedAt: null, giveBack: true });
+  const tab = await device.open();
+  await device.until(() => [...device.files.values()].every(({ photoId }) => photoId !== null));
+  await device.settle();
+  assert.deepEqual([...cloud.trashed], ['P1.JPG']);
+  const { inTrash, duplicates } = device.summary(tab);
+  assert.deepEqual([inTrash, duplicates], [1, ['renamed 2.JPG']]);
+  // Someone has taken it out in the meantime.
+  cloud.trashed.clear();
+  assert.deepEqual(device.summary(tab).inTrash, 0);
+});
+
+/** A JPEG that has arrived, and its RAW, which the cloud has not heard of yet. */
+async function waitForRaw() {
+  const { cloud } = device;
+  const hold = Promise.withResolvers<undefined>();
+  const jpeg = device.add('P1.JPG', 'photo');
+  device.add('P1.dng', 'raw', { photo: jpeg.photo, checked: true });
+  device.draw = async ({ kind }) => {
+    if (kind === 'raw') await hold.promise;
+    return drawn();
+  };
+  // It has no picture that could be used for both.
+  device.change({ put: [{ ...device.record('P1.JPG'), needsImages: false }] });
+  const tab = await device.open();
+  await device.until(isStored('P1.JPG'));
+  await device.settle();
+  const photo = device.record('P1.JPG').photoId ?? assert.fail();
+  assert.deepEqual([cloud.files.size, device.record('P1.dng').photoId], [1, null]);
+  return { tab, photo, go: () => hold.resolve(undefined) };
+}
+const photosInCloud = () =>
+  [...Map.groupBy(device.cloud.files.values(), ({ photoId }) => photoId)].map(([id, files]) => [
+    id,
+    files.map(({ name }) => name).join(),
+  ]);
+
+test('a RAW follows its JPEG into the trash, also after a reload', async () => {
+  for (const isReloaded of [false, true]) {
+    device = new Device();
+    const { tab, photo, go } = await waitForRaw();
+    device.cloud.trashed.add(photo);
+    if (isReloaded) {
+      tab.close();
+      await device.open();
+    }
+    go();
+    await device.until(isStored('P1.dng'));
+    assert.deepEqual(photosInCloud(), [[photo, 'P1.JPG,P1.dng']]);
+    assert.deepEqual([...device.cloud.trashed], [photo]);
+  }
+});
+
+test('a RAW goes away with its JPEG that was deleted for good', async () => {
+  const { photo, go } = await waitForRaw();
+  device.cloud.erase(photo);
+  go();
+  await device.pass(HOUR);
+  assert.deepEqual([device.cloud.files.size, device.files.size, device.copies.size], [0, 0, 0]);
+});
+
+test('a file that has to be announced once more does not bring its photo back', async () => {
+  for (const code of ['RAW_SENSOR_UNSUPPORTED', 'FILE_UNKNOWN'] as const) {
+    device = new Device();
+    const { cloud } = device;
+    // Another device was first, so the photo has the id of its file.
+    cloud.announce({ ...device.add('P1.raf', 'raw'), photoId: 'theirs' });
+    device.files.clear();
+    device.copies.clear();
+    device.add('P1.raf', 'raw');
+    device.draw = cannot('PROGRAM_NOT_LOADED');
+    const stop = cloud.override(/PUT/, () => refusal('CLOUD_UNAVAILABLE', 503));
+    const tab = await device.open();
+    await device.until(() => device.record('P1.raf').photoId === 'theirs');
+    await device.settle();
+    const wait = cloud.override(/POST \/api\/files$/, () => refusal('CLOUD_UNAVAILABLE', 503));
+    // Either it cannot be drawn after all, or the cloud has lost it.
+    if (code === 'FILE_UNKNOWN') cloud.override(/PUT/, () => refusal(code, 404), 1);
+    else device.draw = cannot(code);
+    tab.uploader.wake();
+    await device.until(() => device.record('P1.raf').photoId === null);
+    cloud.erase('theirs');
+    stop();
+    wait();
+    await device.pass(HOUR);
+    assert.deepEqual([cloud.files.size, device.files.size, device.copies.size], [0, 0, 0], code);
+  }
+});
+
+test('a photo comes back once, not with each of its files', async () => {
+  const { cloud } = device;
+  const { photo, tab } = await waitForRaw();
+  tab.close();
+  cloud.trashed.add(photo);
+  const jpeg = device.record('P1.JPG');
+  const raw = device.record('P1.dng');
+  // Someone has chosen both, and the RAW takes longer.
+  const waits = { photoId: null, joins: photo, giveBack: true, checked: true };
+  device.change({
+    put: [
+      { ...jpeg, ...waits },
+      { ...raw, giveBack: true, checked: true },
+    ],
+  });
+  let go = () => {};
+  device.draw = () => new Promise((resolve) => (go = () => resolve(drawn())));
+  await device.open();
+  await device.until(() => cloud.trashed.size === 0);
+  await device.settle();
+  // And then deleted it once more.
+  cloud.trashed.add(photo);
+  go();
+  await device.until(isStored('P1.dng'));
+  assert.deepEqual([...cloud.trashed], [photo]);
+  assert.deepEqual(photosInCloud(), [[photo, 'P1.JPG,P1.dng']]);
+});
+
+test('the copy of a photo that the cloud has stays until the announcement is answered', async () => {
+  for (const [giveBack, isTrashed] of [
+    [true, true],
+    // Nobody knew it, because of another name.
+    [false, true],
+    // Another device has already taken it out, and may delete it again.
+    [true, false],
+    // It was in the library all the time.
+    [false, false],
+  ]) {
+    device = new Device();
+    const { cloud } = device;
+    const before = device.add('P1.JPG', 'photo');
+    cloud.announce({ ...before, photoId: 'theirs' });
+    (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
+    if (isTrashed) cloud.trashed.add('theirs');
+    device.files.clear();
+    device.copies.clear();
+    device.add('P1.JPG', 'photo', { ...(giveBack && { giveBack }) });
+    const wait = cloud.override(/POST \/api\/files$/, () => refusal('CLOUD_UNAVAILABLE', 503));
+    await device.open();
+    await device.until(() => device.record('P1.JPG').checked);
+    await device.settle();
+    // Someone deletes it for good right now.
+    assert.equal(device.copies.size, 1);
+    cloud.erase('theirs');
+    wait();
+    await device.until(nothingLeft);
+    assert.deepEqual(cloud.stored, ['P1.JPG']);
+    assert.equal(cloud.photos.size, 1);
+  }
+});
+
+test('nor is a pause a reason to keep it any longer', async () => {
+  const { cloud } = device;
+  const before = device.add('P1.JPG', 'photo');
+  cloud.announce({ ...before, photoId: 'theirs' });
+  (cloud.files.get(before.hash) ?? assert.fail()).stored = true;
+  cloud.trashed.add('theirs');
+  device.files.clear();
+  device.copies.clear();
+  device.add('P1.JPG', 'photo', { giveBack: true });
+  device.pause(true);
+  await device.open();
+  await device.until(nothingLeft);
+  assert.deepEqual([cloud.trashed.size, cloud.count(/PUT/)], [0, 0]);
+});

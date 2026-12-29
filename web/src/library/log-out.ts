@@ -17,7 +17,7 @@ export interface LogOutSurroundings {
 export interface Staying extends Omit<Leaving, 'ids'> {
   /** Photos of an import that are not in the cloud. */
   unsent: number;
-  /** Photos with marks that are not in the cloud. */
+  /** Photos with marks that are not in the cloud, or that were deleted or given back here. */
   unsentMarks: number;
   /** Nobody can say what is in the cloud, so everything stays. */
   isUnsure: boolean;

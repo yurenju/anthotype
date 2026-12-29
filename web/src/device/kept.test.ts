@@ -272,3 +272,75 @@ test('a photo that was deleted in the cloud keeps no others from leaving', async
   const ids = [hashOf('b.dng')];
   assert.deepEqual(await plan(page), { ids, unsynced: 0, apart: 0, notStored: 1 });
 });
+
+test('what is left of a photo that was deleted for good goes away', async () => {
+  const page = await edited('a.dng', 'b.dng', 'unsynced.dng');
+  await phone.wait(60_000);
+  // Someone has only opened it.
+  addToLibrary(cloud, 'opened.dng');
+  await page.open('opened.dng');
+  await page.leave();
+  cloud.isOnline = false;
+  await page.open('unsynced.dng');
+  await page.edit(2);
+  await page.leave();
+  cloud.isOnline = true;
+  // An older page did not write down which library it was.
+  const opened = phone.photo('opened.dng').photo;
+  assert.ok(opened.sync);
+  opened.sync.library = null;
+  for (const name of ['a.dng', 'opened.dng', 'unsynced.dng']) cloud.erase(hashOf(name));
+  await page.kept.forgetErased();
+  // Its last step is only here, so someone may want it.
+  assert.deepEqual([...phone.stored.keys()], [hashOf('b.dng'), hashOf('unsynced.dng')]);
+  assert.equal(phone.files.size, 2);
+});
+
+test('what the cloud does not know, but nobody has deleted, stays', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
+  // An older copy of the database came back, and nobody has given it another id.
+  cloud.files.delete(hashOf('a.dng'));
+  await page.kept.forgetErased();
+  assert.deepEqual([phone.stored.size, phone.files.size], [1, 1]);
+  // An older Worker does not say it either.
+  cloud.override(/files\/check/, () => Response.json({ files: ['new'], photos: [null] }));
+  await page.kept.forgetErased();
+  assert.deepEqual([phone.stored.size, phone.files.size], [1, 1]);
+});
+
+test('nothing goes away when the cloud does not answer, or has another library by now', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
+  cloud.erase(hashOf('a.dng'));
+  cloud.isOnline = false;
+  await page.kept.forgetErased();
+  cloud.isOnline = true;
+  // An older copy of the database came back. It never had this photo.
+  cloud.libraryId = 'restored';
+  await page.kept.forgetErased();
+  assert.equal(phone.files.size, 1);
+});
+
+test('a photo that someone has open stays until they are done', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
+  await page.open('a.dng', true);
+  cloud.erase(hashOf('a.dng'));
+  await page.kept.forgetErased();
+  assert.equal(page.tab.state.open?.problem, null);
+  assert.equal(phone.stored.size, 1);
+  await page.leave();
+  await page.kept.forgetErased();
+  assert.equal(phone.stored.size, 0);
+});
+
+test('a photo in the trash keeps what this device has of it', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
+  cloud.override(/files\/check/, () =>
+    Response.json({ files: ['stored'], photos: [null], trashed: ['photo'] }),
+  );
+  await page.kept.forgetErased();
+  assert.equal(phone.stored.size, 1);
+});

@@ -12,6 +12,7 @@ const NOTHING: ImportStatus = {
 const DONE: Uploading = {
   ...{ busy: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 },
   ...{ failed: [], withoutImages: [], imagesLater: 0, duplicates: [], waitingDuplicates: [] },
+  inTrash: 0,
   ...{ minutesLeft: null, trouble: null },
 };
 const BUSY: Uploading = { ...DONE, busy: true, photos: 2, bytes: 10 };
@@ -129,4 +130,9 @@ test('it does not say that uploading starts when it does not', () => {
   assert.equal(say({ uploading: DONE }), '等著上傳的照片都備份好了');
   // On a computer, the card is what someone waits for.
   assert.equal(say({ paused: true }, true, false), '可以拔掉記憶卡了');
+});
+
+test('what is in the trash is not part of the library, and stays there', () => {
+  const text = read({ uploading: { ...DONE, inTrash: 2 } });
+  assert.match(text, /2 張照片在垃圾桶，沒有放回圖庫/);
 });

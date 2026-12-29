@@ -57,6 +57,12 @@ export const bytesNeeded = (photos: readonly ChosenPhoto[]): number =>
       photos.length * EXTRA_PER_PHOTO +
       SPARE;
 
+/** What the library says about a file. */
+interface Seen {
+  state: FileState;
+  inTrash: boolean;
+}
+
 /** Everything around it that a test replaces, like the one of the uploader. */
 export interface ChooserSurroundings {
   startScanWorker(): Pick<Worker, 'addEventListener' | 'postMessage' | 'terminate'>;
@@ -208,10 +214,13 @@ export class Chooser {
         const states = await this.#tryCheck(batch, operation);
         if (!isCurrent()) return;
         if (states.ok) {
-          for (const [index, state] of states.value.entries()) {
+          for (const [index, { state, inTrash }] of states.value.entries()) {
             const file = batch[index];
-            // `waiting` is on another device, which may be gone.
-            if (file) file.known = state === 'stored';
+            if (!file) continue;
+            // `waiting` is on another device, which may be gone. A file of the
+            // trash is sent like a new one, because by then it may be erased.
+            file.known = state === 'stored' && !inTrash;
+            file.inTrash = inTrash;
           }
           this.#copier.forget(batch.filter(({ known }) => known));
         } else {
@@ -253,13 +262,11 @@ export class Chooser {
     worker.postMessage(files.map(({ file }) => file));
   }
 
-  async #tryCheck(
-    files: readonly ChosenFile[],
-    operation: Operation,
-  ): Promise<Result<FileState[]>> {
+  async #tryCheck(files: readonly ChosenFile[], operation: Operation): Promise<Result<Seen[]>> {
+    const unknown: Seen = { state: 'new', inTrash: false };
     // It cannot recognize files without a capture time.
     const asked = files.filter(({ metadata }) => metadata?.capturedAt != null);
-    if (choice.get().value?.checkFailed || asked.length === 0) return ok(files.map(() => 'new'));
+    if (choice.get().value?.checkFailed || asked.length === 0) return ok(files.map(() => unknown));
     const request: CheckFiles = {
       files: asked.map(({ name, file, metadata }) => ({
         name,
@@ -267,12 +274,18 @@ export class Chooser {
         capturedAt: metadata?.capturedAt ?? null,
       })),
     };
-    const checked = await this.#around.tryApi<CheckedFiles>(
-      '/api/files/check',
-      withOperation(operation.id, json(request)),
-    );
+    const checked = await this.#around.tryApi<
+      // An older Worker has no trash.
+      Pick<CheckedFiles, 'files'> & Partial<Pick<CheckedFiles, 'trashed'>>
+    >('/api/files/check', withOperation(operation.id, json(request)));
     if (!checked.ok) return checked;
-    const states = new Map(asked.map((file, index) => [file, checked.value.files[index] ?? 'new']));
-    return ok(files.map((file) => states.get(file) ?? 'new'));
+    const { files: states, trashed = [] } = checked.value;
+    const seen = new Map(
+      asked.map((file, index): [ChosenFile, Seen] => [
+        file,
+        { state: states[index] ?? 'new', inTrash: Boolean(trashed[index]) },
+      ]),
+    );
+    return ok(files.map((file) => seen.get(file) ?? unknown));
   }
 }

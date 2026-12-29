@@ -213,8 +213,13 @@ function describeDone({ photos, confirmed, error, waitingElsewhere }: LibrarySta
 }
 
 /** What someone may wonder about, but nothing is wrong. */
-function describeNotes({ duplicates, waitingDuplicates, imagesLater }: Uploading): Section[] {
+function describeNotes(uploading: Uploading): Section[] {
+  const { duplicates, waitingDuplicates, imagesLater, inTrash } = uploading;
   const notes: Section[] = [];
+  if (inTrash > 0) {
+    const text = `${inTrash} 張照片在垃圾桶，沒有放回圖庫。要的話，可以從垃圾桶救回來。`;
+    notes.push(note('in-trash', text));
+  }
   if (duplicates.length > 0) {
     notes.push(
       note(

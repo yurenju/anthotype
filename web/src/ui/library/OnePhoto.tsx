@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
@@ -13,22 +13,26 @@ import {
   type Panel,
   switchPhoto,
   togglePanel,
+  useIsInTrash,
   useOpenPanel,
 } from '../../library/address.ts';
 import { describeDay, describeTime } from '../../library/dates.ts';
 import { tryDownload } from '../../library/download.ts';
 import { describeEditing, describeObstacle, useEditing } from '../../library/edit-status.ts';
+import { eraseQuestion } from '../../library/erase-question.ts';
 import type { ShownFile } from '../../library/files.ts';
 import { isFiltering } from '../../library/filter.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { marksForKey } from '../../library/marking.ts';
-import { isTyping, marking, marksOf } from '../../library/marks.ts';
+import { deletes, isTyping, marking, marksOf } from '../../library/marks.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
 import { shown, useShown } from '../../library/showing.ts';
+import { moveOpenPhoto } from '../../library/trash.ts';
 import { useStore } from '../../store.ts';
 import { ICON } from '../icon.ts';
+import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { ProgressBar } from '../ProgressBar.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
@@ -41,6 +45,9 @@ import { UpdateHint } from './UpdateHint.tsx';
 import barStyles from '../TopBar.module.css';
 import libraryStyles from './library.module.css';
 import styles from './one-photo.module.css';
+
+/** `Library` loads it early. */
+export const TrashActions = laterPart(async () => (await import('./Trash.tsx')).TrashActions);
 
 const describe = (takenAt: number) => `${describeDay(takenAt)} ${describeTime(takenAt)}`;
 
@@ -124,17 +131,31 @@ export function OnePhoto({ id }: { id: string }) {
     void library.refresh();
   }, [isGone]);
 
+  // Another device has moved it, or an old address leads to it.
+  const isInTrash = useIsInTrash();
+  const isElsewhere = useLibrary(({ list, trash }) =>
+    isInTrash ? trash.indexOf(id) < 0 && (list?.indexOf(id) ?? -1) >= 0 : trash.indexOf(id) >= 0,
+  );
+  useEffect(() => {
+    // Someone who is editing it can go on.
+    if (!isElsewhere || panel === 'edit') return;
+    announce(isInTrash ? '這張照片已經救回圖庫' : '這張照片在垃圾桶');
+    closePhoto();
+  }, [isElsewhere, isInTrash, panel]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // The question for the passkey is over everything.
-      if (cloud.get().expired || event.defaultPrevented) return;
+      if (cloud.get().expired || event.defaultPrevented || eraseQuestion.get().ids) return;
       // The sliders need the arrows, and Escape ends a crop.
       if (address.get().panel === 'edit') return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === 'Escape') closeNext();
       else if (event.key === 'ArrowLeft') switchBy(-1);
       else if (event.key === 'ArrowRight') switchBy(1);
-      else if (!event.repeat && !isTyping(event)) markWith(event.key);
+      else if (event.repeat || isTyping(event) || address.get().isInTrash) return;
+      else if (deletes(event)) moveOpenPhoto(true);
+      else markWith(event.key);
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
@@ -214,6 +235,12 @@ export function OnePhoto({ id }: { id: string }) {
         <Download {...ICON} />
         原檔
       </button>
+      {!isEditing && (
+        <button type="button" onClick={() => moveOpenPhoto(true)}>
+          <Trash2 {...ICON} />
+          刪除
+        </button>
+      )}
     </div>
   );
   const marks = marksOf(list, id);
@@ -280,7 +307,7 @@ export function OnePhoto({ id }: { id: string }) {
         previous={withoutBroken(slides.previous)}
         next={withoutBroken(slides.next)}
         opened={allOpened}
-        flag={marks && marks.flag}
+        flag={isInTrash ? null : marks && marks.flag}
         onSwitch={switchBy}
         onFlag={(flag) => marking.mark([id], { flag })}
         onBroken={onBroken}
@@ -289,8 +316,14 @@ export function OnePhoto({ id }: { id: string }) {
         <PreviewState photo={photo} opened={opened} isLocal={local.has(id)} onRetry={retry} />
       )}
       {editState}
-      <MarkBar marks={marks} onMark={(marks) => marking.mark([id], marks)} />
-      {actionButtons}
+      {isInTrash ? (
+        <Later part={TrashActions} props={{ id }} />
+      ) : (
+        <>
+          <MarkBar marks={marks} onMark={(marks) => marking.mark([id], marks)} />
+          {actionButtons}
+        </>
+      )}
       {panel === 'info' && <InfoPanel takenAt={takenAt} opened={opened} />}
       {panel === 'original' && (
         <OriginalPanel

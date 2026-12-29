@@ -47,7 +47,8 @@ async function find(DB: D1Database, hash: string): Promise<EditsRow | null> {
   return DB.prepare(
     `SELECT files.photo_id AS photo, (SELECT library_id FROM library) AS library, revision, write, steps, current, edited_at,
             pictured, ${IS_APART} AS is_apart
-     FROM files LEFT JOIN edits ON edits.photo_id = files.photo_id WHERE hash = ?`,
+     FROM files JOIN photos ON photos.id = files.photo_id AND erase_at IS NULL
+       LEFT JOIN edits ON edits.photo_id = files.photo_id WHERE hash = ?`,
   )
     .bind(hash)
     .first<EditsRow>();

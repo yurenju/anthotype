@@ -9,7 +9,8 @@
 //   change, because another tab may have added one.
 //
 // To make room, only the original goes, and its record with the steps stays.
-// After a logout, nothing of these photos may stay.
+// After a logout, nothing of these photos may stay. The same goes for a photo that
+// someone has deleted for good, unless some of its steps are only here.
 import { type EditsBatch, editsPath } from '../../../shared/edits.ts';
 import {
   type CheckedFiles,
@@ -31,6 +32,8 @@ export interface KeptSurroundings extends Pick<DeviceSurroundings, 'tryHold' | '
   pictures: Pick<Pictures, 'tryListIds' | 'tryRead' | 'tryRemove'>;
   /** Without asking for the login, and never without an end. */
   send: typeof trySend;
+  /** The id of the library that the cloud has now. Null when it does not say. */
+  askForLibrary: () => Promise<string | null>;
 }
 
 export interface Cleared {
@@ -134,24 +137,53 @@ export class KeptOriginals {
 
   /** Removes everything about these photos, also when another tab has one open. */
   async forget(ids: readonly string[]): Promise<void> {
-    const { records, originals, pictures, takeOver } = this.#around;
+    const { takeOver } = this.#around;
     for (const id of ids) {
       const hold = await takeOver(id, () => {});
-      // Its last step may have come in just now.
-      const forgotten = await records.tryChange<string | null>(id, 'photo', ({ photo }) =>
-        photo && hasSyncedSteps(photo)
-          ? { result: photo.file, change: { remove: true } }
-          : { result: null },
-      );
-      if (!forgotten.ok) console.warn(forgotten.error);
-      else if (forgotten.value !== null) {
-        if (forgotten.value) await originals.remove(forgotten.value);
-        const removed = await pictures.tryRemove(id);
-        if (!removed.ok) console.warn(removed.error);
-      }
+      await this.#forgetOne(id);
       await hold?.release();
     }
     await this.#removeLeftovers();
+  }
+
+  /** Someone has to hold it. */
+  async #forgetOne(id: string): Promise<void> {
+    const { records, originals, pictures } = this.#around;
+    // Its last step may have come in just now.
+    const forgotten = await records.tryChange<string | null>(id, 'photo', ({ photo }) =>
+      photo && hasSyncedSteps(photo)
+        ? { result: photo.file, change: { remove: true } }
+        : { result: null },
+    );
+    if (!forgotten.ok) console.warn(forgotten.error);
+    else if (forgotten.value !== null) {
+      if (forgotten.value) await originals.remove(forgotten.value);
+      const removed = await pictures.tryRemove(id);
+      if (!removed.ok) console.warn(removed.error);
+    }
+  }
+
+  /**
+   * Removes what is left of photos that someone has deleted for good, also on
+   * another device. Only when the cloud says so: it may not know an original
+   * for another reason, such as an older copy of the database, and then this
+   * may be the last one. One that is open stays until the next time.
+   */
+  async forgetErased(): Promise<void> {
+    const listed = await this.#around.records.tryListPhotos();
+    if (!listed.ok) return console.warn(listed.error);
+    const asked = await this.#tryCheck(listed.value.filter(hasSyncedSteps));
+    if (!asked.ok) return;
+    const gone = listed.value.filter(({ id }) => asked.value.erased.has(id));
+    if (gone.length === 0) return;
+    // Its steps may only be in another one, whatever this one says about the original.
+    const library = await this.#around.askForLibrary();
+    for (const { id } of gone.filter(({ sync }) => !sync?.library || sync.library === library)) {
+      const hold = await this.#around.tryHold(id, () => {});
+      if (!hold) continue;
+      await this.#forgetOne(id);
+      await hold.release();
+    }
   }
 
   /** What an earlier logout has left behind, when the page was closed in the middle of it. */
@@ -185,18 +217,29 @@ export class KeptOriginals {
 
   /** What the cloud has of these originals. */
   async #tryAsk(photos: readonly DevicePhoto[]): Promise<Result<Map<string, FileState>>> {
+    const checked = await this.#tryCheck(photos);
+    return checked.ok ? ok(checked.value.states) : checked;
+  }
+
+  /** `erased`: their photos were deleted for good. */
+  async #tryCheck(photos: readonly DevicePhoto[]) {
     const states = new Map<string, FileState>();
+    const erased = new Set<string>();
     for (let start = 0; start < photos.length; start += MAX_FILES_PER_CHECK) {
       const files = photos
         .slice(start, start + MAX_FILES_PER_CHECK)
         .map(({ id }) => ({ hash: id }));
       const request: CheckFiles = { files };
-      const checked = await this.#around.send<CheckedFiles>('/api/files/check', json(request));
+      const checked = await this.#around.send<
+        // An older Worker does not say what was erased.
+        Pick<CheckedFiles, 'files'> & Partial<Pick<CheckedFiles, 'erased'>>
+      >('/api/files/check', json(request));
       if (!checked.ok) return checked;
       for (const [i, { hash }] of files.entries())
         states.set(hash, checked.value.files[i] ?? 'new');
+      for (const hash of checked.value.erased ?? []) erased.add(hash);
     }
-    return ok(states);
+    return ok({ states, erased });
   }
 
   /** Removes the original of a photo. False when it has to stay. */

@@ -11,8 +11,13 @@
 //
 // Before that, it asks the library whether it has this content already. That
 // costs almost nothing, so it does not wait for the images, and neither does it
-// stop during a pause. What is there leaves the device, and the others are
-// shown with the photo that they are going to belong to.
+// stop during a pause. What is there is announced at once and then leaves the
+// device, and the others are shown with the photo that they are going to belong to.
+//
+// A photo in the trash goes on like any other. When someone has deleted it for
+// good, the cloud says so, and then the files that it had accepted leave this
+// device as well, with what was chosen together with them. All others stay and
+// become a new photo, see `acceptedPhotos`.
 //
 // Everything that is done is written down, so it goes on there after a reload.
 // See shared/library.ts for what the Worker expects.
@@ -27,6 +32,7 @@ import {
   type NewFile,
   PART_SIZE,
   partCount,
+  type StartUpload,
   type Upload,
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
@@ -37,8 +43,12 @@ import { ratioOf } from './chosen.ts';
 import type { Images, ImagesRequest } from './images.worker.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
 import {
+  acceptedPhotos,
   afterRefusal,
+  filesGoneWith,
   hasToSend,
+  isInLibrary,
+  knownPhotos,
   MAX_ATTEMPTS,
   needsCopy,
   nextAnnouncement,
@@ -240,9 +250,9 @@ export class Uploader {
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
     for (const file of this.#around.queue.files.values()) {
-      const { photoId, stored } = file;
+      const { photoId } = file;
       if (file.failure || this.#busy.has(file.id) || (photoId && !hasToSend(file))) continue;
-      if (this.#paused && (photoId || !stored)) continue;
+      if (this.#paused && (photoId || !isInLibrary(file))) continue;
       const from = this.#troubles.get(file.id)?.from ?? 0;
       if (from > now) next = Math.min(next, from);
       // The others are announced above.
@@ -307,10 +317,8 @@ export class Uploader {
       this.#checkFrom = this.#around.clock.now() + CHECK_PAUSE;
       // The announcement says the same later, so an odd answer is not a problem.
       if (!checked.ok) console.warn(checked.error);
-      const answer = checked.ok ? checked.value : null;
-      const noted = await this.#tryNote(files, answer);
+      const noted = await this.#tryNote(files, checked.ok ? checked.value : null);
       report(noted);
-      for (const { id } of files) await this.#dropCopy(id);
       finish(operation, noted);
     } finally {
       operation.end('cancelled');
@@ -325,14 +333,13 @@ export class Uploader {
         const file = this.#around.queue.files.get(id);
         // It was announced in the meantime.
         if (!file || file.photoId || file.stored) return [];
-        const joins = answer?.photos[index] ?? file.joins;
-        const isThere = answer?.files[index] === 'stored';
-        return [
-          {
-            ...{ ...file, checked: true, joins },
-            ...(isThere && { stored: true, duplicate: true, uploadId: null, failure: null }),
-          },
-        ];
+        const joins = answer?.photos[index];
+        if (!joins) return [{ ...file, checked: true }];
+        const noted = { ...file, checked: true, joins };
+        if (answer?.files[index] !== 'stored') return [noted];
+        // Someone may delete it for good before the announcement gets there,
+        // and then this is the last copy. It stays until then.
+        return [{ ...noted, duplicate: true, uploadId: null, failure: null }];
       });
       return this.#around.queue.tryChange({ put });
     });
@@ -434,7 +441,7 @@ export class Uploader {
       return this.#tryUpdate(file.id, {
         ...{ needsImages: false, displayable: canDraw },
         // The library believes that it can be drawn, so it has to hear it again.
-        ...(!canDraw && photoId && { photoId: null, joins: photoId }),
+        ...(!canDraw && photoId && { photoId: null, acceptedInto: photoId }),
       });
     }
     this.cannotDraw = this.#decoderFrom.size > 0;
@@ -470,10 +477,10 @@ export class Uploader {
       [...this.#around.queue.files.values()],
       // What is stored already sends nothing, and the answer says whether the
       // library needs its images.
-      ({ id, needsImages, stored }) =>
-        (stored || (!this.#paused && (!needsImages || this.cannotDraw))) &&
-        !this.#busy.has(id) &&
-        (this.#troubles.get(id)?.from ?? 0) <= now,
+      (file) =>
+        (isInLibrary(file) || (!this.#paused && (!file.needsImages || this.cannotDraw))) &&
+        !this.#busy.has(file.id) &&
+        (this.#troubles.get(file.id)?.from ?? 0) <= now,
       this.#alone,
     );
     const [first] = files;
@@ -484,7 +491,13 @@ export class Uploader {
     const operation = this.#around.begin('upload-add', { files: files.length, attempt });
     try {
       const { signal } = this.#stop;
-      const request: AddFiles = { importId: first.importId, files: files.map(toNewFile) };
+      const all = [...this.#around.queue.files.values()];
+      const knownOf = knownPhotos(all);
+      const acceptedOf = acceptedPhotos(all);
+      const request: AddFiles = {
+        importId: first.importId,
+        files: files.map((file) => toNewFile(file, knownOf(file), acceptedOf(file) === null)),
+      };
       operation.step('request');
       const init = { ...json(request), signal };
       const added = await this.#ask<AddedFiles>(operation, '/api/files', init);
@@ -515,25 +528,64 @@ export class Uploader {
     const accept = (id: string): QueuedFile[] => {
       const file = this.#around.queue.files.get(id);
       const answer = file && byHash.get(file.hash);
-      if (!answer) return [];
+      if (!answer || answer.erased) return [];
       const { photoId, stored } = answer;
       // This device may have sent it itself, and announces it again.
-      const duplicate = file.duplicate || (stored && !file.stored);
+      const duplicate = stored && (file.duplicate || !file.stored);
       // Pictures from the JPEG of the camera are better than those from its RAW.
       const isBetter = file.kind === 'jpeg' && !stored;
       const isWanted = (kind: 'thumbnail' | 'preview') => isBetter || !answer[kind];
       const imagesToSend = file.imagesToSend.filter(isWanted);
       const needsImages = file.needsImages && (isWanted('thumbnail') || isWanted('preview'));
       const answered = { photoId, joins: null, checked: true, stored, duplicate };
-      return [{ ...file, ...answered, imagesToSend, needsImages }];
+      const { giveBack: _, acceptedInto: __, ...rest } = file;
+      const trashed = answer.trashed ?? false;
+      return [{ ...rest, ...answered, trashed, imagesToSend, needsImages }];
     };
+    for (const { id, hash } of files) {
+      const answer = byHash.get(hash);
+      if (answer?.erased) report(await this.#forget(id, answer.photoId));
+    }
     if (files.some(({ stored, displayable }) => stored && !displayable)) this.hasNews = true;
-    const written = await this.#inTurn(() =>
-      this.#around.queue.tryChange({ put: files.flatMap(({ id }) => accept(id)) }),
-    );
+    const written = await this.#inTurn(() => {
+      const put = files.flatMap(({ id }) => accept(id));
+      return this.#around.queue.tryChange({ put: [...put, ...this.#givenBackWith(files, put)] });
+    });
     if (!written.ok) return written;
     for (const { id } of files) await this.#dropCopy(id);
     return ok(null);
+  }
+
+  /**
+   * The other files of photos that have come back from the trash with these.
+   * Once is enough: later, someone may have deleted the photo again.
+   */
+  #givenBackWith(sent: readonly QueuedFile[], accepted: readonly QueuedFile[]): QueuedFile[] {
+    const all = [...this.#around.queue.files.values()];
+    const knownOf = knownPhotos(all);
+    const asked = new Set(sent.filter(({ giveBack }) => giveBack).map(({ id }) => id));
+    const back = accepted.filter(({ id }) => asked.has(id));
+    const groups = new Set(back.map(({ photo }) => photo));
+    const ids = new Set(back.map(({ photoId }) => photoId));
+    const done = new Set(accepted.map(({ id }) => id));
+    return all.flatMap((file) => {
+      const isSame = groups.has(file.photo) || ids.has(knownOf(file));
+      if (!file.giveBack || !isSame || done.has(file.id)) return [];
+      const { giveBack: _, ...rest } = file;
+      return [rest];
+    });
+  }
+
+  /** Someone has deleted its photo for good. Its other files here must not bring that back. */
+  #forget(id: string, photoId: string): Promise<Result<null>> {
+    return this.#inTurn(async () => {
+      const { queue } = this.#around;
+      const gone = filesGoneWith([...queue.files.values()], new Set([photoId]));
+      const remove = [...new Set([id, ...gone.map(({ id }) => id)])];
+      const removed = await queue.tryChange({ remove });
+      if (removed.ok) for (const id of remove) await this.#around.removeCopy(id);
+      return removed;
+    });
   }
 
   // -- 3. The file --
@@ -542,7 +594,7 @@ export class Uploader {
     this.#busy.add(id);
     this.#sending++;
     const { signal } = this.#stop;
-    const { hash, size } = this.#around.queue.files.get(id) ?? {};
+    const { hash, size, photoId } = this.#around.queue.files.get(id) ?? {};
     const operation = this.#around.begin('upload', {
       ...(hash && { hash }),
       ...(size !== undefined && { bytes: size }),
@@ -557,6 +609,8 @@ export class Uploader {
       if (sent.ok) {
         this.#troubles.delete(id);
         this.#succeeded();
+      } else if (sent.error.code === 'PHOTO_ERASED' && photoId) {
+        report(await this.#forget(id, photoId));
       } else {
         await this.#failed(id, sent.error);
       }
@@ -681,13 +735,13 @@ export class Uploader {
   }
 
   async #trySendWhole(
-    { hash, size }: QueuedFile,
+    { hash, size, photoId }: QueuedFile,
     copy: File,
     signal: AbortSignal,
     operation: Operation,
   ): Promise<Result<null>> {
     operation.touch(size);
-    const sent = await this.#ask<Upload>(operation, `/api/files/${hash}`, {
+    const sent = await this.#ask<Upload>(operation, `/api/files/${hash}?photo=${photoId}`, {
       method: 'PUT',
       body: copy,
       signal,
@@ -698,7 +752,7 @@ export class Uploader {
   }
 
   async #trySendParts(
-    { id, hash, size, uploadId }: QueuedFile,
+    { id, hash, size, uploadId, photoId }: QueuedFile,
     copy: File,
     signal: AbortSignal,
     operation: Operation,
@@ -710,7 +764,7 @@ export class Uploader {
     }
     const path = `/api/uploads/${upload}`;
     const state = await this.#ask<Upload>(operation, path, {
-      ...json({ hash }),
+      ...json({ hash, ...(photoId && { photo: photoId }) } satisfies StartUpload),
       method: 'PUT',
       signal,
     });
@@ -817,7 +871,8 @@ const isStored = ({ state }: Upload): Result<null> =>
         new AppError({ code: 'UPLOAD_INCOMPLETE', stage: 'upload', message: 'not stored yet' }),
       );
 
-const toNewFile = (file: QueuedFile): NewFile => ({
+/** `belongsTo`: as far as this device knows. */
+const toNewFile = (file: QueuedFile, belongsTo: string | null, orNew: boolean): NewFile => ({
   hash: file.hash,
   photoId: file.id,
   name: file.name,
@@ -830,4 +885,6 @@ const toNewFile = (file: QueuedFile): NewFile => ({
   utcOffset: file.utcOffset,
   ratio: file.ratio,
   details: file.details,
+  ...(file.giveBack && { giveBack: true }),
+  ...(belongsTo !== null && { belongsTo, orNew }),
 });

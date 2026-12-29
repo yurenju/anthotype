@@ -8,11 +8,13 @@ import { listFirst, tryListChanges, tryListMore } from './changes.ts';
 import { checkFiles } from './check.ts';
 import { tryShowEdits, tryShowOriginal, tryStoreEditedPreview } from './edited-pictures.ts';
 import { tryReadEdits, tryStageSteps, tryStoreEdits } from './edits.ts';
+import { tryBeginErasing, tryEraseSome } from './erase.ts';
 import { failure, invalid } from './failure.ts';
 import { tryReadImage, tryStoreImage } from './images.ts';
 import { tryReadOriginal } from './original.ts';
 import { tryReadPhoto } from './photo.ts';
 import type { ImageKind } from './storage.ts';
+import { tryListTrash, tryListTrashChanges } from './trash.ts';
 import { tryUpdatePhotos } from './update.ts';
 import {
   tryCancelUpload,
@@ -51,12 +53,12 @@ library.post('/api/files/check', limited, async (c) => {
 library.post('/api/files', limited, async (c) => {
   const request = tryReadNewFiles(await readJson(c));
   if (!request.ok) return answerFailure(c, request.error);
-  const added = await tryAddFiles(c.env.DB, request.value);
+  const added = await tryAddFiles(c.env, request.value);
   return added.ok ? c.json<AddedFiles>({ files: added.value }) : answerFailure(c, added.error);
 });
 
 library.put('/api/files/:hash', async (c) =>
-  answer(c, await tryStoreFile(c.env, c.req.param('hash'), c.req.raw)),
+  answer(c, await tryStoreFile(c.env, c.req.param('hash'), c.req.query('photo'), c.req.raw)),
 );
 library.get('/api/files/:hash', async (c) =>
   answerFile(c, await tryReadOriginal(c, c.req.param('hash'))),
@@ -118,6 +120,17 @@ library.get('/api/photos/changes', async (c) =>
 library.get('/api/photos/:id', async (c) =>
   answer(c, await tryReadPhoto(c.env.DB, c.req.param('id'))),
 );
+
+library.get('/api/trash', async (c) =>
+  answerJson(c, await tryListTrash(c.env.DB, c.req.query('before'))),
+);
+library.get('/api/trash/changes', async (c) =>
+  answerJson(c, await tryListTrashChanges(c.env.DB, c.req.query())),
+);
+library.post('/api/trash/erase', limited, async (c) =>
+  answer(c, await tryBeginErasing(c.env.DB, await readJson(c))),
+);
+library.post('/api/trash/erase/continue', async (c) => answer(c, await tryEraseSome(c.env)));
 
 for (const kind of ['thumbnail', 'preview'] as const satisfies ImageKind[]) {
   library.put(`/api/photos/:id/${kind}`, async (c) =>

@@ -46,7 +46,7 @@ beforeEach(() => {
 });
 
 test('photos that the library does not have are offered until an import has them', () => {
-  const status = { current: 1, revision: 0, isSynced: false };
+  const status = { current: 1, revision: 0, isSynced: false, library: null };
   const known = {
     photos: new Map([
       ['a', { ...status, bytes: 4 }],
@@ -63,10 +63,23 @@ test('photos that the library does not have are offered until an import has them
       ['library', 'EDITS_TOO_NEW'],
     ]),
   };
-  assert.deepEqual(findEarlier(known, new Set()), ['a', 'b']);
-  assert.deepEqual(findEarlier(known, new Set(['b'])), ['a']);
+  assert.deepEqual(findEarlier(known, new Set(), 'now'), ['a', 'b']);
+  assert.deepEqual(findEarlier(known, new Set(['b']), 'now'), ['a']);
   // Nobody has asked the library yet.
-  assert.deepEqual(findEarlier({ ...known, problems: new Map() }, new Set()), []);
+  assert.deepEqual(findEarlier({ ...known, problems: new Map() }, new Set(), 'now'), []);
+});
+
+test('photos that were deleted for good are not offered, unless steps are only here', () => {
+  const status = { current: 1, revision: 1, isSynced: true, library: 'now', bytes: 4 };
+  const photos = new Map([
+    ['erased', status],
+    // It has seen them all, but in a database that is gone.
+    ['restored', { ...status, library: 'before' }],
+    ['unsynced', { ...status, isSynced: false }],
+  ]);
+  const problems = new Map([...photos.keys()].map((id) => [id, 'FILE_UNKNOWN' as ErrorCode]));
+  const known = { photos, problems, trouble: null };
+  assert.deepEqual(findEarlier(known, new Set(), 'now'), ['restored', 'unsynced']);
 });
 
 test('one press imports them with their names', async () => {

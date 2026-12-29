@@ -10,7 +10,8 @@
 // - If the batch fails, the number is not given out either.
 // - A photo that changes again moves to a new number at the end. Someone who
 //   is reading the changes in steps finds it there instead.
-// - Deleted photos keep their row, with a number of its own.
+// - Deleted photos keep their row, with a number of its own. For these lists, a
+//   photo in the trash is deleted as well (trash.ts has the others).
 //
 // Read replicas do not change this, because they apply the same transactions
 // in the same order. They would only be behind.
@@ -29,7 +30,7 @@ import { failure, invalid } from './failure.ts';
 
 /** Fills the largest screen. Small, because the first thumbnails wait for it. */
 const FIRST_BATCH = 500;
-const BATCH = 2500;
+export const BATCH = 2500;
 
 /**
  * Gives out the next number. Put it into a batch, right before the statement
@@ -56,7 +57,8 @@ export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NU
 // of the 10 ms.
 const FLAGS = `(waiting > 0) + 2 * (NOT (displayable OR ${IS_EDITED})) + 4 * ${IS_EDITED}
   + 8 * (flag = 1) + 16 * (flag = -1) + 32 * stars`;
-const ROW = `CASE
+/** The JSON of a `PhotoRow`, from PHOTOS_WITH_EDITS. */
+export const ROW = `CASE
   WHEN ${IS_EDITED}
     THEN json_array(id, taken_at, edited_ratio, edited_color, edited_thumbnail, ${FLAGS})
   WHEN thumbnail IS NULL THEN json_array(id, taken_at, ratio, color, NULL, ${FLAGS}, name)
@@ -81,12 +83,12 @@ const selectBatch = (DB: D1Database, limit: number, before?: Position) =>
      FROM (SELECT json_group_array(json(entry) ORDER BY taken_at DESC, id DESC) AS photos,
                   count(*) AS amount
            FROM (SELECT ${ROW} AS entry, taken_at, id FROM ${PHOTOS_WITH_EDITS}
-                 WHERE deleted = 0 ${before ? 'AND (taken_at, id) < (?2, ?3)' : ''}
+                 WHERE deleted = 0 AND trashed_at IS NULL ${before ? 'AND (taken_at, id) < (?2, ?3)' : ''}
                  ORDER BY taken_at DESC, id DESC LIMIT ?1))`,
   ).bind(limit, ...(before ? [before.takenAt, before.id] : []));
 
 /** The type says what is inside. */
-type Json<T> = string & { readonly type?: T };
+export type Json<T> = string & { readonly type?: T };
 
 function writeBatch(batch: Batch & Position, limit: number): Json<PhotoBatch> {
   const next = batch.amount < limit ? null : `${batch.takenAt}_${batch.id}`;
@@ -118,16 +120,28 @@ export async function tryListMore(DB: D1Database, next: string): Promise<Result<
 }
 
 /** As they come from the address. */
-interface ChangesRequest {
+export interface ChangesRequest {
   after?: string;
   library?: string;
   limit?: number;
 }
 
-export async function tryListChanges(
+export const tryListChanges = (
   DB: D1Database,
+  request: ChangesRequest,
+): Promise<Result<Json<Changes>>> =>
+  tryListChangesAs(
+    DB,
+    `CASE WHEN deleted OR trashed_at IS NOT NULL THEN json_array(id) ELSE ${ROW} END`,
+    request,
+  );
+
+/** `entry` is the SQL for the JSON of one photo. */
+export async function tryListChangesAs(
+  DB: D1Database,
+  entry: string,
   { after = '', library: listed = '', limit = BATCH }: ChangesRequest,
-): Promise<Result<Json<Changes>>> {
+): Promise<Result<string>> {
   if (!/^\d{1,15}$/.test(after) || !listed) {
     return invalid('Ask with the `change` and the `library` of the last answer.');
   }
@@ -136,7 +150,7 @@ export async function tryListChanges(
     DB.prepare(
       `SELECT json_group_array(json(entry) ORDER BY change) AS photos, count(*) AS amount,
               max(change) AS last
-       FROM (SELECT CASE WHEN deleted THEN json_array(id) ELSE ${ROW} END AS entry, change
+       FROM (SELECT ${entry} AS entry, change
              FROM ${PHOTOS_WITH_EDITS} WHERE change > ? ORDER BY change LIMIT ?)`,
     ).bind(Number(after), limit),
   ]);
@@ -149,7 +163,9 @@ export async function tryListChanges(
   }
   const { photos, amount, last } = (changes as D1Result<Batch & { last: number | null }>)
     .results[0] as Batch & { last: number | null };
-  return ok(
-    `{"library":"${library_id}","photos":${photos},"change":${last ?? after},"more":${amount === limit}}`,
-  );
+  const more = amount === limit;
+  // Some numbers belong to no photo. At the end, all lists say the same one, so
+  // that whoever follows two of them knows that they fit together.
+  const change = more ? last : last_change;
+  return ok(`{"library":"${library_id}","photos":${photos},"change":${change},"more":${more}}`);
 }

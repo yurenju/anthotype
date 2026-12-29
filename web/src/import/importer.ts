@@ -237,6 +237,7 @@ class Importer {
       bytesPerSecond: this.#uploader.bytesPerSecond,
       cannotDraw: this.#uploader.cannotDraw,
       duplicates: this.#copier.duplicates,
+      isInTrash: (photo) => library.state.trash.indexOf(photo) >= 0,
       trouble: navigator.onLine ? this.#uploader.trouble : 'OFFLINE',
     });
     imports.set({ uploading });

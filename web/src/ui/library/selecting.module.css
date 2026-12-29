@@ -38,6 +38,7 @@
 @media (max-width: 899.98px) {
   .foot button {
     flex: 1;
+    min-width: 0;
   }
 }
 

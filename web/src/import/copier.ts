@@ -6,9 +6,10 @@ import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
-import { type ChosenFile, type ChosenPhoto, filesToImport, ratioOf } from './chosen.ts';
+import { type ChosenFile, type ChosenPhoto, filesToImport, placeOf, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
-import type { Changes, QueuedFile } from './queue.ts';
+import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
+import { knownPhotos } from './rules.ts';
 import { Saver, type SaveWorker } from './saver.ts';
 import { type Copying, imports } from './status.ts';
 
@@ -16,6 +17,7 @@ import { type Copying, imports } from './status.ts';
 export interface CopierSurroundings {
   queue: {
     readonly files: ReadonlyMap<string, QueuedFile>;
+    readonly images: ReadonlyMap<string, QueuedImages>;
     tryChange(changes: Changes): Promise<Result<null>>;
   };
   startSaveWorker(): SaveWorker;
@@ -38,9 +40,11 @@ interface Job {
   /** The one that was chosen together with it. */
   importId: string;
   photo: {
+    /** See `QueuedFile`. */
+    choice: string;
     /** Of its first file in the queue. */
     id: string | null;
-    /** Of the import that a file of this photo already belongs to. */
+    /** Of its first file in the queue. All need the same one, or the library may keep them apart. */
     importId: string | null;
     /** Files that are still to be copied. */
     left: number;
@@ -48,6 +52,10 @@ interface Job {
     hasPicture: boolean;
     /** Of the first copied file that has one. */
     capturedAt: number | null;
+    /** It is in the trash, and someone has chosen it all the same. */
+    giveBack: boolean;
+    /** The files that are copied, by their ids in the queue. */
+    copied: string[];
   };
 }
 
@@ -129,11 +137,14 @@ export class Copier {
     const jobs = photos.flatMap((chosen) => {
       const files = filesToImport(chosen);
       const photo = {
+        choice: crypto.randomUUID(),
         id: null,
         importId: null,
         left: files.length,
         capturedAt: null,
         hasPicture: chosen.files.some((file) => file.known && file.displayable),
+        giveBack: placeOf(chosen) === 'trash',
+        copied: [],
       };
       return files.map((file): Job => {
         const importId = importIds.get(file.folder) ?? crypto.randomUUID();
@@ -156,7 +167,8 @@ export class Copier {
     if (capturedAt === null) return photo;
     const second = startOfSecond(capturedAt);
     const isOther = photo.capturedAt !== null && startOfSecond(photo.capturedAt) !== second;
-    const own = isOther ? { ...photo, id: null, importId: null, hasPicture: false } : photo;
+    const nothing = { id: null, importId: null, hasPicture: false, giveBack: false, copied: [] };
+    const own = isOther ? { ...photo, ...nothing, choice: crypto.randomUUID() } : photo;
     own.capturedAt = capturedAt;
     // The other file of a photo may still be waiting from an earlier import.
     own.id ??=
@@ -270,31 +282,26 @@ export class Copier {
     const { hash, metadata } = saved.value;
     if (metadata) file.metadata = metadata;
     const photo = this.#photoOf(job);
-    const same = [...this.#around.queue.files.values()].find((other) => other.hash === hash);
-    if (same) {
-      photo.id ??= same.photo;
-      // The library has seen it there, so its other files belong there too.
-      photo.importId ??= same.importId;
-    }
-    // A copy that has failed may be lost or damaged. The new one is not.
-    const isReplaced = same && !same.stored && (same.failure !== null || same.refusals > 0);
-    if (same && !isReplaced) {
-      await this.#around.removeCopy(id);
-      this.duplicates.push({ name: file.name, hash });
-      return ok(null);
-    }
+    const { files } = this.#around.queue;
+    const all = [...files.values()];
+    const same = all.find((other) => other.hash === hash);
+    // When one of its files has given it back, someone may have deleted it again.
+    const isBack = photo.copied.some((id) => files.get(id)?.photoId !== null);
     const record: QueuedFile = {
-      ...recordOf(file),
+      ...this.#recordOf(file, same),
       id,
-      importId: photo.importId ?? importId,
+      choice: photo.choice,
+      joins: same ? knownPhotos(all)(same) : null,
+      importId: photo.importId ?? same?.importId ?? importId,
       hash,
-      photo: photo.id ?? id,
-      // Its images are made again, because the old ones are gone with the record.
-      ...(same && { photo: same.photo, photoId: same.photoId, importId: same.importId }),
+      photo: photo.id ?? same?.photo ?? id,
+      ...(((photo.giveBack && !isBack) || same?.giveBack) && { giveBack: true }),
     };
     if (photo.hasPicture && (file.known || file.kind === 'raw')) record.needsImages = false;
+    const images = same && !isStartedOver(same) && this.#around.queue.images.get(same.id);
     const recorded = await this.#around.queue.tryChange({
       put: [record],
+      ...(images && { images: [[id, images]] }),
       ...(same && { remove: [same.id] }),
     });
     if (!recorded.ok) {
@@ -303,10 +310,36 @@ export class Copier {
       return recorded;
     }
     if (same) await this.#around.removeCopy(same.id);
-    photo.id ??= record.photo;
+    photo.id = record.photo;
+    photo.importId = record.importId;
+    photo.copied.push(id);
+    // The others say so themselves once the library has answered.
+    if (same && !same.stored && !isStartedOver(same)) {
+      this.duplicates.push({ name: file.name, hash });
+    }
     return ok(null);
   }
+
+  /**
+   * The file may be in the queue already. Even then, it gets a new record and
+   * the new copy: the photo of the old one may have been deleted for good on
+   * another device, and then the old record goes away with its copy, perhaps
+   * right now. What was done for it goes on, but nothing says anymore that the
+   * cloud had accepted it, see `acceptedPhotos`.
+   */
+  #recordOf(file: ChosenFile, same: QueuedFile | undefined): Known {
+    if (!same || isStartedOver(same)) return recordOf(file);
+    const { acceptedInto: _, ...rest } = same;
+    return { ...rest, photoId: null, checked: false, duplicate: false };
+  }
 }
+
+/**
+ * The copy is not here anymore, or it has failed and may be damaged. The new
+ * one is not. Its images are made again.
+ */
+const isStartedOver = ({ stored, failure, refusals }: QueuedFile): boolean =>
+  stored || failure !== null || refusals > 0;
 
 const describe = (name: string, { size, lastModified }: File) => ({
   name,
@@ -314,7 +347,7 @@ const describe = (name: string, { size, lastModified }: File) => ({
   modifiedAt: lastModified,
 });
 
-type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo'>;
+type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
 
 function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Known {
   const { width, height } = metadata?.details ?? {};
@@ -323,7 +356,6 @@ function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Know
   const modifiedAt = isTime(modified) ? modified : 0;
   return {
     photoId: null,
-    joins: null,
     checked: false,
     name,
     size: file.size,
