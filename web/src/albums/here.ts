@@ -4,10 +4,10 @@ import { address, leaveAlbum, openAlbum } from '../library/address.ts';
 import { marking } from '../library/marks.ts';
 import { selection } from '../library/selecting.ts';
 import { leaveOpenPhoto } from '../library/trash.ts';
-import { Store } from '../store.ts';
 import { Arranging } from './arranging.ts';
 import { shorten } from './names.ts';
 import { closeAlbumPanel, ofOpenPhoto } from './open-photo.ts';
+import { ask } from './question.ts';
 import { albumOutbox, albums } from './this-page.ts';
 
 const RECENT = 'library-albums';
@@ -41,22 +41,6 @@ const arranging = new Arranging({
   },
   newId: () => crypto.randomUUID(),
 });
-
-/** What someone is asked before something is done. `new`: which photos go into it, if any. */
-export type AlbumQuestion =
-  | { about: 'new'; ids: readonly string[] }
-  | { about: 'name'; album: string }
-  | { about: 'removal'; album: string };
-interface Asked {
-  asked: AlbumQuestion | null;
-  /** Where the keyboard goes on after it, when what was pressed is gone by then. */
-  from: HTMLElement | null;
-}
-export const albumQuestion = new Store<Asked>({ asked: null, from: null });
-export const ask = (asked: AlbumQuestion, from: HTMLElement | null = null): void =>
-  albumQuestion.set({ asked, from });
-/** Without forgetting `from`, which is needed right after it. */
-export const askNothing = (): void => albumQuestion.set({ asked: null });
 
 export function createAlbum(name: string, ids: readonly string[]): void {
   selection.stop();

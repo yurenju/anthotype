@@ -2,18 +2,13 @@ import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
 import { useRef, useState } from 'react';
 import { cleanAlbumName, MAX_ALBUM_NAME } from '../../../../shared/albums.ts';
-import {
-  type AlbumQuestion,
-  albumQuestion,
-  askNothing as close,
-  createAlbum,
-  removeAlbum,
-  renameAlbum,
-} from '../../albums/here.ts';
+import { createAlbum, removeAlbum, renameAlbum } from '../../albums/here.ts';
 import { nameFor } from '../../albums/names.ts';
+import { type AlbumQuestion, albumQuestion, askNothing as close } from '../../albums/question.ts';
 import { albums } from '../../albums/this-page.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { library } from '../../library/library.ts';
+import { previews } from '../../library/previews.ts';
 import { shown } from '../../library/showing.ts';
 import { startAtTop } from './AlbumsPage.tsx';
 import noteStyles from '../DeviceNotes.module.css';
@@ -27,9 +22,14 @@ const focusAfter = () => {
 
 function suggestName(ids: readonly string[]): string {
   const { list } = library.state;
-  const places = list?.indexesOf(ids).filter((index) => index >= 0) ?? [];
-  if (!list || places.length === 0) return '';
-  const times = places.map((index) => list.takenAt[index] ?? 0);
+  const { opened } = previews.store.get();
+  const places = list?.indexesOf(ids);
+  const times = ids.flatMap((id, i) => {
+    // The list may not have come as far as a photo that is open.
+    const time = list?.takenAt[places?.[i] ?? -1] ?? opened.get(id)?.photo?.takenAt;
+    return time === undefined ? [] : [time];
+  });
+  if (times.length === 0) return '';
   // Not all of them as arguments, because there may be thousands.
   return nameFor(
     times.reduce((first, time) => Math.min(first, time)),

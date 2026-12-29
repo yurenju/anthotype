@@ -11,7 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError, ErrorCode } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
-import { albumQuestion } from '../../albums/here.ts';
+import { albumQuestion } from '../../albums/question.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError } from '../../errors.ts';
@@ -198,8 +198,8 @@ export function OnePhoto({ id }: { id: string }) {
       const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
       if (albumQuestion.get().asked || isInDialog) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      // Of Chinese or Japanese. Escape ends that first.
-      if (event.isComposing) return;
+      // Of Chinese or Japanese. Escape ends that first. Safari only says so with 229.
+      if (event.isComposing || event.keyCode === 229) return;
       const { panel, isInTrash } = address.get();
       const now = { repeat: event.repeat, isTyping: isTyping(event), panel, isInTrash };
       const action = actionForKey(event.key, now);
@@ -222,6 +222,11 @@ export function OnePhoto({ id }: { id: string }) {
   const isOnItsWay = useEditing(
     ({ photo, step, error }) => photo === id && (step !== 'idle' || error !== null),
   );
+  const isNaming = useStore(albumQuestion, ({ asked }) => asked !== null);
+  useEffect(() => {
+    // Or the edit page would open under what someone is doing.
+    if (isNaming || panel === 'albums') cancelEditing();
+  }, [isNaming, panel]);
   const isDesktop = useIsDesktop();
 
   const back = useRef<HTMLButtonElement>(null);

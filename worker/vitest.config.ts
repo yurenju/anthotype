@@ -19,11 +19,5 @@ export default defineConfig({
       },
     })),
   ],
-  test: {
-    include: ['tests/**/*.test.ts'],
-    setupFiles: ['tests/setup.ts'],
-    // The slower ones take two seconds alone, and more than the usual limit of
-    // five when the Rust tests or a busy machine leave them little of the CPU.
-    testTimeout: 30_000,
-  },
+  test: { include: ['tests/**/*.test.ts'], setupFiles: ['tests/setup.ts'] },
 });

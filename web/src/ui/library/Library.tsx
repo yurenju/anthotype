@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
-import { albumQuestion, ask, askNothing } from '../../albums/here.ts';
+import { albumQuestion, ask, askNothing } from '../../albums/question.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError, ERROR_TEXTS } from '../../errors.ts';
