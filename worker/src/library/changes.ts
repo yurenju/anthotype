@@ -10,6 +10,9 @@
 // - If the batch fails, the number is not given out either.
 // - A photo that changes again moves to a new number at the end. Someone who
 //   is reading the changes in steps finds it there instead.
+// - Albums and the photos in them take their numbers from the same row, but have
+//   lists of their own (albums.ts). For those of photos, such a number belongs
+//   to nothing.
 // - Deleted photos keep their row, with a number of its own. For these lists, a
 //   photo in the trash is deleted as well (trash.ts has the others).
 //
@@ -41,12 +44,14 @@ export const nextChange = (condition: string) =>
   `UPDATE library SET last_change = last_change + 1 WHERE ${condition}`;
 export const LAST_CHANGE = '(SELECT last_change FROM library)';
 /**
- * For a statement that writes many photos, each with a number of its own:
- * `change = (LAST_CHANGE) + 1` and so on. Put this right after it, in the same
- * batch. It writes nothing when no photo has got a number.
+ * For a statement that writes many rows of this table, each with a number of
+ * its own: `change = (LAST_CHANGE) + 1` and so on. Put this right after it, in
+ * the same batch. It writes nothing when no row has got a number.
  */
-export const TAKE_CHANGES = `UPDATE library SET last_change = (SELECT max(change) FROM photos)
-  WHERE last_change < (SELECT max(change) FROM photos)`;
+export const takeChanges = (table: 'photos' | 'albums' | 'album_photos'): string =>
+  `UPDATE library SET last_change = (SELECT max(change) FROM ${table})
+   WHERE last_change < (SELECT max(change) FROM ${table})`;
+export const TAKE_CHANGES = takeChanges('photos');
 
 /** At the opened photo, it is the original again, whatever the last picture was. */
 export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NULL)';
@@ -132,6 +137,30 @@ export interface ChangesRequest {
   limit?: number;
 }
 
+interface LibraryRow {
+  last_change: number;
+  library_id: string;
+}
+/** `check` takes the row of the library, which has to come from the same batch as the changes. */
+export function tryReadChangesRequest({
+  after = '',
+  library: listed = '',
+}: ChangesRequest): Result<{ after: number; check: (row: D1Result) => Result<LibraryRow> }> {
+  if (!/^\d{1,15}$/.test(after) || !listed) {
+    return invalid('Ask with the `change` and the `library` of the last answer.');
+  }
+  return ok({
+    after: Number(after),
+    check: ({ results }) => {
+      const row = results[0] as unknown as LibraryRow;
+      // Someone has put back an older copy of the database.
+      return listed !== row.library_id || Number(after) > row.last_change
+        ? failure('LIST_OUTDATED', 'The database is older than this list.')
+        : ok(row);
+    },
+  });
+}
+
 export const tryListChanges = (
   DB: D1Database,
   request: ChangesRequest,
@@ -146,11 +175,11 @@ export const tryListChanges = (
 export async function tryListChangesAs(
   DB: D1Database,
   entry: string,
-  { after = '', library: listed = '', limit = BATCH }: ChangesRequest,
+  request: ChangesRequest,
 ): Promise<Result<string>> {
-  if (!/^\d{1,15}$/.test(after) || !listed) {
-    return invalid('Ask with the `change` and the `library` of the last answer.');
-  }
+  const read = tryReadChangesRequest(request);
+  if (!read.ok) return read;
+  const { limit = BATCH } = request;
   const [library, changes] = await DB.batch([
     DB.prepare('SELECT last_change, library_id FROM library'),
     DB.prepare(
@@ -158,15 +187,11 @@ export async function tryListChangesAs(
               max(change) AS last
        FROM (SELECT ${entry} AS entry, change
              FROM ${PHOTOS_WITH_EDITS} WHERE change > ? ORDER BY change LIMIT ?)`,
-    ).bind(Number(after), limit),
+    ).bind(read.value.after, limit),
   ]);
-  const { last_change, library_id } = (
-    library as D1Result<{ last_change: number; library_id: string }>
-  ).results[0] as { last_change: number; library_id: string };
-  // Someone has put back an older copy of the database.
-  if (listed !== library_id || Number(after) > last_change) {
-    return failure('LIST_OUTDATED', 'The database is older than this list.');
-  }
+  const now = read.value.check(library as D1Result);
+  if (!now.ok) return now;
+  const { last_change, library_id } = now.value;
   const { photos, amount, last } = (changes as D1Result<Batch & { last: number | null }>)
     .results[0] as Batch & { last: number | null };
   const more = amount === limit;

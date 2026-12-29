@@ -37,6 +37,7 @@ import {
 } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import type { Env } from '../env.ts';
+import { forgetInAlbums } from './albums.ts';
 import { LAST_CHANGE, TAKE_CHANGES } from './changes.ts';
 import { invalid } from './failure.ts';
 import { imageFolder, originalKey, tryStorage, uploadKey } from './storage.ts';
@@ -183,6 +184,7 @@ async function removeRows(DB: D1Database, photos: string[], lease: number): Prom
     run(`DELETE FROM uploads WHERE hash IN (SELECT hash FROM files WHERE photo_id IN ${mine})`),
     run(`DELETE FROM edits WHERE photo_id IN ${mine}`),
     run(`DELETE FROM files WHERE photo_id IN ${mine}`),
+    run(forgetInAlbums(mine)),
     run(
       `UPDATE photos SET deleted = 1, trashed_at = NULL, erase_at = NULL, name = '', shot = '',
          thumbnail = NULL, preview = NULL, color = NULL, change = ${LAST_CHANGE} + new.number
@@ -191,7 +193,7 @@ async function removeRows(DB: D1Database, photos: string[], lease: number): Prom
     ),
     DB.prepare(TAKE_CHANGES),
   ]);
-  return results[5]?.meta.changes ?? 0;
+  return results[6]?.meta.changes ?? 0;
 }
 
 /**

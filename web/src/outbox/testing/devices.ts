@@ -26,7 +26,7 @@ import type { PhotoList } from '../../library/photo-list.ts';
 import { FakeClock } from '../../testing/clock.ts';
 import { Outbox, type OutboxMessage } from '../outbox.ts';
 import type { Records } from '../records.ts';
-import { OutboxSender } from '../sender.ts';
+import { OutboxSender, TO_PHOTOS } from '../sender.ts';
 
 export const idOf = (number: number): string =>
   `${String(number).padStart(8, '0')}-1111-4111-8111-111111111111`;
@@ -223,7 +223,7 @@ const numbersOf = (list: PhotoList | null) =>
 export class MarkingTab {
   readonly library: Library;
   readonly outbox: Outbox;
-  readonly #sender: OutboxSender;
+  readonly #sender: OutboxSender<PhotoFields, UpdatedPhotos>;
   isClosed = false;
   isHeld = false;
   /** How often someone was told that nothing can be stored. */
@@ -264,6 +264,8 @@ export class MarkingTab {
       failed(new AppError({ code: 'DEVICE_STORAGE_FAILED', stage: 'test', message: '' }));
     this.outbox = new Outbox({
       ...{ library: this.library, queue: this.#queue, clock, newWrite: machine.newWrite },
+      isListed: (id) => (this.library.state.list?.indexOf(id) ?? -1) >= 0,
+      isReturn: ({ trashed }) => trashed === false,
       store: {
         tryRead: () =>
           whileOpen(() => (machine.isUnreadable ? broken() : ok(structuredClone(machine.records)))),
@@ -295,6 +297,7 @@ export class MarkingTab {
       onTooLate: (photos) => this.tooLate.push(photos),
     });
     this.#sender = new OutboxSender({
+      target: TO_PHOTOS,
       ...{ outbox: this.outbox, library: this.library, clock, begin: createBegin(() => {}, clock) },
       send: async (path, init) => {
         const sent = await trySend(path, init);

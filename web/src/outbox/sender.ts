@@ -1,13 +1,20 @@
 // Sends what waits in the outbox to the cloud. Like the sync of steps, see
 // sync/syncer.ts: one tab sends, nobody is asked for the passkey because of it,
 // and after a failure it waits longer and longer.
-import { MAX_PHOTOS_PER_UPDATE, type UpdatedPhotos } from '../../../shared/library.ts';
+import type { Work } from '../../../shared/diagnostics.ts';
+import {
+  MAX_PHOTOS_PER_UPDATE,
+  type PhotoFields,
+  type PhotoUpdate,
+  type UpdatedPhotos,
+  type UpdatePhotos,
+} from '../../../shared/library.ts';
 import { json, type trySend, withOperation } from '../cloud/api.ts';
 import { type Begin, finish } from '../diagnostics/operation.ts';
 import type { Library } from '../library/library.ts';
 import type { Clock } from '../page.ts';
 import { NO_WAIT, waitAfter } from '../sync/waits.ts';
-import type { Outbox } from './outbox.ts';
+import type { Outbox, Part } from './outbox.ts';
 
 const SECOND = 1000;
 /** Someone who goes through their photos marks one after the other. */
@@ -15,8 +22,35 @@ const DELAY_MS = 1 * SECOND;
 /** Quicker than that, it leaves no record. */
 const SLOW_MS = 5 * SECOND;
 
-export interface SenderSurroundings {
-  outbox: Pick<Outbox, 'nextParts' | 'taken' | 'subscribe'>;
+interface Answer {
+  library: string;
+  change: number;
+}
+/** Where it goes, with PATCH. */
+export interface Target<F, A extends Answer> {
+  operation: Work;
+  path: string;
+  /** For `nextParts`. */
+  limit: number;
+  bodyOf: (parts: readonly Part<F>[]) => object;
+  /** What the cloud does not have, or not anymore. */
+  readUnknown: (answer: A) => (id: string, field: keyof F) => boolean;
+}
+
+export const TO_PHOTOS: Target<PhotoFields, UpdatedPhotos> = {
+  ...{ operation: 'photo-update', path: '/api/photos', limit: MAX_PHOTOS_PER_UPDATE },
+  bodyOf: (parts): UpdatePhotos => ({
+    photos: parts.map(({ id, fields }): PhotoUpdate => ({ id, ...fields })),
+  }),
+  readUnknown: ({ unknown }) => {
+    const ids = new Set(unknown);
+    return (id) => ids.has(id);
+  },
+};
+
+export interface SenderSurroundings<F extends object, A extends Answer> {
+  outbox: Pick<Outbox<F>, 'nextParts' | 'taken' | 'subscribe'>;
+  target: Target<F, A>;
   library: Pick<Library, 'refreshAgain'>;
   /** Without asking for the login, and never without an end. */
   send: typeof trySend;
@@ -28,14 +62,14 @@ export interface SenderSurroundings {
   clock: Clock;
 }
 
-export class OutboxSender {
-  readonly #around: SenderSurroundings;
+export class OutboxSender<F extends object, A extends Answer> {
+  readonly #around: SenderSurroundings<F, A>;
   #isLeader = false;
   #isSending = false;
   #wait = NO_WAIT;
   #cancelTimer: (() => void) | null = null;
 
-  constructor(around: SenderSurroundings) {
+  constructor(around: SenderSurroundings<F, A>) {
     this.#around = around;
   }
 
@@ -88,26 +122,24 @@ export class OutboxSender {
 
   /** Returns false when there was nothing left, or when it did not work. */
   async #trySendSome(): Promise<boolean> {
-    const { outbox, begin, clock } = this.#around;
-    const parts = outbox.nextParts(MAX_PHOTOS_PER_UPDATE);
+    const { outbox, begin, clock, target } = this.#around;
+    const parts = outbox.nextParts(target.limit);
     if (parts.length === 0) return false;
-    const operation = begin('photo-update', {
+    const operation = begin(target.operation, {
       ...{ photos: parts.length, attempt: this.#wait.tries + 1, slowMs: SLOW_MS },
     });
     operation.step('request');
-    const request = { ...json({ photos: parts.map(({ update }) => update) }), method: 'PATCH' };
-    const updated = await this.#around.send<UpdatedPhotos>(
-      '/api/photos',
-      withOperation(operation.id, request),
-    );
+    const request = { ...json(target.bodyOf(parts)), method: 'PATCH' };
+    const updated = await this.#around.send<A>(target.path, withOperation(operation.id, request));
     finish(operation, updated);
     if (!updated.ok) {
       this.#wait = waitAfter(this.#wait, clock.now(), updated.error.code);
       return false;
     }
     this.#wait = NO_WAIT;
-    const { library, change, unknown } = updated.value;
-    outbox.taken(parts, { library, change, time: clock.now() }, unknown);
+    const { library, change } = updated.value;
+    const isUnknown = target.readUnknown(updated.value);
+    outbox.taken(parts, { library, change, time: clock.now() }, isUnknown);
     return true;
   }
 }
