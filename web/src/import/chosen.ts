@@ -21,6 +21,7 @@ export interface ChosenFile {
 }
 
 export interface ChosenPhoto {
+  /** Of its first file, in the order in which they were chosen. */
   key: number;
   /** The one to draw comes first. */
   files: ChosenFile[];
@@ -86,6 +87,7 @@ export function groupFiles(files: readonly ChosenFile[]): ChosenPhoto[] {
     )?.draft;
     if (same) {
       same.photo.files.push(file);
+      same.photo.key = Math.min(same.photo.key, key);
       same.names.push(file.name);
       same.capturedAt ??= capturedAt;
       continue;
@@ -119,25 +121,33 @@ export const placeOf = (photo: ChosenPhoto): 'new' | 'library' | 'trash' => {
   return filesToImport(photo).length > 0 ? 'new' : 'library';
 };
 
-/** The keys of photos that someone has pressed, by what was known about them at that time. */
+/**
+ * The photos that someone has pressed, by what was known about them at that
+ * time. By their files, because these may turn out to belong to other photos.
+ */
 export interface Pressed {
   /** New photos are chosen until someone leaves them out. */
-  left: ReadonlySet<number>;
+  left: ReadonlySet<ChosenFile>;
   /** Those of the trash are not until someone wants them back. */
-  wanted: ReadonlySet<number>;
+  wanted: ReadonlySet<ChosenFile>;
 }
 export const NOTHING_PRESSED: Pressed = { left: new Set(), wanted: new Set() };
 
 export const isChosen = (photo: ChosenPhoto, { left, wanted }: Pressed): boolean => {
   const place = placeOf(photo);
-  return place === 'trash' ? wanted.has(photo.key) : place === 'new' && !left.has(photo.key);
+  const isIn = (files: ReadonlySet<ChosenFile>) => photo.files.some((file) => files.has(file));
+  return place === 'trash' ? isIn(wanted) : place === 'new' && !isIn(left);
 };
 
 export function press(pressed: Pressed, photo: ChosenPhoto): Pressed {
   const name = placeOf(photo) === 'trash' ? 'wanted' : 'left';
-  const keys = new Set(pressed[name]);
-  if (!keys.delete(photo.key)) keys.add(photo.key);
-  return { ...pressed, [name]: keys };
+  const isPressed = photo.files.some((file) => pressed[name].has(file));
+  const files = new Set(pressed[name]);
+  for (const file of photo.files) {
+    if (isPressed) files.delete(file);
+    else files.add(file);
+  }
+  return { ...pressed, [name]: files };
 }
 
 /** The library refuses other values, and then the photo would not be backed up. */
