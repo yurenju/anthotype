@@ -13,6 +13,7 @@ import {
   pinch,
   type Point,
   type Size,
+  sameSpot,
   type Spread,
   TAP_DISTANCE,
   type View,
@@ -40,6 +41,10 @@ export interface StageOptions {
   onFlag: (flag: Flag) => void;
 }
 
+/** Not from rounding. */
+const isAlmost = (ratio: number, { width, height }: Size) =>
+  Math.abs((ratio * height) / width - 1) < 1e-4;
+
 interface Shown {
   id: string;
   hasPrevious: boolean;
@@ -63,6 +68,8 @@ export class Stage {
   readonly #listeners = new AbortController();
   #shown: Shown | null = null;
   #view = FITTED;
+  /** How large the photo is at scale 1. */
+  #fitted: Size | null = null;
   /** How far the photos are from their places. */
   #offset = 0;
   /** What the offset changes by when React has drawn the next photo. */
@@ -109,6 +116,14 @@ export class Stage {
       this.#move(offset);
       this.#settle();
     }
+    const [before, after] = [this.#fitted, this.#measure()];
+    const hasOtherShape =
+      before !== null && after !== null && !isAlmost(before.width / before.height, after);
+    if (!isOther && hasOtherShape) {
+      this.#view = sameSpot(this.#view, before, after);
+      // What a finger has begun was about the last shape.
+      if (this.#gesture && this.#view.scale > 1) this.#gesture = { kind: 'other' };
+    }
     this.#show(this.#view);
   }
 
@@ -121,14 +136,20 @@ export class Stage {
     return { width: this.#stage.clientWidth, height: this.#stage.clientHeight };
   }
 
+  #measure(): Size | null {
+    if (!this.#box) return null;
+    // Not `offsetWidth`, which is a whole number. Enlarged, the rest would show at the edge.
+    const { width, height } = getComputedStyle(this.#box);
+    return { width: Number.parseFloat(width), height: Number.parseFloat(height) };
+  }
+
   /** The part of the photo that `view` describes, as far as that is possible. */
   #show(view: View): void {
     const box = this.#box;
     this.#stage.toggleAttribute('data-zoomed', box !== null && this.#view.scale > 1);
-    if (!box) return;
-    // Not `offsetWidth`, which is a whole number. Enlarged, the rest would show at the edge.
-    const { width, height } = getComputedStyle(box);
-    const fitted = { width: Number.parseFloat(width), height: Number.parseFloat(height) };
+    const fitted = this.#measure();
+    this.#fitted = fitted;
+    if (!box || !fitted) return;
     this.#view = keepInside(view, fitted, this.#size);
     const { x, y, scale } = this.#view;
     this.#stage.toggleAttribute('data-zoomed', scale > 1);

@@ -62,10 +62,13 @@ export function startEngine(): Promise<void> {
   return editor.start(requested === 'webgpu' || requested === 'webgl2' ? requested : null);
 }
 
-/** `change`: where the page is not like the edit page. */
-export const startPhotos = (
-  change: Partial<Pick<DeviceSurroundings, 'address' | 'isLibrary' | 'makeRoom' | 'showLook'>> = {},
-): Promise<void> =>
+/** Where the page is not like the edit page. */
+type Change = Pick<
+  DeviceSurroundings,
+  'address' | 'isLibrary' | 'makeRoom' | 'needsPlain' | 'showLook' | 'showPlain'
+>;
+
+export const startPhotos = (change: Partial<Change> = {}): Promise<void> =>
   device.start({
     ...browser,
     ...change,

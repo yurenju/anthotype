@@ -80,6 +80,9 @@ export interface DeviceSurroundings {
   drawLook: (canvas: HTMLCanvasElement) => Promise<Look>;
   /** The library shows it from now on, without waiting for the cloud. Null: what the cloud says. */
   showLook: (id: string, look: EditedPicture | null) => void;
+  /** Whether the library has no picture yet of how this original looks without edits. */
+  needsPlain: (id: string) => boolean;
+  showPlain: (id: string, preview: Blob) => void;
   /** Asks the browser not to clean up what is stored here. */
   persist: () => Promise<void>;
   /** Whether the browser has to ask before it closes the page. */
@@ -400,6 +403,28 @@ export class DevicePhotos {
     await this.#queue;
     const photo = this.state.photos?.find((photo) => photo.id === id);
     return photo !== undefined && (await this.#tryOpenOriginal(photo)).ok;
+  };
+  /** The original of `isHere`. */
+  readOriginal = async (id: string): Promise<Result<File>> => {
+    await this.#queue;
+    return this.#tryFindOriginal(id);
+  };
+  /**
+   * An original of the library that was downloaded to look at it. It stays here,
+   * so that nobody has to download it again to edit it. Fails when it has
+   * another content. Without room for it, nothing happens. `kind` is null when
+   * nobody could open it.
+   */
+  keep = async (id: string, file: File, kind: Promise<PhotoKind | null>): Promise<Result<null>> => {
+    const copy = this.state.storageProblem ? null : this.#copy(file);
+    const [hash, known] = await Promise.all([this.#tryHash(file, copy), kind]);
+    const isRight = hash.ok && hash.value === id;
+    const isCopied = copy !== null && (await copy.hash).ok;
+    if (!isRight || !known || !isCopied || !(await this.#tryKeep(id, file, known, copy))) {
+      await copy?.discard();
+    }
+    if (!hash.ok) return hash;
+    return isRight ? ok(null) : failed(problem('ORIGINAL_CORRUPT', 'it has another hash'));
   };
   close = (): Promise<void> =>
     this.#run(async () => {
@@ -1110,6 +1135,38 @@ export class DevicePhotos {
     return { file: id, hash, finish, discard };
   }
 
+  /** False when it is here by now, or another tab edits it. */
+  async #tryKeep(id: string, file: File, kind: PhotoKind, copy: Copy): Promise<boolean> {
+    const { records, tryHold } = this.#around;
+    const before = this.state.photos?.find((photo) => photo.id === id);
+    if (before && (await this.#tryOpenOriginal(before)).ok) return false;
+    const hold = await tryHold(id, () => {});
+    if (!hold) return false;
+    const { history } = asNew(file, kind);
+    const blank = this.#blank(id, file, copy.file, kind);
+    // Nobody has edited it, so there is nothing to send.
+    const photo = withSteps(blank, history, null, blank.addedAt);
+    photo.sync = { ...NOTHING_KNOWN, editedAt: photo.editedAt };
+    const kept = await this.#tryWithRoom(STEPS_BYTES, () =>
+      records.tryChange<DevicePhoto | null>(id, 'photo', ({ photo: same }) => {
+        // Its steps may be here without the original.
+        if (same) {
+          const next = { ...same, file: copy.file };
+          return same.file === (before?.file ?? '')
+            ? { result: next, change: { photo: next } }
+            : { result: null };
+        }
+        return { result: photo, change: { photo, history } };
+      }),
+    );
+    await hold.release();
+    if (!kept.ok) console.warn(kept.error);
+    if (!kept.ok || !kept.value) return false;
+    copy.finish();
+    this.#listOne(kept.value);
+    return true;
+  }
+
   /** Once more, when there is room for so many bytes now. */
   async #tryWithRoom<T>(bytes: number, write: () => Promise<Result<T>>): Promise<Result<T>> {
     const written = await write();
@@ -1144,18 +1201,13 @@ export class DevicePhotos {
 
   /** From now on, every step is stored. Without a copy, the original is not. */
   async #record(current: Current, id: string, copy: Copy | null): Promise<void> {
-    const { records, tryHold, persist, clock } = this.#around;
+    const { records, tryHold, persist } = this.#around;
     if (this.state.photos?.length === 0) void persist();
     const hold = await tryHold(id, () => this.#lose(id));
-    const [now, history] = [clock.now(), current.latest];
-    const { name, size } = current.chosen ?? { name: '', size: 0 };
-    const { arrived } = current;
-    const blank: DevicePhoto = {
-      ...{ id, name, size, file: copy?.file ?? '', owner: crypto.randomUUID() },
-      ...{ addedAt: now, openedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
-      ...(current.kind === 'image' && { kind: current.kind }),
-    };
-    const photo = withSteps(blank, history, arrived, now);
+    const { latest: history, arrived } = current;
+    const chosen = current.chosen ?? { name: '', size: 0 };
+    const blank = this.#blank(id, chosen, copy?.file ?? '', current.kind);
+    const photo = withSteps(blank, history, arrived, blank.addedAt);
     // There is nothing to send.
     if (!arrived && history.steps.length === 1) {
       photo.sync = { ...NOTHING_KNOWN, library: current.library, editedAt: photo.editedAt };
@@ -1196,6 +1248,21 @@ export class DevicePhotos {
     this.#present(id);
     if (hold) void this.open(id);
     else this.#giveUp(id);
+  }
+
+  /** The record of a photo that is new here. */
+  #blank(
+    id: string,
+    { name, size }: Pick<File, 'name' | 'size'>,
+    file: string,
+    kind: PhotoKind,
+  ): DevicePhoto {
+    const now = this.#around.clock.now();
+    return {
+      ...{ id, name, size, file, owner: crypto.randomUUID() },
+      ...{ addedAt: now, openedAt: now, editedAt: 0, picturedAt: 0, ratio: null },
+      ...(kind === 'image' && { kind }),
+    };
   }
 
   /** Whether the photo has reached the screen. A photo that cannot be shown is not stored. */
@@ -1465,7 +1532,22 @@ export class DevicePhotos {
   /** Resolves when nothing more is needed from the engine. */
   async #picture(current: Current): Promise<void> {
     await this.#draw(current);
+    this.#drawPlain(current);
     await this.#drawForLibrary(current);
+  }
+
+  /** Someone who only looks at this file sees it like that, and does not have to wait. */
+  #drawPlain(current: Current): void {
+    const { photo, latest } = current;
+    if (this.#current !== current || !photo || latest.steps.length > 1) return;
+    const { needsPlain, showPlain, drawLook } = this.#around;
+    if (this.#editor.state.history !== latest || !needsPlain(photo.id)) return;
+    const drawing = this.#editor.withPicture(drawLook);
+    if (!drawing) return;
+    const { id } = photo;
+    this.#looks = Promise.all([drawing, this.#looks])
+      .then(([{ preview }]) => showPlain(id, preview.blob))
+      .catch(console.warn);
   }
 
   /** Makes what the library shows, if it is not there yet. */

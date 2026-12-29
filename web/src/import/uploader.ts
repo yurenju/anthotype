@@ -661,7 +661,8 @@ export class Uploader {
     }
     const { bytes, hash } = read.value;
     const query = new URLSearchParams({ hash });
-    if (kind === 'thumbnail') {
+    if (kind === 'preview') query.set('file', file.hash);
+    else {
       query.set('ratio', String(file.ratio));
       query.set('color', String(file.color));
     }

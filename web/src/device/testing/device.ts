@@ -96,6 +96,10 @@ export class Tab {
   bugs: unknown[] = [];
   /** What this tab has shown in the library, by the hash of the original. */
   looks: [id: string, look: ShownLook][] = [];
+  /** Whether the library wants to know how a photo looks without edits. */
+  needsPlain = false;
+  /** What it has heard, by the hash. */
+  plain: [id: string, preview: Blob][] = [];
   /** Then the library shows what the cloud says again. */
   dropped: string[] = [];
   /** Like library/kept.ts, for a page of the library. */
@@ -245,6 +249,8 @@ export class Device {
         if (look) tab.looks.push([id, look]);
         else tab.dropped.push(id);
       },
+      needsPlain: (id) => tab.needsPlain && !tab.plain.some(([shown]) => shown === id),
+      showPlain: (id, preview) => void tab.plain.push([id, preview]),
       persist: async () => void (this.isPersistent = true),
       holdPage: (isHeld) => (tab.isHeld = isHeld),
       onHide: (work) => (tab.hide = work),

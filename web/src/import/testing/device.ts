@@ -25,7 +25,7 @@ export const drawn = (change: Partial<Images> = {}): Result<Images> =>
   ok({
     thumbnail: new Blob(['thumbnail'], { type: 'image/webp' }),
     preview: new Blob(['preview'], { type: 'image/webp' }),
-    ...{ color: 0x336699, width: 300, height: 200 },
+    ...{ color: 0x336699, width: 300, height: 200, photoKind: 'image' },
     ...change,
   });
 

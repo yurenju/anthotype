@@ -416,6 +416,12 @@ export interface PhotoFile {
    * version has kept on a device, where `Photo.edits` is all that is known.
    */
   edits?: FileEdits | null;
+  /**
+   * How it looks without any edits, for `previewPath`. Null when nobody has made
+   * that yet, or when it is `Photo.originalPreview` and an older version has not
+   * said so. Missing like `edits`.
+   */
+  preview?: string | null;
 }
 
 /** `GET /api/photos/:id`. With edits, the ratio and the images are the edited ones. */
@@ -433,6 +439,8 @@ export interface Photo {
   originalThumbnail?: string | null;
   /** For `previewPath`. */
   preview: string | null;
+  /** Without any edits, from the import. Missing like `PhotoFile.edits`. */
+  originalPreview?: string | null;
   flag: Flag;
   stars: Stars;
   files: PhotoFile[];
@@ -447,14 +455,20 @@ export const thumbnailPath = (photoId: string, thumbnail: string): string =>
   `/api/photos/${photoId}/thumbnail/${thumbnail}`;
 export const previewPath = (photoId: string, preview: string): string =>
   `/api/photos/${photoId}/preview/${preview}`;
+/** For the image with this SHA-256, how a file looks without any edits. */
+export const filePreviewPath = (file: string, image: string): string =>
+  `/api/files/${file}/preview?hash=${image}`;
 /** The original, as a download. Understands `Range`. */
 export const originalPath = (hash: string): string => `/api/files/${hash}`;
 
 /**
  * `PUT /api/photos/:id/thumbnail?hash=…&ratio=…&color=…`: WebP, long edge 400.
  * `ratio` is width / height, `color` a number, 0xRRGGBB.
- * `PUT /api/photos/:id/preview?hash=…`: WebP or JPEG, long edge 2560.
- * `hash` is the SHA-256 of the image itself, in hex. How the photo looks after
+ * `PUT /api/photos/:id/preview?hash=…&file=…`: WebP or JPEG, long edge 2560.
+ * `hash` is the SHA-256 of the image itself, in hex, and `file` the hash of the
+ * original that it shows. An older page does not send that.
+ * `PUT /api/files/:hash/preview?hash=…`: the same for a file whose photo shows
+ * another one. The first one stays, so use the name in the answer. How the photo looks after
  * its edits is sent in another way, see edits.ts.
  */
 export interface StoredImage {

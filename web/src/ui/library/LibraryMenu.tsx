@@ -12,6 +12,7 @@ import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { type Staying, tryLeave } from '../../library/log-out.ts';
 import { looks } from '../../library/looks.ts';
+import { plain } from '../../library/viewing.ts';
 import { outbox } from '../../outbox/this-page.ts';
 import { CopyDiagnostics } from '../CopyDiagnostics.tsx';
 import { ICON } from '../icon.ts';
@@ -130,6 +131,7 @@ function LogOut() {
     const clear = async () => {
       // First, because it may still have something to show.
       await looks.clear();
+      plain.clear();
       await library.clear();
       await known.clear();
       // The records that nobody has sent go as well.

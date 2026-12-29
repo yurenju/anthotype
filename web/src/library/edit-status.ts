@@ -44,15 +44,15 @@ const OPENS = /\.(png|webp|avif|heic|heif|hif)$/i;
 export const canOpen = ({ kind, name }: ShownFile) => kind !== 'other' || OPENS.test(name);
 
 /**
- * The file of a photo that is edited: the one that was edited before (`edited`),
- * or else the RAW. Without a RAW, the TIFF comes first, because it usually has
+ * The file of a photo that is edited: the one that someone wants, or else the
+ * RAW. Without a RAW, the TIFF comes first, because it usually has
  * more in it than the others.
  */
-export function findEditable(files: readonly ShownFile[], edited?: string): ShownFile | null {
+export function findEditable(files: readonly ShownFile[], wanted?: string): ShownFile | null {
   const all = files.filter(canOpen);
-  const first = (wanted: FileKind) => all.find(({ kind }) => kind === wanted);
-  const before = all.find(({ hash }) => hash === edited);
-  return before ?? first('raw') ?? first('tiff') ?? all[0] ?? null;
+  const first = (sought: FileKind) => all.find(({ kind }) => kind === sought);
+  const found = all.find(({ hash }) => hash === wanted);
+  return found ?? first('raw') ?? first('tiff') ?? all[0] ?? null;
 }
 
 /** Then no other file is edited instead, unless someone has done that before. */

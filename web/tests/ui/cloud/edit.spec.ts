@@ -128,8 +128,8 @@ test(
     await waitUntilEditing(page);
     await expect(button(page, '完成')).toBeFocused();
     await expect(one(page).locator('#view canvas')).toBeVisible();
-    // The RAW, and not the JPG.
-    expect((await getState(page)).photo?.model).toBe('Synthetic');
+    // The one that was on the screen, and not the RAW.
+    expect((await getState(page)).photo?.kind).toBe('image');
 
     await (await slider(page, '曝光')).focus();
     await page.keyboard.press('Shift+ArrowRight');
@@ -173,7 +173,8 @@ test(
     }
     // It only has a JPG.
     if (hasTouch) await edit.click();
-    await page.waitForFunction(() => window.__anthotype.getState().photo?.kind === 'image');
+    // The last one had three steps.
+    await page.waitForFunction(() => window.__anthotype.getState().history.steps.length === 1);
     await waitUntilEditing(page);
     await addStep(page);
     await expect(await syncLine(page)).toHaveText('已同步');
@@ -315,7 +316,7 @@ async function switchTo(page: Page, name: 'JPG' | 'RAW') {
   await waitUntilEditing(page);
 }
 
-test('the JPG and the RAW of a photo are edited side by side', async ({ page }) => {
+test('the JPG and the RAW of a photo are seen and edited side by side', async ({ page }) => {
   await logIn(page);
   await openEmpty(page);
   const exif = { capturedAt: '2026:12:24 18:10:00' };
@@ -325,10 +326,23 @@ test('the JPG and the RAW of a photo are edited side by side', async ({ page }) 
   });
   await waitUntilSafe(page);
   const original = await thumbnail(page).getAttribute('src');
+  let downloads = 0;
+  page.on('request', (request) => {
+    if (/\/api\/files\/[0-9a-f]{64}$/.test(request.url())) downloads++;
+  });
   await thumbnail(page).click();
+  // Looking at the RAW makes its picture, which the cloud gets.
+  await expect(file(page, 'JPG')).toHaveAttribute('aria-pressed', 'true');
+  const stored = page.waitForResponse(/\/api\/files\/[0-9a-f]{64}\/preview/);
+  await file(page, 'RAW').click();
+  await expect(file(page, 'RAW')).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 });
+  expect((await stored).ok()).toBe(true);
+  // It is the one that is edited, and its original is here already.
   await button(page, '修圖').click();
   await waitUntilEditing(page);
   await expect(file(page, 'RAW')).toHaveAttribute('aria-pressed', 'true');
+  expect((await getState(page)).photo?.kind).toBe('raw');
+  expect(downloads).toBe(1);
   await addStep(page);
   await switchTo(page, 'JPG');
   expect((await getState(page)).photo?.kind).toBe('image');

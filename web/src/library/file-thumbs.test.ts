@@ -2,7 +2,7 @@ import '../testing/browser.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileEdits } from '../../../shared/edits.ts';
-import { type FileKind, type Photo, thumbnailPath } from '../../../shared/library.ts';
+import { type FileKind, type Photo, previewPath, thumbnailPath } from '../../../shared/library.ts';
 import { lookOf } from '../device/testing/device.ts';
 import { inOrder, labelFiles, thumbOfFile } from './file-thumbs.ts';
 import type { ShownFile } from './files.ts';
@@ -68,4 +68,19 @@ test('without all answers of the cloud, it shows what is known', () => {
   assert.equal(thumb(old, 'jpg').image, thumbnailPath(ID, 'aaaaaaaa'));
   // This one shows another file, and nobody knows which.
   assert.equal(thumb({ ...old, edits: photo.edits }, 'jpg').image, null);
+});
+
+test('as soon as someone has made it, a file without edits shows its own picture', () => {
+  const originalPreview = 'bbbbbbbb';
+  const files = [
+    { hash: 'jpg', edits: null, preview: originalPreview },
+    { hash: 'raw', edits: null, preview: 'cccccccc' },
+  ];
+  const seen = { ...photo, originalPreview, files } as Photo;
+  assert.equal(thumb(seen, 'raw').image, previewPath(ID, 'cccccccc'));
+  // The small one of the import shows the same.
+  assert.equal(thumb(seen, 'jpg').image, thumbnailPath(ID, 'aaaaaaaa'));
+  const made = new Blob();
+  assert.equal(thumbOfFile(ID, photo, 'jpg', undefined, null, made).image, made);
+  assert.equal(thumbOfFile(ID, photo, 'raw', undefined, null, made).isEdited, true);
 });

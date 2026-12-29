@@ -1,16 +1,17 @@
 import type { ReactNode } from 'react';
-import { soak, useDevice, useEditor } from '../../app.ts';
+import { device, editor, soak, useDevice, useEditor } from '../../app.ts';
 import { isCropping } from '../../crop-editing.ts';
 import { closeNext } from '../../library/address.ts';
 import { useEditing } from '../../library/edit-status.ts';
-import { session } from '../../library/edit.ts';
+import { developer, session } from '../../library/edit.ts';
+import { sameParams } from '../../params.ts';
 import { useStore } from '../../store.ts';
 import { EditScreen } from '../EditScreen.tsx';
 import { FileThumbs } from './FileThumbs.tsx';
 import { SwitchButton } from './PhotoStage.tsx';
 import styles from './one-photo.module.css';
 
-export { session };
+export { developer, device, session };
 
 interface Props {
   id: string;
@@ -48,7 +49,7 @@ export function EditPhoto(props: Props) {
     >
       {isCovered && <div className={styles.cover}>{picture}</div>}
       {state}
-      {!cropping && isOpen && <FileThumbs id={id} onSwitch={session.switchTo} />}
+      {!cropping && isOpen && <EditedFileThumbs id={id} />}
       {/* Swiping would get in the way of the controls, so a phone has none. */}
       {isDesktop && !cropping && (
         <>
@@ -58,4 +59,16 @@ export function EditPhoto(props: Props) {
       )}
     </EditScreen>
   );
+}
+
+/** The one that is edited shows at once whether it has edits. */
+function EditedFileThumbs({ id }: { id: string }) {
+  const current = useEditing(({ file }) => file);
+  const next = useEditing(({ switching }) => switching?.hash ?? null);
+  const isEdited = useEditor(({ params, history }) => {
+    const [first] = history.steps;
+    return first !== undefined && !sameParams(params, first.params);
+  });
+  const isHidden = useEditor(() => editor.isChanging);
+  return <FileThumbs {...{ id, current, next, isEdited, isHidden }} onSwitch={session.switchTo} />;
 }

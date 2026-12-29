@@ -4,7 +4,7 @@
 import { AppError, type ErrorInfo, toAppError } from '../../../shared/errors.ts';
 import type { FileKind } from '../../../shared/library.ts';
 import { tryDecodePhoto, tryDecodeTiff } from '../decoder.ts';
-import { initialParams } from '../params.ts';
+import { initialParams, type PhotoKind } from '../params.ts';
 import { whenLoaded } from '../program.ts';
 import { averageOf, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
@@ -24,6 +24,8 @@ export interface Images {
   /** Of the whole photo, the way it is shown. */
   width: number;
   height: number;
+  /** What the decoder has made of it. */
+  photoKind: PhotoKind;
 }
 /** `ready` comes first, when everything is loaded that this file needs. */
 export type ImagesReply = { ready: true } | Images | { error: ErrorInfo };
@@ -60,10 +62,12 @@ async function develop(file: Blob): Promise<Picture> {
   const rgba = new Uint8ClampedArray(pixels.rgba8.buffer as ArrayBuffer);
   pixels.free();
   const image = await createImageBitmap(new ImageData(rgba, width, height));
-  const { crop, orientation } = info;
-  return orientation > 4
-    ? { image, width: crop.height, height: crop.width }
-    : { image, width: crop.width, height: crop.height };
+  const { crop, orientation, kind } = info;
+  const size =
+    orientation > 4
+      ? { width: crop.height, height: crop.width }
+      : { width: crop.width, height: crop.height };
+  return { image, ...size, photoKind: kind };
 }
 
 /** Turned like EXIF says, and with its colors converted to sRGB when it is drawn. */
@@ -83,7 +87,12 @@ const decodeTiff = async (file: Blob): Promise<SmallTiff> => {
 };
 
 async function make(request: ImagesRequest): Promise<Images> {
-  const { image, width, height } = await openPicture(request, { develop, decodeTiff, read, ready });
+  const {
+    image,
+    width,
+    height,
+    photoKind = 'image',
+  } = await openPicture(request, { develop, decodeTiff, read, ready });
   try {
     const preview = shrink(image, PREVIEW);
     const thumbnail = shrink(preview.canvas, THUMBNAIL);
@@ -93,6 +102,7 @@ async function make(request: ImagesRequest): Promise<Images> {
       color: averageOf(thumbnail),
       width,
       height,
+      photoKind,
     };
   } finally {
     image.close();

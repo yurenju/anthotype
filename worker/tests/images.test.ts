@@ -1,5 +1,12 @@
-import { beforeEach, expect, test } from 'vitest';
-import { previewPath, type StoredImage, thumbnailPath } from '../../shared/library.ts';
+import { env } from 'cloudflare:workers';
+import { beforeEach, describe, expect, test } from 'vitest';
+import {
+  filePreviewPath,
+  type Photo,
+  previewPath,
+  type StoredImage,
+  thumbnailPath,
+} from '../../shared/library.ts';
 import { createClient, createLoggedIn } from './client.ts';
 import {
   codeOf,
@@ -95,4 +102,94 @@ test('wrong images are refused', async () => {
   expect(await put(`/api/photos/${crypto.randomUUID()}/thumbnail?${query}`)).toBe('NOT_FOUND');
   expect((await device.photo(id)).thumbnail).toBe(null);
   expect((await device.request(thumbnailPath(id, '00000000'))).status).toBe(404);
+});
+
+describe('a photo with a JPG and a RAW', () => {
+  let raw: string;
+  let jpg: string;
+  beforeEach(async () => {
+    const [first, second] = [
+      await createFile({ name: 'PXL_1.jpg' }),
+      await createFile({ name: 'PXL_1.dng', kind: 'raw' }),
+    ];
+    const [added] = await device.add([first.file, second.file]);
+    id = added?.photoId ?? '';
+    [jpg, raw] = [first.file.hash, second.file.hash];
+  });
+  const sendPreview = async (hash: string, image: Uint8Array) =>
+    device.send('PUT', filePreviewPath(hash, await sha256(image)), image, 'image/webp');
+  const sendImported = async (image: Uint8Array, file?: string) =>
+    device.send(
+      'PUT',
+      `/api/photos/${id}/preview?hash=${await sha256(image)}${file ? `&file=${file}` : ''}`,
+      image,
+      'image/webp',
+    );
+  const previewsOf = ({ files }: Photo) =>
+    Object.fromEntries(files.map(({ hash, preview }) => [hash === jpg ? 'jpg' : 'raw', preview]));
+
+  test('knows which file the preview of the import shows', async () => {
+    const { image: ofRaw } = await read<StoredImage>(
+      await sendImported(createContent(900, 1), raw),
+    );
+    expect(previewsOf(await device.photo(id))).toEqual({ jpg: null, raw: ofRaw });
+    // The one of the camera takes its place, and the RAW keeps its own.
+    const { image: ofJpg } = await read<StoredImage>(
+      await sendImported(createContent(900, 2), jpg),
+    );
+    const photo = await device.photo(id);
+    expect(photo).toMatchObject({ preview: ofJpg, originalPreview: ofJpg });
+    expect(previewsOf(photo)).toEqual({ jpg: ofJpg, raw: ofRaw });
+    const { change } = await device.first();
+    await read(await sendImported(createContent(900, 2), jpg));
+    expect((await device.first()).change).toBe(change);
+    // An older page does not say it, and nobody guesses.
+    await read(await sendImported(createContent(900, 3)));
+    expect(previewsOf(await device.photo(id))).toEqual({ jpg: ofJpg, raw: ofRaw });
+    // A file of another photo stays as it is.
+    const other = await createFile({ name: 'other.jpg', capturedAt: EVENING + 60_000 });
+    const [added] = await device.add([other.file]);
+    await read(await sendImported(createContent(900, 4), other.file.hash));
+    expect((await device.photo(added?.photoId ?? '')).files[0]?.preview).toBe(null);
+  });
+
+  test('gets one for the other file, and the library stays as it was', async () => {
+    const { image: ofJpg } = await read<StoredImage>(
+      await sendImported(createContent(900, 1), jpg),
+    );
+    const { photos, change } = await device.first();
+    const image = createContent(900, 2);
+    const { image: name } = await read<StoredImage>(await sendPreview(raw, image));
+    // Whoever has the photo open hears of it.
+    const row = photos.find(([other]) => other === id);
+    expect(await device.changes(change)).toMatchObject({ photos: [row], change: change + 1 });
+    const photo = await device.photo(id);
+    expect(photo.preview).toBe(ofJpg);
+    expect(previewsOf(photo)).toEqual({ jpg: ofJpg, raw: name });
+    const response = await device.request(previewPath(id, name));
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(image);
+
+    // Two devices may make one at the same time. The first one stays, and nothing else.
+    const late = await read<StoredImage>(await sendPreview(raw, createContent(900, 3)));
+    expect(late.image).toBe(name);
+    const { objects } = await env.FILES.list({ prefix: 'previews/' });
+    expect(objects.map(({ key }) => key).toSorted()).toEqual(
+      [ofJpg, name].map((name) => `previews/${id}/${name}`).toSorted(),
+    );
+    // Also when it looks like one that is in use.
+    await read(await sendPreview(raw, createContent(900, 1)));
+    expect((await device.request(previewPath(id, ofJpg))).status).toBe(200);
+    expect((await device.first()).change).toBe(change + 1);
+  });
+
+  test('takes no wrong ones', async () => {
+    const image = createContent(900);
+    expect(await codeOf(await sendPreview('0'.repeat(64), image))).toBe('FILE_UNKNOWN');
+    const path = filePreviewPath(raw, await sha256(image));
+    const send = async (content: Uint8Array, type: string) =>
+      codeOf(await device.send('PUT', path, content, type));
+    expect(await send(createContent(900, 2), 'image/webp')).toBe('UPLOAD_CORRUPT');
+    expect(await send(image, 'text/html')).toBe('REQUEST_INVALID');
+    expect(previewsOf(await device.photo(id))).toEqual({ jpg: null, raw: null });
+  });
 });

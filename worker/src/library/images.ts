@@ -104,15 +104,20 @@ export async function tryStoreImage(
   const stored = await tryPutImage(FILES, kind, photoId, received.value);
   if (!stored.ok) return stored;
   const image = stored.value;
+  const file = c.req.query('file') ?? null;
   if (!shape) {
     // The list does not mention it, but another device may have the photo open.
-    const differs = 'id = ?1 AND deleted = 0 AND preview IS NOT ?2';
+    const isNew = 'hash = ?3 AND photo_id = ?1 AND own_preview IS NOT ?2';
+    const differs = `id = ?1 AND deleted = 0
+      AND (preview IS NOT ?2 OR EXISTS (SELECT 1 FROM files WHERE ${isNew}))`;
+    const values = [photoId, image, file];
     await DB.batch([
-      DB.prepare(nextChange(`EXISTS (SELECT 1 FROM photos WHERE ${differs})`)).bind(photoId, image),
+      DB.prepare(nextChange(`EXISTS (SELECT 1 FROM photos WHERE ${differs})`)).bind(...values),
       DB.prepare(`UPDATE photos SET preview = ?2, change = ${LAST_CHANGE} WHERE ${differs}`).bind(
-        photoId,
-        image,
+        ...values,
       ),
+      // Another file keeps the one that it had, for whoever wants to see that file.
+      DB.prepare(`UPDATE files SET own_preview = ?2 WHERE ${isNew}`).bind(...values),
     ]);
   } else {
     const differs = `id = ?1 AND deleted = 0

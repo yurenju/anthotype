@@ -127,6 +127,21 @@
   pointer-events: none;
 }
 
+/* What stands at the bottom of the photo has to be above the images of its files. */
+.one:has([data-files]) {
+  --above-files: 80px;
+}
+
+.thumbs {
+  grid-area: view;
+  position: relative;
+  pointer-events: none;
+}
+
+.thumbs > * {
+  pointer-events: auto;
+}
+
 /* Why the photo is not sharp. */
 .state {
   position: absolute;

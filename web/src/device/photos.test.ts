@@ -836,3 +836,76 @@ test('without room, a photo of the library whose record was cleared asks nothing
   assert.equal(unsaved(tab), null);
   assert.equal(device.stored.size, 1);
 });
+
+/** Someone looks at an original that was downloaded for that. */
+async function keep(tab: Tab, content: string, id = idOf(content), kind: 'raw' | null = 'raw') {
+  const file = new File([content], `${content}.dng`);
+  const keeping = tab.photos.keep(id, file, Promise.resolve(kind));
+  await settle();
+  const kept = await keeping;
+  return kept.ok ? null : kept.error.code;
+}
+
+test('an original that was only looked at stays, and has nothing to send', async () => {
+  const tab = await device.open('', true);
+  assert.equal(await keep(tab, 'a'), null);
+  assert.equal(await tab.photos.isHere(idOf('a')), true);
+  const read = await tab.photos.readOriginal(idOf('a'));
+  assert.equal(read.ok && (await read.value.text()), 'a');
+  const { photo, history } = device.photo('a.dng');
+  assert.equal(photo.sync?.editedAt, photo.editedAt);
+  assert.equal((history as { steps: unknown[] }).steps.length, 1);
+  assert.equal(tab.state.open, null);
+  assert.equal(device.isCopying, false);
+  // Nobody takes it for a leftover.
+  const next = await tab.reload();
+  void next.photos.open(idOf('a'));
+  await settle();
+  assert.notEqual(next.editor.state.photo, null);
+  assert.deepEqual(next.steps, ['打開照片']);
+});
+
+test('looking at an original leaves no copy that nobody needs', async () => {
+  const tab = await device.open('', true);
+  assert.equal(await keep(tab, 'a', idOf('b')), 'ORIGINAL_CORRUPT');
+  assert.equal(await keep(tab, 'a', idOf('a'), null), null, 'nobody could open it');
+  device.capacity = 0;
+  assert.equal(await keep(tab, 'a'), null, 'there is no room');
+  device.capacity = Infinity;
+  assert.deepEqual([device.files.size, device.stored.size], [0, 0]);
+  // Another tab edits it.
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  const other = await device.open('', true);
+  assert.equal(await keep(other, 'a'), null);
+  assert.equal(device.files.size, 1);
+  assert.equal((device.photo('a.dng').history as { steps: unknown[] }).steps.length, 2);
+  assert.equal(device.isCopying, false);
+});
+
+test('an original that was looked at joins the steps that are here without it', async () => {
+  const tab = await device.open('', true);
+  await openOriginal(tab, 'a');
+  await tab.edit(0.5);
+  void tab.photos.close();
+  await settle();
+  device.files.clear();
+  assert.equal(await keep(tab, 'a'), null);
+  void tab.photos.open(idOf('a'));
+  await settle();
+  assert.equal(tab.params.exposure, 0.5);
+});
+
+test('a photo that was opened without edits shows the library how it looks', async () => {
+  const tab = await device.open('', true);
+  tab.needsPlain = true;
+  await openOriginal(tab, 'a');
+  void tab.photos.close();
+  await settle();
+  await tab.photos.whenDrawn();
+  assert.deepEqual(
+    tab.plain.map(([id]) => id),
+    [idOf('a')],
+  );
+  assert.deepEqual(tab.looks, []);
+});

@@ -13,7 +13,7 @@ import type {
   PhotoUpdate,
   UpdatedPhotos,
 } from '../../shared/library.ts';
-import { PART_SIZE } from '../../shared/library.ts';
+import { filePreviewPath, PART_SIZE } from '../../shared/library.ts';
 import { LEASE, tryRemoveStray } from '../src/library/erase.ts';
 import { type Around, createAround } from './around.ts';
 import { createLoggedIn } from './client.ts';
@@ -73,7 +73,12 @@ const sendImage = async (id: string, kind: 'thumbnail' | 'preview', seed: number
     'image/webp',
   );
 };
-/** A JPEG with its RAW, images old and new, and steps with pictures of their own. */
+/** How one file looks without any edits. */
+const sendFilePreview = async (hash: string, seed: number) => {
+  const image = createContent(300, seed);
+  return device.send('PUT', filePreviewPath(hash, await sha256(image)), image, 'image/webp');
+};
+/** A JPEG with its RAW, images old and new, one of the RAW alone, and steps with pictures of their own. */
 async function createPhoto(name = 'IMG_1', capturedAt = EVENING) {
   const jpg = await createFile({ name: `${name}.JPG`, capturedAt });
   const raw = await createFile({ name: `${name}.DNG`, kind: 'raw', capturedAt });
@@ -84,6 +89,7 @@ async function createPhoto(name = 'IMG_1', capturedAt = EVENING) {
     await read(await sendImage(id, 'thumbnail', seed));
     await read(await sendImage(id, 'preview', seed));
   }
+  await read(await sendFilePreview(raw.file.hash, 9));
   // Both files are edited, each with pictures old and new.
   for (const [i, { file }] of [jpg, raw].entries()) {
     const edits = `/api/files/${file.hash}/edits`;
@@ -672,6 +678,24 @@ describe('a device that still uploads it', () => {
     };
     await isErased(await sendImage(file.photoId, 'thumbnail', 1));
     expect(await objects()).toEqual([]);
+  });
+
+  test('neither does the preview of one file', async () => {
+    const { file } = await createFile();
+    // The last time, someone has imported the file again before the answer.
+    for (const isBack of [false, true]) {
+      await device.add([again(file)]);
+      const [{ photoId } = file] = await device.add([file]);
+      await update({ id: photoId, trashed: true });
+      around.put = async (put) => {
+        around = {};
+        await erase(photoId);
+        if (isBack) await device.add([again(file)]);
+        return put();
+      };
+      expect(await codeOf(await sendFilePreview(file.hash, 1))).toBe('FILE_UNKNOWN');
+      expect(await objects()).toEqual([]);
+    }
   });
 
   test('an original that nobody could clean up is found a day later', async () => {

@@ -71,6 +71,21 @@ interface Chosen {
   isOwn: boolean;
 }
 
+/** The file whose edits the library shows. Null when none has any. */
+export function lastEdited(
+  files: readonly string[],
+  photo: Photo | null,
+  own: ReadonlyMap<string, EditedPicture>,
+): Chosen | null {
+  let last: Chosen | null = null;
+  for (const hash of files) {
+    const { look = null, editedAt = 0 } = lookOfFile(photo, hash, own.get(hash)) ?? {};
+    if (!look || (last && editedAt <= last.editedAt)) continue;
+    last = { hash, look, editedAt, isOwn: look === own.get(hash) };
+  }
+  return last;
+}
+
 export class FileLooks {
   /** Of the photo that is open, by the hash of the file. */
   readonly store = new Store<{ photo: string | null; own: ReadonlyMap<string, EditedPicture> }>({
@@ -118,7 +133,7 @@ export class FileLooks {
       // The answer may be from before the cloud got the picture, and comes late.
       if (!shown || !photo.files.some(({ edits }) => edits?.look?.thumbnail === shown)) return;
       const { hashes } = await this.#find(id);
-      const last = this.#choose(hashes, photo, await this.#readOwn(id, hashes));
+      const last = lastEdited(hashes, photo, await this.#readOwn(id, hashes));
       if (last && nameOf(last.look.thumbnail) !== shown) this.#showLook(id, last.look);
     });
 
@@ -147,7 +162,7 @@ export class FileLooks {
       // Someone may have edited it again since this one was read.
       else if (!before || timeOf(before) <= timeOf(picture)) own.set(hash, picture);
       if (this.store.get().photo === id) this.store.set({ own });
-      const last = this.#choose(files, photo, own);
+      const last = lastEdited(files, photo, own);
       // Without a picture from here, the cloud already says what is right.
       const isKnown = !picture && !last?.isOwn;
       this.#showLook(id, isKnown ? null : (last?.look ?? picture));
@@ -159,23 +174,9 @@ export class FileLooks {
     return this.#run(async () => {
       const { hashes, photo } = await this.#find(id);
       const own = await this.#readOwn(id, hashes);
-      shown = this.#choose(hashes, photo, own)?.hash ?? null;
+      shown = lastEdited(hashes, photo, own)?.hash ?? null;
     }).then(() => shown);
   };
-
-  #choose(
-    files: readonly string[],
-    photo: Photo | null,
-    own: ReadonlyMap<string, EditedPicture>,
-  ): Chosen | null {
-    let last: Chosen | null = null;
-    for (const hash of files) {
-      const { look = null, editedAt = 0 } = lookOfFile(photo, hash, own.get(hash)) ?? {};
-      if (!look || (last && editedAt <= last.editedAt)) continue;
-      last = { hash, look, editedAt, isOwn: look === own.get(hash) };
-    }
-    return last;
-  }
 
   /** What this device has made of these files, and the cloud may not have. */
   async #readOwn(id: string, hashes: readonly string[]): Promise<Map<string, EditedPicture>> {

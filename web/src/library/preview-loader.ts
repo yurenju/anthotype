@@ -15,7 +15,13 @@ import type { address } from './address.ts';
 import { mergeFiles, type ShownFile } from './files.ts';
 import type { KnownPhotos } from './known-photos.ts';
 import type { Library } from './library.ts';
-import { newIdOf, type Queued, queuedFilesOf, queuedPreviewOf } from './queued.ts';
+import {
+  newIdOf,
+  type Queued,
+  queuedFilesOf,
+  queuedPreviewOf,
+  queuedPreviewsOf,
+} from './queued.ts';
 
 export interface Opened {
   /** `done` without an image: there is none. */
@@ -27,6 +33,8 @@ export interface Opened {
   photo: Photo | null;
   /** Null until they are known. */
   files: ShownFile[] | null;
+  /** What the import still has, by the hash of the file. The library shows the first. */
+  imported: ReadonlyMap<string, Blob>;
   /** No camera has said when it was taken, so its time is the one of the file. */
   hasFileTime: boolean;
 }
@@ -199,6 +207,7 @@ export class Previews {
       if (!entry) {
         entry = {
           ...{ id, state: 'loading', image: null, error: null, photo: null, files: null },
+          imported: new Map(),
           hasFileTime: false,
           ...{
             source: null,
@@ -446,7 +455,8 @@ export class Previews {
         const hasFileTime = photo
           ? !photo.takenByCamera
           : queued.length > 0 && queued.every(({ capturedAt }) => capturedAt === null);
-        return [id, { state, image, error, photo, files, hasFileTime }];
+        const imported = queuedPreviewsOf(this.#around.queue, queued);
+        return [id, { state, image, error, photo, files, imported, hasFileTime }];
       },
     );
     this.store.set({ opened: new Map(opened) });
