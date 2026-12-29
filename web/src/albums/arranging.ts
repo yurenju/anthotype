@@ -14,7 +14,8 @@ export interface ArrangingSurroundings {
   /** As it is on the screen. Undefined when nobody has it, or not anymore. */
   albumOf: (id: string) => Album | undefined;
   outbox: { set(values: ReadonlyMap<string, AlbumValues>): void };
-  did: (text: string, undo: () => void) => void;
+  /** `photos`: taking it back leads to the photo, when it is a single one. */
+  did: (text: string, undo: () => void, photos?: readonly string[]) => void;
   /** It is about to be gone. Whoever looks at it goes to the others. */
   leave: (album: string) => void;
   /** The ids of the albums that photos were put into, the last one first. */
@@ -44,11 +45,12 @@ export class Arranging {
     const id = newId();
     outbox.set(new Map([valuesFor(id, { name }), ...entries(id, photos, true)]));
     this.#use(id);
-    did(describe(photos.length > 0 ? '已放進' : '已建立', name, photos), () => {
+    const undo = () => {
       leave(id);
       // Which photos were in it stays, as with any album that is deleted.
       this.#change(id, { deleted: true });
-    });
+    };
+    did(describe(photos.length > 0 ? '已放進' : '已建立', name, photos), undo, photos);
     return id;
   }
 
@@ -75,7 +77,7 @@ export class Arranging {
     const album = this.#around.albumOf(id);
     if (!album?.photos.has(photo) || album.cover === photo) return;
     this.#change(id, { cover: photo });
-    this.#around.did('已設成封面', () => this.#change(id, { cover: album.cover }));
+    this.#around.did('已設成封面', () => this.#change(id, { cover: album.cover }), [photo]);
   }
 
   /** Returns whether there was something to do. */
@@ -94,9 +96,8 @@ export class Arranging {
     const moved = photos.filter((photo) => album && album.photos.has(photo) !== isIn);
     if (!album || moved.length === 0) return false;
     outbox.set(new Map(entries(id, moved, isIn)));
-    did(describe(isIn ? '已放進' : '已移出', album.name, moved), () =>
-      outbox.set(new Map(entries(id, moved, !isIn))),
-    );
+    const undo = () => outbox.set(new Map(entries(id, moved, !isIn)));
+    did(describe(isIn ? '已放進' : '已移出', album.name, moved), undo, photos);
     return true;
   }
 

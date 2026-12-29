@@ -1,11 +1,11 @@
 import { Check, Image, Plus, X } from 'lucide-react';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from 'react';
 import {
+  type AlbumActions,
   askForAlbum,
-  coverWithSelected,
-  putSelected,
   recentAlbums,
-  takeOutSelected,
+  withOpenPhoto,
+  withSelection,
 } from '../../albums/here.ts';
 import { chooseAlbums, named } from '../../albums/summary.ts';
 import { useAlbums } from '../../albums/this-page.ts';
@@ -20,32 +20,20 @@ import { Cover } from './Cover.tsx';
 import { FindAlbum } from './FindAlbum.tsx';
 import barStyles from '../TopBar.module.css';
 import styles from './albums.module.css';
+import photoStyles from './one-photo.module.css';
 import selectingStyles from './selecting.module.css';
 
-/** Starts open, because it only loads when someone presses the button. */
+/**
+ * For the selected photos. Starts open, because it only loads when someone
+ * presses the button.
+ */
 export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(true);
-  const album = useOpenAlbum();
-  const list = useLibrary((state) => state.list);
-  const isListComplete = useLibrary((state) => state.isComplete);
-  const albums = useAlbums((state) => state.albums);
-  const areAlbumsKnown = useAlbums((state) => state.isComplete);
   const mask = useSelection((state) => state.mask);
-  const [recent] = useState(recentAlbums.get);
+  // The selection knows its photos by itself.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const ids = useMemo(() => selection.ids, [mask]);
   const button = useRef<HTMLButtonElement>(null);
-  const [text, setText] = useState('');
-  const choices = useMemo(
-    () =>
-      list
-        ? chooseAlbums(albums, list, isListComplete && areAlbumsKnown, selection.ids, recent)
-        : [],
-    // The selection knows its photos by itself.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-    [albums, list, isListComplete, areAlbumsKnown, mask, recent],
-  );
-  const found = named(choices, text);
-  const [first, ...others] = selection.ids;
-  const isCover = album !== null && albums.get(album)?.cover === first;
   return (
     <Popup
       {...{ trigger, button }}
@@ -56,8 +44,58 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
       open={open}
       onOpenChange={setOpen}
     >
+      <Albums
+        {...{ ids }}
+        actions={withSelection}
+        onNew={() => {
+          setOpen(false);
+          askForAlbum(ids, button.current);
+        }}
+      />
+    </Popup>
+  );
+}
+
+/** For the photo that is open. It stays while someone is asked for a name. */
+export function PhotoAlbumPanel({ id }: { id: string }) {
+  const ids = useMemo(() => [id], [id]);
+  return (
+    <section
+      className={`${photoStyles.panel} ${photoStyles.albums}`}
+      id="photo-panel"
+      aria-label="相簿"
+    >
+      <Albums {...{ ids }} actions={withOpenPhoto} onNew={() => askForAlbum(ids, null)} />
+    </section>
+  );
+}
+
+interface AlbumsProps {
+  ids: readonly string[];
+  actions: AlbumActions;
+  onNew: () => void;
+}
+
+/** What can be done with these photos, and all albums. */
+function Albums({ ids, actions, onNew }: AlbumsProps) {
+  const album = useOpenAlbum();
+  const list = useLibrary((state) => state.list);
+  const isListComplete = useLibrary((state) => state.isComplete);
+  const albums = useAlbums((state) => state.albums);
+  const areAlbumsKnown = useAlbums((state) => state.isComplete);
+  const [recent] = useState(recentAlbums.get);
+  const [text, setText] = useState('');
+  const choices = useMemo(
+    () => (list ? chooseAlbums(albums, list, isListComplete && areAlbumsKnown, ids, recent) : []),
+    [albums, list, isListComplete, areAlbumsKnown, ids, recent],
+  );
+  const found = named(choices, text);
+  const [first, ...others] = ids;
+  const isCover = album !== null && albums.get(album)?.cover === first;
+  return (
+    <>
       {album !== null && (
-        <button type="button" className={styles.action} onClick={() => takeOutSelected(album)}>
+        <button type="button" className={styles.action} onClick={() => actions.takeOut(album)}>
           <X {...ICON} />
           從這本移出
         </button>
@@ -67,36 +105,26 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
           type="button"
           className={styles.action}
           disabled={isCover}
-          onClick={() => coverWithSelected(album)}
+          onClick={() => actions.setCover(album)}
         >
           <Image {...ICON} />
           {isCover ? '已經是這本的封面' : '設成這本的封面'}
         </button>
       )}
-      <button
-        type="button"
-        className={styles.action}
-        onClick={() => {
-          setOpen(false);
-          askForAlbum(button.current);
-        }}
-      >
+      <button type="button" className={styles.action} onClick={onNew}>
         <Plus {...ICON} />
         放進新相簿
       </button>
       {choices.length > 0 && <FindAlbum {...{ text }} onText={setText} />}
       {/* It stays as high as before, or the field would move while someone types. */}
-      <ul
-        className={styles.choices}
-        style={{ minHeight: `min(320px, 42vh, ${choices.length * 52}px)` }}
-      >
+      <ul className={styles.choices} style={{ '--rows': choices.length } as CSSProperties}>
         {found.map((choice) => (
           <li key={choice.id}>
             <button
               type="button"
               className={styles.choice}
               aria-pressed={choice.isIn}
-              onClick={() => (choice.isIn ? takeOutSelected(choice.id) : putSelected(choice.id))}
+              onClick={() => (choice.isIn ? actions.takeOut(choice.id) : actions.put(choice.id))}
             >
               <Cover photo={choice.cover} />
               <span>
@@ -121,6 +149,6 @@ export function AlbumPanel({ trigger }: { trigger: ReactNode }) {
             : '沒有名稱符合的相簿。換個字再找，或按上面的「放進新相簿」。')}
       </p>
       {!areAlbumsKnown && <p className={styles.note}>相簿還沒下載完</p>}
-    </Popup>
+    </>
   );
 }

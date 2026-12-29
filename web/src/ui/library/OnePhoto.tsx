@@ -1,7 +1,17 @@
-import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  CircleAlert,
+  Download,
+  Images,
+  Info,
+  SlidersVertical,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError, ErrorCode } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
+import { albumQuestion } from '../../albums/question.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError } from '../../errors.ts';
@@ -33,7 +43,8 @@ import { isFiltering } from '../../library/filter.ts';
 import { library, useLibrary } from '../../library/library.ts';
 import { useOwnLooks } from '../../library/looks.ts';
 import { marksForKey } from '../../library/marking.ts';
-import { deletes, isTyping, marking, marksOf } from '../../library/marks.ts';
+import { isTyping, marking, marksOf } from '../../library/marks.ts';
+import { actionForKey } from '../../library/photo-keys.ts';
 import type { Opened } from '../../library/preview-loader.ts';
 import { describePreview } from '../../library/preview-status.ts';
 import { previews, useOpened } from '../../library/previews.ts';
@@ -60,6 +71,10 @@ import styles from './one-photo.module.css';
 
 /** `Library` loads it early. */
 export const TrashActions = laterPart(async () => (await import('./Trash.tsx')).TrashActions);
+/** The same. */
+export const PhotoAlbumPanel = laterPart(
+  async () => (await import('./AlbumPanel.tsx')).PhotoAlbumPanel,
+);
 
 const describe = (takenAt: number) => `${describeDay(takenAt)} ${describeTime(takenAt)}`;
 
@@ -179,15 +194,20 @@ export function OnePhoto({ id }: { id: string }) {
     const onKeyDown = (event: KeyboardEvent) => {
       // The question for the passkey is over everything.
       if (cloud.get().expired || event.defaultPrevented || eraseQuestion.get().ids) return;
-      // The sliders need the arrows, and Escape ends a crop.
-      if (address.get().panel === 'edit') return;
+      // Escape has closed it by now, and is not for the panel as well.
+      const isInDialog = (event.target as Element).closest?.('[role="dialog"]');
+      if (albumQuestion.get().asked || isInDialog) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      if (event.key === 'Escape') closeNext();
-      else if (event.key === 'ArrowLeft') switchBy(-1);
-      else if (event.key === 'ArrowRight') switchBy(1);
-      else if (event.repeat || isTyping(event) || address.get().isInTrash) return;
-      else if (deletes(event)) moveOpenPhoto(true);
-      else markWith(event.key);
+      // Of Chinese or Japanese. Escape ends that first. Safari only says so with 229.
+      if (event.isComposing || event.keyCode === 229) return;
+      const { panel, isInTrash } = address.get();
+      const now = { repeat: event.repeat, isTyping: isTyping(event), panel, isInTrash };
+      const action = actionForKey(event.key, now);
+      if (action === 'close') closeNext();
+      else if (action === 'previous') switchBy(-1);
+      else if (action === 'next') switchBy(1);
+      else if (action === 'delete') moveOpenPhoto(true);
+      else if (action === 'mark') markWith(event.key);
     };
     addEventListener('keydown', onKeyDown);
     return () => removeEventListener('keydown', onKeyDown);
@@ -202,6 +222,11 @@ export function OnePhoto({ id }: { id: string }) {
   const isOnItsWay = useEditing(
     ({ photo, step, error }) => photo === id && (step !== 'idle' || error !== null),
   );
+  const isNaming = useStore(albumQuestion, ({ asked }) => asked !== null);
+  useEffect(() => {
+    // Or the edit page would open under what someone is doing.
+    if (isNaming || panel === 'albums') cancelEditing();
+  }, [isNaming, panel]);
   const isDesktop = useIsDesktop();
 
   const back = useRef<HTMLButtonElement>(null);
@@ -254,6 +279,16 @@ export function OnePhoto({ id }: { id: string }) {
       >
         <Info {...ICON} />
         資訊
+      </button>
+      <button
+        type="button"
+        data-panel="albums"
+        aria-expanded={panel === 'albums'}
+        aria-controls="photo-panel"
+        onClick={() => togglePanel('albums')}
+      >
+        <Images {...ICON} />
+        相簿
       </button>
       <button
         type="button"
@@ -365,6 +400,18 @@ export function OnePhoto({ id }: { id: string }) {
         </>
       )}
       {panel === 'info' && <InfoPanel takenAt={takenAt} opened={opened} />}
+      {panel === 'albums' && (
+        <Later
+          part={PhotoAlbumPanel}
+          props={{ id }}
+          fallback={
+            <section className={styles.panel} id="photo-panel" aria-label="相簿">
+              <p role="status">載入中…</p>
+            </section>
+          }
+          onClose={closeNext}
+        />
+      )}
       {panel === 'original' && (
         <OriginalPanel
           opened={opened}

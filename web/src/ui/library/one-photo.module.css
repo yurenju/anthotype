@@ -421,6 +421,23 @@
   color: var(--color-text-muted);
 }
 
+/* The list has the rest of the height, and on a low screen all of it moves. */
+.albums {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.albums > * {
+  flex: none;
+}
+
+.albums > ul {
+  flex: 0 1 calc(var(--rows) * 52px);
+  min-height: min(120px, var(--rows) * 52px);
+  max-height: none;
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

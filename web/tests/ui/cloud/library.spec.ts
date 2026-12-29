@@ -161,8 +161,35 @@ test('photos go into albums and out again, also without a network, and another d
 
   await cards(page).nth(1).click();
   await expect(photos(page)).toHaveCount(amount);
-  await photos(page).first().click();
+  // One that leaves it while someone looks at it makes room for the next one.
+  const [first, second] = await photos(page).evaluateAll((all) =>
+    all.map((photo) => photo.getAttribute('data-photo')),
+  );
+  await photo(page, first ?? '').click();
+  const beside = page.getByRole('region', { name: '相簿', exact: true });
+  await button('相簿').click();
+  await beside.getByRole('button', { name: '從這本移出' }).click();
+  await expect.poll(() => page.url()).toContain(second);
+  await expect(beside).toBeHidden();
+  await expect(button('相簿')).toBeFocused();
+  await button('復原').click();
+  await expect.poll(() => page.url()).toContain(first);
+  // Escape first closes the question, and then the list.
+  await button('相簿').click();
+  await beside.getByRole('button', { name: '放進新相簿' }).click();
+  await expect(naming.getByRole('textbox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(naming).toBeHidden();
+  await expect(beside).toBeVisible();
+  // What someone types is not for the photo.
+  await beside.getByRole('searchbox').fill('x');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Escape');
+  await expect(beside).toBeHidden();
+  expect(page.url()).toContain(first);
   await button('回到相簿').click();
+  await expect(photos(page)).toHaveCount(amount);
   await page.keyboard.press('Control+a');
   await button('相簿').click();
   await panel.getByRole('button', { name: '從這本移出' }).click();
@@ -217,11 +244,16 @@ test('photos go into albums and out again, also without a network, and another d
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const problem = button('沒有連線');
   await expect(problem).toBeVisible();
-  await photo(page, made[30]?.id).hover();
-  await photo(page, made[30]?.id).click({ position: { x: 16, y: 16 } });
+  await photo(page, made[30]?.id).click();
   await button('相簿').click();
-  await panel.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  const row = beside.getByRole('button', { name: new RegExp(`^${name}`) });
+  await row.click();
+  await expect(beside).toBeHidden();
+  await button('相簿').click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
   expect((await state(page)).unsentAlbums).toBe(1);
+  await page.goBack();
+  await button('回到圖庫').click();
   await page.context().setOffline(false);
   // The browser says that the network is back.
   await expect(problem).toBeHidden();
