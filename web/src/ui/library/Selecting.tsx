@@ -1,6 +1,7 @@
 import { Flag, FlagOff, Images, Star, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { putChosen } from '../../albums/here.ts';
+import { shorten } from '../../albums/names.ts';
 import { useAlbums } from '../../albums/this-page.ts';
 import { useAddingTo } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
@@ -34,7 +35,7 @@ function useAddingNote(): string | null {
   const isKnown = useAlbums((state) => state.isComplete);
   if (id === null) return null;
   // Another device may have deleted it.
-  return album ? `放進「${album.name}」` : isKnown ? '這本相簿已經不在了' : '放進相簿';
+  return album ? `放進「${shorten(album.name)}」` : isKnown ? '這本相簿已經不在了' : '放進相簿';
 }
 
 /** Instead of the usual bar, while someone selects photos. */
@@ -70,7 +71,10 @@ export function SelectionBar() {
 /** For screen readers. Always there, or they would not say what appears in it. */
 export function SelectionStatus() {
   const text = useSelection(({ mask, amount }) => mask && describe(amount));
-  const notes = [useAddingNote(), useMissingNote()];
+  const isStart = useSelection((state) => state.amount === 0);
+  const adding = useAddingNote();
+  // Not again after every photo.
+  const notes = [isStart ? adding : null, useMissingNote()];
   return (
     <div role="status" className={styles.unseen}>
       {text && [text, ...notes].filter(Boolean).join('，')}

@@ -1,6 +1,6 @@
 // What someone does with albums on this page.
 import { announce } from '../import/status.ts';
-import { address, closePlace, openAlbum } from '../library/address.ts';
+import { address, leaveAlbum, openAlbum } from '../library/address.ts';
 import { marking } from '../library/marks.ts';
 import { selection } from '../library/selecting.ts';
 import { Store } from '../store.ts';
@@ -35,7 +35,7 @@ const arranging = new Arranging({
   albumOf: (id) => albums.state.albums.get(id),
   ...{ outbox: albumOutbox, did: marking.did, recent: recentAlbums },
   leave: (id) => {
-    if (address.get().album === id) closePlace();
+    if (address.get().album === id) leaveAlbum();
   },
   newId: () => crypto.randomUUID(),
 });

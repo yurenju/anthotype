@@ -82,6 +82,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** The browser goes back a moment later. Until then, going back again could leave the page. */
 let isGoingBack = false;
 let isLeaving = false;
+let isLeavingAlbum = false;
 
 const readEntry = () => history.state as Partial<Entry & SelectionEntry & PlaceEntry> | null;
 interface Hash {
@@ -141,6 +142,10 @@ function update(): void {
     ...{ isInTrash: place === TRASH, isInAlbums: place === ALBUMS, album, addingTo },
   });
   write();
+  if (isLeavingAlbum) {
+    isLeavingAlbum = false;
+    if (album !== null) closePlace();
+  }
 }
 
 /** Puts the photo that is open into the address. */
@@ -272,4 +277,14 @@ export function closePhoto(): void {
   }
   // Not a moment later, because the photo may be about to leave the list.
   address.set({ photo: null, panel: null });
+}
+
+/** Because the open album is about to be gone, with whatever is open in it. */
+export function leaveAlbum(): void {
+  if (address.get().photo) closePhoto();
+  else stopSelecting();
+  if (!isGoingBack) return closePlace();
+  isLeavingAlbum = true;
+  // Not a moment later, or the page would say that the album is gone.
+  address.set({ album: null, isInAlbums: true });
 }

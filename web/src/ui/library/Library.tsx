@@ -147,6 +147,8 @@ export function Library() {
       // The question for the passkey is over everything, and steps have their own undo.
       if (cloud.get().expired || address.get().panel === 'edit' || isConfirming) return;
       if (eraseQuestion.get().ids || albumQuestion.get().asked) return;
+      // It may have been making this very album.
+      if (address.get().addingTo !== null) return;
       if (marking.undo()) event.preventDefault();
     };
     addEventListener('keydown', onKeyDown);
@@ -339,7 +341,7 @@ export function Library() {
       ) : hasPhotos ? (
         <PhotoGrid
           key={place}
-          {...{ size, isDesktop, isCovered, isInAlbum: albumId !== null }}
+          {...{ size, isDesktop, isCovered, album: albumId, isAdding: addingTo !== null }}
           onClearFilter={clearFilter}
         />
       ) : (
@@ -361,7 +363,8 @@ export function Library() {
             <Later part={EarlierPhotos} props={{}} problem={() => null} />
           )}
           <TooLateHint className={styles.update} />
-          <MarkHint className={styles.update} />
+          {/* What was done last may be this very album. */}
+          {addingTo === null && <MarkHint className={styles.update} />}
           <UpdateHint className={styles.update} />
         </div>
       )}

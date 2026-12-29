@@ -18,21 +18,28 @@ interface Props {
   isCovered: boolean;
   /** The trash and each album have a grid of their own. */
   isInTrash?: boolean;
-  isInAlbum?: boolean;
+  /** The id of the open album. */
+  album?: string | null;
+  /** Someone chooses photos for an album. That begins at the newest one. */
+  isAdding?: boolean;
   onClearFilter: () => void;
 }
 
 /** Where someone was in the library, for when they come back from the trash. */
 let place: Anchor | null = null;
+/** The same in an album, for when they come back from choosing more photos for it. */
+let albumPlace: { album: string; anchor: Anchor | null } | null = null;
 export const forgetPlace = (): void => {
   place = null;
+  albumPlace = null;
 };
 
 /** The shown photos by day. `Grid` draws them, this only tells it when something is new. */
 export function PhotoGrid(props: Props) {
   const { size, isDesktop, isCovered, onClearFilter } = props;
-  const { isInTrash = false, isInAlbum = false } = props;
-  const isAll = !isInTrash && !isInAlbum;
+  const { isInTrash = false, isAdding = false, album = null } = props;
+  const isInAlbum = album !== null;
+  const isAll = !isInTrash && !isInAlbum && !isAdding;
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -47,7 +54,7 @@ export function PhotoGrid(props: Props) {
   useEffect(() => {
     if (!scroller.current || !canvas.current) return;
     const grid = new Grid(scroller.current, canvas.current, {
-      anchor: isAll ? place : null,
+      anchor: isAll ? place : albumPlace?.album === album ? albumPlace.anchor : null,
       thumbnailOf: (photo) => library.thumbnailOf(photo),
       hasFailed: (id) => library.state.local.get(id)?.state === 'failed',
       onOpen: openPhoto,
@@ -64,8 +71,9 @@ export function PhotoGrid(props: Props) {
     return () => {
       const left = grid.destroy();
       if (isAll) place = left;
+      if (album !== null) albumPlace = { album, anchor: left };
     };
-  }, [isAll]);
+  }, [isAll, isAdding, album]);
 
   useEffect(() => {
     if (list) grid?.show({ list, missing, size, isDesktop, picked, isInTrash });

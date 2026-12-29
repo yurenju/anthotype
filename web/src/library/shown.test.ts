@@ -279,7 +279,8 @@ test('photos for an album are chosen from all of them, whatever the filters say'
   address.set({ album: null, addingTo: TRIP, isSelecting: true });
   assert.deepEqual([numbers(), shown.state.isComplete], [[6, 5, 4, 3, 2, 1], true]);
   address.set({ album: TRIP, addingTo: null, isSelecting: false });
-  assert.deepEqual(numbers(), [5, 2, 1]);
+  // It is still open, and so is its filter.
+  assert.deepEqual(numbers(), [1]);
   // Whoever goes to all photos finds them as they were.
   address.set({ album: null });
   assert.deepEqual(numbers(), [5]);

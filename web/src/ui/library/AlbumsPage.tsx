@@ -31,8 +31,11 @@ export function describeSummary({ amount, isKnown, first, last }: Summary): stri
 const ALL = 'all';
 /** For when someone comes back: how far down it was, what was looked for, and which one was opened. */
 const last = { top: 0, text: '', opened: null as string | null };
-/** It is one of the first, and may not match what was looked for. */
-export const startAtNewAlbum = (): void => void Object.assign(last, { top: 0, text: '' });
+/**
+ * For a new album, which is one of the first and may not match what was looked
+ * for, and for the next person after a logout.
+ */
+export const startAtTop = (): void => void Object.assign(last, { top: 0, text: '' });
 
 interface Props {
   /** All that the library has, also those that have not arrived yet. */
@@ -55,7 +58,8 @@ export function AlbumsPage({ photos, isCovered }: Props) {
   const newest = useMemo(() => (list?.length ? list.at(0) : null), [list]);
 
   const [text, setText] = useState(last.text);
-  const isSearching = text.trim() !== '';
+  // Without any album there is no field for it.
+  const isSearching = summaries.length > 0 && text.trim() !== '';
   const found = named(summaries, text);
   const field = useRef<HTMLInputElement>(null);
   const search = (text: string) => {
@@ -90,10 +94,10 @@ export function AlbumsPage({ photos, isCovered }: Props) {
 
   const open = (id: string) => {
     last.opened = id;
-    if (id !== ALL) return openAlbum(id);
-    // They begin at the newest one again.
+    // Each of them begins at the newest photo again.
     forgetPlace();
-    openAll();
+    if (id === ALL) openAll();
+    else openAlbum(id);
   };
   const cardOf = (id: string, name: string, cover: ListedPhoto | null, text: ReactNode) => (
     <li key={id}>
@@ -117,7 +121,7 @@ export function AlbumsPage({ photos, isCovered }: Props) {
         )}
       </ul>
       {isSearching && found.length === 0 && (
-        <section className={styles.nothing} aria-label="沒有相簿">
+        <section className={`${libraryStyles.message} ${styles.nothing}`} aria-label="沒有相簿">
           <h2>沒有名稱符合的相簿</h2>
           <p>
             {areAlbumsKnown

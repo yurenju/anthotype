@@ -15,7 +15,7 @@ import { albums } from '../../albums/this-page.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { library } from '../../library/library.ts';
 import { shown } from '../../library/showing.ts';
-import { startAtNewAlbum } from './AlbumsPage.tsx';
+import { startAtTop } from './AlbumsPage.tsx';
 import noteStyles from '../DeviceNotes.module.css';
 import styles from './albums.module.css';
 
@@ -57,7 +57,7 @@ export function AskAboutAlbum({ question }: { question: AlbumQuestion }) {
       action="建立"
       suggest={() => suggestName(ids)}
       onDone={(name) => {
-        if (ids.length === 0) startAtNewAlbum();
+        if (ids.length === 0) startAtTop();
         createAlbum(name, ids);
       }}
     />

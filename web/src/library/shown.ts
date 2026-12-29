@@ -142,8 +142,10 @@ export class ShownPhotos {
 
   readonly #update = (): void => {
     const { photo: open, isSelecting, isInTrash, album, addingTo } = this.#around.address.get();
-    if (album !== this.#album) {
-      this.#album = album;
+    // Whoever adds photos to it comes back to it as it was.
+    const inUse = album ?? addingTo;
+    if (inUse !== this.#album) {
+      this.#album = inUse;
       this.#albumFilter = NO_FILTER;
       this.#look = null;
       this.#inAlbum = null;

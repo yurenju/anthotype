@@ -337,4 +337,5 @@ test('1,000 photos in an album cost what docs/tech-stack.md says', async () => {
   // One look for each album and photo, because there is no index by photo.
   expect(erased.read).toBeLessThan(10_000);
   expect(nothing.read).toBeLessThan(20);
-});
+  // Filling the library takes seconds, as in scale.test.ts.
+}, 60_000);

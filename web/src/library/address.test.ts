@@ -5,6 +5,7 @@ import {
   closeNext,
   closePhoto,
   closePlace,
+  leaveAlbum,
   openPanel,
   openAlbum,
   openAll,
@@ -283,4 +284,28 @@ test('leaving an album takes effect at once, so nothing says that it is gone', a
   assert.equal(place(), 'albums');
   await settle();
   assert.equal(place(), 'albums');
+});
+
+test('an album that goes away takes the open photo or the selection with it', async () => {
+  for (const start of [() => {}, () => openPhoto(A), () => void startSelecting()]) {
+    const history = visit();
+    openAlbum(B);
+    start();
+    leaveAlbum();
+    // At once, or the page would say that the album is gone.
+    assert.deepEqual(
+      [place(), address.get().photo, address.get().isSelecting],
+      ['albums', null, false],
+    );
+    await settle();
+    await settle();
+    assert.deepEqual([place(), history.at, history.location.hash], ['albums', 0, '']);
+  }
+  // Nothing is behind these.
+  for (const hash of [`#album=${B}`, `#album=${B}/photo=${A}`]) {
+    const history = visit(hash);
+    leaveAlbum();
+    await settle();
+    assert.deepEqual([place(), address.get().photo, history.at], ['albums', null, 0]);
+  }
 });
