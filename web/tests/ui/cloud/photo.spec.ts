@@ -434,12 +434,15 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await expect(title).toHaveText('垃圾桶1 張');
   await expect(page.getByRole('button', { name: '回到圖庫' })).toBeFocused();
   await expect(tile(page, photos[1]?.id)).toBeVisible();
+  // The cloud has not heard of it yet.
+  await expect(page.getByRole('heading', { name: '還有 30 天' })).toBeVisible();
   const empty = page.getByRole('button', { name: '清空' });
   await expect(empty).toHaveAttribute('aria-disabled', 'true');
   await empty.click({ force: true });
   await expect(page.getByText('沒有網路，不能永久刪除')).toBeVisible();
   await tile(page, photos[1]?.id).click();
   await expect(one(page).getByRole('group')).toHaveAccessibleName('這張照片');
+  await expect(one(page).getByText('還有 30 天會永久刪除')).toBeVisible();
   await button(page, '救回').click();
   await expect(page.getByRole('heading', { name: '垃圾桶是空的' })).toBeVisible();
   await page.goBack();
@@ -453,6 +456,12 @@ test('keys and buttons switch, up to both ends, and mark one or many, and a filt
   await page.context().setOffline(false);
   await openTrash();
   await expect(title).toHaveText('垃圾桶3 張');
+  // They are from more than one day, and have the same time left.
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['還有 30 天']);
+  await page.getByRole('button', { name: '選取', exact: true }).click();
+  await page.getByRole('button', { name: '選取 還有 30 天' }).click();
+  await expect(title).toHaveText('選了 3 張');
+  await page.keyboard.press('Escape');
   await expect(empty).not.toHaveAttribute('aria-disabled');
   await empty.click();
   const question = page.getByRole('alertdialog', { name: '永久刪除 3 張照片？' });

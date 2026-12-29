@@ -1,5 +1,4 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { describeMonth } from '../../library/dates.ts';
 import type { Grid } from '../../library/grid.ts';
 import { yearsOf } from '../../library/layout.ts';
 import { useStore } from '../../store.ts';
@@ -23,7 +22,7 @@ export function YearRail({ grid, isDesktop }: { grid: Grid; isDesktop: boolean }
   const rail = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
-  const [month, setMonth] = useState<number | null>(null);
+  const [text, setText] = useState('');
   /** How far from the middle of the handle the finger has landed. */
   const drag = useRef<{ id: number; offset: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -41,7 +40,7 @@ export function YearRail({ grid, isDesktop }: { grid: Grid; isDesktop: boolean }
       // Without React, because it happens in every frame.
       if (handle.current) handle.current.style.top = placeHandle(grid.progress);
       // Renders only when it is another month.
-      setMonth(grid.month);
+      setText(grid.place);
     };
     update();
     return grid.followScroll(update);
@@ -107,7 +106,6 @@ export function YearRail({ grid, isDesktop }: { grid: Grid; isDesktop: boolean }
   };
 
   const isShort = !layout || !height || layout.height < SHORT * height;
-  const text = month === null ? '' : describeMonth(month);
   return (
     <div
       ref={rail}
@@ -133,7 +131,7 @@ export function YearRail({ grid, isDesktop }: { grid: Grid; isDesktop: boolean }
             style={{ top: placeHandle(grid.progress) }}
             role="slider"
             tabIndex={0}
-            aria-label="年月"
+            aria-label={list?.groups ? '剩下的天數' : '年月'}
             aria-orientation="vertical"
             aria-valuemin={0}
             aria-valuemax={100}

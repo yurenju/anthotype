@@ -70,7 +70,7 @@ describe('in and out', () => {
     expect(await trash()).toEqual({
       change: change + 1,
       library,
-      photos: [[before, content.length]],
+      photos: [[before, content.length, expect.any(Number)]],
       next: null,
     });
     expect(await device.photo(id)).toEqual(photo);
@@ -169,9 +169,9 @@ describe('the contents of the trash', () => {
     await update({ id, trashed: true });
     await update({ id: other.id, stars: 1 });
     const { photos, ...rest } = await changesOf(change, library);
-    expect(rest).toEqual({ library, change: change + 2, more: false });
+    expect(rest).toMatchObject({ library, change: change + 2, more: false });
     expect(photos).toEqual([
-      [expect.arrayContaining([id, EVENING]), content.length],
+      [expect.arrayContaining([id, EVENING]), content.length, expect.any(Number)],
       [[other.id], 0],
     ]);
     await update({ id, trashed: false });
@@ -221,7 +221,9 @@ describe('while it is in the trash', () => {
     }
     expect(await listed()).toEqual([]);
     const name = (await sha256(image)).slice(0, 8);
-    expect((await trash()).photos).toEqual([[[id, EVENING, 1500, 7, name, 0], large.length]]);
+    expect((await trash()).photos).toEqual([
+      [[id, EVENING, 1500, 7, name, 0], large.length, expect.any(Number)],
+    ]);
     await update({ id, trashed: false });
     const original = await device.request(`/api/files/${file.hash}`);
     expect(await sha256(new Uint8Array(await original.arrayBuffer()))).toBe(file.hash);

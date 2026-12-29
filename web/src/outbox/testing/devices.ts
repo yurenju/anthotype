@@ -35,6 +35,7 @@ const rowOf = (id: string, { flag, stars }: PhotoMarks): PhotoRow => {
   return [id, Number(id.slice(0, 8)), 1500, 0, 'aabbccdd', flags];
 };
 
+const DAYS_30 = 30 * 24 * 3_600_000;
 /** How many photos of the trash come at once. */
 const TRASH_BATCH = 2;
 /** Of each photo. */
@@ -49,6 +50,12 @@ export class MarkedCloud extends FakeCloud {
   readonly erased = new Map<string, number>();
   /** Its changes end at the last photo, although later numbers belong to none. */
   isOld = false;
+  /** Its clock. The devices have their own. */
+  now = (): number => 0;
+  /** When the photos in the trash are deleted for good. */
+  readonly ends = new Map<string, number>();
+  /** It is older, and does not say how long photos stay. */
+  isWithoutDays = false;
   /** The next answers to updates are on their way until then. */
   delay: Promise<void> | null = null;
 
@@ -72,6 +79,7 @@ export class MarkedCloud extends FakeCloud {
       if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
       const changes: Changes = {
         ...{ library: this.libraryId, change: this.#end(query), more: false },
+        ...(!this.isWithoutDays && { now: this.now() }),
         photos: this.#listed(Number(query.get('after'))),
       };
       return Response.json(changes);
@@ -132,7 +140,10 @@ export class MarkedCloud extends FakeCloud {
   }
   #listed = (after: number) => this.#after(after, ({ trashed }) => !trashed);
   #trashed = (after: number): TrashChanges['photos'] =>
-    this.#after(after, ({ trashed }) => trashed).map((row) => [row, isDeleted(row) ? 0 : BYTES]);
+    this.#after(after, ({ trashed }) => trashed).map((row) => {
+      if (isDeleted(row)) return [row, 0];
+      return this.isWithoutDays ? [row, BYTES] : [row, BYTES, this.ends.get(row[0]) ?? 0];
+    });
 
   #update({ body }: RequestInit): UpdatedPhotos {
     const { photos } = JSON.parse(body as string) as UpdatePhotos;
@@ -140,6 +151,7 @@ export class MarkedCloud extends FakeCloud {
     const unknown: string[] = [];
     for (const { id, ...fields } of photos) {
       const now = this.marks.get(id);
+      if (now && fields.trashed && !now.trashed) this.ends.set(id, this.now() + DAYS_30);
       if (now) this.marks.set(id, { ...now, ...fields, change: ++this.change });
       else unknown.push(id);
     }

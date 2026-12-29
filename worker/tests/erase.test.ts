@@ -15,6 +15,7 @@ import type {
 } from '../../shared/library.ts';
 import { PART_SIZE } from '../../shared/library.ts';
 import { LEASE, tryRemoveStray } from '../src/library/erase.ts';
+import { type Around, createAround } from './around.ts';
 import { createLoggedIn } from './client.ts';
 import {
   codeOf,
@@ -27,54 +28,8 @@ import {
   sha256,
 } from './photos.ts';
 
-/** What the next requests do instead, to stop them or to do something in between. */
-let around: {
-  put?: (put: () => Promise<unknown>, key: string) => Promise<unknown>;
-  remove?: (remove: () => Promise<unknown>, keys: string[]) => Promise<unknown>;
-  list?: () => void;
-  batch?: (batch: () => Promise<unknown>, sql: string) => Promise<unknown>;
-};
-const wrap = <T extends object>(target: T, own: Partial<Record<keyof T, unknown>>): T =>
-  new Proxy(target, {
-    get: (_, key) => {
-      if (Object.hasOwn(own, key)) return own[key as keyof T];
-      const value = Reflect.get(target, key) as unknown;
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-const FILES = wrap(env.FILES, {
-  put: (key: string, ...rest: [never]) => {
-    const put = () => env.FILES.put(key, ...rest);
-    return around.put ? around.put(put, key) : put();
-  },
-  delete: (keys: string | string[]) => {
-    const remove = () => env.FILES.delete(keys);
-    return around.remove ? around.remove(remove, [keys].flat()) : remove();
-  },
-  list: (options: R2ListOptions) => {
-    around.list?.();
-    return env.FILES.list(options);
-  },
-});
-const texts = new WeakMap<object, string>();
-const DB = wrap(env.DB, {
-  prepare: (sql: string) => {
-    const statement = env.DB.prepare(sql);
-    texts.set(statement, sql);
-    return wrap(statement, {
-      bind: (...values: unknown[]) => {
-        const bound = statement.bind(...values);
-        texts.set(bound, sql);
-        return bound;
-      },
-    });
-  },
-  batch: (statements: D1PreparedStatement[]) => {
-    const sql = statements.map((one) => texts.get(one) ?? '').join(';');
-    const run = () => env.DB.batch(statements);
-    return around.batch ? around.batch(run, sql) : run();
-  },
-});
+let around: Around;
+const { DB, FILES } = createAround(() => around);
 
 let device: Device;
 beforeEach(async () => {

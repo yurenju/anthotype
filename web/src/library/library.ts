@@ -25,6 +25,7 @@ import {
   type TrashChanges,
 } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
+import { DAYS_IN_TRASH, daysLeft } from '../../../shared/trash.ts';
 import { cloud, tryApi, tryCheckLogin } from '../cloud/api.ts';
 import { clock } from '../page.ts';
 import { Store, useStore } from '../store.ts';
@@ -36,6 +37,7 @@ import {
   tryRemoveLibrary,
   trySaveLibrary,
 } from './cache.ts';
+import { UNKNOWN_DAYS } from './dates.ts';
 import { type Months, monthsMissing } from './layout.ts';
 import { isListKept, LIST_KEPT, setListKept } from './list-kept.ts';
 import { PhotoList, rowFlagsOf } from './photo-list.ts';
@@ -81,7 +83,7 @@ interface State {
   isComplete: boolean;
   /** Not when an older version of the page has saved it. */
   hasMarks: boolean;
-  /** What is in the trash, as far as this device knows. */
+  /** What is in the trash, as far as this device knows. Its groups are the days that are left. */
   trash: PhotoList;
   /** The cloud has said what is in it. */
   isTrashKnown: boolean;
@@ -126,6 +128,9 @@ interface OwnLook {
 const LONGEST_WAIT = 5000;
 /** How often the list and the trash may end at different numbers. Usually, the second time fits. */
 const MAX_ROUNDS = 5;
+/** An answer may take this long. Only more than that says something about the clock. */
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 /** Everything around it that a test replaces. */
 export interface LibrarySurroundings {
@@ -211,12 +216,18 @@ function restoreBoth({ list, change, trash }: SavedLibrary): [PhotoList, PhotoLi
 
 function withTrashChanges(trash: SavedTrash, { photos, change }: TrashChanges): SavedTrash {
   const bytes = new Map(trash.bytes);
-  for (const [row, amount] of photos) {
-    if (isDeleted(row)) bytes.delete(row[0]);
-    else bytes.set(row[0], amount);
+  const ends = new Map(trash.ends);
+  let hasEnds = trash.ends !== undefined;
+  for (const [row, amount, end] of photos) {
+    bytes.delete(row[0]);
+    ends.delete(row[0]);
+    if (isDeleted(row)) continue;
+    bytes.set(row[0], amount);
+    if (end === undefined) hasEnds = false;
+    else ends.set(row[0], end);
   }
   const list = PhotoList.restore(trash.list).with(photos.map(([row]) => row));
-  return { change, list: list.save(), bytes };
+  return { change, list: list.save(), bytes, ...(hasEnds && { ends }) };
 }
 
 function shownIn(id: string, ...lists: readonly PhotoList[]): Shown | null {
@@ -263,6 +274,8 @@ export class Library {
   /** Of the local thumbnails. */
   readonly #urls = new Map<string, { blob: Blob; url: string }>();
   readonly #looks = new Map<string, OwnLook>();
+  /** When less days are left of some photo, for the clock of this device. */
+  #nextDay = Infinity;
   readonly #goneListeners = new Set<(ids: readonly string[]) => void>();
   #isShown = false;
   readonly #firstScreen = Promise.withResolvers<void>();
@@ -322,6 +335,7 @@ export class Library {
   #returned(): void {
     // It may have been hours.
     this.store.set({ confirmed: false });
+    this.countDays();
     if (this.#isKept && !this.#around.isKept()) {
       this.#forget();
       cloud.set({ state: 'login', expired: false, isAsked: false });
@@ -371,6 +385,9 @@ export class Library {
       const late = new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT));
       await Promise.race([this.afterFirstScreen, late]);
     }
+    // What was saved here may not say how long the photos stay. An older Worker
+    // does not say it either, and is only asked once.
+    let isTrashNew = false;
     for (let rounds = 1; ;) {
       const saved = this.#saved;
       if (visit !== this.#visit || !saved) return ok(null);
@@ -387,17 +404,23 @@ export class Library {
       }
       const changes = await tryApi<Changes>(`/api/photos/changes${since(saved, saved.change)}`);
       if (!changes.ok) return changes;
-      const { photos, change, more } = changes.value;
+      const { photos, change, more, now } = changes.value;
+      const ahead = now === undefined ? saved.ahead : now - this.#around.now();
+      const isOtherClock = Math.abs((ahead ?? 0) - (saved.ahead ?? 0)) > MINUTE;
       for (const [id] of photos) this.#revisions.set(id, this.revisionOf(id) + 1);
       const trash = await this.#tryFollowTrash(saved, changes.value);
       if (!trash.ok) return trash;
-      if (change !== saved.change || trash.value !== saved.trash) {
-        await this.#replace(visit, { change, ...(trash.value && { trash: trash.value }) }, photos);
+      if (change !== saved.change || trash.value !== saved.trash || isOtherClock) {
+        const progress = {
+          ...{ change, ...(ahead !== undefined && { ahead }) },
+          ...(trash.value && { trash: trash.value }),
+        };
+        await this.#replace(visit, progress, photos);
         this.#tellGone(photos);
       }
       if (more && change <= saved.change) return stuck();
       if (more) continue;
-      if (trash.value) {
+      if (trash.value && (trash.value.ends || isTrashNew)) {
         const isTogether = trash.value.change === change;
         // They have nothing more to say, even if their numbers differ.
         const isOver = change === saved.change && trash.value.change === saved.trash?.change;
@@ -406,6 +429,7 @@ export class Library {
       }
       const first = await this.#tryStartTrash(visit);
       if (!first.ok) return first;
+      isTrashNew = true;
     }
   }
 
@@ -464,7 +488,9 @@ export class Library {
     }
     if (visit !== this.#visit || !this.#saved) return ok(null);
     if (library !== this.#saved.library) return outdated();
-    const nothing: SavedTrash = { change, list: PhotoList.empty.save(), bytes: new Map() };
+    const nothing: SavedTrash = {
+      ...{ change, list: PhotoList.empty.save(), bytes: new Map(), ends: new Map() },
+    };
     const trash = withTrashChanges(nothing, { library, photos, change, more: false });
     await this.#replace(visit, { trash }, []);
     return ok(null);
@@ -527,7 +553,8 @@ export class Library {
     const hasMarks = PhotoList.hasAllFields(list);
     this.store.set({
       list: finish(photos),
-      ...{ trash: finish(trashed), isTrashKnown: trash !== undefined },
+      ...{ trash: this.#groupByDays(finish(trashed), saved, values) },
+      isTrashKnown: trash !== undefined,
       trashBytes: trash?.bytes ?? NOTHING.trashBytes,
       looks: new Map([...this.#looks].map(([id, { look }]) => [id, look])),
       missing: next ? monthsMissing(theirs, months) : [],
@@ -536,6 +563,31 @@ export class Library {
       local,
       waitingElsewhere: theirs.countWaiting((id) => local.has(id)),
     });
+  }
+
+  #groupByDays(
+    list: PhotoList,
+    { trash, ahead = 0 }: SavedLibrary,
+    values: ReturnType<OwnValues>,
+  ): PhotoList {
+    const now = this.#around.now() + ahead;
+    let next = Infinity;
+    const grouped = list.grouped((id) => {
+      const end = trash?.ends?.get(id);
+      if (end === undefined) {
+        // The time begins when the cloud hears that someone has deleted it here.
+        return values.get(id)?.trashed && !trash?.bytes.has(id) ? DAYS_IN_TRASH : UNKNOWN_DAYS;
+      }
+      if (end > now) next = Math.min(next, (end - now) % DAY || DAY);
+      return daysLeft(end, now);
+    });
+    this.#nextDay = this.#around.now() + next;
+    return grouped;
+  }
+
+  /** Time has passed. Call it before someone looks at the trash. */
+  countDays(): void {
+    if (this.#saved && this.#around.now() >= this.#nextDay) this.#merge();
   }
 
   /** Asks again whenever the list is new. */

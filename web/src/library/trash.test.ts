@@ -5,9 +5,17 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { cloud as login } from '../cloud/api.ts';
 import { refusal } from '../import/testing/cloud.ts';
-import { BYTES, idOf, Machine, MarkedCloud, settle } from '../outbox/testing/devices.ts';
+import {
+  BYTES,
+  idOf,
+  Machine,
+  MarkedCloud,
+  type MarkingTab,
+  settle,
+} from '../outbox/testing/devices.ts';
 
 const SECOND = 1000;
+const DAY = 24 * 3600 * SECOND;
 
 let cloud: MarkedCloud;
 let phone: Machine;
@@ -98,6 +106,126 @@ test('the trash is only asked for when something of it has changed', async () =>
   const after = await phone.reload(tab);
   assert.equal(asked(), 1);
   assert.equal(after.library.state.isTrashKnown, true);
+});
+
+/** What someone sees in the trash, from top to bottom. */
+const groupsOf = ({ places, library }: MarkingTab) =>
+  places.trash.map((number, index) => [library.state.trash.groups?.[index], number]);
+/** In the cloud, whose clock the test sets. */
+const throwAway = (number: number, daysLeft: number) => {
+  cloud.ends.set(idOf(number), cloud.now() + daysLeft * DAY);
+  changeInCloud(number, true);
+};
+
+test('the trash is sorted by the days that are left, and then by time', async () => {
+  throwAway(1, 28);
+  throwAway(2, 3.5);
+  throwAway(3, 28);
+  throwAway(4, 0);
+  const tab = await phone.open();
+  assert.deepEqual(groupsOf(tab), [
+    [28, 3],
+    [28, 1],
+    [4, 2],
+    [0, 4],
+  ]);
+  // One that was just deleted here has all of its time, also before the cloud knows.
+  tab.mark({ trashed: true }, 5);
+  assert.deepEqual(groupsOf(tab)[0], [30, 5]);
+  await phone.pass(SECOND);
+  assert.deepEqual(groupsOf(tab)[0], [30, 5]);
+});
+
+test('without a network, the days go on', async () => {
+  cloud.now = phone.clock.now;
+  throwAway(1, 28);
+  throwAway(2, 2);
+  const before = await phone.open();
+  cloud.isOnline = false;
+  await phone.pass(DAY);
+  // Someone who left the page open opens the trash.
+  before.library.countDays();
+  assert.deepEqual(groupsOf(before), [
+    [27, 1],
+    [1, 2],
+  ]);
+  await phone.pass(DAY);
+  const after = await phone.reload(before);
+  assert.deepEqual(groupsOf(after), [
+    [26, 1],
+    [0, 2],
+  ]);
+});
+
+test('the clock of the device does not matter', async () => {
+  cloud.now = () => phone.clock.now() + 400 * DAY;
+  throwAway(1, 28);
+  const tab = await phone.open();
+  assert.deepEqual(groupsOf(tab), [[28, 1]]);
+  cloud.isOnline = false;
+  const after = await phone.reload(tab);
+  assert.deepEqual(groupsOf(after), [[28, 1]]);
+  cloud.isOnline = true;
+  // Someone has set the clock.
+  cloud.now = phone.clock.now;
+  cloud.ends.set(idOf(1), 28 * DAY);
+  changeInCloud(1, true);
+  await after.library.refreshAgain();
+  assert.deepEqual(groupsOf(after), [[28, 1]]);
+});
+
+test('a clock that is set right counts again, although no photo has changed', async () => {
+  let ahead = 0;
+  cloud.now = () => phone.clock.now() + ahead;
+  throwAway(1, 28);
+  const tab = await phone.open();
+  ahead = 5 * DAY;
+  await tab.library.refreshAgain();
+  assert.deepEqual(groupsOf(tab), [[23, 1]]);
+});
+
+test('a trash that an older page has saved is fetched again', async () => {
+  throwAway(1, 28);
+  throwAway(2, 3);
+  phone.close(await phone.open());
+  const { trash, ahead: _, ...rest } = phone.list ?? assert.fail();
+  const { ends: __, ...old } = trash ?? assert.fail();
+  phone.list = { ...rest, trash: old };
+  cloud.isOnline = false;
+  const offline = await phone.open();
+  // Not a number that someone would believe.
+  assert.deepEqual(groupsOf(offline), [
+    [-1, 2],
+    [-1, 1],
+  ]);
+  cloud.isOnline = true;
+  const online = await phone.reload(offline);
+  assert.deepEqual(groupsOf(online), [
+    [28, 1],
+    [3, 2],
+  ]);
+});
+
+test('an older cloud that does not know the days is asked again next time', async () => {
+  cloud.isWithoutDays = true;
+  throwAway(1, 28);
+  let tab = await phone.open();
+  assert.deepEqual(groupsOf(tab), [[-1, 1]]);
+  assert.ok((await countRequests(tab.library.refreshAgain)) < 10);
+  assert.equal(tab.library.state.confirmed, true);
+  cloud.isWithoutDays = false;
+  await tab.library.refreshAgain();
+  assert.deepEqual(groupsOf(tab), [[28, 1]]);
+  // In the middle of an update, an answer may come from the older one again.
+  cloud.isWithoutDays = true;
+  throwAway(2, 3);
+  await tab.library.refreshAgain();
+  cloud.isWithoutDays = false;
+  tab = await phone.reload(tab);
+  assert.deepEqual(groupsOf(tab), [
+    [28, 1],
+    [3, 2],
+  ]);
 });
 
 test('until the trash is known, that is said', async () => {

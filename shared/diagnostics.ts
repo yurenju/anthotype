@@ -272,4 +272,23 @@ export interface RequestLine {
   /** The version of the Worker. */
   commit: Commit;
 }
-export type LogLine = DeviceLine | RequestLine;
+/** Something that the Worker does by itself. Without one, there was nothing to do. */
+export interface ScheduleLine {
+  [LOG_MARK]: 'schedule';
+  /** `expire`: erases photos that were in the trash for their whole time. */
+  work: 'expire';
+  at: number;
+  ms: number;
+  result: 'done' | 'failed';
+  code?: ErrorCode;
+  /** Where it has ended. `mark`: finds them, and nobody can bring them back anymore. */
+  step: 'mark' | 'erase';
+  /** How many it has found. */
+  marked: number;
+  /** How many are gone, also of those that were found earlier. */
+  photos: number;
+  /** How many still wait for it. Missing when it has failed. */
+  left?: number;
+  commit: Commit;
+}
+export type LogLine = DeviceLine | RequestLine | ScheduleLine;

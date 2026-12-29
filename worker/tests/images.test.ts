@@ -38,6 +38,7 @@ test('a thumbnail shows up in the list, can be cached forever and needs the logi
     photos: [[id, EVENING, 1500, 0xff0000, name, 1]],
     change: change + 1,
     more: false,
+    now: expect.any(Number),
   });
   const path = thumbnailPath(id, name);
   const response = await device.request(path);

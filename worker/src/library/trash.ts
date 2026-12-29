@@ -2,6 +2,7 @@
 // deleted for good in erase.ts. A photo that is being erased is already gone here.
 import type { FirstTrashBatch, TrashBatch, TrashChanges } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
+import { TIME_IN_TRASH } from '../../../shared/trash.ts';
 import {
   BATCH,
   type ChangesRequest,
@@ -12,9 +13,11 @@ import {
 } from './changes.ts';
 import { invalid } from './failure.ts';
 
-const IS_IN_TRASH = 'trashed_at IS NOT NULL AND erase_at IS NULL';
+export const IS_IN_TRASH = 'trashed_at IS NOT NULL AND erase_at IS NULL';
+/** When a photo in the trash is erased. The only place that decides it. */
+export const ENDS = `max(trashed_at + ${TIME_IN_TRASH}, (SELECT trash_kept_until FROM library))`;
 const ENTRY = `json_array(json(${ROW}),
-  (SELECT ifnull(sum(size), 0) FROM files WHERE files.photo_id = photos.id))`;
+  (SELECT ifnull(sum(size), 0) FROM files WHERE files.photo_id = photos.id), ${ENDS})`;
 
 /** Without `before`, it is the first batch. */
 export async function tryListTrash(

@@ -3,6 +3,7 @@
 //
 // The grid is a list of rows from top to bottom. A row is the header of a day,
 // some photos side by side, or a whole month whose photos have not arrived yet.
+// In a list with groups, each group takes the place of a day.
 import { monthOf } from '../../../shared/photos.ts';
 import type { PhotoList } from './photo-list.ts';
 
@@ -35,7 +36,7 @@ export function shapeOf(
   return { width, gap: isDesktop ? 4 : 2, target: Math.max(target, smallest) };
 }
 
-/** Of the line with the date. */
+/** Of the line with the date, or with the name of a group. */
 export const HEADER = 44;
 /** Below the photos of a day. */
 const SPACE = 8;
@@ -111,6 +112,8 @@ export function layOut(list: PhotoList, missing: Months, shape: Shape): Layout {
   const heights = new Float64Array(most);
   const firsts = new Int32Array(most);
   const counts = new Int32Array(most);
+  const { groups, takenAt } = list;
+  const partOf = (photo: number) => (groups ? groups[photo] : dayOf(takenAt[photo]));
   let y = 0;
   const add = (kind: RowKind, height: number, below: number, first: number, count: number) => {
     const row = kinds.length;
@@ -123,9 +126,9 @@ export function layOut(list: PhotoList, missing: Months, shape: Shape): Layout {
   };
 
   for (let first = 0; first < list.length;) {
-    const day = dayOf(list.takenAt[first]);
+    const part = partOf(first);
     let end = first + 1;
-    while (end < list.length && dayOf(list.takenAt[end]) === day) end++;
+    while (end < list.length && partOf(end) === part) end++;
     add('day', HEADER, 0, first, end - first);
     for (let start = first; start < end;) {
       const { after, height } = fillRow((photo) => ratioOf(list, photo), start, end, shape);
@@ -242,20 +245,22 @@ export function neighbourRow(
   return (layout.firsts[row] ?? 0) + distances.indexOf(Math.min(...distances));
 }
 
-/** For the rail: where each year with photos starts. */
+/** For the rail: where each year with photos starts. Groups are not sorted by year. */
 export function yearsOf(layout: Layout, list: PhotoList): { year: number; top: number }[] {
   const years: { year: number; top: number }[] = [];
+  if (list.groups) return years;
   for (let row = 0; row < layout.length; row++) {
     if (layout.kinds[row] === 'photos') continue;
-    const year = Math.floor(monthAt(layout, list, row) / 100);
+    const year = Math.floor(partAt(layout, list, row) / 100);
     if (years.at(-1)?.year !== year) years.push({ year, top: layout.tops[row] ?? 0 });
   }
   return years;
 }
 
-/** The month of a row, such as 202612. */
-export function monthAt(layout: Layout, list: PhotoList, row: number): number {
+/** What the rail says about a row: the month, such as 202612, or the group. */
+export function partAt(layout: Layout, list: PhotoList, row: number): number {
   const first = layout.firsts[row] ?? 0;
+  if (list.groups) return list.groups[first] ?? 0;
   return layout.kinds[row] === 'month' ? first : monthOf(list.takenAt[first] ?? 0);
 }
 
@@ -273,7 +278,7 @@ export function yearAway(months: readonly number[], month: number, direction: 1 
 /** A place that is still right when the list or the layout has changed. */
 export type Anchor =
   | { kind: 'top' }
-  | { kind: 'photo'; id: string; takenAt: number; offset: number }
+  | { kind: 'photo'; id: string; takenAt: number; group: number | null; offset: number }
   | { kind: 'month'; month: number; part: number };
 
 export function anchorAt(layout: Layout, list: PhotoList, y: number): Anchor {
@@ -290,6 +295,7 @@ export function anchorAt(layout: Layout, list: PhotoList, y: number): Anchor {
     kind: 'photo',
     id: list.id(first),
     takenAt: list.takenAt[first] ?? 0,
+    group: list.groups?.[first] ?? null,
     offset: offset - above,
   };
 }
@@ -302,8 +308,8 @@ export function positionOf(layout: Layout, list: PhotoList, anchor: Anchor): num
   if (anchor.kind === 'photo') {
     const found = list.indexOf(anchor.id);
     if (found >= 0) return topOf(found) + anchor.offset;
-    const place = list.firstAtOrBefore(anchor.takenAt);
-    if (place < list.length) return topOf(place) + anchor.offset;
+    const place = list.firstAtOrBefore(anchor.takenAt, anchor.group);
+    if (place < list.length || list.groups) return topOf(place) + anchor.offset;
     return positionOf(layout, list, {
       kind: 'month',
       month: monthOf(anchor.takenAt),

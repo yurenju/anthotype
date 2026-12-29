@@ -43,6 +43,7 @@ const Versions = laterPart(async () => (await import('./Versions.tsx')).Versions
 const EarlierPhotos = laterPart(async () => (await import('./EarlierPhotos.tsx')).EarlierPhotos);
 
 const TrashBar = laterPart(async () => (await import('./Trash.tsx')).TrashBar);
+const TrashNote = laterPart(async () => (await import('./Trash.tsx')).TrashNote);
 const TrashFoot = laterPart(async () => (await import('./Trash.tsx')).TrashFoot);
 const NothingInTrash = laterPart(async () => (await import('./Trash.tsx')).NothingInTrash);
 const ErasePhotos = laterPart(async () => (await import('./ErasePhotos.tsx')).ErasePhotos);
@@ -78,7 +79,15 @@ export function Library() {
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
-    const parts = [LibraryMenu, StarPanel, TrashBar, TrashFoot, NothingInTrash, ErasePhotos];
+    const parts = [
+      LibraryMenu,
+      StarPanel,
+      TrashBar,
+      TrashFoot,
+      TrashNote,
+      NothingInTrash,
+      ErasePhotos,
+    ];
     void library.afterFirstScreen.then(() => parts.forEach((part) => void part.load()));
     void library.afterFirstScreen.then(TrashActions.load);
   }, []);
@@ -133,6 +142,7 @@ export function Library() {
   }, [isSelecting]);
   const wasInTrash = useRef(isInTrash);
   useEffect(() => {
+    if (isInTrash) library.countDays();
     if (wasInTrash.current === isInTrash) return;
     wasInTrash.current = isInTrash;
     // The menu is the last one, and it is where the trash was opened.
@@ -188,6 +198,7 @@ export function Library() {
           </header>
         )}
         {photos && !isInTrash ? <FilterBar onClear={clearFilter} /> : null}
+        {isInTrash && hasTrash ? <Later part={TrashNote} props={{}} /> : null}
       </div>
       {isInTrash ? (
         hasTrash ? (

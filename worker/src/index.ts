@@ -3,6 +3,7 @@ import { diagnostics, logRequests } from './diagnostics.ts';
 import { library } from './library/routes.ts';
 import { guard } from './login/guard.ts';
 import { login } from './login/routes.ts';
+import { scheduled } from './scheduled.ts';
 import { tryCheckStatus } from './status.ts';
 
 const app = createApp();
@@ -17,4 +18,4 @@ app.get('/api/status', async (c) => {
   return status.ok ? c.json(status.value) : answerFailure(c, status.error);
 });
 
-export default app;
+export default Object.assign(app, { scheduled });

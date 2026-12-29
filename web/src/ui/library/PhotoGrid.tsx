@@ -75,19 +75,20 @@ export function PhotoGrid(props: Props) {
 
   // Whichever photo was open last, it is where someone wants to go on.
   const open = useOpenPhoto();
-  const last = useRef<{ id: string; takenAt: number } | null>(null);
+  const last = useRef<{ id: string; takenAt: number; group: number | null } | null>(null);
   const clear = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const index = open === null ? -1 : (list?.indexOf(open) ?? -1);
     if (open) {
       // Until when it was there, if someone has deleted it in the meantime.
       const takenAt = list?.takenAt[index] ?? last.current?.takenAt ?? Number.POSITIVE_INFINITY;
-      last.current = { id: open, takenAt };
+      const group = list?.groups?.[index] ?? last.current?.group ?? null;
+      last.current = { id: open, takenAt, group };
     } else if (last.current && list) {
-      const { id, takenAt } = last.current;
+      const { id, takenAt, group } = last.current;
       last.current = null;
       // It may not match the filter anymore.
-      const index = list.closestTo(id, takenAt);
+      const index = list.closestTo(id, takenAt, group);
       if (index >= 0) grid?.reveal(list.id(index));
       else clear.current?.focus();
     }

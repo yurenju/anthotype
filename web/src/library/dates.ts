@@ -17,4 +17,19 @@ export function describeTime(takenAt: number): string {
 export const describeMonth = (month: number): string =>
   `${Math.floor(month / 100)} 年 ${month % 100} 月`;
 
+/** Someone has the device offline since before it was told how long photos stay. */
+export const UNKNOWN_DAYS = -1;
+/** How long a photo stays in the trash, see `daysLeft` in shared/trash.ts. */
+export function describeDaysLeft(days: number): string {
+  if (days === UNKNOWN_DAYS) return '連上網路後才知道剩幾天';
+  if (days === 0) return '時間到了，隨時會刪除';
+  return days === 1 ? '剩不到 1 天' : `還有 ${days} 天`;
+}
+/** The same for one photo. */
+export function describeEnd(days: number): string {
+  if (days === UNKNOWN_DAYS) return describeDaysLeft(days);
+  if (days === 0) return '時間到了，隨時會永久刪除';
+  return days === 1 ? '不到 1 天就會永久刪除' : `還有 ${days} 天會永久刪除`;
+}
+
 export const describeAmount = (photos: number): string => `${photos.toLocaleString('en-US')} 張`;

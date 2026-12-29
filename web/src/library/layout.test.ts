@@ -9,6 +9,7 @@ import {
   layOut,
   monthsMissing,
   neighbourRow,
+  partAt,
   placeRow,
   positionOf,
   rowOf,
@@ -280,4 +281,36 @@ test('a year away is a calendar year, or the next month with photos', () => {
   // Nothing in April 2023, so the first one after that.
   assert.equal(yearAway(months, 202204, -1), 202511);
   assert.equal(yearAway(months, 202611, -1), 202612);
+});
+
+test('each group has one line, whatever days its photos are from', () => {
+  const photos = [photo(1, NOON), photo(1, NOON - DAY), photo(1, NOON - 400 * DAY)];
+  const groupOf = new Map([
+    [photos[0]?.[0], 3],
+    [photos[1]?.[0], 28],
+    [photos[2]?.[0], 28],
+  ]);
+  const list = listOf(...photos).grouped((id) => groupOf.get(id) ?? 0);
+  const layout = layOut(list, [], SHAPE);
+  assert.deepEqual([...layout.kinds], ['day', 'photos', 'day', 'photos']);
+  assert.deepEqual([...layout.counts].slice(0, 4), [2, 2, 1, 1]);
+  assert.deepEqual([partAt(layout, list, 0), partAt(layout, list, 3)], [28, 3]);
+  // The years would not be in order.
+  assert.deepEqual(yearsOf(layout, list), []);
+});
+
+test('the place in a group stays when its last photo is gone', () => {
+  const photos = Array.from({ length: 80 }, (_, i) => photo(1, NOON - i * DAY));
+  // The even ones have more time. They are the first forty, in ten rows.
+  const all = listOf(...photos);
+  const groupOf = (id: string) => (all.indexOf(id) % 2 ? 3 : 28);
+  const list = all.grouped(groupOf);
+  const before = layOut(list, [], SHAPE);
+  const row = rowOf(before, 36);
+  const anchor = anchorAt(before, list, before.tops[row] as number);
+  const without = all.with([[list.id(36)]]).grouped(groupOf);
+  const after = layOut(without, [], SHAPE);
+  // The next one of its group, not the next one by time.
+  assert.equal(positionOf(after, without, anchor), after.tops[rowOf(after, 36)]);
+  assert.equal(without.groups?.[36], 28);
 });
