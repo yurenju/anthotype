@@ -6,10 +6,12 @@ import {
   closePhoto,
   openPanel,
   openPhoto,
+  startSelecting,
+  stopSelecting,
   switchPhoto,
   togglePanel,
 } from './address.ts';
-import { visit } from './testing/history.ts';
+import { openNow, visit } from './testing/history.ts';
 
 const [A, B] = ['1', '2'].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`) as [
   string,
@@ -20,15 +22,15 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test('the same button closes its panel, and the other one replaces it', async () => {
   const history = visit(`#photo=${A}`);
-  assert.deepEqual(address.get(), { photo: A, panel: null });
+  assert.deepEqual(openNow(), { photo: A, panel: null });
   togglePanel('info');
   togglePanel('original');
-  assert.deepEqual(address.get(), { photo: A, panel: 'original' });
+  assert.deepEqual(openNow(), { photo: A, panel: 'original' });
   // One step back closes the panel, not one step for each.
   assert.equal(history.entries.length, 2);
   togglePanel('original');
   await settle();
-  assert.deepEqual(address.get(), { photo: A, panel: null });
+  assert.deepEqual(openNow(), { photo: A, panel: null });
 });
 
 test('a page that was opened with a photo goes to the grid when it closes', async () => {
@@ -36,7 +38,7 @@ test('a page that was opened with a photo goes to the grid when it closes', asyn
   togglePanel('info');
   closePhoto();
   await settle();
-  assert.deepEqual(address.get(), { photo: null, panel: null });
+  assert.deepEqual(openNow(), { photo: null, panel: null });
   assert.equal(history.location.hash, '');
 });
 
@@ -47,11 +49,11 @@ test('going back closes the panel first and then the photo, also when pressed tw
   closeNext();
   closeNext();
   await settle();
-  assert.deepEqual(address.get(), { photo: A, panel: null });
+  assert.deepEqual(openNow(), { photo: A, panel: null });
   closeNext();
   closeNext();
   await settle();
-  assert.deepEqual(address.get(), { photo: null, panel: null });
+  assert.deepEqual(openNow(), { photo: null, panel: null });
   assert.equal(history.at, 0);
 });
 
@@ -62,7 +64,7 @@ test('the photo that was shown last counts, whatever an older entry says', async
   switchPhoto(B);
   closeNext();
   await settle();
-  assert.deepEqual(address.get(), { photo: B, panel: null });
+  assert.deepEqual(openNow(), { photo: B, panel: null });
   assert.equal(history.location.hash, `#photo=${B}`);
 });
 
@@ -78,8 +80,44 @@ test('editing takes the place of a panel, and going back only ends the editing',
   openPanel('edit');
   assert.equal(history.entries.length, 3);
   switchPhoto(B);
-  assert.deepEqual(address.get(), { photo: B, panel: 'edit' });
+  assert.deepEqual(openNow(), { photo: B, panel: 'edit' });
   closeNext();
   await settle();
-  assert.deepEqual(address.get(), { photo: B, panel: null });
+  assert.deepEqual(openNow(), { photo: B, panel: null });
+});
+
+test('going back ends a selection first, and only then leaves the library', async () => {
+  const history = visit();
+  const isSelecting = () => address.get().isSelecting;
+  assert.equal(startSelecting(), true);
+  assert.equal(startSelecting(), false);
+  assert.deepEqual([isSelecting(), history.at, history.location.hash], [true, 1, '']);
+  history.go(-1);
+  await settle();
+  assert.deepEqual([isSelecting(), history.at], [false, 0]);
+  // The same with a button, also when it is pressed twice.
+  startSelecting();
+  stopSelecting();
+  stopSelecting();
+  assert.equal(isSelecting(), false);
+  // The browser is still on its way.
+  openPhoto(A);
+  assert.equal(startSelecting(), false);
+  await settle();
+  assert.deepEqual([isSelecting(), history.at, address.get().photo], [false, 0, null]);
+  // A photo can be opened from there as always.
+  openPhoto(A);
+  assert.equal(startSelecting(), false);
+  assert.equal(history.entries.length, 2);
+});
+
+test('a page that is loaded again while someone selects can still go back', async () => {
+  const history = visit();
+  startSelecting();
+  address.set({ isSelecting: false });
+  history.dispatchEvent(new Event('popstate'));
+  assert.equal(address.get().isSelecting, true);
+  stopSelecting();
+  await settle();
+  assert.equal(history.at, 0);
 });

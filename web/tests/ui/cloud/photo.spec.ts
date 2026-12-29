@@ -179,7 +179,7 @@ test('the thumbnail is there at once, and the preview takes its place without mo
 });
 
 test(
-  'a finger pulls the next photo onto the screen, or chooses a flag',
+  'a finger pulls the next photo onto the screen, chooses a flag, or selects photos',
   { tag: '@phone' },
   async ({ page }) => {
     const photos = await open(page, 40);
@@ -246,10 +246,37 @@ test(
       const box = await target.boundingBox();
       expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
     }
+
+    // In the library, holding one selects it, but not while the finger scrolls.
+    await page.goBack();
+    await expect(one(page)).toBeHidden();
+    const centerOf = async (index: number) => {
+      const box = await tile(page, photos[index]?.id).boundingBox();
+      return {
+        x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
+        y: (box?.y ?? 0) + (box?.height ?? 0) / 2,
+      };
+    };
+    const title = page.locator('header h1');
+    await fingers.drag(await centerOf(9), 0, -60);
+    // Longer than a finger has to hold.
+    await page.waitForTimeout(700);
+    await fingers.up();
+    await expect(title).toContainText('圖庫');
+    await fingers.down(await centerOf(9));
+    await expect(title).toHaveText('選了 1 張');
+    await fingers.up();
+    // The end of it is not a press.
+    await expect(tile(page, photos[9]?.id)).toHaveAttribute('aria-pressed', 'true');
+    await tile(page, photos[8]?.id).click();
+    await expect(title).toHaveText('選了 2 張');
+    await page.goBack();
+    await expect(title).toContainText('圖庫');
+    await expect(tile(page, photos[8]?.id)).toBeVisible();
   },
 );
 
-test('keys and buttons switch, up to both ends, and mark, and a filter shows some', async ({
+test('keys and buttons switch, up to both ends, and mark one or many, and a filter shows some', async ({
   page,
 }) => {
   const photos = await open(page, 5);
@@ -342,6 +369,52 @@ test('keys and buttons switch, up to both ends, and mark, and a filter shows som
   await page.getByRole('region', { name: '沒有照片' }).getByRole('button').click();
   await expect(tiles).toHaveCount(5);
   await expect(page.getByRole('button', { name: '過濾', exact: true })).toBeFocused();
+
+  // What was open before a selection does not open again after it.
+  const menu = page.getByRole('dialog', { name: '選單' });
+  await page.getByRole('button', { name: '選單' }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
+  // The circle appears below the mouse, and Shift adds everything up to another one.
+  const title = page.locator('header h1');
+  const flags = async () => {
+    const names = await tiles.evaluateAll((all) => all.map((tile) => tile.ariaLabel ?? ''));
+    return names.map((name) => /保留|淘汰/.exec(name)?.[0] ?? '');
+  };
+  expect(await flags()).toEqual(['保留', '', '保留', '', '']);
+  await tile(page, photos[1]?.id).hover();
+  await tile(page, photos[1]?.id).click({ position: { x: 16, y: 16 } });
+  await tile(page, photos[3]?.id).click({ modifiers: ['Shift'] });
+  await expect(title).toHaveText('選了 3 張');
+  await page.keyboard.press('x');
+  await expect(title).toContainText('圖庫');
+  expect(await flags()).toEqual(['保留', '淘汰', '淘汰', '淘汰', '']);
+  await expect(menu).toBeHidden();
+  await page.getByRole('button', { name: '復原' }).click();
+  expect(await flags()).toEqual(['保留', '', '保留', '', '']);
+
+  // All that match, and they leave the filter together.
+  await filter(/^無標記/);
+  await expect(tiles).toHaveCount(3);
+  await page.getByRole('button', { name: '選取', exact: true }).click();
+  await page.getByRole('button', { name: '全選' }).click();
+  await expect(title).toHaveText('選了 3 張');
+  await page.getByRole('button', { name: '星等' }).click();
+  // Escape only closes the choices first.
+  await expect(page.getByRole('dialog', { name: '星等' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: '星等' })).toBeHidden();
+  await expect(title).toHaveText('選了 3 張');
+  await page.getByRole('button', { name: '全部不選' }).click();
+  await page.getByRole('button', { name: '全選' }).click();
+  await expect(title).toHaveText('選了 3 張');
+  await expect(page.getByRole('dialog', { name: '星等' })).toBeHidden();
+  await page.getByRole('button', { name: '淘汰' }).click();
+  await expect(tiles).toHaveCount(0);
+  await page.getByRole('button', { name: '復原' }).click();
+  await expect(tiles).toHaveCount(3);
 });
 
 test(

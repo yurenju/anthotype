@@ -27,6 +27,63 @@
   opacity: 0.35;
 }
 
+/* While someone selects, what is not selected steps back. */
+.tile[aria-pressed='false'] {
+  /* As for rejected ones. The color of the photo is set on the element itself. */
+  background-color: var(--color-placeholder) !important;
+}
+
+.tile[aria-pressed='false'] img,
+.tile[aria-pressed='false'] .file {
+  opacity: 0.55;
+}
+
+.tile[data-rejected][aria-pressed='true'] img,
+.tile[data-rejected][aria-pressed='true'] .file {
+  opacity: 0.8;
+}
+
+.tile[data-rejected][aria-pressed='false'] img,
+.tile[data-rejected][aria-pressed='false'] .file {
+  opacity: 0.25;
+}
+
+/* Larger than what it shows, because beside it the photo opens. */
+.check {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  padding: 6px 12px 12px 6px;
+}
+
+.check svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  border: 2px solid var(--color-thumb);
+  border-radius: 50%;
+  background: var(--color-overlay);
+  color: transparent;
+}
+
+[aria-pressed] > .check {
+  display: block;
+}
+
+@media (hover: hover) {
+  .tile:hover .check {
+    display: block;
+  }
+}
+
+[aria-pressed='true'] > .check svg {
+  background: var(--color-thumb);
+  color: var(--color-on-primary);
+  stroke-width: 3;
+}
+
 /* Browsers draw a frame around an image without an address. */
 .tile img:not([src]) {
   visibility: hidden;
@@ -41,7 +98,8 @@
 }
 
 /* The image would cover an outline of the tile itself. */
-.tile:focus-visible::after {
+.tile:not([aria-pressed]):focus-visible::after,
+.tile[aria-pressed='true']::after {
   position: absolute;
   inset: 0;
   border: 3px solid var(--color-thumb);
@@ -49,8 +107,19 @@
   content: '';
 }
 
-.tile:focus-visible {
+.tile:not([aria-pressed]):focus-visible {
   outline: none;
+}
+
+/* While someone selects, the frame inside has another meaning. */
+.tile[aria-pressed]:focus-visible {
+  z-index: 1;
+  outline-offset: 1px;
+}
+
+/* Inside of the frame. */
+.tile[aria-pressed='true'] .badges {
+  inset: auto 7px 7px;
 }
 
 /* When a photo is too narrow for both, the right one goes above the left one. */
@@ -147,6 +216,23 @@
   color: var(--color-text-muted);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
+}
+
+/* As high as the line, and it moves nothing below. */
+.day button {
+  align-self: flex-start;
+  flex: none;
+  position: relative;
+  width: 44px;
+  min-height: 44px;
+  margin: -16px -4px 0 -12px;
+  padding: 0;
+  background: none;
+}
+
+.day button .check {
+  top: 8px;
+  left: 6px;
 }
 
 /* Stands for photos that have not arrived yet. */

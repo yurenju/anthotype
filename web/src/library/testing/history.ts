@@ -44,6 +44,12 @@ export class FakeHistory extends EventTarget {
   }
 }
 
+/** Without the selection, which only the grid has. */
+export const openNow = () => {
+  const { photo, panel } = address.get();
+  return { photo, panel };
+};
+
 /** Opens the page at this address. */
 export function visit(hash = '') {
   const history = new FakeHistory(hash);
@@ -52,7 +58,7 @@ export function visit(hash = '') {
     location: history.location,
     addEventListener: history.addEventListener.bind(history),
   });
-  address.set({ photo: null, panel: null });
+  address.set({ photo: null, panel: null, isSelecting: false });
   followAddress();
   return history;
 }

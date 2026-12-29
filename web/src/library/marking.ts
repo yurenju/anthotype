@@ -1,7 +1,8 @@
-// What someone says about a photo while they look at it, and taking it back.
+// What someone says about photos, one or many at once, and taking it back.
 import type { Flag, PhotoFields, Stars } from '../../../shared/library.ts';
 import type { Clock } from '../page.ts';
 import { Store } from '../store.ts';
+import { describeAmount } from './dates.ts';
 
 /** Long enough to read it and to reach the button. */
 const HINT_MS = 5000;
@@ -10,8 +11,11 @@ const UNDONE_MS = 2200;
 
 export type Marks = Partial<PhotoFields>;
 
-/** Pressing the same again takes it away. */
-export function toggled(now: PhotoFields, pressed: Marks): Marks {
+/**
+ * Pressing the same again takes it away. Of many photos, `now` is what all of
+ * them have. When some do not have it, all of them get it.
+ */
+export function toggled(now: Marks, pressed: Marks): Marks {
   const { flag, stars } = pressed;
   return {
     ...(flag !== undefined && { flag: flag === now.flag ? 0 : flag }),
@@ -19,8 +23,12 @@ export function toggled(now: PhotoFields, pressed: Marks): Marks {
   };
 }
 
-/** What a key does with the open photo. Null when it is none of these. */
-export function marksForKey(key: string, now: PhotoFields): Marks | null {
+const fieldsOf = (marks: Marks) => Object.keys(marks) as (keyof PhotoFields)[];
+export const hasAll = (now: Marks, wanted: Marks): boolean =>
+  fieldsOf(wanted).every((field) => wanted[field] === now[field]);
+
+/** What a key does with the open photo, or with the selected ones. Null when it is none of these. */
+export function marksForKey(key: string, now: Marks): Marks | null {
   switch (key.toLowerCase()) {
     case 'p':
       return toggled(now, { flag: 1 });
@@ -41,15 +49,19 @@ export const describeMarks = ({ flag, stars }: PhotoFields): string[] => [
   ...(flag ? [FLAG_NAMES[flag]] : []),
   ...(stars ? [describeStars(stars)] : []),
 ];
-function describeChange(before: PhotoFields, { flag, stars }: Marks): string {
-  if (flag !== undefined) return flag ? FLAG_NAMES[flag] : `取消${FLAG_NAMES[before.flag]}`;
+/** `flags`: those that were there before. */
+function describeChange(flags: ReadonlySet<Flag>, { flag, stars }: Marks): string {
+  if (flag) return FLAG_NAMES[flag];
+  // Of different ones, neither has to be named.
+  const [before = 0] = flags;
+  if (flag === 0) return `取消${flags.size === 1 ? FLAG_NAMES[before] : '旗標'}`;
   return stars ? describeStars(stars) : '取消星等';
 }
 
 export interface MarkingSurroundings {
   outbox: { set(values: ReadonlyMap<string, Marks>): void; idOf(id: string): string };
-  /** What someone sees. Null while nobody knows it. */
-  marksOf: (id: string) => PhotoFields | null;
+  /** What someone sees, without those that nobody knows. */
+  marksOf: (ids: readonly string[]) => ReadonlyMap<string, PhotoFields>;
   /** If a photo is open, this one is from now on. */
   goTo: (id: string) => void;
   clock: Clock;
@@ -64,34 +76,45 @@ interface Hint {
 export class Marking {
   readonly hint = new Store<Hint>({ text: null, canUndo: false });
   readonly #around: MarkingSurroundings;
-  #last: { id: string; before: Marks } | null = null;
+  #last: { ids: readonly string[]; before: ReadonlyMap<string, Marks> } | null = null;
   #cancelTimer: () => void = () => {};
 
   constructor(around: MarkingSurroundings) {
     this.#around = around;
   }
 
-  mark(id: string, wanted: Marks): void {
-    const now = this.#around.marksOf(id);
-    if (!now) return;
-    const fields = (Object.keys(wanted) as (keyof PhotoFields)[]).filter(
-      (field) => wanted[field] !== now[field],
-    );
-    if (fields.length === 0) return;
-    const pick = (from: Marks): Marks =>
-      Object.fromEntries(fields.map((field) => [field, from[field]]));
-    this.#around.outbox.set(new Map([[id, pick(wanted)]]));
-    this.#last = { id, before: pick(now) };
-    this.#say({ text: describeChange(now, wanted), canUndo: true }, HINT_MS);
+  /** The same for all of them, and one step to undo. */
+  mark(ids: readonly string[], wanted: Marks): void {
+    const values = new Map<string, Marks>();
+    const before = new Map<string, Marks>();
+    const flags = new Set<Flag>();
+    for (const [id, now] of this.#around.marksOf(ids)) {
+      const changed = fieldsOf(wanted).filter((field) => wanted[field] !== now[field]);
+      if (changed.length === 0) continue;
+      const pick = (from: Marks): Marks =>
+        Object.fromEntries(changed.map((field) => [field, from[field]]));
+      values.set(id, pick(wanted));
+      before.set(id, pick(now));
+      flags.add(now.flag);
+    }
+    if (values.size === 0) return;
+    this.#around.outbox.set(values);
+    this.#last = { ids, before };
+    const text = describeChange(flags, wanted);
+    // Also those that had it already.
+    const amount = ids.length > 1 ? ` ${describeAmount(ids.length)}` : '';
+    this.#say({ text: text + amount, canUndo: true }, HINT_MS);
   }
 
   /** Also after the hint is gone. Returns whether there was something. */
   undo = (): boolean => {
     if (!this.#last) return false;
-    const { id, before } = this.#last;
+    const { ids, before } = this.#last;
     this.#last = null;
-    this.#around.outbox.set(new Map([[id, before]]));
-    this.#around.goTo(this.#around.outbox.idOf(id));
+    this.#around.outbox.set(before);
+    const [id] = ids;
+    // Many belong to the grid, and not to the photo that is open by now.
+    if (id && ids.length === 1) this.#around.goTo(this.#around.outbox.idOf(id));
     this.#say({ text: '已復原', canUndo: false }, UNDONE_MS);
     return true;
   };

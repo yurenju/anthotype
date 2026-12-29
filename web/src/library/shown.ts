@@ -6,6 +6,7 @@
 // one would be gone right after its mark. So for each photo it is decided only
 // once whether it belongs to them: when the first photo was opened, or when the
 // photo arrived after that. Back in the library, the filter applies again.
+// The same goes for a selection, whose photos have to stay where they are.
 import { Store } from '../store.ts';
 import { isFiltering, matches, NO_FILTER, type PhotoFilter, readFilter } from './filter.ts';
 import type { Months } from './layout.ts';
@@ -26,14 +27,14 @@ type Source<T extends object> = Pick<Store<T>, 'get' | 'set' | 'subscribe'>;
 /** Everything around it that a test replaces. */
 export interface ShownSurroundings {
   library: Source<Pick<State, 'list' | 'missing' | 'isComplete'> & { hasMarks: boolean }>;
-  address: Source<{ photo: string | null }>;
+  address: Source<{ photo: string | null; isSelecting: boolean }>;
   /** For the next time this page is loaded. */
   storage: { get(): string | null; set(text: string): void };
   /** The id that an imported photo has by now. */
   idOf: (id: string) => string;
 }
 
-/** What is decided while a photo is open. */
+/** What is decided while a photo is open, or while someone selects. */
 interface Look {
   /** All photos. */
   list: PhotoList;
@@ -52,7 +53,7 @@ export class ShownPhotos {
   readonly #around: ShownSurroundings;
   #look: Look | null = null;
   /** What the shown list was made of. */
-  #made: { all: PhotoList | null; open: string | null } | null = null;
+  #made: { all: PhotoList | null; open: string | null; isSelecting: boolean } | null = null;
 
   constructor(around: ShownSurroundings) {
     this.#around = around;
@@ -80,26 +81,29 @@ export class ShownPhotos {
   #show(filter: PhotoFilter): void {
     const { library, address } = this.#around;
     const { list: all, missing: months, isComplete } = library.get();
-    const { photo: open } = address.get();
+    const { photo: open, isSelecting } = address.get();
     const isFiltered = isFiltering(filter);
     const missing = isFiltered ? NO_MONTHS : months;
     const [now, made] = [this.state, this.#made];
-    const isSame = made?.all === all && made?.open === open && now.filter === filter;
+    const isCurrent = made?.all === all && now.filter === filter;
+    const isSame = isCurrent && made?.open === open && made?.isSelecting === isSelecting;
     if (isSame && now.missing === missing && now.isComplete === isComplete) return;
-    this.#made = { all, open };
+    this.#made = { all, open, isSelecting };
     if (!isFiltered || !all) this.#look = null;
     let list = all;
     if (isSame) ({ list } = now);
-    else if (isFiltered && all) list = this.#filter(all, filter, open);
+    else if (isFiltered && all) list = this.#filter(all, filter, isCurrent);
     this.store.set({ filter, list, missing, isComplete });
   }
 
-  #filter(all: PhotoList, filter: PhotoFilter, open: string | null): PhotoList {
+  /** `isCurrent`: neither the photos nor the filter are new. */
+  #filter(all: PhotoList, filter: PhotoFilter, isCurrent: boolean): PhotoList {
+    const { photo: open, isSelecting } = this.#around.address.get();
     const { list: shown } = this.state;
     const { hasMarks } = this.#around.library.get();
     const last = this.#look?.hasMarks === hasMarks ? this.#look : null;
     const mask = all.maskOf((marks) => matches(filter, marks));
-    if (open === null) {
+    if (open === null && !isSelecting) {
       this.#look = null;
       return all.pick(mask);
     }
@@ -126,11 +130,11 @@ export class ShownPhotos {
     } else if (last) {
       mask.set(last.mask);
     }
-    const index = all.indexOf(open);
+    const index = open === null ? -1 : all.indexOf(open);
     const isNew = index >= 0 && !mask[index];
     if (isNew) mask[index] = 1;
     this.#look = { list: all, hasMarks, mask, gone };
-    // Another photo of the same ones is open.
-    return last?.list === all && !isNew && shown ? shown : all.pick(mask);
+    // Nothing on the screen moves when a look begins, or goes on to another photo.
+    return isCurrent && !isNew && shown ? shown : all.pick(mask);
   }
 }

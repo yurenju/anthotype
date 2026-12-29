@@ -3,6 +3,7 @@
 // compare hundreds of them for each frame.
 import type { ListedPhoto } from '../../../shared/library.ts';
 import { Store } from '../store.ts';
+import { LongPress } from '../ui/long-press.ts';
 import { describeAmount, describeDay, describeMonth, describeTime } from './dates.ts';
 import {
   type Anchor,
@@ -44,6 +45,8 @@ export interface Content {
   missing: Months;
   size: ThumbnailSize;
   isDesktop: boolean;
+  /** 1 for each selected photo of the list. Null while nobody selects. */
+  picked: Uint8Array | null;
 }
 
 export interface GridOptions {
@@ -51,6 +54,10 @@ export interface GridOptions {
   thumbnailOf: (photo: ListedPhoto) => string | null;
   hasFailed: (id: string) => boolean;
   onOpen: (id: string) => void;
+  /** With the circle, by holding a finger on it, or while someone selects. */
+  onPick: (id: string, isRange: boolean) => void;
+  /** All photos of a day. */
+  onPickMany: (ids: string[]) => void;
   /** All thumbnails on the screen are there. */
   onLoaded: () => void;
   onImageError: () => void;
@@ -65,6 +72,8 @@ interface Tile {
   /** Its flag, the number of its stars, and a star. */
   marks: HTMLSpanElement;
   file: HTMLSpanElement;
+  /** The circle for selecting it. Null until someone may want it. */
+  check: HTMLElement | null;
   /** Null when there is no image to show. */
   url: string | null;
   state: 'waiting' | 'loading' | 'loaded' | 'failed';
@@ -83,6 +92,15 @@ function createIcon(className: string | undefined): SVGSVGElement {
 const setIcon = (icon: SVGSVGElement, name: string) =>
   icon.firstElementChild?.setAttribute('href', `#icon-${name}`);
 
+function createCheck(): HTMLElement {
+  const check = document.createElement('span');
+  check.className = `${styles.check}`;
+  const icon = createIcon(undefined);
+  setIcon(icon, 'check');
+  check.append(icon);
+  return check;
+}
+
 const describe = (photo: ListedPhoto, hasFailed: boolean) =>
   [
     `${describeDay(photo.takenAt)} ${describeTime(photo.takenAt)}`,
@@ -94,6 +112,11 @@ const describe = (photo: ListedPhoto, hasFailed: boolean) =>
     .filter(Boolean)
     .join('，');
 
+const labelOf = (header: HTMLElement) =>
+  header.querySelector('button')?.getAttribute('aria-label') ?? null;
+const photoAt = (target: Element) =>
+  target.closest<HTMLElement>('[data-photo]')?.dataset.photo ?? null;
+
 export class Grid {
   /** Changes with every new layout, but not while scrolling. */
   readonly store = new Store<{ layout: Layout | null; list: PhotoList | null }>({
@@ -104,6 +127,8 @@ export class Grid {
   readonly #canvas: HTMLElement;
   readonly #options: GridOptions;
   readonly #resizes: ResizeObserver;
+  /** Of all listeners. */
+  readonly #end = new AbortController();
   readonly #scrollListeners = new Set<() => void>();
   #content: Content | null = null;
   /** Where someone was, also while a filter leaves no photo. */
@@ -127,25 +152,35 @@ export class Grid {
   #active = 0;
   /** Where the up and down keys are heading. */
   #column: number | null = null;
+  /** The photo that a finger is on. */
+  #held = '';
+  readonly #press = new LongPress(() => this.#options.onPick(this.#held, false));
 
   constructor(scroller: HTMLElement, canvas: HTMLElement, options: GridOptions) {
     this.#scroller = scroller;
     this.#canvas = canvas;
     this.#options = options;
-    scroller.addEventListener('scroll', this.#onScroll, { passive: true });
-    canvas.addEventListener('keydown', this.#onKeyDown);
-    canvas.addEventListener('click', this.#onClick);
-    canvas.addEventListener('focusin', this.#onFocus);
+    const { signal } = this.#end;
+    scroller.addEventListener('scroll', this.#onScroll, { passive: true, signal });
+    canvas.addEventListener('keydown', this.#onKeyDown, { signal });
+    canvas.addEventListener('click', this.#onClick, { signal });
+    canvas.addEventListener('focusin', this.#onFocus, { signal });
+    canvas.addEventListener('pointerdown', this.#onPointerDown, { signal });
+    canvas.addEventListener('pointerover', this.#onPointerOver, { signal });
+    canvas.addEventListener('pointermove', this.#press.move, { signal });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) {
+      canvas.addEventListener(type, this.#press.cancel, { signal });
+    }
+    // A long touch would open the menu of the browser.
+    canvas.addEventListener('contextmenu', this.#press.menu, { signal });
     this.#resizes = new ResizeObserver(() => this.#resized());
     this.#resizes.observe(scroller);
   }
 
   destroy(): void {
     this.#resizes.disconnect();
-    this.#scroller.removeEventListener('scroll', this.#onScroll);
-    this.#canvas.removeEventListener('keydown', this.#onKeyDown);
-    this.#canvas.removeEventListener('click', this.#onClick);
-    this.#canvas.removeEventListener('focusin', this.#onFocus);
+    this.#end.abort();
+    this.#press.cancel();
     cancelAnimationFrame(this.#frame);
     clearTimeout(this.#timer);
     for (const tile of this.#tiles.values()) this.#cancel(tile);
@@ -161,7 +196,7 @@ export class Grid {
   show(content: Content): void {
     const { list, layout } = this.store.get();
     const { scrollTop } = this.#scroller;
-    this.#content = content;
+    this.#content = { ...content };
     const shape = this.#shape();
     if (!shape) return;
     // Until someone scrolls, a few matches of a filter do not change where they were.
@@ -173,11 +208,21 @@ export class Grid {
     // The size of the scrolled element first, or the position is cut off.
     this.#canvas.style.height = `${next.height}px`;
     this.store.set({ layout: next, list: content.list });
-    this.#takeOver(content.list);
+    const day = this.#takeOver(content.list);
     const anchor = this.#anchor;
     if (anchor) this.#moveTo(positionOf(next, content.list, anchor));
     this.#anchoredTop = this.#scroller.scrollTop;
     this.#draw(true);
+    if (day !== null) this.#focusDay(day);
+  }
+
+  /** Other photos of the same list are selected. Nothing moves. */
+  pick(picked: Uint8Array | null): void {
+    if (!this.#content || this.#content.picked === picked) return;
+    this.#content.picked = picked;
+    for (const [index, tile] of this.#tiles) this.#fillCheck(tile, index);
+    for (const [row, header] of this.#headers) this.#fillHeader(header, row);
+    if (this.#layout) this.#updateTabStop(this.#layout);
   }
 
   #shape(): Shape | null {
@@ -198,9 +243,13 @@ export class Grid {
     }
   }
 
-  /** Finds the photos of the tiles in a new list, so that their images stay. */
-  #takeOver(list: PhotoList): void {
+  /**
+   * Finds the photos of the tiles in a new list, so that their images stay.
+   * Headers are made anew. Returns the day whose button had the focus.
+   */
+  #takeOver(list: PhotoList): string | null {
     const focused = this.#focused();
+    let day: string | null = null;
     const tiles = [...this.#tiles.values()];
     this.#tiles = new Map();
     for (const tile of tiles) {
@@ -208,13 +257,24 @@ export class Grid {
       if (index >= 0) this.#tiles.set(index, tile);
       else this.#release(tile);
     }
-    for (const header of this.#headers.values()) header.remove();
+    for (const header of this.#headers.values()) {
+      if (header.contains(document.activeElement)) day = labelOf(header);
+      header.remove();
+    }
     this.#headers.clear();
-    if (!focused) return;
+    if (!focused) return day;
     const index = list.indexOf(focused.id);
     if (index >= 0) this.#active = index;
     // Someone has deleted it elsewhere.
     else queueMicrotask(() => this.focus(Math.min(this.#active, list.length - 1)));
+    return day;
+  }
+
+  #focusDay(day: string): void {
+    const header = [...this.#headers.values()].find((header) => labelOf(header) === day);
+    if (header) header.querySelector('button')?.focus({ preventScroll: true });
+    // It is far away, or its photos are gone. Nothing has to move because of that.
+    else this.#tiles.get(this.#active)?.button.focus({ preventScroll: true });
   }
 
   /** Does not count as scrolling. */
@@ -300,6 +360,7 @@ export class Grid {
   }
 
   #onScroll = (): void => {
+    this.#press.cancel();
     const { scrollTop, clientHeight } = this.#scroller;
     const now = performance.now();
     // After a pause, the time since the last event says nothing.
@@ -379,7 +440,7 @@ export class Grid {
       this.#release(tile);
     }
     for (const [row, header] of this.#headers) {
-      if (row >= first && row < end) continue;
+      if ((row >= first && row < end) || header.contains(document.activeElement)) continue;
       this.#headers.delete(row);
       header.remove();
     }
@@ -437,7 +498,29 @@ export class Grid {
     amount.textContent = isDay ? photos : `${photos}，載入中…`;
     element.append(title, amount);
     this.#headers.set(row, element);
+    if (this.#content?.picked) this.#fillHeader(element, row);
     return element;
+  }
+
+  /** A day can be selected as a whole. */
+  #fillHeader(element: HTMLElement, row: number): void {
+    const { layout, list } = this.store.get();
+    const picked = this.#content?.picked;
+    if (!layout || !list || layout.kinds[row] !== 'day') return;
+    let button = element.querySelector('button');
+    if (!picked) return button?.remove();
+    const first = layout.firsts[row] ?? 0;
+    const end = first + (layout.counts[row] ?? 0);
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.tabIndex = -1;
+      button.setAttribute('aria-label', `選取 ${describeDay(list.takenAt[first] ?? 0)}`);
+      button.append(createCheck());
+      element.prepend(button);
+    }
+    const isAll = picked.subarray(first, end).every(Boolean);
+    button.setAttribute('aria-pressed', `${isAll}`);
   }
 
   #createTile(): Tile {
@@ -463,7 +546,7 @@ export class Grid {
     button.append(file, image, badges);
     const tile: Tile = {
       ...{ id: '', row: 0, url: null, state: 'waiting', failures: 0 },
-      ...{ button, image, badge, marks, file },
+      ...{ button, image, badge, marks, file, check: null },
     };
     image.addEventListener('load', () => {
       if (tile.state !== 'loading') return;
@@ -518,6 +601,23 @@ export class Grid {
     button.style.backgroundColor =
       photo.color === null || flag < 0 ? '' : `#${photo.color.toString(16).padStart(6, '0')}`;
     button.setAttribute('aria-label', describe(photo, hasFailed));
+    this.#fillCheck(tile, index);
+  }
+
+  /** Whether it is selected. */
+  #fillCheck(tile: Tile, index: number): void {
+    const picked = this.#content?.picked;
+    if (picked) {
+      this.#addCheck(tile);
+      tile.button.setAttribute('aria-pressed', `${picked[index] === 1}`);
+    } else {
+      tile.button.removeAttribute('aria-pressed');
+    }
+  }
+
+  /** Not earlier, because the first screen can do without. */
+  #addCheck(tile: Tile): void {
+    if (!tile.check) tile.button.append((tile.check = createCheck()));
   }
 
   /** Without an address, the browser stops loading the image. */
@@ -588,6 +688,13 @@ export class Grid {
       const tabIndex = index === this.#active ? 0 : -1;
       if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex;
     }
+    if (!this.#content?.picked) return;
+    // And before it, to the day that it belongs to.
+    const day = layout.kinds.lastIndexOf('day', rowOf(layout, this.#active));
+    for (const [row, header] of this.#headers) {
+      const button = header.querySelector('button');
+      if (button) button.tabIndex = row === day ? 0 : -1;
+    }
   }
 
   /** Moves the focus to a photo and brings it onto the screen. */
@@ -633,9 +740,39 @@ export class Grid {
     }
   };
 
-  #onClick = ({ target }: MouseEvent): void => {
-    const button = (target as Element).closest<HTMLElement>('[data-photo]');
-    if (button?.dataset.photo) this.#options.onOpen(button.dataset.photo);
+  #onClick = (event: MouseEvent): void => {
+    if (this.#press.wasLong(event)) return;
+    const target = event.target as Element;
+    const id = photoAt(target);
+    if (!id) return this.#pickDay(target);
+    if (this.#content?.picked || target.closest(`.${styles.check}`)) {
+      this.#options.onPick(id, event.shiftKey);
+    } else {
+      this.#options.onOpen(id);
+    }
+  };
+
+  #pickDay(target: Element): void {
+    const { layout, list } = this.store.get();
+    const header = target.closest('button')?.parentElement;
+    for (const [row, element] of this.#headers) {
+      if (element !== header || !layout || !list) continue;
+      const first = layout.firsts[row] ?? 0;
+      const length = layout.counts[row] ?? 0;
+      this.#options.onPickMany(Array.from({ length }, (_, i) => list.id(first + i)));
+    }
+  }
+
+  #onPointerDown = (event: PointerEvent): void => {
+    this.#held = photoAt(event.target as Element) ?? '';
+    this.#press.down(event, this.#held !== '' && !this.#content?.picked);
+  };
+
+  /** The mouse shows the circle. */
+  #onPointerOver = ({ target, pointerType }: PointerEvent): void => {
+    if (pointerType !== 'mouse') return;
+    const id = photoAt(target as Element);
+    for (const tile of this.#tiles.values()) if (tile.id === id) this.#addCheck(tile);
   };
 
   #onKeyDown = (event: KeyboardEvent): void => {

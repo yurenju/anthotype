@@ -36,7 +36,7 @@ beforeEach(() => {
     isComplete: true,
     hasMarks: true,
   });
-  address = new Store<{ photo: string | null }>({ photo: null });
+  address = new Store<ReturnType<typeof address.get>>({ photo: null, isSelecting: false });
   kept = null;
   newIds = new Map();
   shown = start();
@@ -161,6 +161,18 @@ test('a reload keeps the filter', () => {
   shown = start();
   assert.deepEqual(shown.state.filter, { flags: [0], stars: 0 });
   assert.deepEqual(numbers(), [6, 4, 3, 1]);
+});
+
+test('while someone selects, it is the same as with an open photo', () => {
+  showUnmarked();
+  const { list } = shown.state;
+  address.set({ isSelecting: true });
+  // Nothing has to be drawn again.
+  assert.equal(shown.state.list, list);
+  change(row(4, 1), row(5), [idOf(3)], row(7), row(8, 1));
+  assert.deepEqual(numbers(), [7, 6, 4, 1]);
+  address.set({ isSelecting: false });
+  assert.deepEqual(numbers(), [7, 6, 5, 1]);
 });
 
 test('nothing is new when nothing has changed', () => {

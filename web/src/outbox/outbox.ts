@@ -83,7 +83,7 @@ function changeEach(
  * each other. A list that was begun later has what is left, and one from before
  * has nothing of it.
  */
-const isIn = (at: Position | null, { sent }: OwnValue): boolean =>
+const isIn = (at: Position | null, { sent }: Pick<OwnValue, 'sent'>): boolean =>
   at !== null &&
   sent !== null &&
   (at.library === sent.library ? at.change >= sent.change : at.time >= sent.time);
@@ -194,15 +194,22 @@ export class Outbox {
     const writes = new Map(parts.map((part) => [part.update.id, part.writes]));
     const gone = new Set(unknown);
     const ids = [...writes.keys()];
-    this.#change({
-      ids,
-      apply: (records) =>
-        changeEach(records, ids, (value, field, id) => {
-          if (writes.get(id)?.[field] !== value.write) return value;
-          return gone.has(id) ? null : { ...value, sent };
-        }),
-      covered: sent,
-    });
+    // Otherwise the screen shows the same as before. After thousands of marks,
+    // drawing it for each request would keep a phone busy.
+    const { shownAt } = this.#around.library;
+    const mayShow = gone.size > 0 || isIn(shownAt, { sent });
+    this.#change(
+      {
+        ids,
+        apply: (records) =>
+          changeEach(records, ids, (value, field, id) => {
+            if (writes.get(id)?.[field] !== value.write) return value;
+            return gone.has(id) ? null : { ...value, sent };
+          }),
+        covered: sent,
+      },
+      mayShow,
+    );
   }
 
   /** For the library, which puts these over its list. */
@@ -224,6 +231,7 @@ export class Outbox {
     return shown;
   };
 
+  /** `isVisible`: the photos may look different after it. */
   #change(change: Change, isVisible = true): void {
     change.apply(this.#records);
     this.#changes.push(change);

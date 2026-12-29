@@ -4,6 +4,7 @@ import { isFiltering } from '../../library/filter.ts';
 import { Grid } from '../../library/grid.ts';
 import type { ThumbnailSize } from '../../library/layout.ts';
 import { library, useLibrary } from '../../library/library.ts';
+import { selection, useSelection } from '../../library/selecting.ts';
 import { useShown } from '../../library/showing.ts';
 import { GridIcons } from './GridIcons.tsx';
 import { YearRail } from './YearRail.tsx';
@@ -27,6 +28,7 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
   const missing = useShown((state) => state.missing);
   const isFiltered = useShown(({ filter }) => isFiltering(filter));
   const isEmpty = isFiltered && list?.length === 0;
+  const picked = useSelection((state) => state.mask);
   const local = useLibrary((state) => state.local);
   const error = useLibrary((state) => state.error);
 
@@ -36,6 +38,8 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
       thumbnailOf: (photo) => library.thumbnailOf(photo),
       hasFailed: (id) => library.state.local.get(id)?.state === 'failed',
       onOpen: openPhoto,
+      onPick: (id, isRange) => selection.pick(id, isRange),
+      onPickMany: (ids) => selection.pickMany(ids),
       onLoaded: () => library.firstScreenShown(),
       // It finds out whether the login has ended or the network is gone.
       onImageError: () =>
@@ -48,8 +52,12 @@ export function PhotoGrid({ size, isDesktop, isCovered, onClearFilter }: Props) 
   }, []);
 
   useEffect(() => {
-    if (list) grid?.show({ list, missing, size, isDesktop });
+    if (list) grid?.show({ list, missing, size, isDesktop, picked });
+    // Without a new list, only the circles are drawn again, see below.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [grid, list, missing, local, size, isDesktop]);
+
+  useEffect(() => grid?.pick(picked), [grid, picked]);
 
   useEffect(() => {
     if (!error) grid?.retry();

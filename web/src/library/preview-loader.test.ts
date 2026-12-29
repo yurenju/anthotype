@@ -75,7 +75,7 @@ function setUp() {
       subscribe: (listener) => void listeners.add(listener),
     },
     imports: status,
-    address: { get: () => ({ photo: open, panel: null }) },
+    address: { get: () => ({ photo: open, panel: null, isSelecting: false }) },
     switchPhoto: (id) => (open = id),
     tryApi,
     known: {
