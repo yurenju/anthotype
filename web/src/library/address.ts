@@ -200,12 +200,12 @@ function openPlace(place: string): void {
 export const openAll = (): void => openPlace(ALL);
 export const openTrash = (): void => openPlace(TRASH);
 export const openAlbum = (id: string): void => openPlace(ALBUM + id);
-/** The button that goes back from there. */
+/** The button that goes back from there, to the albums. */
 export function closePlace(): void {
   const { photo, isSelecting } = address.get();
-  if (photo || isSelecting || readHash().place === START || isGoingBack) return;
+  if (photo || isSelecting || readHash().place === ALBUMS || isGoingBack) return;
   if (readEntry()?.overLibrary) return goBack(1);
-  history.replaceState(null, '', pathTo(START));
+  history.replaceState(null, '', pathTo(ALBUMS));
   update();
 }
 

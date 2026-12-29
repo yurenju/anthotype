@@ -1,6 +1,6 @@
 // What someone says about photos: first on the screen, then on this device,
 // then in the cloud, see sender.ts. Albums have one of their own, in which
-// each album is a field of the photo, see albums/changes.ts.
+// each album is a field of the photo, see albums/own.ts.
 //
 // - For each photo and field, only the last value is kept.
 // - A value lies over the list of the library until a list has it. When the

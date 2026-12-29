@@ -2,6 +2,7 @@ import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2, X } fr
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError, ErrorCode } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
+import { useAlbums } from '../../albums/this-page.ts';
 import { cloud } from '../../cloud/api.ts';
 import { describeError } from '../../errors.ts';
 import { announce } from '../../import/status.ts';
@@ -161,6 +162,19 @@ export function OnePhoto({ id }: { id: string }) {
     closePhoto();
   }, [isElsewhere, isInTrash, panel]);
 
+  // Someone has undone putting it in, or another device has taken it out.
+  const albumId = useOpenAlbum();
+  const isListed = useLibrary(({ list }) => (list?.indexOf(id) ?? -1) >= 0);
+  const hasLeft = useAlbums(
+    ({ albums, isComplete }) =>
+      albumId !== null && isComplete && !albums.get(albumId)?.photos.has(id),
+  );
+  useEffect(() => {
+    if (!hasLeft || !isListed || panel === 'edit') return;
+    announce('這張照片已經不在這本相簿');
+    closePhoto();
+  }, [hasLeft, isListed, panel]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // The question for the passkey is over everything.
@@ -211,7 +225,7 @@ export function OnePhoto({ id }: { id: string }) {
   const download = useDownload(id);
   const files = opened?.files;
   const only = files?.length === 1 && files[0]?.state === 'stored' ? files[0] : null;
-  const isInAlbum = useOpenAlbum() !== null;
+  const isInAlbum = albumId !== null;
   const backName = panel ? '收起面板' : isInAlbum ? '回到相簿' : '回到圖庫';
   const obstacle = describeObstacle(opened);
   const actionButtons = (

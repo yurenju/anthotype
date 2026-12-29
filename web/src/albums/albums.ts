@@ -42,25 +42,35 @@ const positionOf = ({ library, change, since }: SavedAlbums): Position => ({
   ...{ library, change, time: since },
 });
 
+/** Each album that changes is copied once, and the others stay the same. */
+class PhotosOfAlbums {
+  readonly photos: Map<string, ReadonlySet<string>>;
+  readonly #copied = new Map<string, Set<string>>();
+
+  constructor(before?: ReadonlyMap<string, ReadonlySet<string>>) {
+    this.photos = new Map(before);
+  }
+
+  put(album: string, photo: string, isIn: boolean): void {
+    let own = this.#copied.get(album);
+    if (!own) {
+      own = new Set(this.photos.get(album));
+      this.#copied.set(album, own);
+      this.photos.set(album, own);
+    }
+    if (isIn) own.add(photo);
+    else own.delete(photo);
+  }
+}
+
 function withChanges(
   { names, photos, ...saved }: SavedAlbums,
   { albums, photos: entries, change }: AlbumChanges,
 ): SavedAlbums {
   const nextNames = new Map([...names, ...albums.map((row) => [row[0], row] as const)]);
-  const nextPhotos = new Map(photos);
-  // Each album is copied once, and the others stay the same.
-  const copied = new Map<string, Set<string>>();
-  for (const [album, photo, isIn] of entries) {
-    let own = copied.get(album);
-    if (!own) {
-      own = new Set(photos.get(album));
-      copied.set(album, own);
-      nextPhotos.set(album, own);
-    }
-    if (isIn) own.add(photo);
-    else own.delete(photo);
-  }
-  return { ...saved, change, names: nextNames, photos: nextPhotos };
+  const next = new PhotosOfAlbums(photos);
+  for (const [album, photo, isIn] of entries) next.put(album, photo, isIn === 1);
+  return { ...saved, change, names: nextNames, photos: next.photos };
 }
 
 export class Albums implements Companion, Overlaid<AlbumValues> {
@@ -163,32 +173,22 @@ export class Albums implements Companion, Overlaid<AlbumValues> {
   #merge(): void {
     const values = this.#ownValues(this.shownAt);
     const names = new Map<string, Partial<AlbumFields>>();
-    const photos = new Map(this.#saved?.photos);
+    const next = new PhotosOfAlbums(this.#saved?.photos);
     for (const [id, [, name, deleted]] of this.#saved?.names ?? []) {
       names.set(id, { name, deleted: deleted === 1 });
     }
-    const copied = new Map<string, Set<string>>();
     for (const [key, own] of values) {
       const id = albumOf(key);
       if (id !== null) {
         names.set(id, { ...names.get(id), ...own });
         continue;
       }
-      for (const [album, isIn] of Object.entries(own)) {
-        let set = copied.get(album);
-        if (!set) {
-          set = new Set(photos.get(album));
-          copied.set(album, set);
-          photos.set(album, set);
-        }
-        if (isIn) set.add(key);
-        else set.delete(key);
-      }
+      for (const [album, isIn] of Object.entries(own)) next.put(album, key, Boolean(isIn));
     }
     const albums = new Map<string, Album>();
     for (const [id, { name, deleted }] of names) {
       if (name === undefined || deleted) continue;
-      albums.set(id, { id, name, photos: photos.get(id) ?? NO_PHOTOS });
+      albums.set(id, { id, name, photos: next.photos.get(id) ?? NO_PHOTOS });
     }
     this.store.set({ albums, isComplete: this.#saved !== null });
   }

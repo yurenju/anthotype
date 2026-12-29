@@ -45,8 +45,6 @@ export function AlbumsPage({ photos, isCovered }: Props) {
   useLayoutEffect(() => {
     const main = scroller.current;
     if (!main) return;
-    // All photos begin at the newest one again.
-    forgetPlace();
     main.scrollTop = last.top;
     if (last.opened !== null) {
       main
@@ -70,8 +68,10 @@ export function AlbumsPage({ photos, isCovered }: Props) {
 
   const open = (id: string) => {
     last.opened = id;
-    if (id === ALL) openAll();
-    else openAlbum(id);
+    if (id !== ALL) return openAlbum(id);
+    // They begin at the newest one again.
+    forgetPlace();
+    openAll();
   };
   const cardOf = (id: string, name: string, cover: ListedPhoto | null, text: ReactNode) => (
     <li key={id}>
@@ -90,6 +90,9 @@ export function AlbumsPage({ photos, isCovered }: Props) {
           cardOf(summary.id, summary.name, summary.cover, describeSummary(summary)),
         )}
       </ul>
+      {photos === 0 && isListComplete && (
+        <p className={styles.note}>圖庫裡沒有照片。按上面的「匯入」就能加入照片。</p>
+      )}
       {areAlbumsKnown && summaries.length === 0 && (
         <p className={styles.note}>還沒有相簿。在「全部照片」選照片，按「相簿」就能放進新相簿。</p>
       )}

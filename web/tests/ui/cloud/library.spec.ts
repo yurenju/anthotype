@@ -196,6 +196,18 @@ test('photos go into albums and out again, also without a network, and another d
   await isSent();
   await comeBack(other);
   await expect(cards(other).nth(1)).toContainText(`${name}${amount + 1} 張`);
+
+  // It leaves the album while the other device looks at it there.
+  await cards(other).nth(1).click();
+  await photo(other, made[30]?.id).click();
+  const goBack = other.getByRole('button', { name: '回到相簿', exact: true });
+  await expect(goBack).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await isSent();
+  await comeBack(other);
+  await expect(other.getByText('這張照片已經不在這本相簿')).toBeVisible();
+  await expect(goBack).toBeHidden();
+  await expect(photos(other)).toHaveCount(amount);
   await context.close();
 });
 

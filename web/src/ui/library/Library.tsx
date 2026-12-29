@@ -180,7 +180,13 @@ export function Library() {
     const before = lastPlace.current;
     if (before === place) return;
     lastPlace.current = place;
-    if (place === 'albums' && before !== 'trash') return;
+    if (place === 'albums' && before !== 'trash') {
+      // After a reload it does not know which one was open.
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[data-album]')?.focus({ preventScroll: true });
+      }
+      return;
+    }
     // The menu is the last one, and it is where the trash was opened.
     const buttons = [...(top.current?.querySelectorAll('button') ?? [])];
     buttons.at(before === 'trash' ? -1 : 0)?.focus();
