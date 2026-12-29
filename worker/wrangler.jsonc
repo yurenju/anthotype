@@ -16,6 +16,9 @@
     { "binding": "DB", "database_name": "anthotype", "migrations_dir": "migrations" },
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "anthotype" }],
+  // src/scheduled.ts. Once a day, for one hour, every two minutes. Each run only
+  // does a little, because of the limits of the free plan. In UTC.
+  "triggers": { "crons": ["*/2 18 * * *"] },
   "preview_urls": false,
   // The log is only in the account of whoever deploys this. Cloudflare writes
   // every request into it, also those of strangers, which helps after an attack.

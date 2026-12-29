@@ -29,6 +29,7 @@ import { MarkHint } from './MarkHint.tsx';
 import { OnePhoto, TrashActions } from './OnePhoto.tsx';
 import { PhotoGrid } from './PhotoGrid.tsx';
 import { SelectionBar, SelectionFoot, SelectionStatus, StarPanel } from './Selecting.tsx';
+import { TooLateHint } from './TooLateHint.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
 import importStyles from '../import/import.module.css';
 import barStyles from '../TopBar.module.css';
@@ -43,6 +44,7 @@ const Versions = laterPart(async () => (await import('./Versions.tsx')).Versions
 const EarlierPhotos = laterPart(async () => (await import('./EarlierPhotos.tsx')).EarlierPhotos);
 
 const TrashBar = laterPart(async () => (await import('./Trash.tsx')).TrashBar);
+const TrashNote = laterPart(async () => (await import('./Trash.tsx')).TrashNote);
 const TrashFoot = laterPart(async () => (await import('./Trash.tsx')).TrashFoot);
 const NothingInTrash = laterPart(async () => (await import('./Trash.tsx')).NothingInTrash);
 const ErasePhotos = laterPart(async () => (await import('./ErasePhotos.tsx')).ErasePhotos);
@@ -78,7 +80,15 @@ export function Library() {
   const isCovered = open !== null || isConfirming;
 
   useEffect(() => {
-    const parts = [LibraryMenu, StarPanel, TrashBar, TrashFoot, NothingInTrash, ErasePhotos];
+    const parts = [
+      LibraryMenu,
+      StarPanel,
+      TrashBar,
+      TrashFoot,
+      TrashNote,
+      NothingInTrash,
+      ErasePhotos,
+    ];
     void library.afterFirstScreen.then(() => parts.forEach((part) => void part.load()));
     void library.afterFirstScreen.then(TrashActions.load);
   }, []);
@@ -131,6 +141,7 @@ export function Library() {
     const start = startButton.current;
     (start && !start.disabled ? start : top.current?.querySelector('button'))?.focus();
   }, [isSelecting]);
+  useEffect(() => (isInTrash ? library.watchDays() : undefined), [isInTrash]);
   const wasInTrash = useRef(isInTrash);
   useEffect(() => {
     if (wasInTrash.current === isInTrash) return;
@@ -188,6 +199,7 @@ export function Library() {
           </header>
         )}
         {photos && !isInTrash ? <FilterBar onClear={clearFilter} /> : null}
+        {isInTrash && hasTrash ? <Later part={TrashNote} props={{}} /> : null}
       </div>
       {isInTrash ? (
         hasTrash ? (
@@ -213,6 +225,7 @@ export function Library() {
           {hasUnknown && !isInTrash && (
             <Later part={EarlierPhotos} props={{}} problem={() => null} />
           )}
+          <TooLateHint className={styles.update} />
           <MarkHint className={styles.update} />
           <UpdateHint className={styles.update} />
         </div>

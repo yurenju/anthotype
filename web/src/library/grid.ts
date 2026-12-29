@@ -4,7 +4,13 @@
 import type { ListedPhoto } from '../../../shared/library.ts';
 import { Store } from '../store.ts';
 import { LongPress } from '../ui/long-press.ts';
-import { describeAmount, describeDay, describeMonth, describeTime } from './dates.ts';
+import {
+  describeAmount,
+  describeDay,
+  describeDaysLeft,
+  describeMonth,
+  describeTime,
+} from './dates.ts';
 import {
   type Anchor,
   anchorAt,
@@ -13,8 +19,8 @@ import {
   layOut,
   middleOf,
   type Months,
-  monthAt,
   neighbourRow,
+  partAt,
   placeRow,
   positionOf,
   rowAt,
@@ -117,6 +123,10 @@ const describe = (photo: ListedPhoto, hasFailed: boolean, isInTrash: boolean) =>
   ]
     .filter(Boolean)
     .join('，');
+
+/** Of the day or the group that begins with this photo. */
+const nameOf = (list: PhotoList, first: number): string =>
+  list.groups ? describeDaysLeft(list.groups[first] ?? 0) : describeDay(list.takenAt[first] ?? 0);
 
 const labelOf = (header: HTMLElement) =>
   header.querySelector('button')?.getAttribute('aria-label') ?? null;
@@ -313,11 +323,17 @@ export class Grid {
     return Math.min(1, scrollTop / Math.max(1, scrollHeight - clientHeight));
   }
 
-  /** The month at the top of the screen, such as 202612. */
-  get month(): number | null {
+  /** What the rail stands at. In the library, a month such as 202612. */
+  get #part(): number | null {
     const { layout, list } = this.store.get();
     if (!layout?.length || !list) return null;
-    return monthAt(layout, list, rowAt(layout, this.#scroller.scrollTop));
+    return partAt(layout, list, rowAt(layout, this.#scroller.scrollTop));
+  }
+  /** The same as text. */
+  get place(): string {
+    const part = this.#part;
+    if (part === null) return '';
+    return this.store.get().list?.groups ? describeDaysLeft(part) : describeMonth(part);
   }
 
   /** While a finger is on the rail. No thumbnail loads on the way. */
@@ -333,22 +349,22 @@ export class Grid {
     this.#stopped();
   }
 
-  /** Where each month with photos starts, the newest first. */
-  #monthStarts(): { month: number; top: number }[] {
+  /** Where each month with photos starts, the newest first. In the trash, each group. */
+  #partStarts(): { part: number; top: number }[] {
     const { layout, list } = this.store.get();
-    const starts: { month: number; top: number }[] = [];
+    const starts: { part: number; top: number }[] = [];
     if (!layout || !list) return starts;
     for (let row = 0; row < layout.length; row++) {
       if (layout.kinds[row] === 'photos') continue;
-      const month = monthAt(layout, list, row);
-      if (starts.at(-1)?.month !== month) starts.push({ month, top: layout.tops[row] ?? 0 });
+      const part = partAt(layout, list, row);
+      if (starts.at(-1)?.part !== part) starts.push({ part, top: layout.tops[row] ?? 0 });
     }
     return starts;
   }
 
   /** To the start of a month: 1 is the next one with photos, -1 the one before. */
   goToMonth(distance: 1 | -1): void {
-    const starts = this.#monthStarts();
+    const starts = this.#partStarts();
     const top = this.#scroller.scrollTop;
     const current = starts.findLastIndex((start) => start.top <= top + 1);
     // Going back first goes to the start of this month.
@@ -357,17 +373,18 @@ export class Grid {
     this.#scroller.scrollTop = starts[next]?.top ?? 0;
   }
 
-  /** One year older (1) or newer (-1). */
+  /** One year older (1) or newer (-1). The trash has no years. */
   goToYear(direction: 1 | -1): void {
-    const { month } = this;
+    if (this.store.get().list?.groups) return this.goToMonth(direction);
+    const month = this.#part;
     if (month === null) return;
-    const starts = this.#monthStarts();
+    const starts = this.#partStarts();
     const next = yearAway(
-      starts.map(({ month }) => month),
+      starts.map(({ part }) => part),
       month,
       direction,
     );
-    this.#scroller.scrollTop = starts.find(({ month }) => month === next)?.top ?? 0;
+    this.#scroller.scrollTop = starts.find(({ part }) => part === next)?.top ?? 0;
   }
 
   goToEnd(end: 'newest' | 'oldest'): void {
@@ -507,7 +524,7 @@ export class Grid {
     element.style.top = `${layout.tops[row]}px`;
     if (!isDay) element.style.height = `${layout.heights[row]}px`;
     const title = document.createElement('h2');
-    title.textContent = isDay ? describeDay(list.takenAt[first] ?? 0) : describeMonth(first);
+    title.textContent = isDay ? nameOf(list, first) : describeMonth(first);
     const amount = document.createElement('span');
     const photos = describeAmount(layout.counts[row] ?? 0);
     amount.textContent = isDay ? photos : `${photos}，載入中…`;
@@ -517,7 +534,7 @@ export class Grid {
     return element;
   }
 
-  /** A day can be selected as a whole. */
+  /** A day or a group can be selected as a whole. */
   #fillHeader(element: HTMLElement, row: number): void {
     const { layout, list } = this.store.get();
     const picked = this.#content?.picked;
@@ -530,7 +547,7 @@ export class Grid {
       button = document.createElement('button');
       button.type = 'button';
       button.tabIndex = -1;
-      button.setAttribute('aria-label', `選取 ${describeDay(list.takenAt[first] ?? 0)}`);
+      button.setAttribute('aria-label', `選取 ${nameOf(list, first)}`);
       button.append(createCheck());
       element.prepend(button);
     }

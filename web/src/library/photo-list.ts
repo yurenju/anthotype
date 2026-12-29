@@ -110,10 +110,13 @@ export class PhotoList {
   readonly takenAt: Float64Array;
   /** Width / height in thousandths, 0 when unknown. */
   readonly ratios: Uint32Array;
+  /** A number for each photo, the highest first. Null when all are sorted by time alone. */
+  readonly groups: Int16Array | null;
   readonly #columns: Columns;
 
-  private constructor(columns: Columns) {
+  private constructor(columns: Columns, groups: Int16Array | null = null) {
     this.#columns = columns;
+    this.groups = groups;
     this.length = columns.flags.length;
     this.takenAt = columns.takenAt;
     this.ratios = columns.ratios;
@@ -232,6 +235,21 @@ export class PhotoList {
     return new PhotoList(picked);
   }
 
+  /**
+   * The same photos by a number of their own, the highest first, and by time
+   * within each group. Only for showing it: `with` needs the order by time.
+   */
+  grouped(groupOf: (id: string) => number): PhotoList {
+    const groups = Int16Array.from({ length: this.length }, (_, index) => groupOf(this.id(index)));
+    const order = [...groups.keys()].sort((a, b) => (groups[b] ?? 0) - (groups[a] ?? 0) || a - b);
+    const next = createColumns(this.length, this.#columns.names);
+    for (const [to, from] of order.entries()) copyPhoto(this.#columns, from, next, to);
+    return new PhotoList(
+      next,
+      groups.map((_, to) => groups[order[to] ?? 0] ?? 0),
+    );
+  }
+
   /** How many photos have each flag. */
   countFlags(): Record<Flag, number> {
     const amounts = { 1: 0, 0: 0, [-1]: 0 };
@@ -281,10 +299,10 @@ export class PhotoList {
   }
 
   /** The photo itself, or the one that is where it was. -1 without any photos. */
-  closestTo(id: string, takenAt: number): number {
+  closestTo(id: string, takenAt: number, group: number | null = null): number {
     const index = this.indexOf(id);
     if (index >= 0) return index;
-    let next = this.firstAtOrBefore(takenAt);
+    let next = this.firstAtOrBefore(takenAt, group);
     // The higher ids come first.
     while (this.takenAt[next] === takenAt && this.id(next) > id) next++;
     return Math.min(next, this.length - 1);
@@ -313,12 +331,17 @@ export class PhotoList {
     return -1;
   }
 
-  /** Where a photo of this time belongs: the first one that is not newer. */
-  firstAtOrBefore(time: number): number {
+  /** Where a photo of this time belongs: the first one that is not newer. With groups, in its own. */
+  firstAtOrBefore(time: number, group: number | null = null): number {
+    const comesFirst = (index: number) => {
+      const other = this.groups?.[index] ?? group;
+      if (group !== null && other !== null && other !== group) return other > group;
+      return (this.takenAt[index] ?? 0) > time;
+    };
     let [low, high] = [0, this.length];
     while (low < high) {
       const middle = (low + high) >> 1;
-      if ((this.takenAt[middle] ?? 0) > time) low = middle + 1;
+      if (comesFirst(middle)) low = middle + 1;
       else high = middle;
     }
     return low;

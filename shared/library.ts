@@ -296,6 +296,11 @@ export interface Changes {
   change: number;
   /** Ask again right away. */
   more: boolean;
+  /**
+   * What the clock of the cloud says, in milliseconds since 1970. That of the
+   * device may be wrong. An older Worker does not send it.
+   */
+  now?: number;
 }
 
 // -- What someone says about photos --
@@ -316,7 +321,7 @@ export interface PhotoMarks {
 }
 /** What a device may change. Each field on its own: the last one that arrives counts. */
 export interface PhotoFields extends PhotoMarks {
-  /** True: in the trash. The cloud notes when it heard so for the first time. */
+  /** True: in the trash. The cloud notes when it heard so for the first time, see trash.ts. */
   trashed: boolean;
 }
 /** Only the fields that change, with what they are going to be. */
@@ -345,8 +350,11 @@ export interface UpdatedPhotos {
  */
 export interface TrashBatch {
   library: string;
-  /** With the bytes of all its originals. */
-  photos: [row: PhotoRow, bytes: number][];
+  /**
+   * With the bytes of all its originals, and when it is going to be deleted for
+   * good, for the clock of the cloud. An older Worker does not send that.
+   */
+  photos: [row: PhotoRow, bytes: number, ends?: number][];
   /** Null after the last batch. */
   next: string | null;
 }
@@ -363,9 +371,10 @@ export interface FirstTrashBatch extends TrashBatch {
  */
 export interface TrashChanges {
   library: string;
-  photos: [row: PhotoRow | DeletedRow, bytes: number][];
+  photos: [row: PhotoRow | DeletedRow, bytes: number, ends?: number][];
   change: number;
   more: boolean;
+  now?: number;
 }
 
 /**

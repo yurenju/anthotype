@@ -460,3 +460,49 @@ test('nor is it lost when the device can only be read after the queue', async ()
   assert.deepEqual(cloud.updates, [[{ id: idOf(2), stars: 4 }]]);
   assert.deepEqual([cloud.marksOf(2), phone.records.size], [[0, 4], 0]);
 });
+
+test('whoever gives back a photo too late hears of it, and only then', async () => {
+  for (const number of [1, 2, 3]) cloud.setTrashed(number);
+  const tab = await phone.open();
+  cloud.erase(idOf(1), idOf(2), idOf(4));
+  tab.mark({ trashed: false }, 1, 2, 3);
+  // Nobody has to know that a star is gone.
+  tab.mark({ stars: 3 }, 4);
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.tooLate, [2]);
+  assert.deepEqual(tab.places, { library: [5, 3], trash: [] });
+  assert.equal(phone.records.size, 0);
+  tab.mark({ stars: 1 }, 5);
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.tooLate, [2]);
+});
+
+test('also after the page was opened again, and in every tab', async () => {
+  cloud.setTrashed(1);
+  const before = await phone.open();
+  cloud.isOnline = false;
+  before.mark({ trashed: false }, 1);
+  await settle();
+  phone.close(before);
+  const [first, second] = [await phone.open(), await phone.open()];
+  cloud.erase(idOf(1));
+  cloud.isOnline = true;
+  second.comeBack();
+  await settle();
+  assert.deepEqual([first.tooLate, second.tooLate], [[1], [1]]);
+});
+
+test('someone who has deleted it again meanwhile misses nothing', async () => {
+  cloud.setTrashed(1);
+  const tab = await phone.open();
+  cloud.erase(idOf(1));
+  const answer = Promise.withResolvers<void>();
+  cloud.delay = answer.promise;
+  tab.mark({ trashed: false }, 1);
+  await phone.pass(SECOND);
+  tab.mark({ trashed: true }, 1);
+  answer.resolve();
+  await phone.pass(SECOND);
+  assert.deepEqual(tab.tooLate, []);
+  assert.equal(phone.records.size, 0);
+});

@@ -110,3 +110,17 @@ test('a line says when, who and what', () => {
   );
   assert.equal(describe(raw, 'UTC'), '2026-12-28 12:00:09.000  cloudflare  GET / 404');
 });
+
+test('a line of the schedule has all that it knows, and belongs to every device', () => {
+  const entries = readEvents([
+    logged({
+      ...{ anthotype: 'schedule', work: 'expire', at: NOON, ms: 40, result: 'failed' },
+      ...{ code: 'internal', step: 'erase', marked: 20, photos: 0, commit: 'abc1234' },
+    }),
+  ]);
+  assert.deepEqual(choose(entries, { ...all, device: 'phone' }), entries);
+  assert.match(
+    describe(entries[0] ?? assert.fail(), 'UTC'),
+    /  server  schedule  work=expire ms=40 result=failed code=internal step=erase marked=20 photos=0 commit=abc1234$/,
+  );
+});

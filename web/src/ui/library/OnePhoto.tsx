@@ -41,6 +41,7 @@ import { MarkBar } from './MarkBar.tsx';
 import { MarkHint } from './MarkHint.tsx';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
 import { PhotoStage, Slide, type StagePhoto } from './PhotoStage.tsx';
+import { TooLateHint } from './TooLateHint.tsx';
 import { UpdateHint } from './UpdateHint.tsx';
 import barStyles from '../TopBar.module.css';
 import libraryStyles from './library.module.css';
@@ -249,6 +250,7 @@ export function OnePhoto({ id }: { id: string }) {
     <div className={styles.states} data-stacked={hasState || undefined}>
       <EditState id={id} />
       <div className={styles.hints}>
+        {!isEditing && <TooLateHint />}
         {!isEditing && <MarkHint />}
         {/* What was asked for comes first. */}
         {!hasState && <UpdateHint />}

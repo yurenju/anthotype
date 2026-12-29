@@ -1,5 +1,5 @@
 // What the Worker writes into its log to find out later why something went
-// wrong, see docs/agents/diagnostics.md. Only for someone who is logged in:
+// wrong, see docs/agents/diagnostics.md. Requests only of someone who is logged in:
 // others may use this website one day, and their data is not for its owner.
 //
 // The log is all there is. Nothing goes into D1, whose daily limit is needed
@@ -21,11 +21,12 @@ import {
   type RequestLine,
   SENDER_HEADER,
 } from '../../shared/diagnostics.ts';
-import { type AppBindings, type AppContext, answerFailure } from './app.ts';
+import { type AppBindings, answerFailure } from './app.ts';
+import type { Env } from './env.ts';
 import { failure } from './library/failure.ts';
 
 /** As an object, so that Cloudflare can search its fields. */
-const write = (line: LogLine): void => console.log(line);
+export const write = (line: LogLine): void => console.log(line);
 
 /**
  * Scrolling asks for hundreds of them, and an import sends two for each photo.
@@ -58,12 +59,12 @@ export const logRequests: MiddlewareHandler<AppBindings> = async (c, next) => {
     ...(code && { code }),
     ...(isShortId(operation) && { operation }),
     ...(sender && { device: sender.device, on: sender.on, page: sender.commit }),
-    commit: commitOf(c),
+    commit: commitOf(c.env),
   } satisfies RequestLine);
 };
 
 const UNKNOWN = 'unknown' as RequestLine['commit'];
-const commitOf = ({ env }: AppContext) => (isCommit(env.COMMIT) ? env.COMMIT : UNKNOWN);
+export const commitOf = (env: Env) => (isCommit(env.COMMIT) ? env.COMMIT : UNKNOWN);
 
 export const diagnostics = new Hono<AppBindings>();
 

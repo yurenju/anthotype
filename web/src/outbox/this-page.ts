@@ -7,6 +7,7 @@ import type { Holding } from '../offline/holding.ts';
 import { clock, createHold } from '../page.ts';
 import { Outbox, type OutboxMessage } from './outbox.ts';
 import { outboxStore } from './records.ts';
+import { addTooLate } from './too-late.ts';
 
 const channel = new BroadcastChannel('anthotype-outbox');
 
@@ -20,6 +21,7 @@ export const outbox = new Outbox({
   },
   holdPage: createHold(),
   onStorageFailed: () => announce('這台裝置存不了剛才做的事，先不要關掉這個頁面'),
+  onTooLate: addTooLate,
   newWrite: () => crypto.randomUUID(),
 });
 
