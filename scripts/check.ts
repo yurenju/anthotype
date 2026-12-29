@@ -1,16 +1,19 @@
 // `pnpm check` and, with `--verify`, `pnpm verify`. Prints one line per step
-// and the full output only of steps that failed.
+// and the full output only of steps that failed. Without changes to Rust, its
+// checks are skipped; `--rust` runs them anyway.
+import { hasRustChanged } from './rust-inputs.ts';
 import { run, wrangler } from './tools.ts';
 
 process.env.WRANGLER_SEND_METRICS = 'false';
 
 const verify = process.argv.includes('--verify');
+const withRust = process.argv.includes('--rust');
 // For CI, which runs the parts on several machines and has built the
 // WebAssembly files before. Without it, everything runs here.
 const only = /^--only=(rust|page|code)$/.exec(process.argv.at(-1) ?? '')?.[1];
-if (process.argv.length > 2 && !verify && !only) {
+if (process.argv.length > 2 && !verify && !withRust && !only) {
   console.error(
-    'Usage: node scripts/check.ts [--verify | --only=rust | --only=page | --only=code]',
+    'Usage: node scripts/check.ts [--verify] [--rust] | [--only=rust | --only=page | --only=code]',
   );
   process.exit(1);
 }
@@ -58,6 +61,11 @@ const checkRust = () =>
     ['samples report', 'node', '--test', 'scripts/samples-report.test.ts'],
   ]);
 
+async function checkRustIfNeeded() {
+  if (withRust || (await hasRustChanged())) await checkRust();
+  else console.log('– rust checks: skipped, nothing they depend on differs from main');
+}
+
 /** What needs the generated bindings of the WebAssembly files. */
 const checkWithWasm = () =>
   Promise.all([
@@ -90,11 +98,11 @@ else if (only === 'page') {
 else if (
   await check(['wasm', 'node', 'scripts/build-wasm.ts', ...(verify ? ['--optimize'] : [])])
 ) {
-  await Promise.all([checkRust(), checkWithWasm(), checkCode()]);
+  await Promise.all([checkRustIfNeeded(), checkWithWasm(), checkCode()]);
   if (verify && !failed) {
     process.env.ANTHOTYPE_TEST_BUILD = '1';
     if ((await check(['licenses', 'node', 'scripts/licenses.ts'])) && (await buildPage())) {
-      await check(['browser tests', 'node_modules/.bin/playwright', 'test', '--trace', 'off']);
+      await check(['browser tests', 'node', 'scripts/test-browser.ts']);
     }
   }
 }
