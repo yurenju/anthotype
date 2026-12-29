@@ -540,6 +540,7 @@ test('a choice says at its end what went wrong', async () => {
 test('a choice while the screen closes is not recorded as cancelled', async () => {
   page.isLooking = false;
   await page.chooser.choose([page.file('P1.JPG', 'one', EVENING)]);
+  await device.settle();
   page.chooser.cancel();
   page.isLooking = true;
   await page.chooser.choose([page.file('P2.JPG', 'two', EVENING)]);
