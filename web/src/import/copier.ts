@@ -138,6 +138,8 @@ export class Copier {
       return files.map((file): Job => {
         const importId = importIds.get(file.folder) ?? crypto.randomUUID();
         importIds.set(file.folder, importId);
+        // The small picture was only for choosing, and there may be hundreds.
+        if (file.metadata) file.metadata = { ...file.metadata, thumbnail: null };
         return { id: crypto.randomUUID(), file, importId, photo };
       });
     });

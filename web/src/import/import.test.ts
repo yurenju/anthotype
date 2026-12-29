@@ -496,29 +496,56 @@ test('an import says how much arrived, and why the rest did not', async () => {
   assert.doesNotMatch(JSON.stringify(device.records), /JPG/);
 });
 
-test('a choice says how long looking at the files took, and whether it was finished', async () => {
-  const ends = () =>
-    device.records.flatMap((record) =>
-      record.is === 'end' && record.work === 'choose' ? [[record.result, record.code]] : [],
-    );
+const choices = () =>
+  device.records.flatMap((record) =>
+    record.is === 'end' && record.work === 'choose' ? [record] : [],
+  );
+const results = () => choices().map(({ result, code }) => [result, code]);
+
+test('a choice says how long looking at all files took, and whether it was finished', async () => {
   const file = page.file('P1.JPG', 'photo', EVENING);
   page.isLooking = false;
   await page.chooser.choose([file]);
   await device.settle();
-  assert.deepEqual(ends(), []);
+  assert.deepEqual(results(), []);
+  await device.pass(3000);
   page.look();
   await device.settle();
   page.chooser.cancel();
   await device.settle();
-  assert.deepEqual(ends(), [['done', undefined]]);
+  assert.deepEqual(results(), [['done', undefined]]);
+  assert.deepEqual([choices()[0]?.slowest, choices()[0]?.slowestMs], ['files', 3000]);
 
+  // The import does not wait.
   page.isLooking = false;
   await importAll(file);
-  assert.deepEqual(ends().at(-1), ['cancelled', undefined]);
-  page.isLooking = true;
-  device.cloud.isOnline = false;
-  await page.chooser.choose([file]);
-  await device.settle();
-  assert.deepEqual(ends().at(-1), ['failed', 'OFFLINE']);
+  assert.deepEqual(results().at(-1), ['cancelled', undefined]);
   assert.doesNotMatch(JSON.stringify(device.records), /JPG/);
+});
+
+test('a choice says at its end what went wrong', async () => {
+  page.goneEarly.add('P1.JPG');
+  await page.chooser.choose([page.file('P1.JPG', 'photo', EVENING)]);
+  await device.settle();
+  device.cloud.isOnline = false;
+  await page.chooser.choose([page.file('P2.JPG', 'photo', EVENING)]);
+  await device.settle();
+  assert.deepEqual(results(), [
+    ['failed', 'FILE_UNREADABLE'],
+    ['failed', 'OFFLINE'],
+  ]);
+  assert.deepEqual([choices()[1]?.step, choices()[1]?.files], ['files', 1]);
+});
+
+test('a choice while the screen closes is not recorded as cancelled', async () => {
+  page.isLooking = false;
+  await page.chooser.choose([page.file('P1.JPG', 'one', EVENING)]);
+  page.chooser.cancel();
+  page.isLooking = true;
+  await page.chooser.choose([page.file('P2.JPG', 'two', EVENING)]);
+  await device.settle();
+  assert.deepEqual(results(), [
+    ['cancelled', undefined],
+    ['done', undefined],
+  ]);
 });

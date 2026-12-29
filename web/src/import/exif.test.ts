@@ -150,6 +150,34 @@ test('opens a file once when it has to go on for some megabytes', async () => {
   assert.equal(seen.opened, 1);
 });
 
+test('takes the small picture along when it is some megabytes away', async () => {
+  // Like the DNG of a Pixel: a preview as a JPEG in one strip.
+  const [WIDTH, AT, LENGTH] = [40, 5_000_000, 3000];
+  const tiff = new Uint8Array(AT + LENGTH + 20_000_000);
+  tiff.set([0x49, 0x49, 42, 0, 8, 0, 0, 0, 5, 0]);
+  tiff.fill(7, AT, AT + LENGTH);
+  const view = new DataView(tiff.buffer);
+  for (const [index, [tag, value]] of [
+    [0xfe, 1],
+    [0x100, WIDTH],
+    [0x103, 7],
+    [0x111, AT],
+    [0x117, LENGTH],
+  ].entries()) {
+    view.setUint16(10 + index * 12, tag as number, true);
+    view.setUint16(12 + index * 12, 4, true);
+    view.setUint32(14 + index * 12, 1, true);
+    view.setUint32(18 + index * 12, value as number, true);
+  }
+  const { file, seen } = watched(new Blob([tiff]));
+  const { thumbnail } = await readMetadata(file);
+  assert.deepEqual(
+    new Uint8Array((await thumbnail?.arrayBuffer()) ?? []),
+    new Uint8Array(LENGTH).fill(7),
+  );
+  assert.equal(seen.opened, 1);
+});
+
 test('does not read everything before a directory at the end', async () => {
   const { file, seen } = watched(withDirectoryAt(20_000_000));
   assert.equal((await readMetadata(file)).capturedAt, TIME);

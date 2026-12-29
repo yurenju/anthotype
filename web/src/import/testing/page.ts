@@ -55,6 +55,8 @@ export class Page {
   canLoad = true;
   /** Names of files that can no longer be read, because someone has pulled out the card. */
   readonly gone = new Set<string>();
+  /** The same, but before anyone has looked into them. */
+  readonly goneEarly = new Set<string>();
   /** Copying waits at these names, until someone removes them and calls `release`. */
   readonly held = new Set<string>();
   /** Nobody has looked into the files yet, until someone calls `look`. */
@@ -100,7 +102,13 @@ export class Page {
       startScanWorker: () =>
         this.#start<File[], ScanReply>((chosen, reply) => {
           const look = () =>
-            reply(chosen.map((file, index) => ({ index, metadata: this.#metadataOf(file) })));
+            reply(
+              chosen.map((file, index) =>
+                this.goneEarly.has(file.name)
+                  ? { index, metadata: metadata({}), isUnreadable: true }
+                  : { index, metadata: this.#metadataOf(file) },
+              ),
+            );
           if (this.isLooking) look();
           else this.#lookLater.push(look);
         }),

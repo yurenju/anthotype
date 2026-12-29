@@ -1,6 +1,6 @@
 // What someone has chosen, from the moment that the page gets the files until
 // they are imported or left out.
-import type { ErrorCode } from '../../../shared/errors.ts';
+import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import {
   type CheckedFiles,
   type CheckFiles,
@@ -105,17 +105,17 @@ export class Chooser {
       announce('裡面沒有照片');
       return;
     }
-    this.#operation?.end('cancelled');
     const operation = this.#around.begin('choose', {
       files: chosen.files.length,
       bytes: chosen.files.reduce((sum, { file }) => sum + file.size, 0),
     });
-    this.#operation = operation;
     // The rest of the page may still be loading.
     const problem = await this.#start();
     // Or what closes now would take these files along.
     await this.#closing?.promise;
     this.#scan?.terminate();
+    this.#operation?.end('cancelled');
+    this.#operation = operation;
     const state: Choice = {
       photos: groupFiles(chosen.files),
       filesDone: 0,
@@ -196,6 +196,8 @@ export class Chooser {
     this.#scan = worker;
     const isCurrent = () => this.#scan === worker;
     let looked = 0;
+    /** The first one. The record comes at the end, because it says how long all took. */
+    let problem: AppError | null = null;
     let unchecked: ChosenFile[] = [];
     let isAsking = false;
     const ask = async (): Promise<void> => {
@@ -214,20 +216,26 @@ export class Chooser {
           this.#copier.forget(batch.filter(({ known }) => known));
         } else {
           this.#change({ checkFailed: states.error.code });
-          operation.fail(states.error);
+          problem ??= states.error;
         }
         looked += batch.length;
         operation.touch();
         this.#change({ photos: groupFiles(files), filesDone: looked });
       }
-      if (looked === files.length) operation.end('done', { files: looked });
+      if (looked === files.length) {
+        if (problem) operation.fail(problem, { files: looked });
+        else operation.end('done', { files: looked });
+      }
       isAsking = false;
     };
     worker.addEventListener('message', ({ data }: MessageEvent<ScanReply>) => {
-      for (const { index, metadata } of data) {
+      for (const { index, metadata, isUnreadable } of data) {
         const file = files[index];
         if (!file) continue;
         file.metadata = metadata;
+        if (isUnreadable) {
+          problem ??= new AppError({ code: 'FILE_UNREADABLE', stage: 'scan', message: '' });
+        }
         unchecked.push(file);
       }
       if (!isAsking) void ask();
@@ -235,7 +243,7 @@ export class Chooser {
     worker.addEventListener('error', (event) => {
       const error = workerError(event, 'scan');
       console.warn(error);
-      operation.fail(error);
+      problem ??= error;
       // Without it, all photos would lose the time when they were taken.
       if (error.code === 'PROGRAM_NOT_LOADED') this.#change({ problem: error.code });
       // The names and sizes are known, and the hash decides anyway.
