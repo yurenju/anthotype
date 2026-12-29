@@ -45,7 +45,9 @@ interface InfoProps {
 /** What is known about the photo. What is not known is left out. */
 export function InfoPanel({ takenAt, opened }: InfoProps) {
   const files = opened?.files;
-  const steps = useSyncing((status) => describeSteps(files ?? [], opened?.photo?.edits, status));
+  const status = useSyncing((status) => status);
+  const steps = describeSteps(files ?? [], opened?.photo, status);
+  const [only] = steps.values();
   const details = mergeDetails(files?.map(({ details }) => details) ?? []);
   const facts: [name: string, value: ReactNode][] = [
     [
@@ -55,7 +57,8 @@ export function InfoPanel({ takenAt, opened }: InfoProps) {
     ['相機', describeCamera(details)],
     ['鏡頭', details.lens],
     ['拍攝', describeExposure(details)],
-    ['修圖', steps],
+    // Of several files, each says it for itself.
+    ['修圖', steps.size === 1 && only],
   ];
   return (
     <section className={styles.panel} id="photo-panel" aria-label="資訊">
@@ -76,7 +79,11 @@ export function InfoPanel({ takenAt, opened }: InfoProps) {
           <h3>{files.length > 1 ? `${files.length} 個檔案` : '檔案'}</h3>
           <ul className={styles.files}>
             {files.map((file) => (
-              <FileInfo key={file.hash} file={file} />
+              <FileInfo
+                key={file.hash}
+                file={file}
+                steps={(steps.size > 1 && steps.get(file.hash)) || null}
+              />
             ))}
           </ul>
         </>
@@ -87,7 +94,13 @@ export function InfoPanel({ takenAt, opened }: InfoProps) {
   );
 }
 
-function FileInfo({ file: { name, size, details, state } }: { file: ShownFile }) {
+interface FileInfoProps {
+  file: ShownFile;
+  /** How many steps it has, and whether they are synced. */
+  steps: string | null;
+}
+
+function FileInfo({ file: { name, size, details, state }, steps }: FileInfoProps) {
   const { Icon, text } = STATES[state];
   const { width, height } = details;
   return (
@@ -100,6 +113,7 @@ function FileInfo({ file: { name, size, details, state } }: { file: ShownFile })
           <Icon {...ICON} />
           {text}
         </span>
+        {steps && <span>{steps}</span>}
       </small>
     </li>
   );

@@ -20,7 +20,7 @@
 // past six in the evening, wherever it was. Read it with `getUTC…`. Photos are
 // sorted and grouped by it, because cameras often do not say their time zone.
 
-import type { PhotoEdits } from './edits.ts';
+import type { FileEdits, PhotoEdits } from './edits.ts';
 
 /** Larger originals are uploaded in parts of this size; the last one may be smaller. */
 export const PART_SIZE = 8 * 1024 * 1024;
@@ -411,6 +411,11 @@ export interface PhotoFile {
   utcOffset: number | null;
   details: FileDetails;
   stored: boolean;
+  /**
+   * Its steps, or null when nobody has edited it. Missing in what an older
+   * version has kept on a device, where `Photo.edits` is all that is known.
+   */
+  edits?: FileEdits | null;
 }
 
 /** `GET /api/photos/:id`. With edits, the ratio and the images are the edited ones. */
@@ -424,12 +429,14 @@ export interface Photo {
   utcOffset: number | null;
   ratio: number | null;
   thumbnail: string | null;
+  /** Without any edits. Missing like `PhotoFile.edits`. */
+  originalThumbnail?: string | null;
   /** For `previewPath`. */
   preview: string | null;
   flag: Flag;
   stars: Stars;
   files: PhotoFile[];
-  /** Null when nobody has edited it. */
+  /** Of the file that the library shows. Null when nobody has edited any. */
   edits: PhotoEdits | null;
 }
 

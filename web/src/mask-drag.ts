@@ -2,7 +2,7 @@ import { clamp } from './clamp.ts';
 import { boxOf, rotate } from './crop.ts';
 import { inEllipse, newLinear, newRadial } from './masks.ts';
 import type { Crop, LinearShape, MaskShape, Place, RadialShape } from './params.ts';
-import type { Point, Size, View } from './view.ts';
+import { FITTED, type Point, type Size, type View } from './view.ts';
 
 /** Between places on the photo, which masks have, and the stage. */
 export interface Placing {
@@ -47,6 +47,23 @@ export function placing(
     zoom: view.scale,
     longSide: Math.max(width, height) * scale,
   };
+}
+
+/** What is in the middle of the stage, and how large the photo is there. */
+export interface Spot {
+  place: Place;
+  longSide: number;
+}
+export const spotOf = ({ toPhoto, longSide }: Placing): Spot => ({
+  place: toPhoto({ x: 0, y: 0 }),
+  longSide,
+});
+/** Looks at the same spot of another file of the photo, whose size and crop may differ. */
+export function viewOf({ place, longSide }: Spot, crop: Crop, photo: Size, fitted: Size): View {
+  const whole = placing(crop, photo, { view: FITTED, fitted });
+  const scale = longSide / Math.max(whole.longSide, 1);
+  const { x, y } = placing(crop, photo, { view: { ...FITTED, scale }, fitted }).toStage(place);
+  return { scale, x: -x, y: -y };
 }
 
 /** The picture with one pixel of the photo in each of the stage. */

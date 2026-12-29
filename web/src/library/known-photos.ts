@@ -15,7 +15,8 @@ import {
 } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
 import { json } from '../cloud/api.ts';
-import type { EditedPicture } from '../sync/pictures.ts';
+import type { Pictures } from '../sync/pictures.ts';
+import type { FileLooks } from './file-looks.ts';
 
 export interface KnownSurroundings {
   store: {
@@ -186,22 +187,16 @@ const hashesOf = ({ files }: Photo): string[] => files.map(({ hash }) => hash);
  * library would otherwise show how the photos were before. The sync sends them.
  */
 export async function showWaitingLooks(
-  pictures: {
-    tryListIds(): Promise<Result<string[]>>;
-    tryRead(id: string): Promise<Result<EditedPicture | null>>;
-  },
+  pictures: Pick<Pictures, 'tryListIds' | 'tryRead'>,
   known: Pick<KnownPhotos, 'findByFile'>,
-  library: { showLook(id: string, look: EditedPicture): void; hasLook(id: string): boolean },
+  looks: Pick<FileLooks, 'show'>,
 ): Promise<void> {
   const ids = await pictures.tryListIds();
   if (!ids.ok) return console.warn(ids.error);
   for (const hash of ids.value) {
     const photo = await known.findByFile(hash);
-    if (!photo || library.hasLook(photo.id)) continue;
+    if (!photo) continue;
     const picture = await pictures.tryRead(hash);
-    // Someone may have edited it again in the meantime.
-    if (picture.ok && picture.value && !library.hasLook(photo.id)) {
-      library.showLook(photo.id, picture.value);
-    }
+    if (picture.ok && picture.value) await looks.show(photo.id, hash, picture.value);
   }
 }

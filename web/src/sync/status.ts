@@ -26,12 +26,14 @@ export interface SyncStatus {
 export const syncing = new Store<SyncStatus>({ photos: null, trouble: null, problems: new Map() });
 export const useSyncing = <S>(select: (status: SyncStatus) => S): S => useStore(syncing, select);
 
-/** For these, it makes no difference whether someone logs in again. */
-const NEVER_SENT = new Set<ErrorCode | undefined>(['FILE_UNKNOWN', 'EDITS_OF_OTHER_FILE']);
-/** Photos of the library whose steps are still to be sent. */
+/**
+ * Files of the library whose steps are still to be sent. For the others, it
+ * makes no difference whether someone logs in again.
+ */
 export const countUnsynced = ({ photos, problems }: SyncStatus): number =>
-  [...(photos ?? [])].filter(([id, { isSynced }]) => !isSynced && !NEVER_SENT.has(problems.get(id)))
-    .length;
+  [...(photos ?? [])].filter(
+    ([id, { isSynced }]) => !isSynced && problems.get(id) !== 'FILE_UNKNOWN',
+  ).length;
 
 /** The originals that are on this device for the next time that someone edits them. */
 export function countKept({ photos }: SyncStatus): { photos: number; bytes: number } {
@@ -55,10 +57,6 @@ const WAITING: { [code in ErrorCode]?: Omit<SyncText, 'icon'> } = {
   OFFLINE: { text: '等網路，先存在這裡', short: '等網路同步' },
   LOGIN_REQUIRED: { text: '登入後同步', needsLogin: true },
   FILE_UNKNOWN: { text: '等照片上傳，先存在這裡', short: '等照片上傳' },
-  EDITS_OF_OTHER_FILE: {
-    text: '雲端修的是同一張照片的另一個檔案，這些步驟只留在這裡',
-    short: '只留在這裡',
-  },
   EDITS_TOO_NEW: { text: '更新頁面後才能同步' },
 };
 const REFUSED = { text: '雲端沒有收下，等一下再送', short: '等一下再同步' };

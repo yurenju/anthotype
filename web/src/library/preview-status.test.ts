@@ -15,6 +15,9 @@ const textOf = (...args: Parameters<typeof describePreview>) => describePreview(
 
 test('says why there is only the thumbnail', () => {
   assert.equal(textOf(PHOTO, FAILED, false), '現在看到的是縮圖。連不到伺服器');
+  const error = new AppError({ code: 'STORAGE_FAILED', stage: 'preview', message: '' });
+  const broken = { ...FAILED, error };
+  assert.equal(textOf(PHOTO, broken, false), '現在看到的是縮圖。雲端檔案空間沒有回應');
   assert.equal(textOf(PHOTO, DONE, false), '現在看到的是縮圖。預覽圖還沒上傳');
   assert.equal(textOf(PHOTO, DONE, true), '現在看到的是縮圖。預覽圖還沒做好');
 });

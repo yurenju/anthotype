@@ -248,10 +248,26 @@ test('a picture that arrives late does not replace a newer one of this tab', asy
   library.showLook(idOf(2), { ...lookOf(1), isOriginal: false });
   library.showLook(idOf(2), { ...lookOf(2), isOriginal: false });
   await change(editedRow(2, 1));
-  assert.equal(library.state.looks.get(idOf(2))?.thumbnail.hash, lookOf(2).thumbnail.hash);
+  assert.deepEqual(library.state.looks.get(idOf(2)), { ...lookOf(2), isOriginal: false });
   // Another device has edited it since.
   await change(editedRow(2, 3));
   assert.equal(thumbnailOf(library, 2), pathOf(2, nameOf(lookOf(3).thumbnail)));
+});
+
+test('the look of another file is shown from the cloud, until the list has it', async () => {
+  const library = visit();
+  await library.start();
+  await settle();
+  await change(editedRow(2, 1));
+  const other = { thumbnail: 'bbbbbbbb', preview: 'cccccccc', ratio: 0.5, color: 1 };
+  library.showLook(idOf(2), other);
+  assert.equal(thumbnailOf(library, 2), pathOf(2, 'bbbbbbbb'));
+  const list = library.state.list as NonNullable<typeof library.state.list>;
+  assert.equal(list.at(list.indexOf(idOf(2))).ratio, 0.5);
+  const [id, takenAt] = row(2);
+  await change([id, takenAt, 500, 1, 'bbbbbbbb', 5]);
+  assert.equal(library.state.looks.size, 0);
+  assert.equal(thumbnailOf(library, 2), pathOf(2, 'bbbbbbbb'));
 });
 
 test('an edited photo that the list does not have yet stays the way it is here', async () => {

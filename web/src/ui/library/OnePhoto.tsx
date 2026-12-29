@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2 } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Download, Info, SlidersVertical, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppError } from '../../../../shared/errors.ts';
 import { type ListedPhoto, thumbnailPath } from '../../../../shared/library.ts';
@@ -36,7 +36,7 @@ import { laterPart } from '../later-part.ts';
 import { Later } from '../Later.tsx';
 import { ProgressBar } from '../ProgressBar.tsx';
 import { useIsDesktop } from '../use-is-desktop.ts';
-import { cancelEditing, EditPart, retryEditing, startEditing } from './edit-part.ts';
+import { cancelEditing, EditPart, retryEditing, startEditing, switchFile } from './edit-part.ts';
 import { MarkBar } from './MarkBar.tsx';
 import { MarkHint } from './MarkHint.tsx';
 import { InfoPanel, OriginalPanel } from './PhotoPanels.tsx';
@@ -245,7 +245,10 @@ export function OnePhoto({ id }: { id: string }) {
     </div>
   );
   const marks = marksOf(list, id);
-  const hasState = isOnItsWay && !isEditing;
+  const isSwitching = useEditing(
+    ({ switching, refused }) => switching !== null || refused !== null,
+  );
+  const hasState = isEditing ? isSwitching : isOnItsWay;
   const editState = (
     <div className={styles.states} data-stacked={hasState || undefined}>
       <EditState id={id} />
@@ -369,27 +372,40 @@ function useDownload(id: string) {
 function EditState({ id }: { id: string }) {
   const status = useEditing((status) => status);
   const isShown = status.photo === id;
-  const text = isShown ? describeEditing(status) : null;
+  const { switching, refused } = status;
+  const progress = switching ?? status;
+  const text = isShown ? describeEditing(progress) : null;
   const error = isShown && status.step === 'idle' ? status.error : null;
-  const isDownloading = status.step === 'downloading';
+  const isDownloading = progress.step === 'downloading';
+  const again = () => (refused ? switchFile(refused.hash) : void retryEditing(id));
+  const code = isShown && refused ? refused.code : error;
   return (
     <>
       {text && (
-        <div key={status.step} className={`${styles.state} ${styles.wait}`} data-step={status.step}>
+        <div
+          key={progress.step}
+          className={`${styles.state} ${styles.wait}`}
+          data-step={progress.step}
+        >
           <p role={isDownloading ? undefined : 'status'}>{text}</p>
           <button type="button" onClick={cancelEditing}>
             取消
           </button>
-          {isDownloading && <ProgressBar name="下載原檔" done={status.done} all={status.all} />}
+          {isDownloading && <ProgressBar name="下載原檔" done={progress.done} all={progress.all} />}
         </div>
       )}
-      {error && (
+      {code && (
         <div className={styles.state} role="alert">
           <CircleAlert {...ICON} />
-          <p>{error === 'OFFLINE' ? '沒有網路，不能下載原檔' : describeError(error)}</p>
-          <button type="button" onClick={() => void retryEditing(id)}>
+          <p>{code === 'OFFLINE' ? '沒有網路，不能下載原檔' : describeError(code)}</p>
+          <button type="button" onClick={again}>
             再試一次
           </button>
+          {refused && (
+            <button type="button" aria-label="關閉" title="關閉" onClick={cancelEditing}>
+              <X {...ICON} />
+            </button>
+          )}
         </div>
       )}
     </>

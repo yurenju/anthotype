@@ -104,10 +104,6 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '另一台裝置也改過這張照片',
     text: '兩邊的步驟都會留著，等一下會自動同步。',
   },
-  EDITS_OF_OTHER_FILE: {
-    title: '這張照片修的是另一個檔案',
-    text: '同一張照片的 RAW 和一般圖檔，目前只能修其中一個。請從圖庫再打開一次。',
-  },
   EDITS_INCOMPLETE: { title: '有些步驟沒有送到', text: '等一下會自動再送一次。' },
   LIST_OUTDATED: { title: '圖庫清單過期了', text: '請重新整理，會再下載一次清單。' },
   CLOUD_UNAVAILABLE: {

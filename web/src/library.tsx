@@ -11,6 +11,7 @@ import { describeImportHolding } from './library/holding.ts';
 import { showWaitingLooks } from './library/known-photos.ts';
 import { known } from './library/known.ts';
 import { library } from './library/library.ts';
+import { looks } from './library/looks.ts';
 import { previews } from './library/previews.ts';
 import { shown } from './library/showing.ts';
 import { holdings } from './offline/holding.ts';
@@ -85,10 +86,7 @@ void whenReady
   .then(() => import('./sync/sync.ts'))
   .then(({ syncer }) => {
     syncer.start();
-    void showWaitingLooks(openPictures(), known, {
-      showLook: (id, look) => library.showLook(id, look),
-      hasLook: (id) => library.state.looks.has(id),
-    });
+    void showWaitingLooks(openPictures(), known, looks);
     // Without a network later, these photos can still be edited here.
     let edited = syncing.get().photos;
     void known.refresh();

@@ -47,6 +47,9 @@ export async function retryEditing(photo: string): Promise<void> {
   if (wasMissing && editing.get().error === 'PROGRAM_NOT_LOADED') await reopenPage();
 }
 
+/** Only while the photo is edited, so everything is loaded. */
+export const switchFile = (hash: string): void => void session?.switchTo(hash);
+
 export function cancelEditing(): void {
   if (session) return session.cancel();
   editing.set({ step: 'idle' });

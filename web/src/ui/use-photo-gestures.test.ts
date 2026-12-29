@@ -8,7 +8,8 @@ import { editor, toastText } from '../app.ts';
 import { pickedColor, selectAmount, selectColor } from '../color-mix-editing.ts';
 import { wholeCrop } from '../crop.ts';
 import { selectChannel } from '../curve-editing.ts';
-import { type Channel, defaultParams, type MixColor } from '../params.ts';
+import { newHistory } from '../history.ts';
+import { type Channel, type Crop, defaultParams, type MixColor } from '../params.ts';
 import { type PullTarget, pullTarget, setPullable, togglePulling } from '../pulling.ts';
 import {
   FakeStage,
@@ -125,6 +126,48 @@ test('a small crop that is enlarged gets its pixels without zooming', async () =
   await settle();
   assert.deepEqual(editor.state.section, { area: [0, 0, 192, 128], width: 960, height: 640 });
   assert.equal(view().scale, 1);
+});
+
+/** Another file of the photo, with a crop in its steps. */
+const openOtherFile = (crop: Crop | null = null) => {
+  const history = newHistory({ ...defaultParams(), crop });
+  return editor.loadFile(new File([], 'photo.jpg'), async () => ({
+    ...{ name: 'photo.jpg', history, keepsPlace: true },
+  }));
+};
+
+test('another file of the photo is seen at the same place, as large as the last one', async () => {
+  doubleTap([240, 0]);
+  await settle();
+  const { transform } = stage.photo.style;
+  // It has other pixels, and until it is there, nothing moves.
+  gpus.fullScale = 15;
+  let seen: unknown[] = [];
+  gpus.whileLoading = () => {
+    seen = [stage.photo.style.visibility, stage.photo.style.transform];
+  };
+  await openOtherFile();
+  assert.deepEqual(seen, ['', transform]);
+  assert.deepEqual(view(), { x: -480, y: 0, scale: 3 });
+  // Now 48 of the 96 pixels, whose middle is at 67.2. The place was at 64, and
+  // each of them is 30 wide.
+  const frame = { x: 0.7, y: 0.5, width: 0.5, height: 1 };
+  const crop = { ...wholeCrop({ width: 96, height: 64 }), frame, chosen: frame };
+  await openOtherFile(crop);
+  assert.deepEqual(view(), { x: 96, y: 0, scale: 3 });
+  // And back.
+  await openOtherFile();
+  assert.deepEqual(view(), { x: -480, y: 0, scale: 3 });
+  // Someone who sees the whole photo goes on seeing it.
+  doubleTap([0, 0]);
+  await openOtherFile(crop);
+  assert.deepEqual(view(), { x: 0, y: 0, scale: 1 });
+});
+
+test('a file that cannot be shown does not leave the last one on the screen', async () => {
+  gpus.tooSmall.add('webgpu').add('webgl2');
+  await openOtherFile();
+  assert.equal(stage.photo.style.visibility, 'hidden');
 });
 
 test('edits and a lost device keep the place, a new photo starts over', async () => {

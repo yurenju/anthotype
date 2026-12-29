@@ -41,7 +41,7 @@ const clear = async (page: SyncedTab, wanted?: number) => {
   return cleared.ok ? cleared.value : cleared.error.code;
 };
 const plan = async (page: SyncedTab) => {
-  const leaving = await page.kept.tryPlanLeaving(page.status.get().problems);
+  const leaving = await page.kept.tryPlanLeaving();
   return leaving.ok ? leaving.value : leaving.error.code;
 };
 
@@ -108,7 +108,7 @@ test('what a newer version has stored stays', async () => {
   const page = await edited('a.dng');
   Object.assign(phone.photo('a.dng').photo, { stars: 5 });
   assert.deepEqual(await clear(page), { photos: 0, bytes: 0, left: 1 });
-  assert.deepEqual((await plan(page)) as object, { ids: [], unsynced: 1, apart: 0, notStored: 0 });
+  assert.deepEqual((await plan(page)) as object, { ids: [], unsynced: 1, notStored: 0 });
 });
 
 test('a new photo takes the place of the one that was opened the longest time ago', async () => {
@@ -168,7 +168,7 @@ test('after a logout, nothing of synced photos is left', async () => {
   cloud.isOnline = true;
   const leaving = await plan(page);
   const ids = [hashOf('a.dng'), hashOf('c.dng')];
-  assert.deepEqual(leaving, { ids, unsynced: 1, apart: 0, notStored: 1 });
+  assert.deepEqual(leaving, { ids, unsynced: 1, notStored: 1 });
   // Another tab has one of them open, and has to let go of it.
   const other = await phone.visit();
   await other.open('a.dng', true);
@@ -202,14 +202,14 @@ test('a picture that is not in the cloud yet keeps the photo until it is', async
   await page.edit(1);
   await page.leave();
   await phone.wait(100);
-  assert.deepEqual(await plan(page), { ids: [], unsynced: 1, apart: 0, notStored: 0 });
+  assert.deepEqual(await plan(page), { ids: [], unsynced: 1, notStored: 0 });
 });
 
 test('after an older copy of the database came back, a logout keeps the steps', async () => {
   const page = await edited('a.dng', 'b.dng');
   await phone.wait(60_000);
   cloud.libraryId = 'restored';
-  assert.deepEqual(await plan(page), { ids: [], unsynced: 2, apart: 0, notStored: 0 });
+  assert.deepEqual(await plan(page), { ids: [], unsynced: 2, notStored: 0 });
 });
 
 test('the next logout removes what an interrupted one has left', async () => {
@@ -223,33 +223,30 @@ test('the next logout removes what an interrupted one has left', async () => {
   assert.equal(phone.pictures.size, 0);
 });
 
-/** The cloud has the steps of the JPEG, and those of its RAW are only here. */
-async function apart(): Promise<SyncedTab> {
-  const page = await phone.visit();
-  addToLibrary(cloud, 'a.dng');
-  await page.open('a.dng');
-  cloud.isOnline = false;
-  await page.edit(1);
+test('every file of a photo is cleared and forgotten, or stays with its last steps', async () => {
+  const page = await edited('a.dng');
+  await phone.wait(60_000);
   await page.leave();
-  cloud.isOnline = true;
   file.kind = 'image';
   addToLibrary(cloud, 'a.jpg', 'a.dng');
-  const computer = new Machine(cloud, 'computer', 'computer');
-  const other = await computer.visit();
-  await other.open('a.jpg');
-  await other.edit(2);
+  await page.open('a.jpg');
+  cloud.isOnline = false;
+  await page.edit(2);
+  await page.leave();
+  cloud.isOnline = true;
+  const raw = hashOf('a.dng');
+  // It has no answer yet, and the other one is safe.
+  assert.deepEqual(await plan(page), { ids: [raw], unsynced: 1, notStored: 0 });
+  assert.deepEqual(await clear(page), { photos: 1, bytes: 5, left: 1 });
   await page.return();
-  assert.equal(page.problem('a.dng'), 'EDITS_OF_OTHER_FILE');
-  return page;
-}
-
-test('steps that the cloud never takes stay, and so does their original', async () => {
-  const page = await apart();
-  assert.deepEqual(await clear(page), { photos: 0, bytes: 0, left: 1 });
-  assert.deepEqual(await plan(page), { ids: [], unsynced: 0, apart: 1, notStored: 0 });
-  await page.kept.forget([hashOf('a.dng')]);
-  assert.equal(phone.stored.size, 1);
-  assert.equal(phone.files.size, 1);
+  await phone.wait(60_000);
+  const { ids } = (await plan(page)) as { ids: string[] };
+  assert.deepEqual(ids.toSorted(), [raw, hashOf('a.jpg')].toSorted());
+  assert.deepEqual(await clear(page), { photos: 1, bytes: 5, left: 0 });
+  await page.kept.forget(ids);
+  assert.equal(phone.stored.size, 0);
+  assert.equal(phone.files.size, 0);
+  assert.equal(phone.pictures.size, 0);
 });
 
 test('the steps of an image are cleared like those of a RAW', async () => {
@@ -258,7 +255,7 @@ test('the steps of an image are cleared like those of a RAW', async () => {
   await phone.wait(60_000);
   assert.deepEqual(await clear(page), { photos: 1, bytes: 5, left: 0 });
   const ids = [hashOf('a.jpg')];
-  assert.deepEqual(await plan(page), { ids, unsynced: 0, apart: 0, notStored: 0 });
+  assert.deepEqual(await plan(page), { ids, unsynced: 0, notStored: 0 });
   await page.kept.forget(ids);
   assert.equal(phone.stored.size, 0);
   await page.open('a.jpg', true);
@@ -270,7 +267,7 @@ test('a photo that was deleted in the cloud keeps no others from leaving', async
   await phone.wait(60_000);
   cloud.files.delete(hashOf('a.dng'));
   const ids = [hashOf('b.dng')];
-  assert.deepEqual(await plan(page), { ids, unsynced: 0, apart: 0, notStored: 1 });
+  assert.deepEqual(await plan(page), { ids, unsynced: 0, notStored: 1 });
 });
 
 test('what is left of a photo that was deleted for good goes away', async () => {

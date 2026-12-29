@@ -28,8 +28,8 @@ import { Saver, type SaveWorker } from '../import/saver.ts';
 import type { Clock } from '../page.ts';
 import { type PhotoKind, sameParams } from '../params.ts';
 import { Store } from '../store.ts';
-import type { Look, ShownLook } from '../sync/look.ts';
-import type { Pictures } from '../sync/pictures.ts';
+import type { Look } from '../sync/look.ts';
+import type { EditedPicture, Pictures } from '../sync/pictures.ts';
 import { type Received, versionOf } from '../sync/receive.ts';
 import { type CloudEdits, reconcile } from '../sync/reconcile.ts';
 import { NOTHING_KNOWN, type SyncState } from '../sync/state.ts';
@@ -79,7 +79,7 @@ export interface DeviceSurroundings {
   /** Has to read the canvas before it returns. */
   drawLook: (canvas: HTMLCanvasElement) => Promise<Look>;
   /** The library shows it from now on, without waiting for the cloud. Null: what the cloud says. */
-  showLook: (id: string, look: ShownLook | null) => void;
+  showLook: (id: string, look: EditedPicture | null) => void;
   /** Asks the browser not to clean up what is stored here. */
   persist: () => Promise<void>;
   /** Whether the browser has to ask before it closes the page. */
@@ -352,25 +352,46 @@ export class DevicePhotos {
     isWanted: () => boolean,
     cloud: CloudEdits | null = null,
   ): Promise<Result<null>> => {
-    let opened: Result<null> = failed(problem('INTERNAL', 'it did not open'));
+    const opened = await this.#runOpening(() =>
+      this.#tryOpenOriginalOf(id, file, isWanted, cloud, false),
+    );
+    return opened.ok ? ok(null) : opened;
+  };
+  /**
+   * Another file of the photo that is open, which stays until this one can be
+   * shown. `file` is null when it is on this device. Resolves to false when
+   * someone wants to stay after all. The rest is as in `openOriginal`.
+   */
+  switchTo = (
+    id: string,
+    file: File | null,
+    isWanted: () => boolean,
+    cloud: CloudEdits | null = null,
+  ): Promise<Result<boolean>> =>
+    this.#runOpening(() => this.#tryOpenOriginalOf(id, file, isWanted, cloud, true));
+  async #runOpening(work: () => Promise<Result<boolean>>): Promise<Result<boolean>> {
+    let opened: Result<boolean> = failed(problem('INTERNAL', 'it did not open'));
     await this.#run(async () => {
-      opened = await this.#tryOpenOriginalOf(id, file, isWanted, cloud);
+      opened = await work();
     });
     return opened;
-  };
+  }
   /** Whether all photos of this page come from the library. */
   get isLibrary(): boolean {
     return this.#connected?.isLibrary ?? false;
   }
   /** Whether it was edited on this device. */
   has = (id: string): boolean => this.state.photos?.some((photo) => photo.id === id) ?? false;
-  /** The first of them that was edited here. */
+  /** The one that was edited here last. */
   findEdited = async (ids: readonly string[]): Promise<string | undefined> => {
     // What came before may change it.
     await this.#queue;
-    const isEdited = (id: string) =>
-      this.state.photos?.some((photo) => photo.id === id && (photo.current ?? 0) > 0);
-    return ids.find(isEdited);
+    return this.state.photos?.find(({ id, current }) => ids.includes(id) && (current ?? 0) > 0)?.id;
+  };
+  /** Until the library has heard of all pictures that were made so far. */
+  whenDrawn = async (): Promise<void> => {
+    await this.#queue;
+    await this.#looks;
   };
   /** Whether `open` finds its original. */
   isHere = async (id: string): Promise<boolean> => {
@@ -795,57 +816,83 @@ export class DevicePhotos {
     return this.#trySave({ id: copy?.file ?? '', file, isKept: false });
   }
 
+  /** False when someone stays with the photo that is open. `isSwitch`: see `switchTo`. */
   async #tryOpenOriginalOf(
     id: string,
-    file: File,
+    file: File | null,
     isWanted: () => boolean,
     cloud: CloudEdits | null,
-  ): Promise<Result<null>> {
-    if (!(await this.#mayLeave())) return ok(null);
+    isSwitch: boolean,
+  ): Promise<Result<boolean>> {
+    if (!(await this.#mayLeave())) return ok(false);
+    const found = file ? ok(file) : await this.#tryFindOriginal(id);
+    if (!found.ok) return found;
+    const original = found.value;
     await this.#leaveList();
-    await this.#putAway();
-    await this.#editor.closePhoto();
+    if (!isSwitch) {
+      await this.#putAway();
+      await this.#editor.closePhoto();
+    }
     if (this.state.storageProblem) await this.#list();
-    const copy = this.state.storageProblem ? null : this.#copy(file);
+    let copy = file && !this.state.storageProblem ? this.#copy(file) : null;
     let refusal: AppError | null = null;
     let isAsked = false;
+    let hasLeft = false;
     let isNew = false;
-    await this.#editor.loadFile(file, async (kind) => {
+    await this.#editor.loadFile(original, async (kind) => {
       isAsked = true;
-      const hash = await this.#tryHash(file, copy);
-      if (!hash.ok) refusal = hash.error;
-      else if (hash.value !== id) refusal = problem('ORIGINAL_CORRUPT', 'it has another hash');
+      if (file) {
+        const hash = await this.#tryHash(file, copy);
+        if (!hash.ok) refusal = hash.error;
+        else if (hash.value !== id) refusal = problem('ORIGINAL_CORRUPT', 'it has another hash');
+      }
       if (refusal || !isWanted()) {
         void copy?.discard();
         return null;
       }
-      this.#place.show(id);
+      hasLeft = true;
+      if (isSwitch) {
+        await this.#putAway();
+        this.#nameAddress(id);
+      } else this.#place.show(id);
       if (this.has(id)) {
         const beginning = await this.#enter(id, false, copy);
         // Needed when someone clears the storage while it is open.
-        if (this.#current) this.#current.chosen = file;
-        if (beginning !== 'gone') return beginning;
+        if (this.#current) this.#current.chosen = original;
+        if (beginning !== 'gone') return beginning && { ...beginning, keepsPlace: isSwitch };
       }
       isNew = true;
-      const [history, arrived] = this.#beginWith(cloud, kind) ?? [asNew(file, kind).history, null];
-      this.#current = { ...this.#start(history, kind, file), inLibrary: id, arrived };
+      if (!file && !this.state.storageProblem) copy = this.#copy(original);
+      const [history, arrived] = this.#beginWith(cloud, kind) ?? [
+        asNew(original, kind).history,
+        null,
+      ];
+      this.#current = { ...this.#start(history, kind, original), inLibrary: id, arrived };
       this.#current.library = cloud?.library ?? null;
       const [keeping, unsaved] = copy ? (['copying', null] as const) : NOT_KEPT;
       this.store.set({
-        open: { id, name: file.name, keeping, ...NO_PROBLEMS, unsaved },
+        open: { id, name: original.name, keeping, ...NO_PROBLEMS, unsaved },
       });
       this.#holdPage();
-      return { name: file.name, history };
+      return { name: original.name, history, keepsPlace: isSwitch };
     });
     if (isNew && copy && this.#current) this.#keep(this.#current, copy);
     else if (!isNew) this.#planPicture();
+    // The last file is still there, but this one is not for this tab.
+    if (isSwitch && hasLeft && !this.#current) await this.#editor.closePhoto();
     if (!isAsked) {
       void copy?.discard();
       const { error } = this.#editor.state;
       refusal = error && new AppError(error);
       this.#editor.dismissError();
     }
-    return refusal ? failed(refusal) : ok(null);
+    return refusal ? failed(refusal) : ok(hasLeft);
+  }
+
+  async #tryFindOriginal(id: string): Promise<Result<File>> {
+    const photo = this.state.photos?.find((photo) => photo.id === id);
+    if (!photo) return failed(problem('DEVICE_FILE_MISSING', 'it is not here'));
+    return this.#tryOpenOriginal(photo);
   }
 
   /** Null when the cloud has no steps of the photo. */
@@ -1365,7 +1412,7 @@ export class DevicePhotos {
   async #drawForLibrary(current: Current): Promise<void> {
     const { photo, saved, latest } = current;
     if (!photo || saved !== latest) return;
-    const { id } = photo;
+    const { id, editedAt } = photo;
     const { pictures, records, isLibrary, drawLook, showLook, clock } = this.#around;
     const step = currentStep(latest);
     const [opened] = latest.steps;
@@ -1399,7 +1446,8 @@ export class DevicePhotos {
     // One after the other, so that the last one stays. Nobody waits for it.
     this.#looks = Promise.all([drawing, this.#looks])
       .then(async ([look]) => {
-        const picture = { ...look, step: step.id, isOriginal, madeAt: clock.now() };
+        const madeAt = clock.now();
+        const picture = { ...look, step: step.id, isOriginal, madeAt, editedAt };
         showLook(id, picture);
         const written = await pictures.tryWrite(id, picture);
         if (!written.ok) console.warn(written.error);

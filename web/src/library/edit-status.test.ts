@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ErrorCode } from '../../../shared/errors.ts';
-import type { FileKind } from '../../../shared/library.ts';
+import type { FileKind, Photo } from '../../../shared/library.ts';
 import type { SyncedPhoto } from '../sync/status.ts';
 import {
   describeEditing,
@@ -46,25 +45,43 @@ test('the RAW is edited, then the TIFF, unless another file was edited before', 
   for (const name of ['a.gif', 'a.bmp', 'a.jxl', 'a.psd']) assert.equal(find([name]), null);
 });
 
-test('the information also tells about steps that stay on this device', () => {
-  const files = filesOf(['a.dng', 'a.jpg']);
+test('the information has the steps of every file, and whether they are synced', () => {
+  const files = filesOf(['a.dng', 'a.jpg', 'a.gif']);
   const here = (current: number, isSynced: boolean) => ({
-    bytes: 0,
-    current,
-    revision: 0,
-    isSynced,
-    library: null,
+    ...{ bytes: 0, current, revision: 0, isSynced, library: null },
   });
-  const status = (photos: [string, SyncedPhoto][], problems: [string, ErrorCode][] = []) => ({
-    ...{ photos: new Map(photos), trouble: null, problems: new Map(problems) },
+  const status = (photos: [string, SyncedPhoto][]) => ({
+    ...{ photos: new Map(photos), trouble: null, problems: new Map() },
   });
-  const edits = { file: 'a.jpg', revision: 1, current: 3, isShown: true };
-  assert.equal(describeSteps(files, edits, status([])), '3 步，已同步');
-  // The cloud does not know about them yet.
-  assert.equal(describeSteps(files, null, status([['a.jpg', here(2, false)]])), '2 步，同步中…');
-  const refused = status([['a.dng', here(2, false)]], [['a.dng', 'EDITS_OF_OTHER_FILE']]);
-  assert.equal(describeSteps(files, edits, refused), '3 步，已同步。a.dng 的 2 步只留在這台裝置');
-  assert.equal(describeSteps(filesOf(['a.gif']), null, status([])), null);
+  const edited = (current: number) => ({ revision: 1, current, editedAt: 0, look: null });
+  const photoWith = (byFile: Record<string, ReturnType<typeof edited> | null>) =>
+    ({
+      files: Object.entries(byFile).map(([hash, edits]) => ({ hash, edits })),
+      edits: null,
+    }) as unknown as Photo;
+  const describe = (...args: Parameters<typeof describeSteps>) => [...describeSteps(...args)];
+  const both = photoWith({ 'a.dng': null, 'a.jpg': edited(3), 'a.gif': null });
+  assert.deepEqual(describe(files, both, status([])), [
+    ['a.dng', '還沒修過'],
+    ['a.jpg', '3 步，已同步'],
+  ]);
+  // The cloud does not know about these yet.
+  assert.deepEqual(describe(files, both, status([['a.dng', here(2, false)]])), [
+    ['a.dng', '2 步，同步中…'],
+    ['a.jpg', '3 步，已同步'],
+  ]);
+  assert.deepEqual(describe(files, null, status([['a.jpg', here(2, false)]])), [
+    ['a.jpg', '2 步，同步中…'],
+  ]);
+  // An older version has kept it, and only says which file was edited last.
+  const old = {
+    ...{ files: [{ hash: 'a.dng' }, { hash: 'a.jpg' }] },
+    edits: { file: 'a.jpg', revision: 1, current: 3, isShown: true },
+  } as Photo;
+  assert.deepEqual(describe(files, old, status([])), [
+    ['a.dng', '還沒修過'],
+    ['a.jpg', '3 步，已同步'],
+  ]);
 });
 
 test('the download says how much of it is here', () => {

@@ -16,7 +16,7 @@ import { EditSession } from './edit-session.ts';
 import { editing } from './edit-status.ts';
 import { describeEditHolding } from './holding.ts';
 import { kept } from './kept.ts';
-import { library } from './library.ts';
+import { looks } from './looks.ts';
 import { tryFetchOriginal } from './original.ts';
 import { previews } from './previews.ts';
 import { newIdOf } from './queued.ts';
@@ -59,6 +59,7 @@ export const session = new EditSession({
       },
       ...([photo, file, onBytes, signal] as const),
     ),
+  shownFile: looks.shownFile,
   getOutcome: () => ({
     error: device.state.open?.problem ?? editor.state.error?.code ?? null,
     timings: editor.state.timings,
@@ -74,6 +75,6 @@ void startPhotos({
   makeRoom: kept.makeRoom,
   showLook: (hash, look) => {
     const photo = session.photoOf(hash);
-    if (photo) library.showLook(photo, look);
+    if (photo) void looks.show(photo, hash, look);
   },
 });

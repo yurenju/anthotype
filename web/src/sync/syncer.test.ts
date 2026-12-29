@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { FakeCloud, refusal } from '../import/testing/cloud.ts';
 import { file, settle } from '../testing/edit-page.ts';
+import { isSynced } from './state.ts';
 import { countUnsynced } from './status.ts';
 import { addToLibrary, hashOf, Machine, type SyncedTab } from './testing/machine.ts';
 
@@ -76,59 +77,163 @@ test('the steps of an image get to the next device too', async () => {
   assert.deepEqual(page.steps, ['打開照片', '曝光 0.5', '曝光 1']);
 });
 
-test('steps from the edit page are sent, but those of a RAW and an image never mix', async () => {
-  // Both files belong to the same photo in the library.
+async function openAs(page: SyncedTab, name: string, isEdited = false): Promise<void> {
+  file.kind = name.endsWith('.jpg') ? 'image' : 'raw';
+  const opened = await page.open(name, isEdited);
+  assert.equal(opened.ok, true);
+}
+
+test('the files of a photo have steps of their own, on every device', async () => {
   addToLibrary(cloud, 'a.jpg', 'a.dng');
+  addToLibrary(cloud, 'a.orf', 'a.dng');
   const page = await phone.visit();
-  const edits = await phone.open();
-  file.kind = 'image';
-  await edits.choose('a.jpg');
-  await edits.edit(0.5);
-  await phone.wait(60_000);
-  assert.equal(page.isSynced('a.jpg'), true);
-  file.kind = 'raw';
-  await edits.choose('a.dng');
-  await edits.edit(1);
-  await phone.wait(60_000);
-  assert.deepEqual(inCloud(), ['打開照片', '曝光 0.5']);
-  assert.equal(page.problem('a.dng'), 'EDITS_OF_OTHER_FILE');
-  // Nothing is lost, and nobody goes on with them in the library.
-  assert.deepEqual(edits.steps, ['打開照片', '曝光 1']);
-  void edits.photos.close();
+  for (const [i, name] of ['a.dng', 'a.jpg', 'a.orf'].entries()) {
+    await openAs(page, name);
+    await page.edit(i + 1);
+    assert.equal(page.isSynced(name), true);
+  }
+  // Going on with the first one changes nothing about the others.
+  await openAs(page, 'a.dng');
+  await page.edit(4);
+  assert.deepEqual(inCloud('a.dng'), ['打開照片', '曝光 1', '曝光 4']);
+  assert.deepEqual(inCloud('a.jpg'), ['打開照片', '曝光 2']);
+  assert.deepEqual(inCloud('a.orf'), ['打開照片', '曝光 3']);
+  page.tab.editor.goToStep(0);
   await settled();
-  for (const tab of [page, await computer.visit()]) {
-    const opened = await tab.open('a.dng');
-    assert.equal(!opened.ok && opened.error.code, 'EDITS_OF_OTHER_FILE');
+  const other = await computer.visit();
+  for (const name of ['a.jpg', 'a.orf']) {
+    await openAs(other, name, true);
+    assert.equal(other.steps.length, 2);
+    assert.notEqual(other.tab.params.exposure, 0);
+  }
+  assert.equal(other.status.get().problems.size, 0);
+});
+
+test('two devices without a network edit the JPG and the RAW, and both stay', async () => {
+  addToLibrary(cloud, 'a.jpg', 'a.dng');
+  const [page, other] = [await phone.visit(), await computer.visit()];
+  await openAs(page, 'a.jpg');
+  await openAs(other, 'a.dng');
+  cloud.isOnline = false;
+  await other.edit(1);
+  await phone.wait(5000);
+  await page.edit(2);
+  await page.leave();
+  await other.leave();
+  cloud.isOnline = true;
+  // The one that was edited first comes last.
+  await page.return();
+  await phone.wait(60_000);
+  await other.return();
+  await computer.wait(60_000);
+  assert.deepEqual(inCloud('a.jpg'), ['打開照片', '曝光 2']);
+  assert.deepEqual(inCloud('a.dng'), ['打開照片', '曝光 1']);
+  assert.equal(cloud.shownFile(hashOf('a.dng')), hashOf('a.jpg'));
+});
+
+/** The Worker from before, which only took steps of one file of the photo. */
+const refuseOtherFile = () =>
+  cloud.override(new RegExp(`${hashOf('a.dng')}/edits`), () =>
+    Response.json(
+      { error: { code: 'EDITS_OF_OTHER_FILE', stage: 'library', message: '' } },
+      { status: 409 },
+    ),
+  );
+
+test('steps that the cloud refused because of the other file are sent by themselves', async () => {
+  for (const isNewPage of [true, false]) {
+    cloud = new FakeCloud();
+    phone = new Machine(cloud, 'phone-1', 'phone');
+    addToLibrary(cloud, 'a.dng');
+    const update = refuseOtherFile();
+    const page = await phone.visit();
+    // From the edit page, which never asks the cloud.
+    const edits = await phone.open();
+    await edits.choose('a.dng');
+    await edits.edit(1);
+    void edits.photos.close();
+    await phone.wait(60_000);
+    assert.equal(page.isSynced('a.dng'), false);
+    update();
+    if (isNewPage) {
+      page.tab.close();
+      await phone.visit();
+      await settled();
+    } else await phone.wait(31 * 60_000);
+    assert.deepEqual(inCloud('a.dng'), ['打開照片', '曝光 1']);
+    assert.deepEqual(
+      [...phone.stored.values()].map(({ photo }) => isSynced(photo)),
+      [true],
+    );
   }
 });
 
-test('photos whose other file was edited hold up no other', async () => {
+/**
+ * Two RAWs shared their steps before every file got its own. They stay with one
+ * of them, and this device still has a record of the other one.
+ */
+async function sharedBefore(page: SyncedTab): Promise<void> {
+  addToLibrary(cloud, 'a.orf', 'a.dng');
+  await openAs(page, 'a.orf');
+  await page.edit(1);
+  await page.leave();
+  await phone.wait(60_000);
+  assert.equal(page.isSynced('a.orf'), true);
+}
+const moveSteps = () => {
+  const shared = cloud.edits.get(hashOf('a.orf'));
+  assert.ok(shared);
+  cloud.edits.set(hashOf('a.dng'), shared);
+  cloud.edits.delete(hashOf('a.orf'));
+};
+
+test('a second RAW that shared its steps gets them back when someone goes on with it', async () => {
   const page = await phone.visit();
-  cloud.isOnline = false;
-  const names = ['1', '2', '3', '4'].map((name) => `${name}.dng`);
-  for (const name of ['a.dng', ...names]) {
-    await page.open(name);
-    await page.edit(1);
-    await phone.wait(1000);
-  }
-  cloud.isOnline = true;
-  const other = await computer.visit();
-  file.kind = 'image';
-  for (const name of names) {
-    const jpg = name.replace('dng', 'jpg');
-    addToLibrary(cloud, name);
-    addToLibrary(cloud, jpg, name);
-    await other.open(jpg);
-    await other.edit(1);
-  }
-  // The newest are sent first, and `a.dng` is the oldest.
+  await sharedBefore(page);
+  moveSteps();
+  const sent = cloud.count(PUT);
   await page.return();
-  assert.equal(page.problem('4.dng'), 'EDITS_OF_OTHER_FILE');
-  assert.equal(page.isSynced('a.dng'), true);
-  // They are not tried again and again.
-  const sent = cloud.requests.length;
-  await phone.wait(20 * 60_000);
-  assert.equal(cloud.requests.length, sent);
+  await phone.wait(60 * 60_000);
+  assert.equal(cloud.count(PUT), sent, 'nobody has touched it');
+  await openAs(page, 'a.orf', true);
+  assert.deepEqual(page.steps, ['打開照片', '曝光 1']);
+  await page.edit(2);
+  assert.equal(page.isSynced('a.orf'), true);
+  assert.deepEqual(inCloud('a.orf'), ['打開照片', '曝光 1', '曝光 2']);
+  assert.deepEqual(inCloud('a.dng'), ['打開照片', '曝光 1']);
+  const requests = cloud.requests.length;
+  await phone.wait(60 * 60_000);
+  assert.ok(cloud.count(PUT) <= sent + 3 && cloud.requests.length < requests + 5);
+});
+
+test('steps of a second RAW that waited or got no answer are not lost either', async () => {
+  for (const isLost of [true, false]) {
+    cloud = new FakeCloud();
+    phone = new Machine(cloud, 'phone-1', 'phone');
+    addToLibrary(cloud, 'a.dng');
+    const page = await phone.visit();
+    await sharedBefore(page);
+    await openAs(page, 'a.orf', true);
+    // Either it never went out, or only the answer is missing.
+    const stop = isLost
+      ? cloud.override(PUT, () => {
+          throw new TypeError('no answer');
+        })
+      : () => void (cloud.isOnline = true);
+    if (!isLost) cloud.isOnline = false;
+    await page.edit(2);
+    await page.leave();
+    moveSteps();
+    stop();
+    await page.return();
+    await phone.wait(60_000);
+    assert.deepEqual(inCloud('a.orf'), ['打開照片', '曝光 1', '曝光 2']);
+    assert.equal(page.isSynced('a.orf'), true);
+    assert.equal(page.status.get().problems.size, 0);
+    const requests = cloud.requests.length;
+    await phone.wait(60 * 60_000);
+    assert.ok(cloud.requests.length < requests + 5);
+  }
 });
 
 test('a photo that was only opened sends nothing', async () => {

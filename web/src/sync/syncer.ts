@@ -44,7 +44,7 @@ import { type Received, tryReceive, versionOf } from './receive.ts';
 import type { CloudEdits } from './reconcile.ts';
 import { isSynced, NOTHING_KNOWN, type SyncState } from './state.ts';
 import type { SyncedPhoto, SyncStatus } from './status.ts';
-import { LONGEST_WAIT, NO_WAIT, type Wait, waitAfter } from './waits.ts';
+import { NO_WAIT, type Wait, waitAfter } from './waits.ts';
 
 const SECOND = 1000;
 /** Someone wants to edit now, and the steps on this device are fine too. */
@@ -113,7 +113,7 @@ export interface OpenEdits {
 }
 
 /** Nobody may begin with other steps then. */
-const isFinal = ({ code }: AppError) => code === 'EDITS_TOO_NEW' || code === 'EDITS_OF_OTHER_FILE';
+const isFinal = ({ code }: AppError) => code === 'EDITS_TOO_NEW';
 
 const describe = (photo: DevicePhoto): SyncedPhoto => ({
   current: photo.current ?? null,
@@ -358,8 +358,7 @@ export class Syncer {
         await this.#refreshOne(id);
       } else {
         this.#failed(id, sent.error);
-        // The other file of that photo was edited, which says nothing about the rest.
-        if (sent.error.code !== 'EDITS_OF_OTHER_FILE') failures++;
+        failures++;
         // Probably not because of these photos.
         if (failures === MAX_FAILURES) this.#allWait = this.#after(this.#allWait);
       }
@@ -419,10 +418,6 @@ export class Syncer {
     if (!id || TROUBLE.has(code)) {
       this.#trouble = code;
       this.#allWait = this.#after(this.#allWait, code);
-    } else if (code === 'EDITS_OF_OTHER_FILE') {
-      this.#problems.set(id, code);
-      // It stays like that, unless someone deletes the other file.
-      this.#waits.set(id, { tries: 0, until: this.#around.clock.now() + LONGEST_WAIT });
     } else {
       this.#problems.set(id, code);
       this.#waits.set(id, this.#after(this.#waits.get(id) ?? NO_WAIT));

@@ -305,3 +305,58 @@ test(
     expect((await getState(page)).history.steps).toHaveLength(steps.length);
   },
 );
+
+const files = (page: Page) => one(page).getByRole('group', { name: '檔案' });
+const file = (page: Page, name: string) => files(page).getByRole('button', { name });
+const stepsOf = async (page: Page) => (await getState(page)).history.steps.length;
+async function switchTo(page: Page, name: 'JPG' | 'RAW') {
+  await file(page, name).click();
+  await expect(file(page, name)).toHaveAttribute('aria-pressed', 'true');
+  await waitUntilEditing(page);
+}
+
+test('the JPG and the RAW of a photo are edited side by side', async ({ page }) => {
+  await logIn(page);
+  await openEmpty(page);
+  const exif = { capturedAt: '2026:12:24 18:10:00' };
+  await importFiles(page, {
+    'PXL_1.jpg': await drawJpeg(page, { exif }),
+    'PXL_1.dng': makeDng(exif, 300_000),
+  });
+  await waitUntilSafe(page);
+  const original = await thumbnail(page).getAttribute('src');
+  await thumbnail(page).click();
+  await button(page, '修圖').click();
+  await waitUntilEditing(page);
+  await expect(file(page, 'RAW')).toHaveAttribute('aria-pressed', 'true');
+  await addStep(page);
+  await switchTo(page, 'JPG');
+  expect((await getState(page)).photo?.kind).toBe('image');
+  await addStep(page);
+  await addStep(page);
+  await switchTo(page, 'RAW');
+  expect(await stepsOf(page)).toBe(2);
+  await switchTo(page, 'JPG');
+  expect(await stepsOf(page)).toBe(3);
+
+  // The library shows the one that was edited last, also after a reload.
+  await expect(await syncLine(page)).toHaveText('已同步');
+  await backToLibrary(page);
+  await expect(thumbnail(page)).toHaveAttribute('src', /^\/api/);
+  const jpg = await thumbnail(page).getAttribute('src');
+  expect(jpg).not.toBe(original);
+  await page.reload();
+  await expect(thumbnail(page)).toHaveAttribute('src', jpg ?? '');
+  await thumbnail(page).click();
+  await button(page, '修圖').click();
+  await waitUntilEditing(page);
+  await expect(file(page, 'JPG')).toHaveAttribute('aria-pressed', 'true');
+  // Without its edits, the RAW is left.
+  await page.getByRole('button', { name: '重設' }).click();
+  await backToLibrary(page);
+  await expect(thumbnail(page)).toHaveAttribute('src', /^\/api/);
+  const raw = await thumbnail(page).getAttribute('src');
+  expect([original, jpg]).not.toContain(raw);
+  await page.reload();
+  await expect(thumbnail(page)).toHaveAttribute('src', raw ?? '');
+});

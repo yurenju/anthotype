@@ -2,12 +2,9 @@
 // it next. What is not in the cloud yet stays, and someone is told before that.
 import { ok, type Result } from '../../../shared/result.ts';
 import type { KeptOriginals, Leaving } from '../device/kept.ts';
-import type { SyncStatus } from '../sync/status.ts';
 
 export interface LogOutSurroundings {
   kept: Pick<KeptOriginals, 'tryPlanLeaving' | 'forget'>;
-  /** Why the sync has not sent something. */
-  problems: () => SyncStatus['problems'];
   tryLogOut: () => Promise<Result<null>>;
   /** The list of the library and its thumbnails. */
   clear: () => Promise<void>;
@@ -28,20 +25,19 @@ export interface Staying extends Omit<Leaving, 'ids'> {
  * second time, with `isTold`, it goes on anyway.
  */
 export async function tryLeave(
-  { kept, problems, tryLogOut, clear }: LogOutSurroundings,
+  { kept, tryLogOut, clear }: LogOutSurroundings,
   waiting: Pick<Staying, 'unsent' | 'unsentMarks'>,
   isTold: boolean,
 ): Promise<Result<Staying | null>> {
-  const planned = await kept.tryPlanLeaving(problems());
+  const planned = await kept.tryPlanLeaving();
   // The logout needs the cloud as well.
   if (!planned.ok && planned.error.code === 'OFFLINE') return planned;
   if (!planned.ok) console.warn(planned.error);
-  const nothing: Leaving = { ids: [], unsynced: 0, apart: 0, notStored: 0 };
+  const nothing: Leaving = { ids: [], unsynced: 0, notStored: 0 };
   const { ids, ...left } = planned.ok ? planned.value : nothing;
   const staying = { ...left, ...waiting, isUnsure: !planned.ok };
   const { unsent, unsentMarks, isUnsure } = staying;
-  const isAnything =
-    left.unsynced + left.apart + left.notStored + unsent + unsentMarks > 0 || isUnsure;
+  const isAnything = left.unsynced + left.notStored + unsent + unsentMarks > 0 || isUnsure;
   if (isAnything && !isTold) return ok(staying);
   // First, because the page may be closed right after the logout.
   await kept.forget(ids);

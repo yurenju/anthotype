@@ -183,6 +183,7 @@ test('names, times and camera data come back as they were', async () => {
     utcOffset: 540,
     ratio: 1.5,
     thumbnail: null,
+    originalThumbnail: null,
     preview: null,
     flag: 0,
     stars: 0,
@@ -199,6 +200,7 @@ test('names, times and camera data come back as they were', async () => {
         utcOffset: 540,
         details: { model: 'Camera X', exposureTime: 0.004, iso: 200 },
         stored: false,
+        edits: null,
       },
     ],
   });

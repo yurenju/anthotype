@@ -22,7 +22,6 @@ import { ok, type Result } from '../../../shared/result.ts';
 import { json, type trySend } from '../cloud/api.ts';
 import type { Pictures } from '../sync/pictures.ts';
 import { isSynced } from '../sync/state.ts';
-import type { SyncStatus } from '../sync/status.ts';
 import type { DeviceSurroundings } from './photos.ts';
 import { type DevicePhoto, isUnderstood, type Records, tryListFiles } from './records.ts';
 
@@ -49,8 +48,6 @@ export interface Leaving {
   ids: string[];
   /** Photos whose last steps are only here. */
   unsynced: number;
-  /** Those that the cloud never takes, because it has steps of another file of the photo. */
-  apart: number;
   /** Edited photos whose original is only here, or on its way. */
   notStored: number;
 }
@@ -111,8 +108,8 @@ export class KeptOriginals {
     return 0;
   };
 
-  /** What a logout would do. `problems`: why the sync has not sent something. */
-  async tryPlanLeaving(problems: SyncStatus['problems']): Promise<Result<Leaving>> {
+  /** What a logout would do. */
+  async tryPlanLeaving(): Promise<Result<Leaving>> {
     const listed = await this.#around.records.tryListPhotos();
     if (!listed.ok) return listed;
     const states = await this.#tryAsk(listed.value);
@@ -123,11 +120,9 @@ export class KeptOriginals {
     if (!library.ok) return library;
     const isElsewhere = ({ sync }: DevicePhoto) =>
       Boolean(sync?.write) && sync?.library !== library.value;
-    const leaving: Leaving = { ids: [], unsynced: 0, apart: 0, notStored: 0 };
+    const leaving: Leaving = { ids: [], unsynced: 0, notStored: 0 };
     for (const photo of listed.value) {
       if (states.value.get(photo.id) !== 'stored') leaving.notStored++;
-      else if (!hasSyncedSteps(photo) && problems.get(photo.id) === 'EDITS_OF_OTHER_FILE')
-        leaving.apart++;
       else if (!hasSyncedSteps(photo) || isElsewhere(photo) || (await this.#hasNewPicture(photo)))
         leaving.unsynced++;
       else leaving.ids.push(photo.id);
@@ -210,7 +205,7 @@ export class KeptOriginals {
       if (batch.ok) return ok(batch.value.library);
       const { code } = batch.error;
       // Only about this photo, and the next one can say it as well.
-      if (code !== 'FILE_UNKNOWN' && code !== 'EDITS_OF_OTHER_FILE') return batch;
+      if (code !== 'FILE_UNKNOWN') return batch;
     }
     return ok(null);
   }

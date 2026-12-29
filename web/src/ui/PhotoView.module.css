@@ -5,6 +5,11 @@
   touch-action: none;
 }
 
+/* What stands at the bottom of the photo has to be above the images of its files. */
+.stage:has([data-files]) {
+  --above-files: 80px;
+}
+
 .pulling {
   cursor: ns-resize;
 }
@@ -41,7 +46,7 @@
 
 .ratio {
   position: absolute;
-  bottom: 12px;
+  bottom: calc(12px + var(--above-files, 0px));
   left: 12px;
   padding: 4px 12px;
   border-radius: var(--radius);
@@ -52,12 +57,17 @@
 
 .full {
   position: absolute;
-  bottom: 12px;
+  bottom: calc(12px + var(--above-files, 0px));
   left: 50%;
   padding: 0 16px;
   transform: translateX(-50%);
   background: var(--color-overlay);
   white-space: nowrap;
+}
+
+/* How far a file is on its way stands at the same place. */
+.stage:has([data-stacked]) .full {
+  display: none;
 }
 
 .message {

@@ -7,6 +7,8 @@
 // - `DevicePhotos` decides when a photo can be left. It believes to be in a page
 //   of its own, whose address is `EditPlace`. When it wants to stay with a photo
 //   that has unsaved steps, the address of the library goes back to it.
+// - Someone can switch to another file of the photo. The one that is open stays
+//   until the other one can take its place.
 import type { Amounts, ShortId } from '../../../shared/diagnostics.ts';
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
@@ -17,7 +19,14 @@ import type { Clock } from '../page.ts';
 import type { Store } from '../store.ts';
 import type { Syncer } from '../sync/syncer.ts';
 import type { address, Panel } from './address.ts';
-import { areAllKnown, type EditStatus, findEditable, hasRaw } from './edit-status.ts';
+import {
+  areAllKnown,
+  canOpen,
+  type EditStatus,
+  findEditable,
+  hasRaw,
+  type Progress,
+} from './edit-status.ts';
 import type { ShownFile } from './files.ts';
 import type { Opened } from './preview-loader.ts';
 
@@ -26,7 +35,15 @@ export interface EditSurroundings {
   status: Store<EditStatus>;
   device: Pick<
     DevicePhotos,
-    'close' | 'findEdited' | 'has' | 'isHere' | 'open' | 'openOriginal' | 'store'
+    | 'close'
+    | 'findEdited'
+    | 'has'
+    | 'isHere'
+    | 'open'
+    | 'openOriginal'
+    | 'store'
+    | 'switchTo'
+    | 'whenDrawn'
   >;
   /** The steps of other devices. */
   sync: Pick<Syncer, 'pull' | 'tryPrepare'>;
@@ -39,10 +56,10 @@ export interface EditSurroundings {
   previews: {
     store: Store<{ opened: ReadonlyMap<string, Opened> }>;
     retry: () => void;
-    /** Asks the cloud again. It is `loading` until then. */
-    reload: (photo: string) => void;
     whenQueueIsKnown: () => Promise<ErrorCode | null>;
   };
+  /** The file whose edits the library shows. Null when there is none. */
+  shownFile: (photo: string) => Promise<string | null>;
   /** What the server calls a photo now that this device has announced. */
   newIdOf: (photo: string) => string | null;
   /** Does nothing when it runs already. */
@@ -78,8 +95,21 @@ interface Recorded {
 interface Wanted {
   /** May get another id on the way. */
   photo: string;
+  /** One of its files. Null: the usual one. */
+  hash: string | null;
   controller: AbortController;
 }
+
+/** What is needed to open a file. */
+interface Brought {
+  /** Null when it is on this device. */
+  file: File | null;
+  prepared: Prepared;
+}
+type Prepared = Extract<Awaited<ReturnType<Syncer['tryPrepare']>>, { ok: true }>['value'];
+
+/** How far it is. */
+type Report = (change: Partial<Progress>) => void;
 
 /** The address of a page that only has the photo and the list before it. */
 export class EditPlace implements Browser {
@@ -135,6 +165,8 @@ export class EditSession {
   readonly place: EditPlace;
   readonly #around: EditSurroundings;
   #wanted: Wanted | null = null;
+  /** Another file of the photo that is open. */
+  #switching: Wanted | null = null;
   /** The photo and the original that the edit page has. */
   #opened: { photo: string; hash: string } | null = null;
   /** Which photos the originals of this visit belong to. */
@@ -169,29 +201,58 @@ export class EditSession {
   }
 
   /** Someone wants to edit it. Once more does nothing. */
-  start = (photo: string): Promise<void> => {
+  start = (photo: string): Promise<void> => this.#start(photo, null);
+
+  #start(photo: string, hash: string | null): Promise<void> {
     if (this.#wanted?.photo === photo) return this.#queue;
     if (!this.#wanted && this.place.isOpen && this.#opened?.photo === photo) return this.#queue;
     this.#wanted?.controller.abort();
-    const wanted = { photo, controller: new AbortController() };
+    this.#stopSwitching();
+    const wanted = { photo, hash, controller: new AbortController() };
     this.#wanted = wanted;
     this.#around.status.set({ photo, step: 'preparing', done: 0, all: 0, error: null });
     this.#queue = this.#queue.then(() => this.#work(wanted));
     return this.#queue;
+  }
+
+  /**
+   * Someone wants to edit another file of the photo that is open. The file that
+   * is open already ends the way to another one.
+   */
+  switchTo = (hash: string): Promise<void> => {
+    const { status } = this.#around;
+    if (this.#wanted || !this.#opened || status.get().step !== 'open') return this.#queue;
+    if (this.#switching?.hash === hash) return this.#queue;
+    this.#stopSwitching();
+    if (hash === this.#opened.hash) return this.#queue;
+    const wanted = { photo: this.#opened.photo, hash, controller: new AbortController() };
+    this.#switching = wanted;
+    status.set({ switching: { hash, step: 'preparing', done: 0, all: 0 } });
+    this.#queue = this.#queue.then(() => this.#switch(wanted));
+    return this.#queue;
   };
+
+  /** Also what went wrong the last time does not matter anymore. */
+  #stopSwitching(): void {
+    this.#switching?.controller.abort();
+    this.#switching = null;
+    this.#around.status.set({ switching: null, refused: null });
+  }
 
   /** Someone does not want to wait for it. */
   cancel = (): void => {
+    // Someone who has read why the other file did not open stays as well.
+    if (this.#switching || this.#around.status.get().refused) return this.#stopSwitching();
     this.#stop();
     if (this.#isEditing) this.#around.closeNext();
   };
 
   /** For an original that is gone although it was here. */
   restart = async (): Promise<void> => {
-    const { photo } = this.#opened ?? {};
-    if (!photo) return;
+    if (!this.#opened) return;
+    const { photo, hash } = this.#opened;
     this.#opened = null;
-    await this.start(photo);
+    await this.#start(photo, hash);
   };
 
   #stop(): void {
@@ -211,15 +272,7 @@ export class EditSession {
     } catch (thrown) {
       result = failed(toAppError(thrown, 'library-edit'));
     }
-    const { operation, amounts } = recorded;
-    if (signal.aborted || (result.ok && result.value === 'nothing')) operation.end('cancelled');
-    else if (!result.ok) operation.fail(result.error, amounts);
-    else {
-      // The page of the photo is there, but may only say what is wrong.
-      const code = this.#around.getOutcome().error;
-      if (code) operation.fail(new AppError({ code, stage: 'library-edit', message: '' }), amounts);
-      else operation.end('done', amounts);
-    }
+    this.#record(recorded, result, signal.aborted || (result.ok && result.value === 'nothing'));
     if (signal.aborted) {
       // It was too late to stop it.
       if (this.#opening && this.place.isOpen) await this.#around.device.close();
@@ -237,17 +290,65 @@ export class EditSession {
     if (this.#isEditing) this.#around.closeNext();
   }
 
-  /**
-   * `refused`: the first try has found out that another file of the photo was
-   * edited, which this device did not know.
-   */
-  async #tryOpen(
-    wanted: Wanted,
-    recorded: Recorded,
-    refused: { hash: string; error: AppError } | null = null,
-  ): Promise<Result<'open' | 'nothing'>> {
-    const { operation, amounts } = recorded;
-    const { device, sync, status, previews, tryStartEngine, readCopy } = this.#around;
+  #record({ operation, amounts }: Recorded, result: Result<unknown>, isCancelled: boolean): void {
+    if (isCancelled) return operation.end('cancelled');
+    if (!result.ok) return operation.fail(result.error, amounts);
+    // The page of the photo is there, but may only say what is wrong.
+    const { error: code, timings } = this.#around.getOutcome();
+    if (timings) Object.assign(amounts, { decodeMs: timings.decodeMs, drawMs: timings.prepareMs });
+    if (code) operation.fail(new AppError({ code, stage: 'library-edit', message: '' }), amounts);
+    else operation.end('done', amounts);
+  }
+
+  async #switch(wanted: Wanted): Promise<void> {
+    const { signal } = wanted.controller;
+    if (signal.aborted) return;
+    const recorded: Recorded = { operation: this.#around.begin('open'), amounts: {} };
+    let result: Result<boolean>;
+    try {
+      result = await this.#trySwitch(wanted, recorded);
+    } catch (thrown) {
+      result = failed(toAppError(thrown, 'library-edit'));
+    }
+    this.#record(recorded, result, result.ok ? !result.value : signal.aborted);
+    if (this.#switching !== wanted) return;
+    this.#switching = null;
+    if (!result.ok) console.warn(result.error);
+    const refused = result.ok ? null : { hash: wanted.hash ?? '', code: result.error.code };
+    this.#around.status.set({ switching: null, refused });
+  }
+
+  /** False when the photo stays with the file that is open. */
+  async #trySwitch(wanted: Wanted, recorded: Recorded): Promise<Result<boolean>> {
+    const { device, sync, status, previews, tryStartEngine } = this.#around;
+    const { signal } = wanted.controller;
+    const files = previews.store.get().opened.get(wanted.photo)?.files;
+    const original = files?.find(({ hash }) => hash === wanted.hash);
+    if (!original) return ok(false);
+    const report: Report = (change) => {
+      const { switching } = status.get();
+      if (switching && !signal.aborted) status.set({ switching: { ...switching, ...change } });
+    };
+    const brought = await this.#tryBring(wanted, original, tryStartEngine(), report, recorded);
+    if (signal.aborted) return ok(false);
+    if (!brought.ok) return brought;
+    const { hash } = original;
+    const { file, prepared } = brought.value;
+    this.#photos.set(hash, wanted.photo);
+    recorded.operation.step('load');
+    // The edit page says that it is busy.
+    report({ step: 'loading' });
+    const switched = await device.switchTo(hash, file, () => !signal.aborted, prepared.cloud);
+    if (!switched.ok || !switched.value) return switched;
+    this.#opened = { photo: this.#opened?.photo ?? wanted.photo, hash };
+    status.set({ file: hash });
+    if (prepared.mayBeOld) void sync.pull(hash);
+    return switched;
+  }
+
+  async #tryOpen(wanted: Wanted, recorded: Recorded): Promise<Result<'open' | 'nothing'>> {
+    const { operation } = recorded;
+    const { device, sync, status, tryStartEngine } = this.#around;
     const { signal } = wanted.controller;
     const before = this.#opened;
     if (this.place.isOpen) {
@@ -265,33 +366,74 @@ export class EditSession {
     // Both take a while, and need nothing from each other.
     const starting = tryStartEngine();
     operation.step('files');
-    if (refused) previews.reload(wanted.photo);
-    let files = await this.#tryFindFiles(wanted, refused !== null);
+    const files = await this.#tryFindFiles(wanted);
     if (!files.ok) return files;
-    const edits = previews.store.get().opened.get(wanted.photo)?.photo?.edits;
-    // The cloud may not know yet what was edited here.
-    const edited = edits?.file ?? (await device.findEdited(files.value.map(({ hash }) => hash)));
-    let original = findEditable(files.value, edited);
+    const original = await this.#choose(wanted, files.value);
     if (!original) return ok('nothing');
+    const report: Report = (change) => status.set(change);
+    const brought = await this.#tryBring(wanted, original, starting, report, recorded);
+    if (!brought.ok) return brought;
+    if (signal.aborted) return ok('open');
+    const { hash } = original;
+    const { file, prepared } = brought.value;
+    this.#opened = { photo: wanted.photo, hash };
+    this.#photos.set(hash, wanted.photo);
+    this.#opening = signal;
+    status.set({ file: hash });
+    operation.step('load');
+    if (file) {
+      const opened = await device.openOriginal(hash, file, () => !signal.aborted, prepared.cloud);
+      if (!opened.ok) return opened;
+    } else await device.open(hash);
+    if (prepared.mayBeOld) void sync.pull(hash);
+    return ok('open');
+  }
+
+  /** The file that the library shows with its edits, or else the usual one. */
+  async #choose({ photo, hash }: Wanted, files: readonly ShownFile[]): Promise<ShownFile | null> {
+    if (hash) return files.find((file) => file.hash === hash) ?? null;
+    const { device, previews, shownFile } = this.#around;
+    if (files.filter(canOpen).length < 2) return findEditable(files);
+    // The last picture of another visit may still be on its way.
+    await device.whenDrawn();
+    const shown = await shownFile(photo);
+    if (shown) return findEditable(files, shown);
+    // Its pictures may be missing, or it was reset and nothing else was edited.
+    const edits = previews.store.get().opened.get(photo)?.photo?.edits;
+    if (edits && edits.current > 0) return findEditable(files, edits.file);
+    // The cloud may not know yet what was edited here.
+    return findEditable(files, await device.findEdited(files.map(({ hash }) => hash)));
+  }
+
+  /** Brings a file and its steps to this device, unless they are here. */
+  async #tryBring(
+    wanted: Wanted,
+    original: ShownFile,
+    starting: Promise<Result<null>>,
+    report: Report,
+    { operation, amounts }: Recorded,
+  ): Promise<Result<Brought>> {
+    const { device, sync, readCopy } = this.#around;
+    const { signal } = wanted.controller;
     const { hash } = original;
     operation.name(hash);
-    if (hash === refused?.hash) return failed(refused.error);
     const isHere = await device.isHere(hash);
     const wasEdited = device.has(hash);
-    const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited: Boolean(edits) });
+    const isEdited = this.#isEditedInCloud(wanted.photo, hash);
+    const prepare = () => sync.tryPrepare(hash, { isHere: wasEdited, isEdited });
     const preparing = wasEdited ? prepare() : null;
     let queueProblem: ErrorCode | null = null;
     if (!isHere && original.state !== 'stored' && !original.copy) {
       // After a reload, the import may not have said yet that it is here.
       queueProblem = await this.#whenQueueIsKnown(signal);
-      files = await this.#tryFindFiles(wanted);
+      const files = await this.#tryFindFiles(wanted);
       original = (files.ok && files.value.find((file) => file.hash === hash)) || original;
     }
     let file = !isHere && original.copy ? await readCopy(original.copy, original.name) : null;
     if (!isHere && !file && !signal.aborted) {
       operation.step('download');
       const startedAt = this.#around.clock.now();
-      const fetched = await this.#tryDownload(wanted, original, starting, operation);
+      const fetched = await this.#tryDownload(wanted, original, starting, report, operation);
       amounts.downloadMs = this.#around.clock.now() - startedAt;
       if (!fetched.ok) {
         const isElsewhere = fetched.error.code === 'ORIGINAL_ELSEWHERE';
@@ -305,29 +447,17 @@ export class EditSession {
     operation.step('engine');
     const started = await starting;
     if (!started.ok) return started;
-    if (signal.aborted) return ok('open');
     operation.step('pull');
     // Not before the download, or the steps would be as old as that is long.
     const prepared = await (preparing ?? prepare());
-    if (signal.aborted) return ok('open');
-    if (!prepared.ok) {
-      const { error } = prepared;
-      if (error.code !== 'EDITS_OF_OTHER_FILE' || refused) return prepared;
-      return this.#tryOpen(wanted, recorded, { hash, error });
-    }
-    const { cloud, mayBeOld } = prepared.value;
-    this.#opened = { photo: wanted.photo, hash };
-    this.#photos.set(hash, wanted.photo);
-    this.#opening = signal;
-    operation.step('load');
-    if (file) {
-      const opened = await device.openOriginal(hash, file, () => !signal.aborted, cloud);
-      if (!opened.ok) return opened;
-    } else await device.open(hash);
-    const { timings } = this.#around.getOutcome();
-    if (timings) Object.assign(amounts, { decodeMs: timings.decodeMs, drawMs: timings.prepareMs });
-    if (mayBeOld) void sync.pull(hash);
-    return ok('open');
+    return prepared.ok ? ok({ file, prepared: prepared.value }) : prepared;
+  }
+
+  #isEditedInCloud(photo: string, hash: string): boolean {
+    const known = this.#around.previews.store.get().opened.get(photo)?.photo;
+    const edits = known?.files?.find((file) => file.hash === hash)?.edits;
+    // An older answer only says it about one file.
+    return edits === undefined ? known?.edits?.file === hash : edits !== null;
   }
 
   /** Ends early when the engine does not start, because nobody could see the photo. */
@@ -335,22 +465,23 @@ export class EditSession {
     { photo, controller: { signal } }: Wanted,
     original: ShownFile,
     starting: Promise<Result<null>>,
+    report: Report,
     operation: Operation,
   ): Promise<Result<File>> {
-    const { status, tryFetch } = this.#around;
-    status.set({ step: 'downloading', done: 0, all: original.size });
+    const { tryFetch } = this.#around;
+    report({ step: 'downloading', done: 0, all: original.size });
     const download = new AbortController();
     const stop = () => download.abort();
     signal.addEventListener('abort', stop);
     void starting.then((started) => started.ok || stop());
     const onBytes = (done: number) => {
       operation.touch();
-      if (!download.signal.aborted) status.set({ done });
+      if (!download.signal.aborted) report({ done });
     };
     const fetched = await tryFetch(photo, original, onBytes, download.signal, operation.id);
     signal.removeEventListener('abort', stop);
     if (signal.aborted) return fetched;
-    status.set({ step: 'preparing' });
+    report({ step: 'preparing' });
     if (fetched.ok || !download.signal.aborted) return fetched;
     const started = await starting;
     return started.ok ? fetched : started;
@@ -367,15 +498,14 @@ export class EditSession {
 
   /**
    * Waits for the cloud, which knows all files and which one was edited. Without
-   * it, a RAW on this device is enough. `isFresh`: what it said before does not count.
+   * it, a RAW on this device is enough.
    */
-  #tryFindFiles(wanted: Wanted, isFresh = false): Promise<Result<ShownFile[]>> {
+  #tryFindFiles(wanted: Wanted): Promise<Result<ShownFile[]>> {
     const { signal } = wanted.controller;
     const { store, retry } = this.#around.previews;
     const find = (): Result<ShownFile[]> | null => {
       const opened = store.get().opened.get(wanted.photo);
-      const { files, error = null, state } = opened ?? {};
-      if (isFresh && (state === 'loading' || error)) return error && failed(error);
+      const { files, error = null } = opened ?? {};
       if (files && opened && (areAllKnown(opened) || (error && hasRaw(files)))) return ok(files);
       return error && failed(error);
     };
@@ -415,12 +545,19 @@ export class EditSession {
     }
     const wasEditing = this.#wasEditing;
     this.#wasEditing = this.#isEditing;
+    if (photo && !wanted && this.#opened && this.#around.newIdOf(this.#opened.photo) === photo) {
+      // The same, with nothing on its way but perhaps another file.
+      this.#opened = { ...this.#opened, photo };
+      if (this.#switching) this.#switching.photo = photo;
+      if (this.place.isOpen) this.#around.status.set({ photo });
+    }
     if (this.#isEditing && photo) {
       // The next photo, or forward in the history.
       void this.start(photo);
       return;
     }
     if (wasEditing || photo !== this.#wanted?.photo) this.#stop();
+    this.#stopSwitching();
     if (!this.place.isOpen) return;
     if (this.#around.status.get().step === 'open') this.#around.status.set({ step: 'idle' });
     this.place.leave();

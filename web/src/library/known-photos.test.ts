@@ -149,7 +149,7 @@ test('after a logout nothing is left, also not from answers on their way', async
   assert.equal(stored.size, 0);
 });
 
-test('pictures that wait for the cloud are shown, unless there is a newer one', async () => {
+test('pictures that wait for the cloud are shown, for the photos that are known', async () => {
   edited = new Set(['a', 'b']);
   await known.refresh();
   const pictureOf = (exposure: number): EditedPicture => ({
@@ -160,15 +160,17 @@ test('pictures that wait for the cloud are shown, unless there is a newer one', 
     ['hash of b', pictureOf(2)],
     ['hash of c', pictureOf(3)],
   ]);
-  const shown = new Map<string, EditedPicture>([['b', pictureOf(9)]]);
+  const shown: [string, string, EditedPicture | null][] = [];
   await showWaitingLooks(
     {
       tryListIds: async () => ok([...pictures.keys()]),
       tryRead: async (id) => ok(pictures.get(id) ?? null),
     },
     known,
-    { showLook: (id, look) => void shown.set(id, look), hasLook: (id) => shown.has(id) },
+    { show: async (...look) => void shown.push(look) },
   );
-  assert.deepEqual([...shown.keys()], ['b', 'a']);
-  assert.equal(shown.get('b')?.thumbnail.hash, lookOf(9).thumbnail.hash);
+  assert.deepEqual(shown, [
+    ['a', 'hash of a', pictureOf(1)],
+    ['b', 'hash of b', pictureOf(2)],
+  ]);
 });
