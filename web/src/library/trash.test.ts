@@ -187,3 +187,64 @@ test('says which photos are gone for good, and not which are only in the trash',
   await tab.library.refreshAgain();
   assert.deepEqual(gone, [[2, 3]]);
 });
+
+/** Without an end, this would hang. */
+async function countRequests(work: () => Promise<unknown>): Promise<number> {
+  const before = cloud.requests.length;
+  const { fetch } = cloud;
+  Object.assign(globalThis, {
+    fetch: (...all: Parameters<typeof fetch>) =>
+      cloud.requests.length - before < 100 ? fetch(...all) : Promise.reject(new Error('no end')),
+  });
+  await work();
+  Object.assign(globalThis, { fetch });
+  return cloud.requests.length - before;
+}
+
+for (const isOld of [false, true]) {
+  const name = isOld ? 'an older cloud' : 'the cloud';
+  test(`numbers of ${name} that belong to no photo do not keep a device busy`, async () => {
+    cloud.isOld = isOld;
+    // This device has the list, but a page without a trash has saved it.
+    phone.close(await phone.open());
+    const { trash: _, ...list } = phone.list ?? assert.fail();
+    phone.list = list;
+    cloud.writeNothing();
+    assert.ok((await countRequests(() => phone.open())) < 10);
+    const [tab] = phone.tabs;
+    assert.ok(tab);
+    const { library } = tab;
+    assert.deepEqual([library.state.confirmed, library.state.isTrashKnown], [true, true]);
+    changeInCloud(1, true);
+    cloud.writeNothing();
+    assert.ok((await countRequests(library.refreshAgain)) < 10);
+    changeInCloud(2, true);
+    changeInCloud(1, false);
+    assert.ok((await countRequests(library.refreshAgain)) < 10);
+    assert.equal(library.state.confirmed, true);
+    assert.deepEqual(tab.places, { library: [5, 4, 3, 1], trash: [2] });
+  });
+}
+
+test('a cloud whose numbers never fit together does not keep a device busy', async () => {
+  const tab = await phone.open();
+  const { library } = tab;
+  changeInCloud(1, true);
+  // Each answer has a newer one, and they say nothing.
+  const next = (more: boolean) => () =>
+    Response.json({ library: cloud.libraryId, photos: [], change: ++cloud.change, more });
+  const stop = cloud.override(/changes/, next(false));
+  phone.list = null;
+  const first = await phone.open();
+  assert.ok((await countRequests(first.library.refreshAgain)) < 40);
+  stop();
+  // Or it says that there is more, but not what.
+  const change = library.shownAt?.change;
+  const again = { library: cloud.libraryId, photos: [], change, more: true };
+  const stopAgain = cloud.override(/changes/, () => Response.json(again));
+  assert.ok((await countRequests(library.refreshAgain)) < 40);
+  assert.equal(library.state.confirmed, false);
+  stopAgain();
+  await library.refreshAgain();
+  assert.deepEqual(tab.places, { library: [5, 4, 3, 2], trash: [1] });
+});

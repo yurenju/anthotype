@@ -124,6 +124,8 @@ interface OwnLook {
 
 /** If the thumbnails never arrive, the other photos should. */
 const LONGEST_WAIT = 5000;
+/** How often the list and the trash may end at different numbers. Usually, the second time fits. */
+const MAX_ROUNDS = 5;
 
 /** Everything around it that a test replaces. */
 export interface LibrarySurroundings {
@@ -229,10 +231,10 @@ function shownIn(id: string, ...lists: readonly PhotoList[]): Shown | null {
 const since = ({ library }: SavedLibrary, change: number): string =>
   `?after=${change}&library=${encodeURIComponent(library)}`;
 
-const outdated = (): Result<never> =>
-  failed(
-    new AppError({ code: 'LIST_OUTDATED', stage: 'library', message: 'another library by now' }),
-  );
+const outdated = (message = 'another library by now'): Result<never> =>
+  failed(new AppError({ code: 'LIST_OUTDATED', stage: 'library', message }));
+/** Asking again would go on forever. */
+const stuck = () => outdated('there is more, but it does not come');
 
 const toRow = (photo: LocalPhoto): PhotoRow => [
   photo.id,
@@ -369,7 +371,7 @@ export class Library {
       const late = new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT));
       await Promise.race([this.afterFirstScreen, late]);
     }
-    for (;;) {
+    for (let rounds = 1; ;) {
       const saved = this.#saved;
       if (visit !== this.#visit || !saved) return ok(null);
       if (saved.next) {
@@ -379,6 +381,7 @@ export class Library {
         );
         if (!batch.ok) return batch;
         const { photos, next } = batch.value;
+        if (next === saved.next) return stuck();
         await this.#replace(visit, { next }, photos);
         continue;
       }
@@ -392,9 +395,15 @@ export class Library {
         await this.#replace(visit, { change, ...(trash.value && { trash: trash.value }) }, photos);
         this.#tellGone(photos);
       }
+      if (more && change <= saved.change) return stuck();
       if (more) continue;
-      if (trash.value?.change === change) return ok(null);
-      if (trash.value) continue;
+      if (trash.value) {
+        const isTogether = trash.value.change === change;
+        // They have nothing more to say, even if their numbers differ.
+        const isOver = change === saved.change && trash.value.change === saved.trash?.change;
+        if (isTogether || isOver || rounds++ >= MAX_ROUNDS) return ok(null);
+        continue;
+      }
       const first = await this.#tryStartTrash(visit);
       if (!first.ok) return first;
     }
@@ -428,9 +437,15 @@ export class Library {
     if (trash.change === saved.change && !isAbout) {
       return ok(change === trash.change ? trash : { ...trash, change });
     }
-    const path = `/api/trash/changes${since(saved, trash.change)}`;
-    const changes = await tryApi<TrashChanges>(path);
-    return changes.ok ? ok(withTrashChanges(trash, changes.value)) : changes;
+    for (let now = trash; ;) {
+      const path = `/api/trash/changes${since(saved, now.change)}`;
+      const changes = await tryApi<TrashChanges>(path);
+      if (!changes.ok) return changes;
+      const next = withTrashChanges(now, changes.value);
+      if (!changes.value.more) return ok(next);
+      if (next.change <= now.change) return stuck();
+      now = next;
+    }
   }
 
   /** All of it for the first time. */
@@ -444,6 +459,7 @@ export class Library {
       const batch = await tryApi<TrashBatch>(`/api/trash?before=${encodeURIComponent(next)}`, low);
       if (!batch.ok) return batch;
       photos.push(...batch.value.photos);
+      if (batch.value.next === next) return stuck();
       ({ next } = batch.value);
     }
     if (visit !== this.#visit || !this.#saved) return ok(null);

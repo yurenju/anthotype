@@ -47,6 +47,8 @@ export class MarkedCloud extends FakeCloud {
 
   /** Deleted for good, with the number of that change. */
   readonly erased = new Map<string, number>();
+  /** Its changes end at the last photo, although later numbers belong to none. */
+  isOld = false;
   /** The next answers to updates are on their way until then. */
   delay: Promise<void> | null = null;
 
@@ -69,7 +71,7 @@ export class MarkedCloud extends FakeCloud {
       const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
       if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
       const changes: Changes = {
-        ...{ library: this.libraryId, change: this.change, more: false },
+        ...{ library: this.libraryId, change: this.#end(query), more: false },
         photos: this.#listed(Number(query.get('after'))),
       };
       return Response.json(changes);
@@ -91,11 +93,22 @@ export class MarkedCloud extends FakeCloud {
       const query = new URLSearchParams(this.requests.at(-1)?.split('?')[1]);
       if (query.get('library') !== this.libraryId) return refusal('LIST_OUTDATED', 409);
       const changes: TrashChanges = {
-        ...{ library: this.libraryId, change: this.change, more: false },
+        ...{ library: this.libraryId, change: this.#end(query), more: false },
         photos: this.#trashed(Number(query.get('after'))),
       };
       return Response.json(changes);
     });
+  }
+
+  #end(query: URLSearchParams): number {
+    if (!this.isOld) return this.change;
+    const numbers = [...this.marks.values()].map(({ change }) => change);
+    return Math.max(Number(query.get('after')), ...numbers, ...this.erased.values());
+  }
+
+  /** Something was written that is about no photo, such as an import of files that are there. */
+  writeNothing(): void {
+    this.change++;
   }
 
   /** Someone has erased them, and all of it is done already. */
