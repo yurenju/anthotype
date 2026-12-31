@@ -3,6 +3,7 @@
 import type { ErrorCode } from '../../../shared/errors.ts';
 import { describeError, ERROR_TEXTS } from '../errors.ts';
 import { describeBytes } from '../library/details.ts';
+import { describeMarks } from '../lightroom/describe.ts';
 import type { LibraryStatus } from './label.ts';
 import type { Copying, ImportStatus, Moving, Problem, Uploading } from './status.ts';
 
@@ -252,7 +253,7 @@ function describeMove(moving: Moving): Section {
     return { ...section, icon: 'cloud-problem', status, actions: ['wake-lightroom'] };
   }
   if (isWaiting) return { ...section, status: '剩下的照片也在上面的上傳裡，等那邊傳完。' };
-  if (photosDone >= photos) return { ...section, status: '正在補上旗標、星等、相簿和方向' };
+  if (photosDone >= photos) return { ...section, status: `正在補上${describeMarks(moving)}` };
   const isKnown = minutesLeft !== null;
   const status = isKnown ? `大約還要 ${describeMinutes(minutesLeft)}，從最新的照片開始` : '';
   return { ...section, status: status || '從最新的照片開始' };

@@ -276,7 +276,10 @@ export function makePlan(
     }
     if (state === 'new') continue;
     // What the library has is right, whatever the catalog says.
-    if (checked.file) Object.assign(item, { hash: checked.file.hash, photo: checked.file.photo });
+    if (checked.file) {
+      const { hash, size, photo } = checked.file;
+      Object.assign(item, { hash, size, photo });
+    }
     const { turns } = candidate;
     // Another device may still be sending the original. Until it is safe, the photo
     // may go away again, so everything but its marks waits for another import.

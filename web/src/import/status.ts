@@ -63,10 +63,10 @@ export interface Moving {
   marksLeft: number;
   /** Albums that have got photos. */
   albums: number;
-  /** Photos that were turned the way Lightroom shows them. */
-  turned: number;
   /** Photos that should have been turned as well. The next import tries it again. */
   notTurned: number;
+  /** An older version has begun it, so albums and directions need another import. */
+  withoutAlbums: boolean;
   minutesLeft: number | null;
   trouble: ErrorCode | null;
   /** It only goes on when someone says so, and they may not know that. */

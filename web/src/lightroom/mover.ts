@@ -21,7 +21,8 @@
 //    Lightroom shows it (turn.ts). Both count once, like the flag and the stars.
 // 6. Then it is crossed off the list on this device.
 //
-// Photos that the library had before only need 4 and 5.
+// Photos that the library had before only need 4 and 5. Most of them are turned from
+// their preview in the cloud. A RAW next to a JPEG has none, and needs its file.
 //
 // When a file cannot be read, that may be the file, the disk or the permission.
 // Only in the first case it is left out, and in the others everything waits. If
@@ -140,6 +141,8 @@ export class Mover {
   readonly #turned = new Set<string>();
   /** What the library has said about the next ones. */
   readonly #asked = new Map<string, MoveItem & { checked: CheckedLightroom['photos'][0] }>();
+  /** Photos of the library that nobody can turn without their file. */
+  readonly #needsFile = new Set<string>();
   /** How often a file has failed, but may work the next time. */
   readonly #tries = new Map<string, number>();
   /** Files that had changed and have begun again. */
@@ -215,7 +218,7 @@ export class Mover {
     this.#marks = new Map(marks.map((item) => [item.id, item]));
     for (const known of [
       ...[this.#active, this.#marked, this.#asked, this.#tries, this.#renewed],
-      ...[this.#filled, this.#turns, this.#upright, this.#turned],
+      ...[this.#filled, this.#turns, this.#upright, this.#turned, this.#needsFile],
     ]) {
       known.clear();
     }
@@ -251,8 +254,11 @@ export class Mover {
   /** Whether everything can be read. Asks nobody. */
   async #lookAtFolders(): Promise<boolean> {
     let blocked: 'permission' | 'folder' | null = null;
-    // Only marks may be left, and they need no file.
-    const needed = new Set([...this.#uploads.values()].map(({ root }) => root));
+    // Of those that only get marks, most need no file.
+    const marks = [...this.#marks.values()].filter(
+      (item) => this.#needsFile.has(item.id) && this.#needsTurn(item),
+    );
+    const needed = new Set([...this.#uploads.values(), ...marks].map(({ root }) => root));
     for (const { id, folder } of this.#move?.roots ?? []) {
       if (!needed.has(id)) continue;
       if (!(await mayRead(folder))) blocked = 'permission';
@@ -294,9 +300,9 @@ export class Mover {
     if (put.length) report(await this.#around.queue.tryChange({ put }));
   }
 
-  /** For the uploader. */
+  /** For the uploader, and to turn a photo. */
   async tryOpen(id: string): Promise<Result<File>> {
-    const item = this.#uploads.get(id);
+    const item = this.#uploads.get(id) ?? this.#marks.get(id);
     const folder = item && this.#folders.get(item.root);
     if (folder) return folder.tryOpen(item.path);
     const message = 'not in the list anymore';
@@ -702,7 +708,7 @@ export class Mover {
       ...{ hash, turns, photo: record?.photoId ?? active.known?.photo ?? '' },
       kind: sorted.is === 'photo' ? sorted.kind : 'other',
       preview: (record && this.#around.queue.images.get(record.id)?.preview) ?? null,
-      tryOpenFile: () => this.tryOpen(item.id),
+      tryOpenFile: () => this.#tryOpenKnown(active),
     };
     const attempt = (this.#tries.get(item.id) ?? 0) + 1;
     const operation = this.#around.begin('lightroom-turn', { hash, attempt });
@@ -712,32 +718,37 @@ export class Mover {
     if (!turned.ok) return this.#cannotTurn(item, turned.error);
     this.#succeeded();
     this.#upright.add(item.id);
-    if (turned.value === 'turned') {
-      this.#news++;
-      await this.#note((move) => ({ ...move, turned: (move.turned ?? 0) + 1 }));
-    }
+    if (turned.value === 'turned') this.#news++;
     return true;
   }
 
-  /** Reads the file again, for example after a reload. */
-  async #tryCompare({ item, known }: Active): Promise<Turns | AppError> {
+  /** The file must be the one that the library has. */
+  async #tryOpenKnown({ item, known }: Active): Promise<Result<File>> {
+    this.#needsFile.add(item.id);
     const opened = await this.tryOpen(item.id);
+    if (!opened.ok || !known || known.size === opened.value.size) return opened;
+    const message = 'it is another file by now';
+    return failed(new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'lightroom', message }));
+  }
+
+  /** Reads the file again, for example after a reload. */
+  async #tryCompare(active: Active): Promise<Turns | AppError> {
+    const { item } = active;
+    const opened = await this.#tryOpenKnown(active);
     if (!opened.ok) return opened.error;
-    const missing = (message: string) =>
-      new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'lightroom', message });
-    // What it says is not about the file in the library.
-    if (known && known.size !== opened.value.size) return missing('it is another file by now');
     try {
       const orientation = await this.#around.readOrientation(opened.value);
       return item.orientation ? turnsBetween(orientation, item.orientation) : 0;
     } catch (thrown) {
-      return missing(String(thrown));
+      const message = String(thrown);
+      return new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'lightroom', message });
     }
   }
 
   /** Whether to go on with the others. */
   async #cannotTurn({ id }: MoveItem, error: AppError): Promise<boolean> {
-    if (error.code.startsWith('DEVICE_') && !(await this.#lookAtFolders())) return false;
+    // Whatever the error says, it may only be the disk.
+    if (isAboutFile(error.code) && !(await this.#lookAtFolders())) return false;
     const tries = (this.#tries.get(id) ?? 0) + 1;
     this.#tries.set(id, tries);
     const mayWork = CLOUD_TROUBLE.has(error.code) || WAITING.has(error.code) || tries < MAX_TRIES;
@@ -936,7 +947,7 @@ export class Mover {
       ...{ id: move.id, state, photos: move.photos, photosDone },
       ...{ bytes: move.bytes, bytesDone, leftOut: move.leftOut },
       ...{ marks: move.marks, marksLeft: this.#marks.size, isWaiting, news: this.#news },
-      ...{ albums: move.albumsDone?.length ?? 0, turned: move.turned ?? 0 },
+      ...{ albums: move.albumsDone?.length ?? 0, withoutAlbums: move.albums === undefined },
       notTurned: move.notTurned ?? 0,
       minutesLeft:
         state === 'running' && speed

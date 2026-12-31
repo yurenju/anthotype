@@ -98,7 +98,8 @@ test('every reason why a photo stays behind has its own line', () => {
 const moving: Moving = {
   ...{ id: 'a', state: 'permission', photos: 30, photosDone: 10, bytes: 0, bytesDone: 0 },
   ...{ leftOut: {}, marks: 0, minutesLeft: null, trouble: null, isInterrupted: true },
-  ...{ isWaiting: false, news: 0, marksLeft: 0, albums: 0, turned: 0, notTurned: 0 },
+  ...{ isWaiting: false, news: 0, marksLeft: 0, albums: 0, notTurned: 0 },
+  withoutAlbums: false,
 };
 
 test('the end only says what has really happened', () => {
@@ -116,6 +117,20 @@ test('the end only says what has really happened', () => {
   const nothing = end({ photos: 0, leftOut: { unreadable: 3 } });
   assert.match(nothing, /沒有匯入照片/);
   assert.doesNotMatch(nothing, /旗標|好了/);
+});
+
+test('an import from before there were albums does not claim them, and says how they come', () => {
+  const old = { ...moving, withoutAlbums: true, state: 'done' } as const;
+  const again = /再從 Lightroom 匯入一次，就會補上相簿和方向。$/;
+  for (const change of [{}, { marks: 2 }, { photos: 0, marks: 2 }]) {
+    const { text } = describeEnd({ ...old, ...change });
+    assert.match(text, again);
+    assert.doesNotMatch(text.replace(again, ''), /相簿|方向/);
+    if (change.marks) assert.match(text, /補上了還沒有的旗標和星等。/);
+    assert.doesNotMatch(describeEnd({ ...moving, ...change }).text, again);
+  }
+  const { text } = describeInterrupted({ ...old, state: 'paused', photos: 0, photosDone: 0 });
+  assert.equal(text, 'Lightroom 的旗標和星等還沒補完');
 });
 
 test('after a reload it says what is left, and why it does not go on', () => {

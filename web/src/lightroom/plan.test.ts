@@ -25,7 +25,7 @@ type Known = CatalogPhoto & {
 function make(photos: readonly Known[], albums: CatalogAlbum[] = [], deletedAlbums: string[] = []) {
   const checked = photos.map(({ state = 'new', isMarked = false, more = {} }) => ({
     ...{ state, isMarked, ...more },
-    file: state === 'new' ? null : { hash: 'f'.repeat(64), size: 10, photo: 'photo' },
+    file: state === 'new' ? null : { hash: 'f'.repeat(64), size: 11, photo: 'photo' },
   }));
   const candidates = toCandidates(photos, checked, albums, new Set(deletedAlbums)).map(
     (candidate) => {
@@ -206,11 +206,11 @@ test('a photo in the library gets what it does not have yet, whichever that is',
     [album('Trip', ['albums.jpg', 'all.jpg', 'waits.jpg'])],
   );
   assert.deepEqual(
-    marks.map(({ path, albums, turns, hash }) => [path, albums, turns, hash?.[0]]),
+    marks.map(({ path, albums, turns, hash, size }) => [path, albums, turns, hash?.[0], size]),
     [
-      ['albums.jpg', ['Trip'], 0, 'f'],
-      ['turned.jpg', undefined, 3, 'f'],
-      ['marks.jpg', undefined, undefined, 'f'],
+      ['albums.jpg', ['Trip'], 0, 'f', 11],
+      ['turned.jpg', undefined, 3, 'f', 11],
+      ['marks.jpg', undefined, undefined, 'f', 11],
     ],
   );
   assert.deepEqual(

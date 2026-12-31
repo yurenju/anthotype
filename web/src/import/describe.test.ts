@@ -142,7 +142,7 @@ const MOVING: Moving = {
   ...{ id: 'a', state: 'running', photos: 3000, photosDone: 1000, bytes: 30e9, bytesDone: 10e9 },
   ...{ leftOut: {}, minutesLeft: 300, trouble: null, isInterrupted: false },
   ...{ marks: 0, isWaiting: false, news: 0 },
-  ...{ marksLeft: 0, albums: 0, turned: 0, notTurned: 0 },
+  ...{ marksLeft: 0, albums: 0, notTurned: 0, withoutAlbums: false },
 };
 
 test('an import from Lightroom says how far it is, and that the tab has to stay', () => {
@@ -185,6 +185,9 @@ test('photos that were there before say how many of them are left', () => {
   const text = (change: Partial<Moving> = {}) =>
     read({ uploading: DONE, lightroom: { ...lightroom, ...change } });
   assert.match(text(), /還要補 1,500 張原本就在圖庫的 正在補上旗標、星等、相簿和方向/);
+  // A version without them has begun it.
+  assert.match(text({ withoutAlbums: true }), /正在補上旗標和星等(?!、)/);
+  assert.doesNotMatch(text({ withoutAlbums: true }), /相簿|方向/);
   // All originals are safe, and nobody has to wait for another one.
   assert.doesNotMatch(text({ photos: 3000, photosDone: 3000 }), /從最新的照片開始|大約/);
 });

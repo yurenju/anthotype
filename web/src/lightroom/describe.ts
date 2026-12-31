@@ -46,6 +46,9 @@ export function describeLeftOut(name: string, leftOut: LeftOut): Row | null {
 
 /** Everything that Lightroom says about a photo, for a photo that is here already. */
 const ALL = '旗標、星等、相簿和方向';
+/** What this import brings of it. */
+export const describeMarks = ({ withoutAlbums }: Pick<Moving, 'withoutAlbums'>): string =>
+  withoutAlbums ? '旗標和星等' : ALL;
 
 /** Only what is really missing. */
 function describeMissing(marks: Plan['marks']): string {
@@ -98,7 +101,9 @@ export function describeInterrupted(moving: Moving): { text: string; note: strin
   const { state, photos, photosDone } = moving;
   const left = photos - photosDone;
   const text =
-    left > 0 ? `Lightroom 還有 ${describeAmount(left)}沒匯入` : `Lightroom 的${ALL}還沒補完`;
+    left > 0
+      ? `Lightroom 還有 ${describeAmount(left)}沒匯入`
+      : `Lightroom 的${describeMarks(moving)}還沒補完`;
   if (state === 'folder') return { text, note: '讀不到照片的資料夾，硬碟可能沒有接上' };
   if (state === 'paused') return { text, note: '之前按了暫停' };
   return { text, note: '瀏覽器可能會再問一次能不能讀資料夾' };
@@ -107,6 +112,8 @@ export function describeInterrupted(moving: Moving): { text: string; note: strin
 /** Only what is known: everything may have been left out, or deleted here in the meantime. */
 export function describeEnd(moving: Moving): { title: string; text: string; rows: Row[] } {
   const { photos, marks, albums, leftOut, notTurned } = moving;
+  const all = describeMarks(moving);
+  const again = moving.withoutAlbums ? '再從 Lightroom 匯入一次，就會補上相簿和方向。' : '';
   const left = describeLeftOut('沒有匯入', leftOut);
   const rows = left ? [left] : [];
   if (notTurned > 0) {
@@ -115,11 +122,15 @@ export function describeEnd(moving: Moving): { title: string; text: string; rows
   }
   if (photos > 0) {
     const what = `${describeAmount(photos)}照片${albums > 0 ? `和 ${albums} 本相簿` : ''}`;
-    const others = marks > 0 ? `原本就在圖庫的照片，也補上了還沒有的${ALL}。` : '';
-    return { title: 'Lightroom 的照片匯入好了', text: `${what}都在圖庫裡了。${others}`, rows };
+    const others = marks > 0 ? `原本就在圖庫的照片，也補上了還沒有的${all}。` : '';
+    return {
+      title: 'Lightroom 的照片匯入好了',
+      text: `${what}都在圖庫裡了。${others}${again}`,
+      rows,
+    };
   }
   if (marks > 0) {
-    const text = `${describeAmount(marks)}原本就在圖庫的照片，補上了還沒有的${ALL}。沒有匯入新的照片。`;
+    const text = `${describeAmount(marks)}原本就在圖庫的照片，補上了還沒有的${all}。沒有匯入新的照片。${again}`;
     return { title: 'Lightroom 的照片補好了', text, rows };
   }
   return { title: '沒有匯入照片', text: '這次沒有照片從 Lightroom 匯入圖庫。', rows };

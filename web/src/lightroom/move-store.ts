@@ -29,7 +29,6 @@ export interface Move {
   albums?: LightroomAlbum[];
   /** The ids of albums here that have got photos. */
   albumsDone?: string[];
-  turned?: number;
   /** Photos that could not be turned. The next import tries it again. */
   notTurned?: number;
 }

@@ -711,8 +711,8 @@ test('photos come into their albums, and stand the way Lightroom shows them', as
   assert.deepEqual(computer.drawn, ['preview']);
   assert.equal(await cloudOf().photoOf('turned.jpg')?.preview?.text(), 'preview');
   assert.equal(cloudOf().turned.size, 2);
-  const { albums, turned, notTurned } = mover.status ?? {};
-  assert.deepEqual([albums, turned, notTurned], [2, 1, 0]);
+  const { albums, notTurned, withoutAlbums } = mover.status ?? {};
+  assert.deepEqual([albums, notTurned, withoutAlbums], [2, 0, false]);
 });
 
 test('photos that were in the library before need neither their files nor another upload', async () => {
@@ -749,6 +749,92 @@ test('of a JPEG and a RAW, both bring their albums, and each is compared on its 
     [[photo], [photo]],
   );
   assert.deepEqual([lookOf(jpeg), lookOf(raw)], [undefined, 'turned by 1']);
+});
+
+/** Both were here before. Next to a JPEG, the usual import makes no picture of the RAW. */
+function knownPair(more: Partial<MoveItem> = {}): [jpeg: MoveItem, raw: MoveItem] {
+  const photo = 'photo-of-both';
+  const raw = known('IMG_1.CR3', { group: 'one', photo, turns: 1, ...more });
+  const jpeg = known('IMG_1.JPG', { group: 'one', photo, turns: 1 });
+  cloudOf().filePreviews.delete(raw.hash ?? '');
+  const file = cloudOf().files.get(raw.hash ?? '');
+  if (file) file.kind = 'raw';
+  return [jpeg, raw];
+}
+
+test('a RAW next to a JPEG has no picture in the cloud, so it is turned from its file', async () => {
+  await computer.open();
+  const pair = knownPair();
+  await computer.start([], pair);
+  await computer.untilDone();
+  assert.deepEqual(pair.map(lookOf), ['turned by 1', 'turned by 1']);
+  assert.deepEqual(computer.drawn, ['preview of IMG_1.JPG', 'content of IMG_1.CR3']);
+  assert.equal(computer.mover?.status?.notTurned, 0);
+});
+
+for (const [state, take, giveBack] of [
+  [
+    'permission',
+    () => void (computer.folder.permission = 'denied'),
+    () => void (computer.folder.permission = 'granted'),
+  ],
+  [
+    'folder',
+    () => void (computer.folder.isGone = true),
+    () => void (computer.folder.isGone = false),
+  ],
+] as const) {
+  test(`a RAW that needs its file waits for it: ${state}`, async () => {
+    const mover = await computer.open();
+    const pair = knownPair({ albums: [TRIP.id] });
+    take();
+    await computer.start([], pair, [TRIP]);
+    await computer.device.until(() => mover.status?.state === state);
+    // What needs no file has come.
+    assert.deepEqual(pair.map(lookOf), ['turned by 1', undefined]);
+    assert.deepEqual(cloudOf().albumsByName(), { Trip: ['IMG_1.CR3'] });
+    await mover.resume();
+    assert.equal(mover.status?.state, state);
+    computer.close();
+    const again = await computer.open();
+    await computer.device.until(() => again.status?.state === state);
+    assert.deepEqual([again.status?.isInterrupted, again.status?.notTurned], [true, 0]);
+    giveBack();
+    await again.resume();
+    await computer.untilDone();
+    assert.deepEqual(pair.map(lookOf), ['turned by 1', 'turned by 1']);
+    assert.equal(again.status?.notTurned, 0);
+  });
+}
+
+test('a disk that goes while the RAW is read is waited for as well', async () => {
+  const mover = await computer.open();
+  const [, raw] = knownPair();
+  computer.turnProblem = 'RAW_CORRUPT';
+  computer.whileDrawing = () => void (computer.folder.isGone = true);
+  await computer.start([], [raw]);
+  await computer.device.until(() => mover.status?.state === 'folder');
+  assert.equal(mover.status?.notTurned, 0);
+});
+
+test('without a folder, only what needs the file is left for another import', async () => {
+  const mover = await computer.open();
+  // Nobody has chosen a folder for the second one.
+  const [jpeg, raw] = knownPair({ root: 2, albums: [TRIP.id] });
+  await computer.start([], [jpeg, raw], [TRIP]);
+  await computer.untilDone();
+  assert.deepEqual([lookOf(jpeg), lookOf(raw)], ['turned by 1', undefined]);
+  assert.deepEqual(cloudOf().albumsByName(), { Trip: ['IMG_1.CR3'] });
+  assert.deepEqual([mover.status?.notTurned, cloudOf().turned.has(raw.id)], [1, false]);
+});
+
+test('a RAW whose file is another one by now is not turned from it', async () => {
+  const mover = await computer.open();
+  const [, raw] = knownPair();
+  computer.folder.put(raw.path, 'something else entirely, and longer');
+  await computer.start([], [raw]);
+  await computer.untilDone();
+  assert.deepEqual([lookOf(raw), mover.status?.notTurned], [undefined, 1]);
 });
 
 for (const pattern of [/lightroom\/albums/, /\/edits$/, /edits\/thumbnail/]) {
@@ -793,7 +879,7 @@ test('a pause stops it, and going on brings the rest', async () => {
   await mover.resume();
   await computer.untilDone();
   assert.deepEqual(photos.map(lookOf), Array(8).fill('turned by 1'));
-  assert.deepEqual([computer.drawn.length, mover.status?.turned], [8, 8]);
+  assert.equal(computer.drawn.length, 8);
 });
 
 test('what someone has done with the photo stays, and it is not asked about again', async () => {
@@ -805,7 +891,7 @@ test('what someone has done with the photo stays, and it is not asked about agai
   await computer.untilDone();
   assert.deepEqual([lookOf(edited), lookOf(gone)], [undefined, undefined]);
   assert.ok(cloudOf().turned.has(edited.id));
-  assert.equal(computer.mover?.status?.turned, 0);
+  assert.equal(computer.drawn.length, 0);
   assert.equal(cloudOf().lightroomAlbums.size, 0);
 });
 
@@ -848,6 +934,7 @@ test('a list from before there were albums ends as it was, and leaves the rest t
   await computer.untilDone();
   assert.deepEqual([cloudOf().stored.length, cloudOf().brought.size], [2, 2]);
   assert.deepEqual([cloudOf().broughtAlbums.size, cloudOf().turned.size], [0, 0]);
+  assert.equal(computer.mover?.status?.withoutAlbums, true);
 });
 
 test('an older cloud gets the photos, and is not asked for what it does not know', async () => {

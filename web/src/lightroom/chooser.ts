@@ -386,7 +386,7 @@ export class LightroomChooser {
         roots: [...this.#folders].map(([id, folder]) => ({ id, folder })),
         ...{ isPaused: false, hasEnded: false, leftOut },
         ...{ photos: uploads.length, photosDone: 0, bytes: bytesOf(uploads), bytesDone: 0 },
-        ...{ marks: marks.length, albums, albumsDone: [], turned: 0, notTurned: 0 },
+        ...{ marks: marks.length, albums, albumsDone: [], notTurned: 0 },
       },
       { uploads, marks: [...marks, ...settled] },
     ).catch((thrown: unknown): Result<null> => ({ ok: false, error: toAppError(thrown, 'start') }));

@@ -59,6 +59,7 @@ export class Computer {
   readonly drawn: string[] = [];
   /** Why no picture can be turned. */
   turnProblem: ErrorCode | null = null;
+  whileDrawing: () => void = () => {};
   /** What the file itself says. */
   capturedAt: (name: string) => number | null = () => EVENING;
   readonly #importId = crypto.randomUUID();
@@ -91,7 +92,7 @@ export class Computer {
         ...{ id: crypto.randomUUID(), roots: [{ id: 1, folder: this.folder }] },
         ...{ isPaused: false, hasEnded: false, photos: uploads.length, photosDone: 0 },
         ...{ bytes: uploads.reduce((sum, { size }) => sum + size, 0), bytesDone: 0, leftOut: {} },
-        ...{ marks: marks.length, albums, albumsDone: [], turned: 0, notTurned: 0 },
+        ...{ marks: marks.length, albums, albumsDone: [], notTurned: 0 },
       },
       { uploads, marks },
     );
@@ -134,6 +135,7 @@ export class Computer {
           return failed(new AppError({ code: 'NOT_FOUND', stage: 'test', message: '' }));
         },
         tryMakeImages: async ({ file, turns }: ImagesRequest) => {
+          this.whileDrawing();
           if (this.turnProblem) {
             return failed(new AppError({ code: this.turnProblem, stage: 'test', message: '' }));
           }
