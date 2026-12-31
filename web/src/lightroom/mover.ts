@@ -251,6 +251,10 @@ export class Mover {
     );
   }
 
+  /** It still looks at this record. */
+  isUsing = ({ lightroom }: QueuedFile): boolean =>
+    lightroom !== undefined && this.#active.has(lightroom);
+
   // -- Step by step --
 
   /** Every change of the queue calls it. */

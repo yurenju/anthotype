@@ -37,10 +37,12 @@ function Label() {
 export function CloudButton() {
   const [wanted, setWanted] = useState(false);
   const hasPhotos = useLibrary(({ list }) => Boolean(list?.length));
-  const isActive = useImports(({ copying, uploading, missed, problem }) =>
-    Boolean(copying?.running || missed.length || problem || uploading?.photos),
+  const isActive = useImports(({ copying, uploading, missed, problem, lightroom }) =>
+    Boolean(copying?.running || missed.length || problem || uploading?.photos || lightroom),
   );
-  const isConfirming = useImports(({ confirming }) => confirming);
+  const isConfirming = useImports(
+    ({ confirming, choosingLightroom }) => confirming || choosingLightroom,
+  );
   const isNeededSoon = isActive || isConfirming;
   useEffect(() => {
     // It explains what happens without a network, and then it is too late to load it.

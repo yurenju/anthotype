@@ -29,6 +29,9 @@ const RUN: Record<Action, () => unknown> = {
   'retry-uploads': () => withImporter((importer) => importer.retry()),
   pause: () => withImporter((importer) => importer.pause()),
   resume: () => withImporter((importer) => importer.resume()),
+  'pause-lightroom': () => withImporter((importer) => importer.pauseLightroom()),
+  'resume-lightroom': () => withImporter((importer) => importer.resumeLightroom()),
+  'wake-lightroom': () => withImporter((importer) => importer.retry()),
 };
 
 /** Starts open, because it only loads when someone presses the button. */

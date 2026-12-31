@@ -3,7 +3,7 @@
 import type { ErrorCode } from '../../../shared/errors.ts';
 import { describeError, ERROR_TEXTS } from '../errors.ts';
 import type { LibraryStatus } from './label.ts';
-import type { Copying, ImportStatus, Problem, Uploading } from './status.ts';
+import type { Copying, ImportStatus, Moving, Problem, Uploading } from './status.ts';
 
 export type Action =
   | 'restart'
@@ -11,7 +11,10 @@ export type Action =
   | 'dismiss-missed'
   | 'retry-uploads'
   | 'pause'
-  | 'resume';
+  | 'resume'
+  | 'pause-lightroom'
+  | 'resume-lightroom'
+  | 'wake-lightroom';
 export const ACTION_NAMES: Record<Action, string> = {
   restart: '再試一次',
   'retry-copying': '再試一次',
@@ -19,6 +22,9 @@ export const ACTION_NAMES: Record<Action, string> = {
   'retry-uploads': '再試一次',
   pause: '暫停',
   resume: '繼續',
+  'pause-lightroom': '暫停',
+  'resume-lightroom': '繼續',
+  'wake-lightroom': '再試一次',
 };
 
 /** A part of the panel. */
@@ -50,7 +56,8 @@ export function describePanel(
   library: LibraryStatus,
   isPhone: boolean,
 ): Section[] {
-  const { copying, missed, problem, uploading } = status;
+  const { copying, missed, problem, uploading, lightroom } = status;
+  const isMoving = lightroom !== null && lightroom.state !== 'done';
   const isWaiting = uploading !== null && uploading.photosDone < uploading.photos;
   const isCopying = copying?.running ?? false;
   const sections: Section[] = [];
@@ -67,6 +74,7 @@ export function describePanel(
     sections.push(describeCopying(copying, isPhone));
   }
   if (uploading?.busy) sections.push(describeUpload(uploading, isCopying, status.paused));
+  if (isMoving) sections.push(describeMove(lightroom));
   if (uploading?.failed.length) {
     const { failed } = uploading;
     sections.push({
@@ -79,7 +87,8 @@ export function describePanel(
       actions: ['retry-uploads'],
     });
   }
-  if (!isCopying && !missed.length && uploading && !isWaiting && !uploading.failed.length) {
+  const isQuiet = !isCopying && !missed.length && !isMoving;
+  if (isQuiet && uploading && !isWaiting && !uploading.failed.length) {
     sections.push(describeDone(library));
   }
   if (uploading?.withoutImages.length) {
@@ -97,7 +106,12 @@ export function describePanel(
   }
   if (uploading) sections.push(...describeNotes(uploading));
   if (isCopying) sections.push(note('leaving', '匯入完之前，請不要關掉這一頁。'));
-  else if (uploading?.busy) {
+  else if (isMoving) {
+    if (lightroom.state === 'running') {
+      const text = '不要關掉這個分頁，也不要讓電腦睡眠。可以照常看照片和修圖。';
+      sections.push(note('leaving', text));
+    }
+  } else if (uploading?.busy) {
     sections.push(
       note(
         'leaving',
@@ -178,6 +192,58 @@ function describeUpload(uploading: Uploading, isCopying: boolean, paused: boolea
     actions: [paused ? 'resume' : 'pause'],
   };
 }
+
+/** In the same unit, so that they can be compared. */
+const describeBoth = (done: number, all: number): string =>
+  all < 1e9
+    ? `${(done / 1e6).toFixed(0)} / ${(all / 1e6).toFixed(0)} MB`
+    : `${(done / 1e9).toFixed(1)} / ${(all / 1e9).toFixed(1)} GB`;
+
+/** From the folder of Lightroom to the cloud. Nothing is kept on this device. */
+function describeMove(moving: Moving): Section {
+  const { state, photos, photosDone, bytes, bytesDone, minutesLeft, trouble } = moving;
+  const amount = `${photosDone.toLocaleString('en-US')} / ${photos.toLocaleString('en-US')} 張，${describeBoth(bytesDone, bytes)}`;
+  const section: Section = {
+    ...{ id: 'lightroom', icon: 'import', title: '從 Lightroom 匯入' },
+    // Only marks need no bar: they take a few seconds.
+    ...(photos > 0 && { bar: { done: bytesDone, all: bytes } }),
+    lines: photos > 0 ? [amount] : [],
+    actions: ['pause-lightroom'],
+  };
+  if (state === 'paused') {
+    const status = '暫停時可以關掉這個分頁。';
+    return { ...section, title: '已暫停', status, actions: ['resume-lightroom'] };
+  }
+  if (state === 'permission') {
+    const status = '瀏覽器要再問一次能不能讀照片的資料夾。';
+    return { ...section, title: '已暫停', status, actions: ['resume-lightroom'] };
+  }
+  if (state === 'folder') {
+    const status = '接上硬碟，或把資料夾放回原本的位置，再按「繼續」。';
+    const title = '讀不到照片的資料夾';
+    return { ...section, icon: 'missed', title, status, actions: ['resume-lightroom'] };
+  }
+  if (trouble === 'OFFLINE') {
+    const title = '沒有網路，先停在這裡';
+    return { ...section, icon: 'cloud-problem', title, status: '連上網路就會自己繼續。' };
+  }
+  if (trouble === 'STORAGE_FAILED') {
+    return {
+      ...{ ...section, icon: 'cloud-problem', title: '雲端放不下了' },
+      status: '已經匯入的照片都在。到 Cloudflare 確認 R2 的狀況後再繼續。',
+      actions: ['wake-lightroom'],
+    };
+  }
+  if (trouble) {
+    const status = `${ERROR_TEXTS[trouble].title}，之後會自動再試。`;
+    return { ...section, icon: 'cloud-problem', status, actions: ['wake-lightroom'] };
+  }
+  const isKnown = minutesLeft !== null && photos > 0;
+  const status = isKnown ? `大約還要 ${describeMinutes(minutesLeft)}，從最新的照片開始` : '';
+  return { ...section, status: status || (photos > 0 ? '從最新的照片開始' : '正在補上旗標和星等') };
+}
+const describeMinutes = (minutes: number): string =>
+  minutes < 90 ? `${minutes} 分鐘` : `${Math.round(minutes / 60)} 小時`;
 
 const describeTrouble = (code: ErrorCode): string =>
   code === 'OFFLINE'

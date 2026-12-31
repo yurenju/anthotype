@@ -16,6 +16,8 @@ export interface LogOutSurroundings {
 export interface Staying extends Omit<Leaving, 'ids'> {
   /** Photos of an import that are not in the cloud. */
   unsent: number;
+  /** Photos that have not come over from Lightroom. Their files are safe where they are. */
+  unmoved: number;
   /** Photos with marks that are not in the cloud, or that were deleted or given back here. */
   unsentMarks: number;
   /** Albums that were made or changed here, and photos that were put into some or taken out. */
@@ -30,7 +32,7 @@ export interface Staying extends Omit<Leaving, 'ids'> {
  */
 export async function tryLeave(
   { kept, stop, tryLogOut, clear }: LogOutSurroundings,
-  waiting: Pick<Staying, 'unsent' | 'unsentMarks' | 'unsentAlbums'>,
+  waiting: Pick<Staying, 'unsent' | 'unmoved' | 'unsentMarks' | 'unsentAlbums'>,
   isTold: boolean,
 ): Promise<Result<Staying | null>> {
   await stop();
@@ -41,7 +43,7 @@ export async function tryLeave(
   const nothing: Leaving = { ids: [], unsynced: 0, notStored: 0 };
   const { ids, ...left } = planned.ok ? planned.value : nothing;
   const staying = { ...left, ...waiting, isUnsure: !planned.ok };
-  const waits = waiting.unsent + waiting.unsentMarks + waiting.unsentAlbums;
+  const waits = waiting.unsent + waiting.unmoved + waiting.unsentMarks + waiting.unsentAlbums;
   const isAnything = left.unsynced + left.notStored + waits > 0 || staying.isUnsure;
   if (isAnything && !isTold) return ok(staying);
   // First, because the page may be closed right after the logout.

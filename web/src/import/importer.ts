@@ -4,8 +4,14 @@
 // Every tab shows what waits. The one that holds the lock also uploads, until
 // it is closed, and then the next one goes on.
 import type { ErrorCode } from '../../../shared/errors.ts';
+import type { Result } from '../../../shared/result.ts';
 import { cloud, maySeePhotos } from '../cloud/api.ts';
 import { library, type LocalPhoto } from '../library/library.ts';
+import { LightroomChooser } from '../lightroom/chooser.ts';
+import { mayRead } from '../lightroom/folders.ts';
+import { moveStore } from '../lightroom/move-store.ts';
+import { Mover } from '../lightroom/mover.ts';
+import { lightroomBrowser } from '../lightroom/surroundings.ts';
 import { Chooser } from './chooser.ts';
 import type { ChosenPhoto } from './chosen.ts';
 import { Copier } from './copier.ts';
@@ -14,22 +20,55 @@ import { areEqual, localPhotosOf } from './local-photos.ts';
 import { isPaused, PAUSED, setPaused } from './pause.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
 import { isFinished } from './rules.ts';
-import { announce, imports } from './status.ts';
+import { announce, imports, type Moving } from './status.ts';
 import { summarize } from './summary.ts';
 import { browser } from './surroundings.ts';
 import { Uploader } from './uploader.ts';
 
-const RETRY = 'retry';
+/** What other tabs ask of the one that uploads. */
+type Command =
+  | 'retry'
+  | 'load-lightroom'
+  | 'resume-lightroom'
+  | 'pause-lightroom'
+  | 'say-lightroom';
 /** The list of the library is asked for at most this often. */
 const REFRESH_MS = 2000;
 const REFRESH_AGAIN_MS = 30_000;
+/** An import from Lightroom takes hours, and the page shows its photos anyway. */
+const REFRESH_SLOWLY_MS = 30_000;
 /** Thousands of files take a few milliseconds each time. */
 const SHOW_MS = 100;
 
 const isPhone = matchMedia('(pointer: coarse)');
 
+/** Not from Lightroom. */
+const isOwn = ({ lightroom }: QueuedFile): boolean => lightroom === undefined;
+
 class Importer {
-  readonly #uploader = new Uploader(browser, () => this.#update());
+  readonly #uploader = new Uploader(
+    {
+      ...browser,
+      tryOpenCopy: (id) => {
+        const { lightroom } = queue.files.get(id) ?? {};
+        return lightroom === undefined ? browser.tryOpenCopy(id) : this.#mover.tryOpen(lightroom);
+      },
+    },
+    () => this.#update(),
+  );
+  readonly #mover = new Mover(lightroomBrowser, this.#uploader, () => this.#update());
+  readonly lightroom = new LightroomChooser(lightroomBrowser, async (move, items) => {
+    const started = await moveStore.tryStart(move, items);
+    if (!started.ok) return started;
+    // The folders are remembered on this device, and someone may want to go on for days.
+    void navigator.storage.persist().catch(() => {});
+    announce('正在從 Lightroom 匯入，可以繼續看照片');
+    this.#ask('load-lightroom');
+    return started;
+  });
+  /** What the tab that uploads says about Lightroom. */
+  readonly #news = new BroadcastChannel('anthotype-lightroom');
+  #lastNews = '';
   readonly #copier = new Copier(browser, (isComplete) => this.#copied(isComplete));
   readonly #chooser = new Chooser(browser, this.#copier, () => this.start());
   readonly #commands = new BroadcastChannel('anthotype-upload-commands');
@@ -40,6 +79,8 @@ class Importer {
   /** Files that the list of the library shows as safe by now. */
   readonly #settled = new Set<string>();
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /** How long that waits. */
+  #refreshMs = 0;
   #wakeLock: WakeLockSentinel | null = null;
   #isAskingForLock = false;
   #wasBusy = false;
@@ -83,8 +124,15 @@ class Importer {
       void this.#copier.adopt();
     });
     this.#commands.addEventListener('message', ({ data }) => {
-      if (data === RETRY && this.#isLeader) void this.#uploader.retry();
+      if (this.#isLeader) void this.#obey(data as Command);
     });
+    this.#news.addEventListener('message', ({ data }) => {
+      if (!this.#isLeader) imports.set({ lightroom: data as Moving | null });
+    });
+    this.#commands.postMessage('say-lightroom' satisfies Command);
+    // Not with every update, because it would then cause the next one.
+    queue.subscribe(() => this.#mover.tick());
+    addEventListener('online', () => this.#mover.wake());
     document.addEventListener('visibilitychange', () => {
       // The phone takes the lock away with the page.
       if (document.visibilityState === 'visible') this.#update();
@@ -96,6 +144,7 @@ class Importer {
       await this.#cleanRecords();
       await this.#uploader.start();
       this.#isLeader = true;
+      await this.#mover.load();
       this.#update();
       return new Promise(() => {});
     });
@@ -103,13 +152,13 @@ class Importer {
   }
 
   /** Records of finished files only count them, and that is over. */
-  async #cleanRecords(): Promise<void> {
+  async #cleanRecords(isWanted: (file: QueuedFile) => boolean = () => true): Promise<void> {
     const files = [...queue.files.values()];
     // As long as one file of a photo needs its images, the others tell whether
     // the photo has some already.
     const open = new Set(files.filter((file) => !isFinished(file)).map(({ photo }) => photo));
     const remove = files
-      .filter(({ id, photo }) => this.#settled.has(id) && !open.has(photo))
+      .filter((file) => this.#settled.has(file.id) && !open.has(file.photo) && isWanted(file))
       .map(({ id }) => id);
     for (const id of remove) this.#settled.delete(id);
     if (!remove.length) return;
@@ -162,9 +211,45 @@ class Importer {
     setPaused(localStorage, false);
     this.#readPaused();
   };
-  retry = (): void => {
-    if (this.#isLeader) void this.#uploader.retry();
-    else this.#commands.postMessage(RETRY);
+  retry = (): void => this.#ask('retry');
+
+  // -- Lightroom --
+
+  #ask(command: Command): void {
+    if (this.#isLeader) void this.#obey(command);
+    else this.#commands.postMessage(command);
+  }
+  async #obey(command: Command): Promise<void> {
+    if (command === 'retry') {
+      this.#mover.wake();
+      return this.#uploader.retry();
+    }
+    if (command === 'load-lightroom') await this.#mover.load();
+    if (command === 'pause-lightroom') await this.#mover.pause();
+    if (command === 'resume-lightroom') await this.#mover.resume();
+    this.#lastNews = '';
+    this.#update();
+  }
+
+  pauseLightroom = (): void => this.#ask('pause-lightroom');
+  /** Right after someone has pressed something, or the browser would not ask them. */
+  resumeLightroom = async (): Promise<void> => {
+    const read = await moveStore.tryRead();
+    if (!read.ok) return console.warn(read.error);
+    for (const { folder } of read.value?.roots ?? []) {
+      if (await mayRead(folder)) continue;
+      await folder.requestPermission({ mode: 'read' }).catch(console.warn);
+    }
+    this.#ask('resume-lightroom');
+  };
+  /** Someone has read how it ended, or logs out: what is left belongs to them. */
+  tryForgetLightroom = async (): Promise<Result<null>> => {
+    const cleared = await moveStore.tryClear();
+    if (cleared.ok) {
+      imports.set({ lightroom: null });
+      this.#ask('load-lightroom');
+    }
+    return cleared;
   };
 
   /** Many things change at once, and this looks at all of them. */
@@ -184,22 +269,41 @@ class Importer {
     this.#uploader.set({
       active: isLoggedIn && this.#isLeader,
       paused: imports.get().paused,
+      lightroom: !this.#mover.isMoving,
     });
     this.#uploader.tick();
+    if (this.#isLeader) {
+      this.#mover.set(isLoggedIn);
+      this.#tellLightroom();
+    }
 
     const files = [...queue.files.values()];
     this.#showPhotos(mayShow ? files : []);
     this.#showStatus(files);
   }
 
+  #tellLightroom(): void {
+    const { status } = this.#mover;
+    const trouble = status?.state === 'running' && !navigator.onLine ? 'OFFLINE' : null;
+    const lightroom = status && { ...status, trouble: trouble ?? status.trouble };
+    const news = JSON.stringify(lightroom);
+    if (news === this.#lastNews) return;
+    this.#lastNews = news;
+    imports.set({ lightroom });
+    this.#news.postMessage(lightroom);
+  }
+
   #photos: LocalPhoto[] = [];
   #showPhotos(files: readonly QueuedFile[]): void {
-    if (files.some(({ id, stored }) => stored && !this.#settled.has(id)))
-      this.#refreshSoon(REFRESH_MS);
+    const mayWait = imports.get().lightroom?.state === 'running';
+    const unsettled = files.filter(({ id, stored }) => stored && !this.#settled.has(id));
+    if (unsettled.length) {
+      this.#refreshSoon(mayWait && !unsettled.some(isOwn) ? REFRESH_SLOWLY_MS : REFRESH_MS);
+    }
     // One that is running may have started before the news. It looks here again.
     if (this.#uploader.hasNews && !this.#refreshTimer) {
       this.#uploader.hasNews = false;
-      this.#refreshSoon(REFRESH_MS);
+      this.#refreshSoon(mayWait && !files.some(isOwn) ? REFRESH_SLOWLY_MS : REFRESH_MS);
     }
     const next = localPhotosOf(files, queue.images, this.#settled);
     if (areEqual(next, this.#photos)) return;
@@ -209,8 +313,14 @@ class Importer {
 
   /** Until the list says that a photo is safe, the page keeps its own version. */
   #refreshSoon(ms: number): void {
-    if (this.#refreshTimer) return;
+    if (this.#refreshTimer) {
+      // Someone looks for what they have just imported.
+      if (ms >= this.#refreshMs) return;
+      clearTimeout(this.#refreshTimer);
+    }
+    this.#refreshMs = ms;
     this.#refreshTimer = setTimeout(async () => {
+      this.#refreshMs = 0;
       const safe = [...queue.files.values()].filter(({ stored }) => stored).map(({ id }) => id);
       // The one that is running may have started too early.
       if (library.isRefreshing) await library.refresh();
@@ -226,12 +336,15 @@ class Importer {
           .map(({ id }): [string, null] => [id, null]);
         const result = await queue.tryChange({ images });
         if (!result.ok) console.warn(result.error);
+        // There may be ten thousands of them, and nobody counts them here.
+        await this.#cleanRecords((file) => !isOwn(file) && !this.#mover.isUsing(file));
       }
       this.#update();
     }, ms);
   }
 
-  #showStatus(files: readonly QueuedFile[]): void {
+  #showStatus(all: readonly QueuedFile[]): void {
+    const files = all.filter(isOwn);
     const uploading = summarize(files, {
       bytesSentOf: this.#uploader.bytesSentOf,
       bytesPerSecond: this.#uploader.bytesPerSecond,

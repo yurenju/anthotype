@@ -1,0 +1,190 @@
+/* Over the library, like the choice of an import. */
+.page {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: var(--color-canvas);
+}
+
+.main {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 20px;
+  overflow: hidden auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.main h2,
+.main p {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.main .big {
+  font-size: var(--text-title);
+}
+
+.main .small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.step {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.step > svg,
+.step > button,
+.alert > svg,
+.alert > button {
+  flex: none;
+}
+
+.step > button {
+  min-height: 44px;
+  margin: 0;
+}
+
+.step > div,
+.alert > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.step p {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.step code {
+  color: var(--color-text);
+  user-select: text;
+}
+
+.step[data-off] > div {
+  opacity: 0.6;
+}
+
+.catalogs {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 0 0 0 20px;
+  list-style: none;
+}
+
+.catalogs button {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+
+.alert {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px;
+  border-radius: var(--radius-large);
+  background: var(--color-panel);
+}
+
+.alert p {
+  color: var(--color-text-muted);
+}
+
+.rows {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.rows th {
+  padding: 10px 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.rows td {
+  padding: 10px 0 10px 20px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rows small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.rows tbody {
+  vertical-align: top;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.rows .part {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.rows .part th {
+  padding: 0 0 10px 20px;
+}
+
+.rows .part td {
+  padding: 0 0 10px 20px;
+}
+
+.foot {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 16px max(8px, env(safe-area-inset-bottom));
+  background: var(--color-panel);
+}
+
+.foot p {
+  flex: 1;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.foot button {
+  flex: none;
+  margin: 0;
+}
+
+/* -- After it -- */
+
+.hint {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.end .rows {
+  width: auto;
+  margin: 0 12px 8px;
+}
+
+/* -- Where it cannot work -- */
+
+.unavailable:disabled {
+  opacity: 1;
+}
+
+.unavailable > :first-child {
+  opacity: 0.35;
+}

@@ -6,6 +6,10 @@ import { albumOutbox } from '../../albums/this-page.ts';
 import { tryLogOut } from '../../cloud/session.ts';
 import { createLibraryDiagnostics } from '../../diagnostics.ts';
 import { collectRecent, recorder } from '../../diagnostics/diagnostics.ts';
+import { withImporter } from '../../import/load.ts';
+import { countOwn } from '../../import/local-photos.ts';
+import { queue } from '../../import/queue.ts';
+import { useImports } from '../../import/status.ts';
 import { openTrash } from '../../library/address.ts';
 import { describeAmount } from '../../library/dates.ts';
 import { kept } from '../../library/kept.ts';
@@ -127,7 +131,8 @@ function LogOut() {
   const [error, setError] = useState<AppError | null>(null);
   const [staying, setStaying] = useState<Staying | null>(null);
   const [isRunning, setRunning] = useState(false);
-  const unsent = useLibrary((state) => state.local.size);
+  const local = useLibrary((state) => state.local);
+  const moving = useImports(({ lightroom }) => lightroom);
   const logOut = async () => {
     setRunning(true);
     setError(null);
@@ -135,6 +140,8 @@ function LogOut() {
       // First, because it may still have something to show.
       await looks.clear();
       plain.clear();
+      // Whoever comes next may have another Lightroom.
+      await withImporter((importer) => importer.tryForgetLightroom());
       await library.clear();
       recentAlbums.set([]);
       startAtTop();
@@ -145,7 +152,12 @@ function LogOut() {
     const around = { kept, stop: stopViewing, tryLogOut, clear };
     const left = await tryLeave(
       around,
-      { unsent, unsentMarks: outbox.countUnsent(), unsentAlbums: albumOutbox.countUnsent() },
+      {
+        unsent: countOwn(local, [...queue.files.values()]),
+        unmoved: moving && moving.state !== 'done' ? moving.photos - moving.photosDone : 0,
+        unsentMarks: outbox.countUnsent(),
+        unsentAlbums: albumOutbox.countUnsent(),
+      },
       staying !== null,
     );
     setRunning(false);
@@ -172,10 +184,15 @@ function LogOut() {
 }
 
 function describeStaying(staying: Staying): string[] {
-  const { unsent, unsentMarks, unsentAlbums, unsynced, notStored, isUnsure } = staying;
+  const { unsent, unmoved, unsentMarks, unsentAlbums, unsynced, notStored, isUnsure } = staying;
   const texts = [];
   if (unsent > 0) {
     texts.push(`還有 ${unsent} 張照片沒有上傳。登出後它們會留在這台裝置，再登入才會接著傳。`);
+  }
+  if (unmoved > 0) {
+    texts.push(
+      `Lightroom 還有 ${unmoved.toLocaleString('en-US')} 張沒匯入。登出後會停下來，要再選一次資料夾才會接著傳。`,
+    );
   }
   if (unsynced > 0) {
     texts.push(

@@ -57,12 +57,14 @@ test('new photos come over, and the others are counted by their reason', () => {
 
 test('a photo in the library only gets its marks, once', () => {
   const { uploads, marks, here } = plan([
-    { ...photo('a.jpg'), state: 'stored' },
-    { ...photo('b.jpg'), state: 'stored', isMarked: true },
+    { ...photo('a.jpg', { stars: 1 }), state: 'stored' },
+    { ...photo('b.jpg', { stars: 1 }), state: 'stored', isMarked: true },
+    // Lightroom has nothing to say about it.
+    { ...photo('d.jpg'), state: 'stored' },
     // The original of another device, whose file is not here.
-    { ...photo('c.jpg'), state: 'waiting', isLost: true },
+    { ...photo('c.jpg', { flag: -1 }), state: 'waiting', isLost: true },
   ]);
-  assert.deepEqual({ uploads, marks, here }, { uploads: [], marks: ['a.jpg', 'c.jpg'], here: 2 });
+  assert.deepEqual({ uploads, marks, here }, { uploads: [], marks: ['a.jpg', 'c.jpg'], here: 3 });
 });
 
 test('an original that never arrived is sent again, also when its marks have', () => {

@@ -166,7 +166,11 @@ export function makePlan(
       leftOut[reason] = (leftOut[reason] ?? 0) + 1;
     }
     // Another device may still be sending the original.
-    if (state !== 'new' && !isMarked) plan.marks.push(item);
+    if (state !== 'new' && !isMarked && isSaying(item)) plan.marks.push(item);
   }
   return plan;
 }
+
+/** Nothing more to do than to say so. */
+export const isNothingNew = ({ uploads, marks }: Plan): boolean =>
+  uploads.length + marks.length === 0;

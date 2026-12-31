@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeCopied, describePanel } from './describe.ts';
 import { describeButton, type LibraryStatus } from './label.ts';
-import type { ImportStatus, Uploading } from './status.ts';
+import type { ImportStatus, Moving, Uploading } from './status.ts';
 
 const NOTHING: ImportStatus = {
   ...{ uploading: null, problem: null, copying: null, missed: [], canRetry: false },
@@ -136,4 +136,43 @@ test('it does not say that uploading starts when it does not', () => {
 test('what is in the trash is not part of the library, and stays there', () => {
   const text = read({ uploading: { ...DONE, inTrash: 2 } });
   assert.match(text, /2 張照片在垃圾桶，沒有放回圖庫/);
+});
+
+const MOVING: Moving = {
+  ...{ id: 'a', state: 'running', photos: 3000, photosDone: 1000, bytes: 30e9, bytesDone: 10e9 },
+  ...{ leftOut: {}, minutesLeft: 300, trouble: null, isInterrupted: false },
+};
+
+test('an import from Lightroom says how far it is, and that the tab has to stay', () => {
+  const status = { uploading: DONE, lightroom: MOVING };
+  assert.equal(label(status), '2,000');
+  const text = read(status);
+  assert.match(text, /1,000 \/ 3,000 張，10\.0 \/ 30\.0 GB 大約還要 5 小時.*\[pause-lightroom\]/);
+  assert.match(text, /不要關掉這個分頁，也不要讓電腦睡眠/);
+  // Not all photos are in the cloud yet.
+  assert.doesNotMatch(text, /所有照片都備份好了/);
+  // Nobody has measured it yet.
+  const unknown = read({ uploading: DONE, lightroom: { ...MOVING, minutesLeft: null } });
+  assert.doesNotMatch(unknown, /大約/);
+  const done = { uploading: DONE, lightroom: { ...MOVING, state: 'done' } } as const;
+  assert.equal(label(done), '已備份');
+});
+
+test('when an import from Lightroom stands still, it says why and what helps', () => {
+  const text = (change: Partial<Moving>) =>
+    read({ uploading: DONE, lightroom: { ...MOVING, ...change } });
+  assert.match(text({ state: 'paused' }), /已暫停.*可以關掉這個分頁.*\[resume-lightroom\]$/);
+  assert.match(text({ state: 'permission' }), /再問一次.*\[resume-lightroom\]$/);
+  assert.match(text({ state: 'folder' }), /讀不到照片的資料夾.*\[resume-lightroom\]$/);
+  assert.match(text({ trouble: 'OFFLINE' }), /沒有網路，先停在這裡.*連上網路就會自己繼續/);
+  assert.match(text({ trouble: 'STORAGE_FAILED' }), /雲端放不下了.*都在.*\[wake-lightroom\]/);
+  // Only the folder of Lightroom has the originals, and nobody may think otherwise.
+  for (const state of ['paused', 'permission', 'folder', 'running'] as const) {
+    assert.doesNotMatch(text({ state }), /記憶卡|這台裝置/);
+  }
+});
+
+test('the usual import comes first on the button', () => {
+  const uploading = { ...BUSY, photos: 5, photosDone: 2 };
+  assert.equal(label({ uploading, lightroom: MOVING }), '2 / 5');
 });

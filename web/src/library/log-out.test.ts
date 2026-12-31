@@ -7,7 +7,7 @@ import { type LogOutSurroundings, tryLeave } from './log-out.ts';
 
 const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
 
-const NOTHING = { unsent: 0, unsentMarks: 0, unsentAlbums: 0 };
+const NOTHING = { unsent: 0, unmoved: 0, unsentMarks: 0, unsentAlbums: 0 };
 
 let done: string[];
 let plan: Result<Leaving>;
@@ -51,9 +51,14 @@ test('someone is told what stays before anything happens', async () => {
 });
 
 test('photos of an import that are still on their way count too', async () => {
-  const left = await tryLeave(around, { unsent: 3, unsentMarks: 0, unsentAlbums: 0 }, false);
+  const left = await tryLeave(around, { ...NOTHING, unsent: 3 }, false);
   assert.equal(left.ok && left.value?.unsent, 3);
   assert.deepEqual(done, ['stop']);
+});
+
+test('an import from Lightroom that has not ended counts too', async () => {
+  const left = await tryLeave(around, { ...NOTHING, unmoved: 30 }, false);
+  assert.equal(left.ok && left.value?.unmoved, 30);
 });
 
 test('marks and albums that are not in the cloud count as well', async () => {

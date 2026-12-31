@@ -42,6 +42,16 @@ export function localPhotosOf(
   return [...photos.values()];
 }
 
+/** Those of the usual import. The files of the others are still in their folder. */
+export function countOwn(
+  local: ReadonlyMap<string, unknown>,
+  files: readonly QueuedFile[],
+): number {
+  const idOf = photoIds(files);
+  const own = new Set(files.filter(({ lightroom }) => lightroom === undefined).map(idOf));
+  return [...local.keys()].filter((id) => own.has(id)).length;
+}
+
 const isEqual = (a: LocalPhoto, b: LocalPhoto | undefined): boolean =>
   b !== undefined && (Object.keys(a) as (keyof LocalPhoto)[]).every((key) => a[key] === b[key]);
 
