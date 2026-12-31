@@ -13,6 +13,7 @@ import { tryBeginErasing, tryEraseSome } from './erase.ts';
 import { failure, invalid } from './failure.ts';
 import { tryStoreFilePreview } from './file-previews.ts';
 import { tryReadImage, tryStoreImage } from './images.ts';
+import { tryBringAlbums } from './lightroom-albums.ts';
 import { tryBringMarks, tryCheckLightroom } from './lightroom.ts';
 import { tryReadOriginal } from './original.ts';
 import { tryReadPhoto } from './photo.ts';
@@ -141,6 +142,9 @@ library.post('/api/lightroom/check', limited, async (c) =>
 );
 library.post('/api/lightroom/marks', limited, async (c) =>
   answer(c, await tryBringMarks(c.env.DB, await readJson(c))),
+);
+library.post('/api/lightroom/albums', limited, async (c) =>
+  answer(c, await tryBringAlbums(c.env.DB, await readJson(c))),
 );
 library.post('/api/lightroom/withdraw', limited, async (c) =>
   answer(c, await tryWithdraw(c.env, await readJson(c))),

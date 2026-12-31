@@ -665,3 +665,200 @@ test('another import takes the place of one that has not ended', async () => {
   assert.equal([...computer.device.files.values()].filter(({ stored }) => !stored).length, 0);
   assert.equal(computer.mover?.status?.photos, 1);
 });
+
+// -- Albums and directions --
+
+const TRIP = { id: 'trip-trip', name: 'Trip', album: 'new trip', cover: null };
+const WALK = { id: 'walk-walk', name: 'Walk', album: 'new walk', cover: null };
+/** A photo that the library had before, with its marks. */
+function known(path: string, more: Partial<MoveItem> = {}): MoveItem {
+  const item = computer.photo(path, { isMarked: true, photo: `photo-of-${path}`, ...more });
+  const { hash, photo, size } = item;
+  const preview = new Blob([`preview of ${path}`]);
+  cloudOf().files.set(hash ?? '', {
+    ...{ photoId: photo ?? '', name: path, size, kind: 'jpeg', capturedAt: null },
+    ...{ displayable: true, importId: 'import', stored: true },
+  });
+  cloudOf().photos.set(photo ?? '', { thumbnail: preview, preview });
+  cloudOf().filePreviews.set(hash ?? '', preview);
+  cloudOf().brought.set(item.id, hash ?? '');
+  return item;
+}
+/** What the library shows of it. */
+const lookOf = ({ hash }: MoveItem) => cloudOf().edits.get(hash ?? '')?.look?.preview;
+
+test('photos come into their albums, and stand the way Lightroom shows them', async () => {
+  const mover = await computer.open();
+  computer.orientations.set('same.jpg', 6);
+  const photos = [
+    computer.photo('turned.jpg', { albums: [TRIP.id, WALK.id], orientation: 8 }),
+    computer.photo('same.jpg', { albums: [TRIP.id], orientation: 6 }),
+    // Lightroom has mirrored it, or says nothing.
+    computer.photo('other.jpg'),
+  ];
+  await computer.start(photos, [], [{ ...TRIP, cover: photos[1]?.id ?? '' }, WALK]);
+  await computer.untilDone();
+  assert.deepEqual(cloudOf().albumsByName(), {
+    Trip: ['same.jpg', 'turned.jpg'],
+    Walk: ['turned.jpg'],
+  });
+  assert.equal(
+    cloudOf().lightroomAlbums.get(TRIP.album)?.cover,
+    cloudOf().files.get(photos[1]?.hash ?? '')?.photoId,
+  );
+  assert.deepEqual(photos.map(lookOf), ['turned by 3', undefined, undefined]);
+  // From the picture that was just made, and that one stays.
+  assert.deepEqual(computer.drawn, ['preview']);
+  assert.equal(await cloudOf().photoOf('turned.jpg')?.preview?.text(), 'preview');
+  assert.equal(cloudOf().turned.size, 2);
+  const { albums, turned, notTurned } = mover.status ?? {};
+  assert.deepEqual([albums, turned, notTurned], [2, 1, 0]);
+});
+
+test('photos that were in the library before need neither their files nor another upload', async () => {
+  await computer.open();
+  const photos = [
+    known('turned.jpg', { albums: [TRIP.id], turns: 1 }),
+    known('same.jpg', { turns: 0 }),
+    known('new.jpg', { isMarked: false, stars: 2, albums: [TRIP.id] }),
+  ];
+  cloudOf().brought.delete(photos[2]?.id ?? '');
+  computer.folder.isGone = true;
+  await computer.start([], photos, [TRIP]);
+  await computer.untilDone();
+  assert.deepEqual(cloudOf().albumsByName(), { Trip: ['new.jpg', 'turned.jpg'] });
+  assert.deepEqual(cloudOf().lightroomMarks('new.jpg'), [0, 2]);
+  assert.deepEqual(photos.map(lookOf), ['turned by 1', undefined, undefined]);
+  assert.deepEqual(computer.drawn, ['preview of turned.jpg']);
+  assert.equal(cloudOf().turned.size, 2);
+  assert.equal(cloudOf().count(/PUT \/api\/files\/[^/]*$/), 0);
+});
+
+test('of a JPEG and a RAW, both bring their albums, and each is compared on its own', async () => {
+  await computer.open();
+  const [jpeg, raw] = [
+    computer.photo('IMG_1.JPG', { group: 'one', albums: [TRIP.id], orientation: 1 }),
+    computer.photo('IMG_1.CR3', { group: 'one', albums: [WALK.id, TRIP.id], orientation: 6 }),
+  ];
+  await computer.start([jpeg, raw], [], [TRIP, WALK]);
+  await computer.untilDone();
+  assert.equal(cloudOf().photos.size, 1);
+  const [photo = ''] = cloudOf().photos.keys();
+  assert.deepEqual(
+    [...cloudOf().lightroomAlbums.values()].map(({ photos }) => [...photos.keys()]),
+    [[photo], [photo]],
+  );
+  assert.deepEqual([lookOf(jpeg), lookOf(raw)], [undefined, 'turned by 1']);
+});
+
+for (const pattern of [/lightroom\/albums/, /\/edits$/, /edits\/thumbnail/]) {
+  test(`what stops at ${pattern.source} goes on, also after a reload`, async () => {
+    const repair = cloudOf().override(pattern, () => refusal('DATABASE_BUSY', 503));
+    await computer.open();
+    const photos = Array.from({ length: 3 }, (_, i) =>
+      computer.photo(`${i}.jpg`, { albums: [TRIP.id], orientation: 6 }),
+    );
+    await computer.start(photos, [], [TRIP]);
+    await computer.device.pass(MINUTE);
+    assert.equal(computer.store.move?.hasEnded, false);
+    computer.close();
+    // The import has cleaned up in the meantime.
+    for (const [id, { stored }] of computer.device.files) {
+      if (stored) computer.device.files.delete(id);
+    }
+    repair();
+    await computer.open();
+    await computer.untilDone();
+    assert.deepEqual(cloudOf().albumsByName(), { Trip: ['0.jpg', '1.jpg', '2.jpg'] });
+    assert.equal(cloudOf().lightroomAlbums.size, 1);
+    assert.deepEqual(photos.map(lookOf), Array(3).fill('turned by 1'));
+    for (const { hash } of photos) assert.equal(cloudOf().edits.get(hash ?? '')?.revision, 1);
+  });
+}
+
+test('a pause stops it, and going on brings the rest', async () => {
+  const mover = await computer.open();
+  const photos = Array.from({ length: 8 }, (_, i) =>
+    known(`${i}.jpg`, { albums: [TRIP.id], turns: 1 }),
+  );
+  const release = cloudOf().hold(/edits\/thumbnail/);
+  await computer.start([], photos, [TRIP]);
+  await computer.device.until(() => computer.drawn.length > 0);
+  await mover.pause();
+  release();
+  await computer.device.settle();
+  assert.equal(computer.drawn.length, 1);
+  await computer.device.pass(MINUTE);
+  assert.equal(mover.status?.state, 'paused');
+  await mover.resume();
+  await computer.untilDone();
+  assert.deepEqual(photos.map(lookOf), Array(8).fill('turned by 1'));
+  assert.deepEqual([computer.drawn.length, mover.status?.turned], [8, 8]);
+});
+
+test('what someone has done with the photo stays, and it is not asked about again', async () => {
+  await computer.open();
+  const [edited, gone] = [known('edited.jpg', { turns: 1 }), known('gone.jpg', { turns: 1 })];
+  computer.edited.add(edited.hash ?? '');
+  cloudOf().erase(gone.photo ?? '');
+  await computer.start([], [edited, { ...gone, albums: [TRIP.id] }], [TRIP]);
+  await computer.untilDone();
+  assert.deepEqual([lookOf(edited), lookOf(gone)], [undefined, undefined]);
+  assert.ok(cloudOf().turned.has(edited.id));
+  assert.equal(computer.mover?.status?.turned, 0);
+  assert.equal(cloudOf().lightroomAlbums.size, 0);
+});
+
+test('a photo that cannot be turned is counted, and may be turned another time', async () => {
+  await computer.open();
+  const photo = known('a.jpg', { turns: 1, albums: [TRIP.id] });
+  computer.turnProblem = 'IMAGE_UNREADABLE';
+  await computer.start([], [photo], [TRIP]);
+  await computer.untilDone();
+  assert.equal(computer.mover?.status?.notTurned, 1);
+  assert.equal(cloudOf().turned.size, 0);
+  assert.deepEqual(cloudOf().albumsByName(), { Trip: ['a.jpg'] });
+  computer.turnProblem = null;
+  await computer.start([], [photo]);
+  await computer.untilDone();
+  assert.equal(lookOf(photo), 'turned by 1');
+});
+
+test('a photo that cannot come leaves no empty album', async () => {
+  await computer.open();
+  const photo = computer.photo('a.jpg', { albums: [TRIP.id], orientation: 6 });
+  const repair = cloudOf().override(/PUT \/api\/files/, () => refusal('STORAGE_FAILED', 503));
+  await computer.start([photo], [], [TRIP]);
+  await computer.device.until(() => cloudOf().files.size === 1);
+  computer.folder.remove('a.jpg');
+  repair();
+  await computer.untilDone();
+  assert.deepEqual([cloudOf().files.size, cloudOf().lightroomAlbums.size], [0, 0]);
+});
+
+test('a list from before there were albums ends as it was, and leaves the rest to the next', async () => {
+  computer.store.move = {
+    ...{ id: 'old', roots: [{ id: 1, folder: computer.folder }], isPaused: false },
+    ...{ hasEnded: false, photos: 1, photosDone: 0, bytes: 1, bytesDone: 0, leftOut: {}, marks: 1 },
+  };
+  const marks = { ...known('b.jpg'), isMarked: false, stars: 2 as const };
+  cloudOf().brought.clear();
+  computer.store.items = { uploads: [computer.photo('a.jpg')], marks: [marks] };
+  await computer.open();
+  await computer.untilDone();
+  assert.deepEqual([cloudOf().stored.length, cloudOf().brought.size], [2, 2]);
+  assert.deepEqual([cloudOf().broughtAlbums.size, cloudOf().turned.size], [0, 0]);
+});
+
+test('an older cloud gets the photos, and is not asked for what it does not know', async () => {
+  cloudOf().isOld = true;
+  await computer.open();
+  await computer.start(
+    [computer.photo('a.jpg', { albums: [TRIP.id], orientation: 6 })],
+    [],
+    [TRIP],
+  );
+  await computer.untilDone();
+  assert.equal(cloudOf().stored.length, 1);
+  assert.equal(cloudOf().count(/albums|edits/), 0);
+});

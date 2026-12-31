@@ -203,12 +203,18 @@ const describeBoth = (done: number, all: number): string =>
 /** From the folder of Lightroom to the cloud. Nothing is kept on this device. */
 function describeMove(moving: Moving): Section {
   const { state, photos, photosDone, bytes, bytesDone, minutesLeft, trouble, isWaiting } = moving;
+  const { marks } = moving;
+  // The list also has photos that only the cloud has to hear of.
+  const marksLeft = Math.min(marks, moving.marksLeft);
   const amount = `${photosDone.toLocaleString('en-US')} / ${photos.toLocaleString('en-US')} 張，${describeBoth(bytesDone, bytes)}`;
   const section: Section = {
     ...{ id: 'lightroom', icon: 'import', title: '從 Lightroom 匯入' },
-    // Only marks need no bar: they take a few seconds.
     ...(photos > 0 && { bar: { done: bytesDone, all: bytes } }),
-    lines: photos > 0 ? [amount] : [],
+    ...(photos === 0 && marks > 0 && { bar: { done: marks - marksLeft, all: marks } }),
+    lines: [
+      ...(photos > 0 ? [amount] : []),
+      ...(marksLeft > 0 ? [`還要補 ${marksLeft.toLocaleString('en-US')} 張原本就在圖庫的`] : []),
+    ],
     actions: ['pause-lightroom'],
   };
   if (state === 'paused') {
@@ -246,9 +252,10 @@ function describeMove(moving: Moving): Section {
     return { ...section, icon: 'cloud-problem', status, actions: ['wake-lightroom'] };
   }
   if (isWaiting) return { ...section, status: '剩下的照片也在上面的上傳裡，等那邊傳完。' };
-  const isKnown = minutesLeft !== null && photos > 0;
+  if (photosDone >= photos) return { ...section, status: '正在補上旗標、星等、相簿和方向' };
+  const isKnown = minutesLeft !== null;
   const status = isKnown ? `大約還要 ${describeMinutes(minutesLeft)}，從最新的照片開始` : '';
-  return { ...section, status: status || (photos > 0 ? '從最新的照片開始' : '正在補上旗標和星等') };
+  return { ...section, status: status || '從最新的照片開始' };
 }
 const describeMinutes = (minutes: number): string =>
   minutes < 90 ? `${minutes} 分鐘` : `${Math.round(minutes / 60)} 小時`;

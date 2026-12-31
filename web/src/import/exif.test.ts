@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   exifBlock,
+  type HeicTurn,
   jpegWithExif,
   makeHeic,
   makeTiff,
   tiffWithExif,
 } from '../../../shared/testing/photo-files.ts';
-import { readMetadata, refusalOfDng } from './exif.ts';
+import { readMetadata, readOrientation, refusalOfDng } from './exif.ts';
 
 /** 40 x 30 pixels, as far as its header says. There is no picture inside. */
 const JPEG = new Uint8Array([
@@ -61,6 +62,54 @@ test('says how large the photo is when it stands upright', async () => {
   assert.deepEqual(await size(JPEG), [40, 30]);
   assert.deepEqual(await size(jpegWithExif(JPEG, { orientation: 8 })), [30, 40]);
   assert.deepEqual(await size(makeTiff(60, 40, { orientation: 3 })), [60, 40]);
+});
+
+test('says how a file stands, by the numbers that decide when it is drawn', async () => {
+  const read = (file: Uint8Array<ArrayBuffer>) => readOrientation(new Blob([file]));
+  assert.equal(await read(JPEG), 1);
+  for (const orientation of [3, 6, 8]) {
+    assert.equal(await read(jpegWithExif(JPEG, { orientation })), orientation);
+    assert.equal(await read(tiffWithExif(sample('neutral.dng'), { orientation })), orientation);
+    assert.equal(await read(makeTiff(60, 40, { orientation })), orientation);
+  }
+  // The same table as in crates/heic/src/orientation.rs, from what libheif writes.
+  // The EXIF data of such a file is only a copy, and nobody uses it.
+  const heic: [HeicTurn[], number][] = [
+    [[], 1],
+    [[{ imir: 1 }], 2],
+    [[{ irot: 2 }], 3],
+    [[{ imir: 0 }], 4],
+    [[{ irot: 3 }, { imir: 1 }], 5],
+    [[{ irot: 3 }], 6],
+    [[{ irot: 3 }, { imir: 0 }], 7],
+    [[{ irot: 1 }], 8],
+  ];
+  for (const [turns, orientation] of heic) {
+    assert.equal(await read(makeHeic({ orientation: 6 }, 3, turns)), orientation);
+  }
+  assert.equal(await read(new Uint8Array(100)), null);
+});
+
+test('a PNG may say how it stands, and what a WebP says is not used', async () => {
+  const chunk = (type: string, data: Uint8Array) => {
+    const head = new DataView(new ArrayBuffer(4));
+    head.setUint32(0, data.length);
+    return [...new Uint8Array(head.buffer), ...new TextEncoder().encode(type), ...data, 0, 0, 0, 0];
+  };
+  const png = (...chunks: number[][]) =>
+    new Blob([
+      new Uint8Array([
+        ...[0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10],
+        ...chunk('IHDR', new Uint8Array(13)),
+        ...chunks.flat(),
+        ...chunk('IDAT', new Uint8Array(9)),
+      ]),
+    ]);
+  assert.equal(await readOrientation(png()), 1);
+  assert.equal(await readOrientation(png(chunk('eXIf', exifBlock({ orientation: 8 })))), 8);
+  // The browser and our decoder do not agree about it.
+  const webp = new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8X');
+  assert.equal(await readOrientation(new Blob([webp])), null);
 });
 
 test('finds the small picture inside', async () => {

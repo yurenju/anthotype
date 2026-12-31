@@ -565,6 +565,93 @@ async function readFujifilm(reader: Reader, found: Findings): Promise<boolean> {
   return true;
 }
 
+/** The numbers of EXIF, by the quarter turns to the right that they ask for. */
+const UPRIGHT = [1, 6, 3, 8];
+/** The same after the left and the right side have changed places. */
+const MIRRORED = [2, 7, 4, 5];
+
+/**
+ * How the picture of a HEIC or an AVIF stands. The rules are those of
+ * crates/heic/src/orientation.rs. Null when it is also cut, or not there.
+ */
+async function readTransforms(reader: Reader): Promise<number | null> {
+  const childOf = async (box: Box | undefined, type: string, skip: number) =>
+    box && (await readBoxes(reader, box.start + skip, box.end)).find((each) => each.type === type);
+  const meta = (await readBoxes(reader, 0, reader.size)).find(({ type }) => type === 'meta');
+  const pitm = await childOf(meta, 'pitm', 4);
+  const iprp = await childOf(meta, 'iprp', 4);
+  const [ipco, ipma] = [await childOf(iprp, 'ipco', 0), await childOf(iprp, 'ipma', 0)];
+  const primary = pitm && (await reader.read(pitm.start, pitm.end - pitm.start));
+  if (!primary || !ipco || !ipma || ipma.end - ipma.start > MAX_ITEM_PLACES) return null;
+  const picture = primary.getUint8(0) === 0 ? primary.getUint16(4) : primary.getUint32(4);
+  const properties = await readBoxes(reader, ipco.start, ipco.end);
+  const view = await reader.read(ipma.start, ipma.end - ipma.start);
+  if (!view) return null;
+  const isLong = view.getUint8(0) > 0;
+  const isWide = view.getUint8(3) & 1;
+  let at = 8;
+  let isMirrored = false;
+  let turns = 0;
+  for (let left = view.getUint32(4); left > 0; left--) {
+    const item = isLong ? view.getUint32(at) : view.getUint16(at);
+    at += isLong ? 4 : 2;
+    for (let more = view.getUint8(at++); more > 0; more--) {
+      const number = isWide ? view.getUint16(at) & 0x7fff : view.getUint8(at) & 0x7f;
+      at += isWide ? 2 : 1;
+      const property = properties[number - 1];
+      if (item !== picture || !property) continue;
+      if (property.type === 'clap') return null;
+      if (property.type !== 'irot' && property.type !== 'imir') continue;
+      const value = (await reader.read(property.start, 1))?.getUint8(0) ?? 0;
+      // To the left.
+      if (property.type === 'irot') turns += 4 - (value & 3);
+      else {
+        isMirrored = !isMirrored;
+        turns = 4 - (turns % 4) + (value & 1 ? 0 : 2);
+      }
+    }
+  }
+  return (isMirrored ? MIRRORED : UPRIGHT)[turns % 4] ?? null;
+}
+
+/** What comes before the picture. */
+async function readPng(reader: Reader, found: Findings): Promise<void> {
+  let at = 8;
+  for (let i = 0; i < MAX_ENTRIES; i++) {
+    const head = await reader.read(at, 8);
+    const type = head ? text(head, 4, 4) : 'IDAT';
+    if (type === 'IDAT') return;
+    if (type === 'eXIf') await readTiff(reader, at + 8, found);
+    at += 12 + (head?.getUint32(0) ?? 0);
+  }
+}
+
+/**
+ * How a file stands, 1 to 8 like in EXIF: what the browser and our decoder follow
+ * when they draw it. It reads little of a file on the disk of a computer. Null
+ * when nobody can say it.
+ */
+export async function readOrientation(file: Blob): Promise<number | null> {
+  const reader = new Reader(file, 0);
+  try {
+    const start = await reader.read(0, 12);
+    if (!start) return null;
+    // The browser does not follow the EXIF data of a WebP, but our decoder does.
+    if (text(start, 0, 4) === 'RIFF') return null;
+    const found = new Findings();
+    if (text(start, 1, 3) === 'PNG') await readPng(reader, found);
+    else if (text(start, 4, 4) === 'ftyp' && text(start, 8, 3) !== 'crx') {
+      return await readTransforms(reader);
+    } else if (!(await findIn(reader, found))) return null;
+    return found.orientation ?? 1;
+  } catch (thrown) {
+    if (thrown instanceof RangeError) return null;
+    throw thrown;
+  } finally {
+    reader.close();
+  }
+}
+
 /** Throws only when the file cannot be read at all, for example without its card. */
 export async function readMetadata(file: Blob): Promise<Metadata> {
   const reader = new Reader(file);
@@ -580,6 +667,11 @@ export async function readMetadata(file: Blob): Promise<Metadata> {
 
 async function find(reader: Reader): Promise<Findings> {
   const found = new Findings();
+  await findIn(reader, found);
+  return found;
+}
+/** Whether it is a kind of file that this knows. */
+async function findIn(reader: Reader, found: Findings): Promise<boolean> {
   for (const read of [
     () => readJpeg(reader, 0, found),
     () => readTiff(reader, 0, found),
@@ -587,14 +679,14 @@ async function find(reader: Reader): Promise<Findings> {
     () => readFujifilm(reader, found),
   ]) {
     try {
-      if (await read()) break;
+      if (await read()) return true;
     } catch (thrown) {
       // A number in a damaged file has led outside of what was read.
       if (!(thrown instanceof RangeError)) throw thrown;
-      break;
+      return true;
     }
   }
-  return found;
+  return false;
 }
 
 const LINEAR_RAW = 34892;

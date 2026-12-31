@@ -3,6 +3,7 @@
 //
 // A database of its own, because the one of the queue is read as a whole by every
 // tab and after every change, and this may have ten thousands of photos.
+import type { LightroomAlbum } from '../../../shared/lightroom.ts';
 import type { Result } from '../../../shared/result.ts';
 import { type Database, tryUse } from '../database.ts';
 import type { FolderHandle } from './folders.ts';
@@ -21,8 +22,16 @@ export interface Move {
   bytes: number;
   bytesDone: number;
   leftOut: LeftOut;
-  /** Photos of the library that only get their flag and stars. */
+  /** Photos of the library that only get what Lightroom says about them. */
   marks: number;
+  // Missing when a version without albums and directions has begun it.
+  /** What is known about the albums of the photos. */
+  albums?: LightroomAlbum[];
+  /** The ids of albums here that have got photos. */
+  albumsDone?: string[];
+  turned?: number;
+  /** Photos that could not be turned. The next import tries it again. */
+  notTurned?: number;
 }
 export interface Items {
   uploads: MoveItem[];

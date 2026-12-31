@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
+import { jpegWithExif } from '../../../shared/testing/photo-files.ts';
 import { cloud as login, tryApi } from '../cloud/api.ts';
 import { imports } from '../import/status.ts';
+import { sha256 } from '../import/testing/cloud.ts';
 import { Device, EVENING } from '../import/testing/device.ts';
 import { choosing, LightroomChooser, lookAtRoots } from './chooser.ts';
 import type { FolderHandle } from './folders.ts';
@@ -26,11 +28,11 @@ let back: (() => void)[];
 
 const photo = (path: string, more: Partial<CatalogPhoto> = {}): CatalogPhoto => ({
   ...{ id: path, root: 1, path, hash: path.padEnd(64, '0'), size: 10, flag: 0, stars: 0 },
-  ...{ takenAt: EVENING, isPreview: false },
+  ...{ takenAt: EVENING, isPreview: false, orientation: 1 },
   ...more,
 });
 const catalogOf = (photos: CatalogPhoto[], more: Partial<Catalog> = {}): Catalog => ({
-  ...{ roots: [{ id: 1, path: 'D:/Pictures/' }], photos, deleted: 0, unsynced: 0 },
+  ...{ roots: [{ id: 1, path: 'D:/Pictures/' }], photos, albums: [], deleted: 0, unsynced: 0 },
   ...more,
 });
 const has = (catalog: Catalog) => (read = async () => ok(catalog));
@@ -78,7 +80,9 @@ async function choosePhotos(folder: FakeFolder, root = 1): Promise<void> {
 test('two folders later it says what would come over, and then it begins', async () => {
   await chooseCatalog();
   assert.equal(state().catalog, CATALOG);
-  assert.deepEqual(state().roots, [{ id: 1, path: 'D:/Pictures/', photos: 2, found: null }]);
+  assert.deepEqual(state().roots, [
+    { id: 1, path: 'D:/Pictures/', photos: 2, isOptional: false, found: null },
+  ]);
   const folder = pictures('2026/a.jpg', '2026/b.jpg');
   await choosePhotos(folder);
   assert.equal(state().plan?.uploads.length, 2);
@@ -229,6 +233,7 @@ test('when the library has everything, no folder is needed', async () => {
     ...{ photoId: 'photo', name: 'a.jpg', size: 1, kind: 'jpeg', capturedAt: null },
     ...{ displayable: true, importId: 'import', stored: true },
   });
+  device.cloud.turned.add('a.jpg');
   await chooseCatalog();
   assert.deepEqual([state().plan?.here, state().plan?.marks.length], [1, 1]);
 });
@@ -309,4 +314,110 @@ test('hundreds of photos are asked about at once', async () => {
   await chooseCatalog();
   assert.equal(device.cloud.count(/lightroom\/check/), 3);
   assert.equal(state().roots[0]?.photos, 1200);
+});
+
+// -- Photos that are in the library already --
+
+/** The library has this photo of the folder, with its flag and stars. */
+function hasPhoto(
+  path: string,
+  content: Uint8Array<ArrayBuffer>,
+  more: Partial<CatalogPhoto> = {},
+) {
+  const hash = sha256(content);
+  device.cloud.files.set(hash, {
+    ...{ photoId: `photo of ${path}`, name: path, size: content.length, kind: 'jpeg' },
+    ...{ capturedAt: null, displayable: true, importId: 'import', stored: true },
+  });
+  device.cloud.brought.set(path, hash);
+  return photo(path, { hash, size: content.length, ...more });
+}
+/** Nothing but a header that says how it stands. The path is only so that no two are the same. */
+const jpeg = (path: string, orientation: number) =>
+  jpegWithExif(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { orientation, model: path });
+
+test('their files say which of them have to be turned', async () => {
+  const turned = jpeg('turned.jpg', 1);
+  const same = jpeg('same.jpg', 6);
+  const other = jpeg('other.jpg', 1);
+  has(
+    catalogOf([
+      hasPhoto('turned.jpg', turned, { orientation: 8 }),
+      hasPhoto('same.jpg', same, { orientation: 6 }),
+      hasPhoto('other.jpg', other, { orientation: 6 }),
+      hasPhoto('mirrored.jpg', jpeg('mirrored.jpg', 1), { orientation: null }),
+    ]),
+  );
+  await chooseCatalog();
+  assert.deepEqual([state().roots[0]?.photos, state().roots[0]?.isOptional], [3, true]);
+  const changed = new Uint8Array([...other, 0]);
+  await choosePhotos(
+    new FakeFolder('Pictures', { 'turned.jpg': turned, 'same.jpg': same, 'other.jpg': changed }),
+  );
+  const { marks, settled, notCompared } = state().plan ?? {};
+  assert.deepEqual(
+    marks?.map(({ path, turns }) => [path, turns]),
+    [['turned.jpg', 3]],
+  );
+  assert.deepEqual(
+    settled?.map(({ path }) => path),
+    ['same.jpg'],
+  );
+  // It is another file by now, so what it says is not about the one in the library.
+  assert.equal(notCompared, 1);
+  await chooser.start();
+  assert.equal(started[0]?.items.marks.length, 2);
+  assert.equal(started[0]?.move.marks, 1);
+  await device.settle();
+});
+
+test('when their disk is not there, everything else can come without it', async () => {
+  has(
+    catalogOf([hasPhoto('a.jpg', jpeg('a.jpg', 1), { orientation: 6 })], {
+      albums: [{ id: 'trip-trip', name: 'Trip', photos: ['a.jpg'], cover: null }],
+    }),
+  );
+  await chooseCatalog();
+  assert.deepEqual([state().albums, lookAtRoots(state()).canFinish], [1, true]);
+  chooser.finish();
+  assert.deepEqual(
+    state().plan?.marks.map(({ albums, turns }) => [albums, turns]),
+    [[['trip-trip'], undefined]],
+  );
+});
+
+test('when all of them stand right, the next import does not look again', async () => {
+  const file = jpeg('a.jpg', 6);
+  has(catalogOf([hasPhoto('a.jpg', file, { orientation: 6 })]));
+  await chooseCatalog();
+  await choosePhotos(new FakeFolder('Pictures', { 'a.jpg': file }));
+  await chooser.start();
+  await device.settle();
+  // Nothing has begun that someone would have to hear of.
+  assert.deepEqual([started, imports.get().choosingLightroom], [[], false]);
+  await chooseCatalog();
+  assert.deepEqual(state().roots, []);
+  assert.deepEqual([state().plan?.marks, state().plan?.settled], [[], []]);
+});
+
+test('an album that someone has deleted here is not brought again', async () => {
+  const albums = [{ id: 'trip-trip', name: 'Trip', photos: ['a.jpg', 'b.jpg'], cover: null }];
+  const send = (body: object) =>
+    fetch('/api/lightroom/albums', { method: 'POST', body: JSON.stringify(body) });
+  const [a, b] = ['a.jpg', 'b.jpg'].map((path) =>
+    hasPhoto(path, jpeg(path, 1), { orientation: null }),
+  );
+  await send({
+    albums: [{ id: 'trip-trip', name: 'Trip', album: 'trip', cover: null }],
+    photos: [{ id: 'a.jpg', albums: ['trip-trip'] }],
+  });
+  has(catalogOf([a, b] as CatalogPhoto[], { albums }));
+  await chooseCatalog();
+  assert.equal(state().plan?.marks.length, 1);
+  const trip = device.cloud.lightroomAlbums.get('trip');
+  if (trip) trip.deleted = true;
+  chooser.close();
+  await device.settle();
+  await chooseCatalog();
+  assert.deepEqual([state().plan?.marks, state().plan?.albums], [[], []]);
 });

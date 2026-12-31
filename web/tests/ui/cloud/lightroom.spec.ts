@@ -6,7 +6,9 @@ import { expect } from '../../fixtures.ts';
 import { answerPicker, putLightroomFolders } from '../../lightroom.ts';
 import { drawJpeg, makeDng, openEmpty, waitUntilSafe } from '../../photos.ts';
 
-test('photos come over from Lightroom with their marks, also after a reload', async ({ page }) => {
+test('photos come over from Lightroom with everything around them, also after a reload', async ({
+  page,
+}) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
   await logIn(page);
@@ -17,10 +19,15 @@ test('photos come over from Lightroom with their marks, also after a reload', as
     page,
     {
       photos: [
-        { path: '2026/a.jpg', asset: assetOf(1), pick: 1, rating: 4, time: '2026-12-24T09:00:00' },
+        {
+          ...{ path: '2026/a.jpg', asset: assetOf(1), pick: 1, rating: 4 },
+          // The file lies, and Lightroom shows it turned to the right.
+          ...{ time: '2026-12-24T09:00:00', orientation: 'BC' },
+        },
         { path: '2026/b.dng', asset: assetOf(2), time: '2026-12-24T18:30:05' },
         { path: '2026/gone.jpg', asset: assetOf(3), time: '2026-12-24T18:30:06' },
       ],
+      albums: [{ name: 'Trip', photos: [0, 1], cover: 0 }],
     },
     {
       '2026/a.jpg': await drawJpeg(page, { exif: { capturedAt: morning } }),
@@ -37,7 +44,7 @@ test('photos come over from Lightroom with their marks, also after a reload', as
   await choice.getByRole('button', { name: '選資料夾' }).click();
   await expect(choice.getByRole('alert')).toContainText('有 1 張不在這個資料夾');
   await choice.getByRole('button', { name: '先匯入找到的' }).click();
-  await expect(choice.getByRole('heading', { level: 2 })).toHaveText('要匯入 2 張照片');
+  await expect(choice.getByRole('heading', { level: 2 })).toHaveText('要匯入 2 張照片，1 本相簿');
 
   // The page closes before any original gets through.
   await page.route('**/api/files/*?photo=*', (route) => route.abort());
@@ -49,6 +56,7 @@ test('photos come over from Lightroom with their marks, also after a reload', as
   await page.unroute('**/api/files/*?photo=*');
   await page.reload();
   const end = page.getByRole('dialog', { name: 'Lightroom 的照片匯入好了' });
+  await expect(end).toContainText('2 張照片和 1 本相簿都在圖庫裡了。');
   await expect(end).toContainText('不在選的資料夾裡1 張');
   await end.getByRole('button', { name: '知道了' }).click();
   await expect(end).toBeHidden();
@@ -61,4 +69,25 @@ test('photos come over from Lightroom with their marks, also after a reload', as
     { flag: 1, stars: 4 },
     { flag: 0, stars: 0 },
   ]);
+  // Two in the album, and its cover stands upright by now: 3:2 has become 2:3.
+  const [album] = withDatabase((database) =>
+    database
+      .prepare(
+        `SELECT name, count(*) AS photos, edited_ratio, current FROM albums
+         JOIN album_photos ON album_id = albums.id JOIN edits ON edits.photo_id = cover`,
+      )
+      .all(),
+  );
+  expect({ ...album }).toEqual({ name: 'Trip', photos: 2, edited_ratio: 667, current: 1 });
+  // What was at the left is at the top.
+  const turned = page.locator('main button[data-photo] img').last();
+  const look = () =>
+    turned.evaluate((image: HTMLImageElement) => {
+      const { naturalWidth: width, naturalHeight: height } = image;
+      const context = new OffscreenCanvas(width, height).getContext('2d');
+      context?.drawImage(image, 0, 0);
+      const [red = 0, , blue = 0] = context?.getImageData(width / 2, height / 8, 1, 1).data ?? [];
+      return { isUpright: height > width, top: red > blue ? 'red' : 'blue' };
+    });
+  await expect.poll(look).toEqual({ isUpright: true, top: 'red' });
 });

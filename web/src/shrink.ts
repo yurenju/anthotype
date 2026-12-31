@@ -22,6 +22,19 @@ export function shrink(image: CanvasImageSource & Size, longEdge: number): Shrun
   context.drawImage(image, 0, 0, width, height);
   return { canvas, context };
 }
+/** Quarter turns to the right. */
+export function turned(picture: Shrunk, turns: number): Shrunk {
+  if (turns % 4 === 0) return picture;
+  const { width, height } = picture.canvas;
+  const canvas =
+    turns % 2 ? new OffscreenCanvas(height, width) : new OffscreenCanvas(width, height);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('no 2d canvas');
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.rotate((turns * Math.PI) / 2);
+  context.drawImage(picture.canvas, -width / 2, -height / 2);
+  return { canvas, context };
+}
 interface Size {
   width: number;
   height: number;

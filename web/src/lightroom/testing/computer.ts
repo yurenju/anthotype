@@ -1,12 +1,14 @@
 // A computer with a folder of Lightroom and an open library, all in memory. The
 // uploader is the real one.
 import assert from 'node:assert/strict';
-import { AppError } from '../../../../shared/errors.ts';
+import { AppError, type ErrorCode } from '../../../../shared/errors.ts';
+import type { LightroomAlbum } from '../../../../shared/lightroom.ts';
 import { failed, ok, type Result } from '../../../../shared/result.ts';
 import { tryApi } from '../../cloud/api.ts';
 import { UNKNOWN } from '../../import/exif.ts';
+import type { ImagesRequest } from '../../import/images.worker.ts';
 import { sha256 } from '../../import/testing/cloud.ts';
-import { Device, EVENING, type Tab } from '../../import/testing/device.ts';
+import { Device, drawn, EVENING, type Tab } from '../../import/testing/device.ts';
 import type { Items, Move, MoveStore } from '../move-store.ts';
 import { Mover } from '../mover.ts';
 import type { MoveItem } from '../plan.ts';
@@ -49,6 +51,14 @@ export class Computer {
   /** The most files that were in the queue at the same time and not safe. */
   mostQueued = 0;
   hashed = 0;
+  /** How each file stands, by its name. */
+  readonly orientations = new Map<string, number>();
+  /** Files with steps on this device that the cloud has not seen, by their hash. */
+  readonly edited = new Set<string>();
+  /** What was turned, and from what. */
+  readonly drawn: string[] = [];
+  /** Why no picture can be turned. */
+  turnProblem: ErrorCode | null = null;
   /** What the file itself says. */
   capturedAt: (name: string) => number | null = () => EVENING;
   readonly #importId = crypto.randomUUID();
@@ -71,13 +81,17 @@ export class Computer {
   }
 
   /** Someone presses the button. */
-  async start(uploads: MoveItem[], marks: MoveItem[] = []): Promise<void> {
+  async start(
+    uploads: MoveItem[],
+    marks: MoveItem[] = [],
+    albums: LightroomAlbum[] = [],
+  ): Promise<void> {
     const started = await this.store.tryStart(
       {
         ...{ id: crypto.randomUUID(), roots: [{ id: 1, folder: this.folder }] },
         ...{ isPaused: false, hasEnded: false, photos: uploads.length, photosDone: 0 },
         ...{ bytes: uploads.reduce((sum, { size }) => sum + size, 0), bytesDone: 0, leftOut: {} },
-        marks: marks.length,
+        ...{ marks: marks.length, albums, albumsDone: [], turned: 0, notTurned: 0 },
       },
       { uploads, marks },
     );
@@ -92,6 +106,7 @@ export class Computer {
       store: this.store,
       queue: {
         files: device.files,
+        images: device.images,
         tryChange: (changes: Parameters<Device['change']>[0]) => device.tryChange(changes),
       },
       tryApi,
@@ -110,6 +125,26 @@ export class Computer {
         ...UNKNOWN,
         capturedAt: this.capturedAt(name),
       }),
+      readOrientation: async ({ name }: File) => this.orientations.get(name) ?? 1,
+      turning: {
+        tryApi,
+        tryFetchImage: async (path: string): Promise<Result<Blob>> => {
+          const response = await fetch(path);
+          if (response.ok) return ok(await response.blob());
+          return failed(new AppError({ code: 'NOT_FOUND', stage: 'test', message: '' }));
+        },
+        tryMakeImages: async ({ file, turns }: ImagesRequest) => {
+          if (this.turnProblem) {
+            return failed(new AppError({ code: this.turnProblem, stage: 'test', message: '' }));
+          }
+          this.drawn.push(await file.text());
+          return drawn({ preview: new Blob([`turned by ${turns}`]), width: 200, height: 300 });
+        },
+        hasOwnSteps: async (hash: string) => ok(this.edited.has(hash)),
+        digest: device.digest,
+        me: { device: 'this one', kind: 'computer' } as const,
+        now: device.clock.now,
+      },
       clock: device.clock,
       begin: device.begin,
     };

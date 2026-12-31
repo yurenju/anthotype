@@ -78,6 +78,10 @@ const isWork = isOneOf([
   'lightroom-catalog',
   /** Flags and stars from Lightroom, to the cloud. */
   'lightroom-marks',
+  /** Albums from Lightroom, to the cloud. */
+  'lightroom-albums',
+  /** One photo, turned the way Lightroom shows it. */
+  'lightroom-turn',
   /** A photo of the library, until someone can edit it. */
   'open',
   /** The large image of an open photo, or of one next to it. Only when it was slow or has failed. */

@@ -6,13 +6,15 @@ import type { FileKind } from '../../../shared/library.ts';
 import { tryDecodePhoto, tryDecodeTiff } from '../decoder.ts';
 import { initialParams, type PhotoKind } from '../params.ts';
 import { whenLoaded } from '../program.ts';
-import { averageOf, encode, PREVIEW, shrink, THUMBNAIL } from '../shrink.ts';
+import { averageOf, encode, PREVIEW, shrink, THUMBNAIL, turned } from '../shrink.ts';
 import type { WebEngine } from '../wasm/web-engine.js';
 import { openPicture, type Picture, type SmallTiff } from './picture.ts';
 
 export interface ImagesRequest {
   kind: FileKind;
   file: Blob;
+  /** Quarter turns to the right, after everything that the file says about it. */
+  turns?: number;
 }
 export interface Images {
   /** WebP, long edge 400. */
@@ -94,14 +96,14 @@ async function make(request: ImagesRequest): Promise<Images> {
     photoKind = 'image',
   } = await openPicture(request, { develop, decodeTiff, read, ready });
   try {
-    const preview = shrink(image, PREVIEW);
+    const { turns = 0 } = request;
+    const preview = turned(shrink(image, PREVIEW), turns);
     const thumbnail = shrink(preview.canvas, THUMBNAIL);
     return {
       thumbnail: await thumbnail.canvas.convertToBlob({ type: 'image/webp', quality: 0.8 }),
       preview: await encode(preview, 0.85, 0.9),
       color: averageOf(thumbnail),
-      width,
-      height,
+      ...(turns % 2 ? { width: height, height: width } : { width, height }),
       photoKind,
     };
   } finally {

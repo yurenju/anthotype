@@ -53,10 +53,10 @@ export function Lightroom() {
 }
 
 const INTRO =
-  '把 Lightroom 的照片搬進圖庫，旗標和星等也會一起過來。相簿和轉過的方向還不會搬過來，調整也不會。Lightroom 裡的東西不會改變。';
+  '把 Lightroom 的照片搬進圖庫，旗標、星等、相簿和轉過的方向也會一起過來。調整不會搬。Lightroom 裡的東西不會改變。';
 
 function Folders({ state }: { state: Choosing }) {
-  const { catalog, catalogs, photos, roots, busy, problem, canRetry } = state;
+  const { catalog, catalogs, photos, albums, roots, busy, problem, canRetry } = state;
   const isLooking = busy?.with === 'folder';
   const { found, missing, notChosen, canFinish } = lookAtRoots(state);
   const next = roots.find(({ found }) => found === null);
@@ -94,6 +94,7 @@ function Folders({ state }: { state: Choosing }) {
                 <code>{catalog}</code>
                 <br />
                 {describeAmount(photos)}照片
+                {albums > 0 && `，${albums} 本相簿`}
               </>
             ) : catalogs.length > 0 ? (
               '這個資料夾有好幾個目錄檔，選一個。'
@@ -144,7 +145,7 @@ function Folders({ state }: { state: Choosing }) {
 }
 
 function Root({ root, ...rest }: { root: RootChoice; isNext: boolean; isDisabled: boolean }) {
-  const { id, path, photos, found } = root;
+  const { id, path, photos, isOptional, found } = root;
   return (
     <Step
       {...rest}
@@ -156,6 +157,12 @@ function Root({ root, ...rest }: { root: RootChoice; isNext: boolean; isDisabled
       照目錄檔的紀錄，{describeAmount(photos)}照片在
       <br />
       <code>{path}</code>
+      {isOptional && (
+        <>
+          <br />
+          它們已經在圖庫，這次只看方向有沒有轉過，不會再傳一次。
+        </>
+      )}
     </Step>
   );
 }
@@ -234,9 +241,6 @@ function Ready({ plan, problem }: { plan: Plan; problem: Choosing['problem'] }) 
         <h2 className={styles.big}>{title}</h2>
         {problem && <Alert {...ERROR_TEXTS[problem]} />}
         <Rows rows={rows} />
-        {plan.uploads.length > 0 && (
-          <p className={styles.small}>相簿和轉過的方向還不會搬過來，調整也不會。</p>
-        )}
       </main>
       <footer className={styles.foot}>
         <p>{foot}</p>
@@ -244,7 +248,7 @@ function Ready({ plan, problem }: { plan: Plan; problem: Choosing['problem'] }) 
           ref={main}
           type="button"
           className={libraryStyles.primary}
-          onClick={isOver ? lightroom.close : () => void lightroom.start()}
+          onClick={() => void lightroom.start()}
         >
           {isOver ? '完成' : '開始匯入'}
         </button>

@@ -4,12 +4,14 @@ import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts'
 import {
   type CheckedLightroom,
   type CheckLightroom,
+  type LightroomMarks,
+  MAX_LIGHTROOM_ALBUMS,
   MAX_LIGHTROOM_PHOTOS,
 } from '../../../shared/lightroom.ts';
 import type { Result } from '../../../shared/result.ts';
 import { json, withOperation } from '../cloud/api.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
-import { refusalOfDng } from '../import/exif.ts';
+import { readOrientation, refusalOfDng } from '../import/exif.ts';
 import { imports } from '../import/status.ts';
 import { Store, useStore } from '../store.ts';
 import {
@@ -24,12 +26,15 @@ import {
   bytesOf,
   type Candidate,
   isDng,
+  isNothingNew,
+  isToCompare,
   makePlan,
   needsFile,
   type Plan,
   toCandidates,
 } from './plan.ts';
-import type { Catalog } from './read-catalog.ts';
+import type { Catalog, Upright } from './read-catalog.ts';
+import { turnsBetween } from './turn.ts';
 
 /** A folder with photos that the catalog knows. Most have one. */
 export interface RootChoice {
@@ -38,6 +43,8 @@ export interface RootChoice {
   path: string;
   /** Photos whose file is needed from it. */
   photos: number;
+  /** All of them are in the library. Only whether they have to be turned is not known. */
+  isOptional: boolean;
   /** Null: nobody has chosen it yet. */
   found: number | null;
 }
@@ -48,6 +55,7 @@ export interface Choosing {
   catalogs: string[];
   /** Photos in it that are synced. */
   photos: number;
+  albums: number;
   /** Photos that are in the library already, so there is something to say without a folder. */
   here: number;
   roots: RootChoice[];
@@ -76,13 +84,16 @@ export function lookAtRoots({ roots, here, busy }: Choosing): Folders {
   const found = sum(chosen, ({ found }) => found ?? 0);
   const missing = sum(chosen, ({ photos }) => photos) - found;
   const notChosen = sum(roots, ({ photos, found }) => (found === null ? photos : 0));
-  const isPart = chosen.length > 0 && missing + notChosen > 0;
-  return { found, missing, notChosen, canFinish: isPart && found + here > 0 && !busy };
+  const isPart = missing + notChosen > 0;
+  const isEnough = chosen.length > 0 || roots.every(({ isOptional }) => isOptional);
+  return { found, missing, notChosen, canFinish: isPart && isEnough && found + here > 0 && !busy };
 }
 const NOTHING: Choosing = {
-  ...{ catalog: null, catalogs: [], photos: 0, here: 0, roots: [], busy: null },
+  ...{ catalog: null, catalogs: [], photos: 0, albums: 0, here: 0, roots: [], busy: null },
   ...{ problem: null, canRetry: false, plan: null },
 };
+/** Files to look into at once. Of a disk, that is as fast as it gets. */
+const LOOKS_AT_ONCE = 8;
 export const choosing = new Store<{ value: Choosing }>({ value: NOTHING });
 export const useChoosing = (): Choosing => useStore(choosing, ({ value }) => value);
 
@@ -206,8 +217,8 @@ export class LightroomChooser {
       operation.fail(read.error);
       return this.#fail(read.error);
     }
-    const { photos } = (this.#catalog = read.value);
-    this.#change({ catalog: name, photos: photos.length });
+    const { photos, albums } = (this.#catalog = read.value);
+    this.#change({ catalog: name, photos: photos.length, albums: albums.length });
     await this.#check(signal, operation);
   };
   async #tryRead(
@@ -230,17 +241,22 @@ export class LightroomChooser {
     if (this.#catalog && choosing.get().value.canRetry) await this.#check(this.#restart());
   };
   async #check(signal: AbortSignal, begun?: Operation): Promise<void> {
-    const { photos } = this.#catalog as Catalog;
+    const { photos, albums } = this.#catalog as Catalog;
     const operation = begun ?? this.#around.begin('lightroom-catalog', {});
     operation.step('request');
     const checked: CheckedLightroom['photos'] = [];
-    while (checked.length < photos.length) {
+    const deletedAlbums = new Set<string>();
+    let albumsAt = 0;
+    while (checked.length < photos.length || albumsAt < albums.length) {
       this.#change({
         ...{ busy: { with: 'library', done: checked.length, all: photos.length } },
         ...{ problem: null, canRetry: false },
       });
       const next = photos.slice(checked.length, checked.length + MAX_LIGHTROOM_PHOTOS);
-      const request: CheckLightroom = { photos: next.map(({ id, hash }) => ({ id, hash })) };
+      const request: CheckLightroom = {
+        photos: next.map(({ id, hash }) => ({ id, hash })),
+        albums: albums.slice(albumsAt, albumsAt + MAX_LIGHTROOM_ALBUMS).map(({ id }) => id),
+      };
       const answer = await this.#around.tryApi<CheckedLightroom>(
         '/api/lightroom/check',
         withOperation(operation.id, json(request)),
@@ -252,19 +268,27 @@ export class LightroomChooser {
       }
       operation.touch();
       checked.push(...answer.value.photos);
+      albumsAt += MAX_LIGHTROOM_ALBUMS;
+      for (const id of answer.value.deletedAlbums ?? []) deletedAlbums.add(id);
     }
     operation.end('done', { photos: photos.length });
-    this.#candidates = toCandidates(photos, checked);
+    this.#candidates = toCandidates(photos, checked, albums, deletedAlbums);
     this.#showRoots();
   }
 
   #neededFrom = (root: number): Candidate[] =>
-    this.#candidates.filter((candidate) => candidate.photo.root === root && needsFile(candidate));
+    this.#candidates.filter(
+      (candidate) =>
+        candidate.photo.root === root && (needsFile(candidate) || isToCompare(candidate)),
+    );
 
   #showRoots(): void {
     const roots = (this.#catalog?.roots ?? []).flatMap(({ id, path }): RootChoice[] => {
-      const photos = this.#neededFrom(id).length;
-      return photos > 0 ? [{ id, path, photos, found: null }] : [];
+      const needed = this.#neededFrom(id);
+      const isOptional = !needed.some(needsFile);
+      return needed.length > 0
+        ? [{ id, path, photos: needed.length, isOptional, found: null }]
+        : [];
     });
     const here = this.#candidates.filter(({ checked }) => checked.state === 'stored').length;
     this.#change({ roots, here, busy: null });
@@ -291,12 +315,15 @@ export class LightroomChooser {
       busy: { with: 'folder', done: 0, all: needed.length },
     });
     this.#setRoot(root, null);
-    for (const [index, candidate] of needed.entries()) {
-      await this.#look(candidate, files);
+    let done = 0;
+    for (let index = 0; index < needed.length; index += LOOKS_AT_ONCE) {
+      const some = needed.slice(index, index + LOOKS_AT_ONCE);
+      await Promise.all(some.map((candidate) => this.#look(candidate, files)));
       if (signal.aborted) return;
-      if (candidate.found !== null) found++;
-      if (index % 100 === 0) {
-        this.#change({ busy: { with: 'folder', done: index, all: needed.length } });
+      found += some.filter((candidate) => candidate.found !== null).length;
+      done += some.length;
+      if (done % (10 * LOOKS_AT_ONCE) === 0) {
+        this.#change({ busy: { with: 'folder', done, all: needed.length } });
       }
     }
     this.#folders.set(root, folder);
@@ -314,12 +341,28 @@ export class LightroomChooser {
     const { photo } = candidate;
     candidate.found = await files.find(photo.path);
     candidate.refusal = null;
+    if (isToCompare(candidate)) return this.#compare(candidate, files);
     if (candidate.found === null || (!isDng(photo) && photo.size !== null)) return;
     const file = await files.tryOpen(candidate.found);
     // It is told apart when it is its turn.
     if (!file.ok) return;
     photo.size ??= file.value.size;
     if (isDng(photo)) candidate.refusal = await refusalOfDng(file.value).catch(() => null);
+  }
+
+  /** What the file says about how it stands. When it is not the same file, that does not count. */
+  async #compare(candidate: Candidate, files: PhotoFolder): Promise<void> {
+    const { photo, checked, found } = candidate;
+    candidate.turns = null;
+    const file = found === null ? null : await files.tryOpen(found);
+    if (!file?.ok || file.value.size !== checked.file?.size) return;
+    try {
+      const orientation = await readOrientation(file.value);
+      candidate.turns = turnsBetween(orientation, photo.orientation as Upright);
+    } catch (thrown) {
+      // The disk is gone. Another import can look again.
+      console.warn(thrown);
+    }
   }
 
   /** Shows what would come over. Also without the photos that are not there. */
@@ -332,18 +375,35 @@ export class LightroomChooser {
   start = async (): Promise<void> => {
     const { plan } = choosing.get().value;
     if (!plan || this.#closing) return;
-    const { uploads, marks, leftOut } = plan;
+    const { uploads, marks, settled, albums, leftOut } = plan;
+    if (isNothingNew(plan)) {
+      this.close();
+      return this.#remember(settled);
+    }
     const started = await this.#onStart(
       {
         id: crypto.randomUUID(),
         roots: [...this.#folders].map(([id, folder]) => ({ id, folder })),
         ...{ isPaused: false, hasEnded: false, leftOut },
         ...{ photos: uploads.length, photosDone: 0, bytes: bytesOf(uploads), bytesDone: 0 },
-        marks: marks.length,
+        ...{ marks: marks.length, albums, albumsDone: [], turned: 0, notTurned: 0 },
       },
-      { uploads, marks },
+      { uploads, marks: [...marks, ...settled] },
     ).catch((thrown: unknown): Result<null> => ({ ok: false, error: toAppError(thrown, 'start') }));
     if (started.ok) this.close();
     else this.#fail(started.error);
   };
+
+  /** Saves the next import from looking at them. When it does not work, that one does it. */
+  async #remember(items: Plan['settled']): Promise<void> {
+    for (let at = 0; at < items.length; at += MAX_LIGHTROOM_PHOTOS) {
+      const photos = items
+        .slice(at, at + MAX_LIGHTROOM_PHOTOS)
+        .map(({ id, hash, flag, stars }): LightroomMarks => {
+          return { id, hash: hash ?? '', flag, stars, turned: true };
+        });
+      const sent = await this.#around.tryApi('/api/lightroom/marks', json({ photos }));
+      if (!sent.ok) return console.warn(sent.error);
+    }
+  }
 }

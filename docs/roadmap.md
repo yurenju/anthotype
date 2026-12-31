@@ -19,7 +19,7 @@
 | 2 | 單張修圖 | 打開一張照片，做完基本調整，匯出 JPEG，有步驟記錄、復原和重設。資料只存在本機，沒有網路也能打開 | 進行中，分批做 |
 | 3 | 雲端與圖庫 | 部署到自己的 Cloudflare，登入，備份原檔，瀏覽和挑片 | 進行中，分批做 |
 | 4 | 手機接著修 | 在手機挑片和修圖，結果同步回電腦。雲端的照片也能離線修 | |
-| 5 | Lightroom 搬家 | 從 Lightroom Classic 的目錄檔匯入照片，帶著旗標、星等、相簿和轉過的方向，不含調整 | 進行中（[#177](https://github.com/yurenju/anthotype/issues/177)），已經可以帶旗標和星等 |
+| 5 | Lightroom 搬家 | 從 Lightroom Classic 的目錄檔匯入照片，帶著旗標、星等、相簿和轉過的方向，不含調整 | 完成（[#177](https://github.com/yurenju/anthotype/issues/177)） |
 
 單張修圖分批做，每一批輪到時才開 spec：
 

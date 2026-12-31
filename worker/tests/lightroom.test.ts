@@ -39,12 +39,17 @@ beforeEach(async () => {
   device = createDevice(await createLoggedIn());
 });
 
-const check = async (id: string, hash: string | null) =>
+/** Everything that it says about one photo. */
+const checkAll = async (id: string, hash: string | null) =>
   (
     await read<CheckedLightroom>(
       await device.post('/api/lightroom/check', { photos: [{ id, hash }] }),
     )
   ).photos[0];
+const check = async (id: string, hash: string | null) => {
+  const { state, isMarked } = (await checkAll(id, hash)) ?? {};
+  return { state, isMarked };
+};
 const bring = async (...photos: LightroomMarks[]) =>
   (await read<BroughtMarks>(await device.post('/api/lightroom/marks', { photos }))).unknown;
 const change = (...photos: PhotoUpdate[]) =>
@@ -454,4 +459,25 @@ test('500 photos are cheap to ask for and to mark', async () => {
   expect(brought.written).toBeLessThanOrEqual(4 * photos.length + 5);
   expect(brought.read).toBeLessThan(30 * photos.length);
   expect(brought.queries).toBeLessThan(10);
+});
+
+test('the cloud says which file it has, and whose direction has had its turn', async () => {
+  const { file, hash, photo } = await add();
+  expect(await checkAll(ID, hash)).toEqual({
+    ...{ state: 'waiting', isMarked: false, hasAlbums: false, isTurned: false },
+    file: { hash, size: file.size, photo },
+  });
+  expect((await checkAll(ID, 'f'.repeat(64)))?.file).toBeNull();
+  const marks = { id: ID, hash, flag: 0, stars: 2 } as const;
+  // A page from before does not say anything about it.
+  await bring(marks);
+  // Lightroom does not have to know the hash anymore.
+  expect(await checkAll(ID, null)).toMatchObject({ isTurned: false, file: { hash } });
+  await bring({ ...marks, stars: 5, turned: true });
+  expect(await checkAll(ID, hash)).toMatchObject({ isMarked: true, isTurned: true });
+  expect(await marksOf(photo)).toEqual([0, 2]);
+  // With the marks, when nothing has to be turned.
+  const other = await add({ name: 'IMG_2.JPG' });
+  await bring({ id: OTHER, hash: other.hash, flag: 0, stars: 0, turned: true });
+  expect((await checkAll(OTHER, other.hash))?.isTurned).toBe(true);
 });

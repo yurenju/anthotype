@@ -2,14 +2,20 @@
 // because unit tests replace all of it.
 import { AppError } from '../../../shared/errors.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
-import { tryApi } from '../cloud/api.ts';
+import { tryApi, tryReceive } from '../cloud/api.ts';
+import { openRecords } from '../device/records.ts';
 import { begin } from '../diagnostics/diagnostics.ts';
-import { readMetadata } from '../import/exif.ts';
+import type { History } from '../history.ts';
+import { readMetadata, readOrientation } from '../import/exif.ts';
+import { tryMakeImages } from '../import/image-maker.ts';
 import { queue } from '../import/queue.ts';
 import { Saver } from '../import/saver.ts';
 import { browser } from '../import/surroundings.ts';
+import { me } from '../me.ts';
 import { clock } from '../page.ts';
 import { workerError } from '../program.ts';
+import { digest } from '../shrink.ts';
+import { isSynced } from '../sync/state.ts';
 import type { CatalogReply, CatalogRequest } from './catalog.worker.ts';
 import type { LightroomSurroundings } from './chooser.ts';
 import type { FolderHandle } from './folders.ts';
@@ -58,6 +64,14 @@ async function tryHash(file: File): Promise<Result<string>> {
   return saved.ok ? ok(saved.value.hash) : saved;
 }
 
+const records = openRecords();
+/** The first step is the opened photo, which says nothing. */
+const hasOwnSteps = (hash: string): Promise<Result<boolean>> =>
+  records.tryChange(hash, 'all', ({ photo, history }) => {
+    const steps = (history as History | null)?.steps?.length ?? 0;
+    return { result: photo !== null && steps > 1 && !isSynced(photo) };
+  });
+
 export const lightroomBrowser: LightroomSurroundings & MoverSurroundings = {
   pickFolder,
   tryReadCatalog,
@@ -68,5 +82,15 @@ export const lightroomBrowser: LightroomSurroundings & MoverSurroundings = {
   queue,
   tryHash,
   readMetadata,
+  readOrientation,
+  turning: {
+    tryApi,
+    tryFetchImage: (path) => tryReceive(path, {}, () => {}),
+    tryMakeImages,
+    hasOwnSteps,
+    digest,
+    me,
+    now: () => clock.now(),
+  },
   clock,
 };
