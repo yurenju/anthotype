@@ -39,6 +39,11 @@ export interface QueuedFile {
   giveBack?: boolean;
   /** The cloud has said that its photo is in the trash. */
   trashed?: boolean;
+  /**
+   * What Lightroom calls it. Then there is no copy on this device, and the file is
+   * read from the folder of Lightroom, see lightroom/mover.ts.
+   */
+  lightroom?: string;
   /** Whether the library was asked if it has this content. */
   checked: boolean;
   importId: string;

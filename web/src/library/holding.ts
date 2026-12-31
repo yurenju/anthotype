@@ -19,9 +19,11 @@ export function describeEditHolding(
 export function describeImportHolding({
   copying,
   confirming,
+  choosingLightroom,
   missed,
-}: Pick<ImportStatus, 'copying' | 'confirming' | 'missed'>): Holding | null {
+}: Pick<ImportStatus, 'copying' | 'confirming' | 'choosingLightroom' | 'missed'>): Holding | null {
   if (confirming) return { text: '正在選要匯入的照片', isStuck: true };
+  if (choosingLightroom) return { text: '正在選 Lightroom 的資料夾', isStuck: true };
   if (copying?.running) {
     const { photos, photosDone } = copying;
     return { text: `正在匯入照片（${photosDone} / ${photos}）`, isStuck: false };

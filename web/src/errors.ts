@@ -123,6 +123,22 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '裝置上的檔案不見了',
     text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
   },
+  CATALOG_MISSING: {
+    title: '這個資料夾裡沒有 Lightroom 的目錄檔',
+    text: '目錄檔的副檔名是 .lrcat，通常在「圖片」裡的 Lightroom 資料夾。',
+  },
+  CATALOG_OPEN: {
+    title: 'Lightroom Classic 還開著',
+    text: '關掉它，再選一次。開著的時候，最近的改變可能還沒寫進目錄檔。',
+  },
+  CATALOG_UNSUPPORTED: {
+    title: '還不能匯入這個圖庫',
+    text: '目前只支援和雲端版 Lightroom 同步的圖庫，這個目錄檔裡沒有同步的照片。',
+  },
+  CATALOG_UNREADABLE: {
+    title: '讀不出這個目錄檔',
+    text: '檔案可能損壞或正在被使用。用 Lightroom Classic 打開它一次，關掉後再選一次。',
+  },
   EDITED_ELSEWHERE: {
     title: '這張照片正在另一個分頁修',
     text: '在這裡修的話，另一個分頁會停下來。調整會從最後存好的那一步接著。',
@@ -151,6 +167,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '還不能打開 HEIC',
     text: '第一次打開 HEIC 時，要連上網路下載需要的程式，之後離線也能用。請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
   },
+  IMAGE_TOO_SLOW: { title: '畫這張照片花太久了', text: '原檔照樣會備份。' },
   IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
   PASSKEY_CANCELLED: {

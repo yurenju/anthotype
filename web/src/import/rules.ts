@@ -1,7 +1,8 @@
 // Decisions about the files of the queue, without doing anything.
 import type { ErrorCode } from '../../../shared/errors.ts';
-import { MAX_FILES_PER_REQUEST } from '../../../shared/library.ts';
+import { isTime, MAX_FILES_PER_REQUEST } from '../../../shared/library.ts';
 import type { Changes, QueuedFile } from './queue.ts';
+import type { Moving } from './status.ts';
 
 /** Then a file is left for later, and someone has to look at it. */
 export const MAX_ATTEMPTS = 4;
@@ -68,7 +69,8 @@ export const isFinished = ({ stored, photoId, needsImages, imagesToSend }: Queue
 export const hasToSend = ({ stored, imagesToSend }: QueuedFile): boolean =>
   !stored || imagesToSend.length > 0;
 /** The copy on this device must stay. */
-export const needsCopy = ({ stored, needsImages }: QueuedFile): boolean => !stored || needsImages;
+export const needsCopy = ({ stored, needsImages, lightroom }: QueuedFile): boolean =>
+  lightroom === undefined && (!stored || needsImages);
 
 /** The library has said that it has this content, so announcing it sends nothing new. */
 export const isInLibrary = ({ stored, duplicate }: QueuedFile): boolean => stored || duplicate;
@@ -87,6 +89,16 @@ export const mayDecideLook = ({
 
 /** Everything that was sent has to be sent again. */
 const REFUSED = new Set<ErrorCode>(['UPLOAD_GONE', 'UPLOAD_CORRUPT', 'UPLOAD_INCOMPLETE']);
+
+/** These say something about the cloud, not about one file. */
+export const CLOUD_TROUBLE = new Set<ErrorCode>([
+  'OFFLINE',
+  'CLOUD_UNAVAILABLE',
+  'DATABASE_FAILED',
+  'DATABASE_BUSY',
+  'STORAGE_FAILED',
+  'TOO_MANY_TRIES',
+]);
 
 /** What a failed upload changes in the record. */
 export function afterRefusal(
@@ -165,4 +177,29 @@ export function sortDuplicates(
   const names = (isWaiting: boolean) =>
     duplicates.filter(({ hash }) => waiting.has(hash) === isWaiting).map(({ name }) => name);
   return { inLibrary: names(false), waiting: names(true) };
+}
+
+/** Some phones say 0, and others have parts of milliseconds. */
+export function modifiedAtOf({ lastModified }: Pick<File, 'lastModified'>): number {
+  const modified = Math.max(0, Math.trunc(lastModified) || 0);
+  return isTime(modified) ? modified : 0;
+}
+/** Whether a file that is read where someone keeps it looks like it did when it was chosen. */
+export const isTouched = (
+  { size, modifiedAt }: Pick<QueuedFile, 'size' | 'modifiedAt'>,
+  file: File,
+): boolean => file.size !== size || modifiedAtOf(file) !== modifiedAt;
+
+/**
+ * How much the list of the library differs from what an import from Lightroom has
+ * done, which takes hours. Null: not more than before.
+ */
+export function ageOfList(
+  before: Pick<Moving, 'state' | 'news'> | null,
+  now: Pick<Moving, 'state' | 'news'> | null,
+): 'old' | 'a little old' | null {
+  if (!now) return null;
+  const isNew = now.news !== (before?.news ?? 0);
+  if (now.state === 'running') return isNew ? 'a little old' : null;
+  return isNew || before?.state === 'running' ? 'old' : null;
 }

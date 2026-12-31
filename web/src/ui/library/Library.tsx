@@ -82,6 +82,11 @@ const ErasePhotos = laterPart(async () => (await import('./ErasePhotos.tsx')).Er
 
 // The same goes for imports, until someone wants one.
 const Confirm = laterPart(async () => (await import('../import/Confirm.tsx')).Confirm);
+const Lightroom = laterPart(async () => (await import('../import/Lightroom.tsx')).Lightroom);
+const LightroomNews = laterPart(
+  async () => (await import('../import/LightroomNews.tsx')).LightroomNews,
+);
+const cancelLightroom = () => void withImporter((importer) => importer.lightroom.close());
 const cancelImport = () => void withImporter((importer) => importer.cancel());
 
 const SIZE = 'library-size';
@@ -113,7 +118,12 @@ export function Library() {
   const hasTrash = useLibrary(({ trash }) => trash.length > 0);
   const erasing = useStore(eraseQuestion, ({ ids }) => ids);
   const asked = useStore(albumQuestion, ({ asked }) => asked);
-  const isConfirming = useImports((status) => status.confirming);
+  const isChoosingFiles = useImports((status) => status.confirming);
+  const isChoosingLightroom = useImports((status) => status.choosingLightroom);
+  const isConfirming = isChoosingFiles || isChoosingLightroom;
+  const hasLightroomNews = useImports(
+    ({ lightroom }) => lightroom?.state === 'done' || (lightroom?.isInterrupted ?? false),
+  );
   // Photos may wait on this device. Until that is known, it only looks empty.
   const isQueueKnown = useImports(({ uploading, problem }) => (uploading ?? problem) !== null);
   const hasUnknown = useSyncing(({ problems }) => [...problems.values()].includes('FILE_UNKNOWN'));
@@ -374,6 +384,9 @@ export function Library() {
           {hasUnknown && !isInTrash && (
             <Later part={EarlierPhotos} props={{}} problem={() => null} />
           )}
+          {hasLightroomNews && !isInTrash && addingTo === null && (
+            <Later part={LightroomNews} props={{}} problem={() => null} />
+          )}
           <TooLateHint className={styles.update} />
           {/* What was done last may be this very album. */}
           {addingTo === null && <MarkHint className={styles.update} />}
@@ -381,7 +394,8 @@ export function Library() {
         </div>
       )}
       {open !== null && <OnePhoto id={open} />}
-      {isConfirming && <Later part={Confirm} props={{}} onClose={cancelImport} />}
+      {isChoosingFiles && <Later part={Confirm} props={{}} onClose={cancelImport} />}
+      {isChoosingLightroom && <Later part={Lightroom} props={{}} onClose={cancelLightroom} />}
       {asksForVersion && (
         <Later part={Versions} props={{}} onClose={() => versions.set({ open: null })} />
       )}

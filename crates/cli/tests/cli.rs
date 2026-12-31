@@ -92,6 +92,20 @@ fn bad_files_print_an_error_code() {
     }
 }
 
+/// `refusalOfDng` in web/src/import/exif.ts leaves such files out before it tries.
+#[test]
+fn a_dng_with_all_colors_at_every_place_is_refused() {
+    let mut file = std::fs::read(sample("neutral.dng")).unwrap();
+    // PhotometricInterpretation, from a mosaic (32803) to LinearRaw (34892).
+    let tag = |value: u16| [&[6, 1, 3, 0, 1, 0, 0, 0], &value.to_le_bytes()[..]].concat();
+    let at = file.windows(10).position(|w| w == tag(32803)).unwrap();
+    file[at..at + 10].copy_from_slice(&tag(34892));
+    let path = temp("linear.dng");
+    std::fs::write(&path, file).unwrap();
+    let inspect = anthotype(&["inspect", &path]);
+    assert_eq!(json(&inspect.stderr)["code"], "RAW_SENSOR_UNSUPPORTED");
+}
+
 #[test]
 fn dumped_stages_can_be_compared() {
     let render = |folder: &str, exposure: f64| {

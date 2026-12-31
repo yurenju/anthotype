@@ -74,6 +74,10 @@ const isWork = isOneOf([
   'upload-add',
   /** One file, with its images. */
   'upload',
+  /** The catalog of Lightroom, until it is known which photos may come over. */
+  'lightroom-catalog',
+  /** Flags and stars from Lightroom, to the cloud. */
+  'lightroom-marks',
   /** A photo of the library, until someone can edit it. */
   'open',
   /** The large image of an open photo, or of one next to it. Only when it was slow or has failed. */

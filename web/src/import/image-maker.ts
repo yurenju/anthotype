@@ -58,7 +58,7 @@ async function tryMakeNext(request: ImagesRequest): Promise<Result<Images>> {
       // Until everything is loaded, a slow network says nothing about the photo.
       wait('PROGRAM_NOT_LOADED', 'loading took too long');
       current.onmessage = ({ data }: MessageEvent<ImagesReply>) => {
-        if ('ready' in data) wait('IMAGE_UNREADABLE', 'it took too long');
+        if ('ready' in data) wait('IMAGE_TOO_SLOW', 'it took too long');
         else resolve(data);
       };
       current.onerror = (event) => reject(workerError(event, 'images'));

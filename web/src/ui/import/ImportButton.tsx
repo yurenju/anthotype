@@ -11,7 +11,7 @@ import barStyles from '../TopBar.module.css';
 const Sources = laterPart(async () => (await import('./Sources.tsx')).Sources);
 
 /**
- * Chrome on Android shows no DNG inside a folder, so there is no choice there.
+ * Chrome on Android shows no DNG inside a folder, so it is not offered there.
  * A computer has a mouse, even when its screen can be touched.
  */
 const canChooseFolders = (): boolean =>
@@ -42,11 +42,7 @@ export function ImportButton({ isMain, className }: { isMain?: boolean; classNam
   );
   const style = isMain ? className : barStyles.button;
   const button = (
-    <button
-      type="button"
-      className={style}
-      onClick={() => (canChooseFolders() ? setAsks(true) : files.current?.click())}
-    >
+    <button type="button" className={style} onClick={() => setAsks(true)}>
       {trigger}
     </button>
   );
@@ -75,7 +71,7 @@ export function ImportButton({ isMain, className }: { isMain?: boolean; classNam
           props={{
             ...{ trigger, className: style },
             onFiles: () => files.current?.click(),
-            onFolder: () => folder.current?.click(),
+            onFolder: canChooseFolders() ? () => folder.current?.click() : null,
           }}
           fallback={button}
           onClose={() => setAsks(false)}

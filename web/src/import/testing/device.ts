@@ -46,6 +46,10 @@ export class Device {
   readonly #removed = new Set<string>();
   /** The originals on the device. */
   readonly copies = new Map<string, File>();
+  /** Opens a file from Lightroom where it is. */
+  openLightroom: (id: string) => Promise<Result<File>> = async () => problem('DEVICE_FILE_MISSING');
+  /** The queue has changed. */
+  onChange: () => void = () => {};
   /** `localStorage`. */
   readonly storage = new Map<string, string>();
   /** The browser says that the network is back. */
@@ -143,9 +147,11 @@ export class Device {
       queue: {
         files: this.files,
         images: this.images,
-        tryChange: whileOpen(async (changes) => this.change(changes)),
+        tryChange: whileOpen((changes) => this.tryChange(changes)),
       },
       tryOpenCopy: whileOpen(async (id) => {
+        const { lightroom } = this.files.get(id) ?? {};
+        if (lightroom !== undefined) return this.openLightroom(lightroom);
         const copy = this.copies.get(id);
         return copy ? ok(copy) : problem('DEVICE_FILE_MISSING');
       }),
@@ -184,6 +190,11 @@ export class Device {
     return { uploader, close, crash };
   }
 
+  /** Like IndexedDB, it takes a moment, and nobody hears of the change before that. */
+  async tryChange(changes: Changes): Promise<Result<null>> {
+    await new Promise(setImmediate);
+    return this.change(changes);
+  }
   /** What the queue does, without a tab. */
   change(changes: Changes): Result<null> {
     if (this.queueProblem) return problem(this.queueProblem);
@@ -198,6 +209,7 @@ export class Device {
       this.files.delete(id);
       this.images.delete(id);
     }
+    this.onChange();
     return ok(null);
   }
 

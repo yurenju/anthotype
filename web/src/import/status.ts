@@ -1,6 +1,7 @@
 // What the page shows about imports. Small, because the button for it is there
 // from the start; `importer.ts` and everything it needs come later.
 import type { ErrorCode } from '../../../shared/errors.ts';
+import type { LeftOut } from '../lightroom/plan.ts';
 import { Store, useStore } from '../store.ts';
 
 /** From the card or folder to this device. */
@@ -41,11 +42,41 @@ export interface Uploading {
   trouble: ErrorCode | null;
 }
 
+/** From the folder of Lightroom to the cloud, see lightroom/mover.ts. */
+export interface Moving {
+  /** Of this import. */
+  id: string;
+  /**
+   * - `permission`: the browser has to ask someone whether it may read the folder.
+   * - `folder`: it is not there, for example because a disk was taken away.
+   * - `done`: until someone has read how it ended.
+   */
+  state: 'running' | 'paused' | 'permission' | 'folder' | 'done';
+  photos: number;
+  photosDone: number;
+  bytes: number;
+  bytesDone: number;
+  /** Photos that did not come over, by the reason. */
+  leftOut: LeftOut;
+  /** Photos that were in the library before and only get their flag and stars. */
+  marks: number;
+  minutesLeft: number | null;
+  trouble: ErrorCode | null;
+  /** It only goes on when someone says so, and they may not know that. */
+  isInterrupted: boolean;
+  /** All that is left are files that the usual import is sending, or that wait there. */
+  isWaiting: boolean;
+  /** Goes up when the library looks different, and its list should come again. */
+  news: number;
+}
+
 export interface ImportStatus {
   /** Null until it is known what waits on this device. */
   uploading: Uploading | null;
   /** Why nobody knows that. */
   problem: ErrorCode | null;
+  /** What comes over from Lightroom. */
+  lightroom: Moving | null;
   /** The last import in this tab. */
   copying: Copying | null;
   /** Chosen files that are not on this device, until someone has dealt with them. */
@@ -55,6 +86,10 @@ export interface ImportStatus {
   paused: boolean;
   /** The screen that asks what to import. */
   confirming: boolean;
+  /** The screen for the folders of Lightroom. */
+  choosingLightroom: boolean;
+  /** The panel of the backup is open, or will be when the screen for Lightroom has closed. */
+  showsPanel: boolean;
   /** What has just happened. */
   message: string | null;
 }
@@ -62,14 +97,19 @@ export interface ImportStatus {
 export const imports = new Store<ImportStatus>({
   uploading: null,
   problem: null,
+  lightroom: null,
   copying: null,
   missed: [],
   canRetry: false,
   paused: false,
   confirming: false,
+  choosingLightroom: false,
+  showsPanel: false,
   message: null,
 });
 export const useImports = <S>(select: (status: ImportStatus) => S): S => useStore(imports, select);
+export const isPanelOpen = ({ showsPanel, choosingLightroom }: ImportStatus): boolean =>
+  showsPanel && !choosingLightroom;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Something that was just done. Problems need more than a moment. */

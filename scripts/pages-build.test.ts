@@ -48,7 +48,13 @@ function checkOffline(offline: string, built: string[], others: string[]) {
   assert.ok(files.includes('web-engine_bg'));
   assert.ok(!files.includes('web-heic'));
   // Everything else is for the page, also what is only loaded later, such as styles.
-  const notStored = [...others, 'web-heic_bg'].map((name) => `assets/${name}-`);
+  // SQLite only reads catalogs of Lightroom, which needs the network anyway.
+  const forLightroom = ['assets/sqlite3', 'edit-workers/catalog.worker-'];
+  assert.ok(!forLightroom.some((name) => files.includes(name)));
+  const notStored = [
+    ...[...others, 'web-heic_bg'].map((name) => `assets/${name}-`),
+    ...forLightroom,
+  ];
   const missing = built.filter(
     (file) => !files.includes(file) && !notStored.some((name) => file.startsWith(name)),
   );
@@ -77,6 +83,7 @@ test('the Worker gets the library as its start page, which can be installed', as
   for (const part of ['LibraryMenu', 'importer', 'LoginAgain', 'Versions']) {
     assert.ok(offline.includes(`assets/${part}-`), `${part} is missing`);
   }
+  assert.ok(files.some((file) => /^assets\/sqlite3-.*\.wasm$/.test(file)));
   for (const worker of ['images.worker', 'scan.worker']) assert.ok(offline.includes(worker));
   assert.match(start, /rel="manifest"/);
   // Those who have installed the edit page start at `/edit`, and it is the same app.

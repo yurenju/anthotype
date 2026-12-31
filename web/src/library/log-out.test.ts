@@ -7,11 +7,12 @@ import { type LogOutSurroundings, tryLeave } from './log-out.ts';
 
 const problem = (code: ErrorCode) => failed(new AppError({ code, stage: 'test', message: '' }));
 
-const NOTHING = { unsent: 0, unsentMarks: 0, unsentAlbums: 0 };
+const NOTHING = { unsent: 0, unmoved: 0, unsentMarks: 0, unsentAlbums: 0 };
 
 let done: string[];
 let plan: Result<Leaving>;
 let answer: Result<null>;
+let forgotten: Result<null>;
 const around: LogOutSurroundings = {
   kept: {
     tryPlanLeaving: async () => {
@@ -22,6 +23,10 @@ const around: LogOutSurroundings = {
     forget: async (ids) => void done.push(`forget ${ids.join()}`),
   },
   stop: async () => void done.push('stop'),
+  tryForgetLightroom: async () => {
+    done.push('forget Lightroom');
+    return forgotten;
+  },
   tryLogOut: async () => {
     done.push('log out');
     return answer;
@@ -32,12 +37,12 @@ beforeEach(() => {
   mock.method(console, 'warn', () => {});
   done = [];
   plan = ok({ ids: ['a', 'b'], unsynced: 0, notStored: 0 });
-  answer = ok(null);
+  answer = forgotten = ok(null);
 });
 
 test('when everything is in the cloud, a logout asks nothing', async () => {
   assert.deepEqual(await tryLeave(around, NOTHING, false), ok(null));
-  assert.deepEqual(done, ['stop', 'forget a,b', 'log out', 'clear']);
+  assert.deepEqual(done, ['stop', 'forget Lightroom', 'forget a,b', 'log out', 'clear']);
 });
 
 test('someone is told what stays before anything happens', async () => {
@@ -47,13 +52,18 @@ test('someone is told what stays before anything happens', async () => {
   assert.deepEqual(done, ['stop']);
   done = [];
   assert.deepEqual(await tryLeave(around, NOTHING, true), ok(null));
-  assert.deepEqual(done, ['stop', 'forget a', 'log out', 'clear']);
+  assert.deepEqual(done, ['stop', 'forget Lightroom', 'forget a', 'log out', 'clear']);
 });
 
 test('photos of an import that are still on their way count too', async () => {
-  const left = await tryLeave(around, { unsent: 3, unsentMarks: 0, unsentAlbums: 0 }, false);
+  const left = await tryLeave(around, { ...NOTHING, unsent: 3 }, false);
   assert.equal(left.ok && left.value?.unsent, 3);
   assert.deepEqual(done, ['stop']);
+});
+
+test('an import from Lightroom that has not ended counts too', async () => {
+  const left = await tryLeave(around, { ...NOTHING, unmoved: 30 }, false);
+  assert.equal(left.ok && left.value?.unmoved, 30);
 });
 
 test('marks and albums that are not in the cloud count as well', async () => {
@@ -70,7 +80,7 @@ test('when nobody can say what is in the cloud, nothing is removed', async () =>
   assert.equal(left.ok && left.value?.isUnsure, true);
   done = [];
   assert.deepEqual(await tryLeave(around, NOTHING, true), ok(null));
-  assert.deepEqual(done, ['stop', 'forget ', 'log out', 'clear']);
+  assert.deepEqual(done, ['stop', 'forget Lightroom', 'forget ', 'log out', 'clear']);
 });
 
 test('without a network, there is no logout', async () => {
@@ -82,5 +92,11 @@ test('without a network, there is no logout', async () => {
 test('when the logout fails, the library stays', async () => {
   answer = problem('CLOUD_UNAVAILABLE');
   assert.deepEqual(await tryLeave(around, NOTHING, false), answer);
-  assert.deepEqual(done, ['stop', 'forget a,b', 'log out']);
+  assert.deepEqual(done, ['stop', 'forget Lightroom', 'forget a,b', 'log out']);
+});
+
+test('someone who comes next must not get the folders of Lightroom', async () => {
+  forgotten = problem('DEVICE_STORAGE_FAILED');
+  assert.deepEqual(await tryLeave(around, NOTHING, true), forgotten);
+  assert.deepEqual(done, ['stop', 'forget Lightroom']);
 });

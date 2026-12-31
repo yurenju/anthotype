@@ -23,17 +23,46 @@ test('a reload waits for steps and exports, and not for what only someone can en
 
 test('a reload waits until all chosen files are on this device', () => {
   const copying = { running: true, photos: 12, photosDone: 3, bytes: 0, bytesDone: 0 };
-  const holding = describeImportHolding({ copying, confirming: false, missed: [] });
+  const holding = describeImportHolding({
+    copying,
+    confirming: false,
+    choosingLightroom: false,
+    missed: [],
+  });
   assert.deepEqual(holding, { text: '正在匯入照片（3 / 12）', isStuck: false });
   const done = { ...copying, running: false };
-  assert.equal(describeImportHolding({ copying: done, confirming: false, missed: [] }), null);
-  assert.equal(describeImportHolding({ copying: null, confirming: false, missed: [] }), null);
   assert.equal(
-    describeImportHolding({ copying: null, confirming: true, missed: [] })?.isStuck,
+    describeImportHolding({
+      copying: done,
+      confirming: false,
+      choosingLightroom: false,
+      missed: [],
+    }),
+    null,
+  );
+  assert.equal(
+    describeImportHolding({
+      copying: null,
+      confirming: false,
+      choosingLightroom: false,
+      missed: [],
+    }),
+    null,
+  );
+  assert.equal(
+    describeImportHolding({ copying: null, confirming: true, choosingLightroom: false, missed: [] })
+      ?.isStuck,
     true,
   );
+  const choosing = { copying: null, confirming: false, choosingLightroom: true, missed: [] };
+  assert.equal(describeImportHolding(choosing)?.isStuck, true);
   // The list of them and the way to try again are only in this page.
   const missed = [{ name: 'IMG_1.jpg', code: 'IMPORT_INTERRUPTED' as const }];
-  const left = describeImportHolding({ copying: done, confirming: false, missed });
+  const left = describeImportHolding({
+    copying: done,
+    confirming: false,
+    choosingLightroom: false,
+    missed,
+  });
   assert.deepEqual(left, { text: '有 1 個檔案沒有匯入', isStuck: true });
 });

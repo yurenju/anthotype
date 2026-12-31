@@ -27,6 +27,11 @@ const namedIn = (text: string, files: Files): string[] =>
 
 /** Most people never open a HEIC, so its decoder is not for everyone. */
 const HEIC = /^assets\/web-heic_bg-/;
+/**
+ * The same goes for SQLite and the worker that reads catalogs of Lightroom with
+ * it. They are not stored at all, because that import needs the network anyway.
+ */
+const LIGHTROOM = /^(assets\/sqlite3|edit-workers\/catalog\.worker-)/;
 
 /**
  * Follows the names from the page through everything it loads, which also finds
@@ -36,7 +41,7 @@ function findFiles(page: string, files: Files): string[] {
   const found = new Set(namedIn(page, files));
   // Grows while it is read.
   for (const name of found) for (const next of namedIn(textOf(files[name]), files)) found.add(next);
-  return [...found].filter((name) => !HEIC.test(name)).toSorted();
+  return [...found].filter((name) => !HEIC.test(name) && !LIGHTROOM.test(name)).toSorted();
 }
 
 /** One script without imports, which every browser with service workers understands. */

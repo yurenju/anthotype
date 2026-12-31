@@ -8,7 +8,7 @@ import {
   makeTiff,
   tiffWithExif,
 } from '../../../shared/testing/photo-files.ts';
-import { readMetadata } from './exif.ts';
+import { readMetadata, refusalOfDng } from './exif.ts';
 
 /** 40 x 30 pixels, as far as its header says. There is no picture inside. */
 const JPEG = new Uint8Array([
@@ -220,4 +220,39 @@ test('a camera without a clock, and damaged files, have no capture time', async 
       await time(heic);
     }
   }
+});
+
+/** One tag of the first directory has another number. */
+function changed(
+  content: Uint8Array<ArrayBuffer>,
+  tag: number,
+  becomes: [tag: number, value: number],
+) {
+  const view = new DataView(content.buffer);
+  const first = view.getUint32(4, true);
+  const entries = Array.from({ length: view.getUint16(first, true) }, (_, i) => first + 2 + i * 12);
+  const entry = entries.find((at) => view.getUint16(at, true) === tag);
+  assert.ok(entry);
+  view.setUint16(entry, becomes[0], true);
+  view.setUint16(entry + 2, 3, true);
+  view.setUint32(entry + 4, 1, true);
+  view.setUint32(entry + 8, becomes[1], true);
+  return content;
+}
+
+test('a DNG that the decoder is going to refuse is known by its start', async () => {
+  const refusal = (content: Uint8Array<ArrayBuffer>) => refusalOfDng(new Blob([content]));
+  // What the decoder says about these is tested in crates/cli/tests/cli.rs.
+  assert.equal(await refusal(sample('x-trans.dng')), 'raw');
+  for (const name of ['neutral.dng', 'gain-map.dng', 'look.dng', 'white-xy.dng', 'damaged.dng']) {
+    assert.equal(await refusal(sample(name)), null, name);
+  }
+  // Every color at every place, like files of phones and of other programs.
+  const linear = changed(sample('neutral.dng'), 0x106, [0x106, 34892]);
+  assert.equal(await refusal(linear), 'raw');
+  // Only floating point numbers make it certain. The tag that goes is not needed here.
+  assert.equal(await refusal(changed(linear, 0x115, [0x153, 3])), 'merged');
+  assert.equal(await refusal(changed(sample('neutral.dng'), 0x115, [0x153, 3])), 'raw');
+  assert.equal(await refusal(JPEG), null);
+  assert.equal(await refusal(new Uint8Array()), null);
 });

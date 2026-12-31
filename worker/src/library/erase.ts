@@ -46,7 +46,7 @@ import { isId, type Unknown } from './validate.ts';
 
 const MINUTE = 60_000;
 export const LEASE = 4 * MINUTE;
-const DAY = 24 * 60 * MINUTE;
+export const DAY = 24 * 60 * MINUTE;
 /** Each one lists two folders, and a photo may have several files. */
 export const PHOTOS_AT_ONCE = 20;
 /** What one call to R2 lists or deletes. */
@@ -112,6 +112,16 @@ async function listFolder(FILES: R2Bucket, prefix: string, budget: { lists: numb
 
 async function deleteAll(FILES: R2Bucket, keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += MAX_KEYS) await FILES.delete(keys.slice(i, i + MAX_KEYS));
+}
+
+/** Every picture of photos that are gone. They have few, because nobody has edited them. */
+export async function removeImages(FILES: R2Bucket, photos: string[]): Promise<void> {
+  const budget = { lists: MAX_LISTS };
+  for (const id of photos) {
+    for (const kind of ['thumbnail', 'preview'] as const) {
+      await deleteAll(FILES, (await listFolder(FILES, imageFolder(kind, id), budget)).keys);
+    }
+  }
 }
 
 interface UploadRow {

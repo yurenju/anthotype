@@ -2,14 +2,13 @@
 // Until a file has its record in the queue, the only copy is the one on the
 // card, so this never counts it earlier than that.
 import { type AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
-import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
 import { type ChosenFile, type ChosenPhoto, filesToImport, placeOf, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
-import { knownPhotos } from './rules.ts';
+import { knownPhotos, modifiedAtOf } from './rules.ts';
 import { Saver, type SaveWorker } from './saver.ts';
 import { type Copying, imports } from './status.ts';
 
@@ -329,7 +328,7 @@ export class Copier {
    */
   #recordOf(file: ChosenFile, same: QueuedFile | undefined): Known {
     if (!same || isStartedOver(same)) return recordOf(file);
-    const { acceptedInto: _, ...rest } = same;
+    const { acceptedInto: _, lightroom: __, ...rest } = same;
     return { ...rest, photoId: null, checked: false, duplicate: false };
   }
 }
@@ -347,13 +346,17 @@ const describe = (name: string, { size, lastModified }: File) => ({
   modifiedAt: lastModified,
 });
 
-type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
+export type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
 
-function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Known {
+export function recordOf({
+  file,
+  name,
+  kind,
+  displayable,
+  metadata,
+}: Pick<ChosenFile, 'file' | 'name' | 'kind' | 'displayable' | 'metadata'>): Known {
   const { width, height } = metadata?.details ?? {};
-  // Some phones say 0, and others have parts of milliseconds.
-  const modified = Math.max(0, Math.trunc(file.lastModified) || 0);
-  const modifiedAt = isTime(modified) ? modified : 0;
+  const modifiedAt = modifiedAtOf(file);
   return {
     photoId: null,
     checked: false,

@@ -95,6 +95,15 @@ export const ERROR_CODES = [
   'DECODER_NOT_LOADED',
   /** The browser cannot draw it. */
   'IMAGE_UNREADABLE',
+  'IMAGE_TOO_SLOW',
+  // Bringing photos over from Lightroom.
+  /** The chosen folder has no catalog. */
+  'CATALOG_MISSING',
+  /** Lightroom Classic has it open, so the last changes may not be in it. */
+  'CATALOG_OPEN',
+  /** Not one of those that are synced with the cloud version of Lightroom. */
+  'CATALOG_UNSUPPORTED',
+  'CATALOG_UNREADABLE',
   /** A bug in the page or the Worker itself. */
   'INTERNAL',
 ] as const;

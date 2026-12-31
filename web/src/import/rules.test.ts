@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { QueuedFile } from './queue.ts';
 import {
+  ageOfList,
   afterRefusal,
   filesGoneWith,
   isFinished,
@@ -177,4 +178,18 @@ test('content is only in the library when the original has arrived there', () =>
     inLibrary: ['stored', 'cleaned up'],
     waiting: ['waiting', 'failed'],
   });
+});
+
+test('marks from Lightroom are seen soon, and not every few seconds for hours', () => {
+  const at = (state: 'running' | 'paused' | 'done', news: number) => ({ state, news });
+  assert.equal(ageOfList(at('running', 1), at('running', 1)), null);
+  assert.equal(ageOfList(at('running', 1), at('running', 2)), 'a little old');
+  // Only marks were left, and they were there within a second.
+  assert.equal(ageOfList(at('running', 1), at('done', 2)), 'old');
+  assert.equal(ageOfList(at('running', 2), at('done', 2)), 'old');
+  assert.equal(ageOfList(at('paused', 2), at('paused', 3)), 'old');
+  assert.equal(ageOfList(null, at('done', 1)), 'old');
+  // It was opened again, or someone has seen how it ended.
+  assert.equal(ageOfList(null, at('paused', 0)), null);
+  assert.equal(ageOfList(at('done', 3), null), null);
 });
