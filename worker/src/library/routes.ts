@@ -15,6 +15,7 @@ import { tryStoreFilePreview } from './file-previews.ts';
 import { tryReadImage, tryStoreImage } from './images.ts';
 import { tryReadOriginal } from './original.ts';
 import { tryReadPhoto } from './photo.ts';
+import { tryBringMarks, tryCheckLightroom } from './lightroom.ts';
 import type { ImageKind } from './storage.ts';
 import { tryListTrash, tryListTrashChanges } from './trash.ts';
 import { tryUpdatePhotos } from './update.ts';
@@ -27,7 +28,7 @@ import {
 } from './uploads.ts';
 import { isId, tryReadFilesToCheck, tryReadNewFiles } from './validate.ts';
 
-/** The types and the rules of these routes are in shared/library.ts and shared/albums.ts. */
+/** The types and the rules of these routes are in library.ts, albums.ts and lightroom.ts of shared. */
 export const library = new Hono<AppBindings>();
 
 const limited = bodyLimit({
@@ -132,6 +133,13 @@ library.patch('/api/albums', limited, async (c) =>
 );
 library.get('/api/albums/changes', async (c) =>
   answerJson(c, await tryListAlbumChanges(c.env.DB, c.req.query())),
+);
+
+library.post('/api/lightroom/check', limited, async (c) =>
+  answer(c, await tryCheckLightroom(c.env.DB, await readJson(c))),
+);
+library.post('/api/lightroom/marks', limited, async (c) =>
+  answer(c, await tryBringMarks(c.env.DB, await readJson(c))),
 );
 
 library.get('/api/trash', async (c) =>
