@@ -630,6 +630,10 @@ async function readPng(reader: Reader, found: Findings): Promise<void> {
  * How a file stands, 1 to 8 like in EXIF: what the browser and our decoder follow
  * when they draw it. It reads little of a file on the disk of a computer. Null
  * when nobody can say it.
+ *
+ * In a few PNGs the two do not agree: when the EXIF data comes after the picture,
+ * or begins with the name that it has in a JPEG, only our decoder follows it. This
+ * says what the browser does, because that makes the pictures of the library.
  */
 export async function readOrientation(file: Blob): Promise<number | null> {
   const reader = new Reader(file, 0);
