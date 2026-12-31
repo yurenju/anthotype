@@ -58,10 +58,16 @@ export interface Moving {
   bytesDone: number;
   /** Photos that did not come over, by the reason. */
   leftOut: LeftOut;
+  /** Photos that were in the library before and only get their flag and stars. */
+  marks: number;
   minutesLeft: number | null;
   trouble: ErrorCode | null;
   /** It only goes on when someone says so, and they may not know that. */
   isInterrupted: boolean;
+  /** All that is left are files that the usual import is sending, or that wait there. */
+  isWaiting: boolean;
+  /** Goes up when the library looks different, and its list should come again. */
+  news: number;
 }
 
 export interface ImportStatus {
@@ -82,6 +88,8 @@ export interface ImportStatus {
   confirming: boolean;
   /** The screen for the folders of Lightroom. */
   choosingLightroom: boolean;
+  /** The panel of the backup is open, or will be when the screen for Lightroom has closed. */
+  showsPanel: boolean;
   /** What has just happened. */
   message: string | null;
 }
@@ -96,9 +104,12 @@ export const imports = new Store<ImportStatus>({
   paused: false,
   confirming: false,
   choosingLightroom: false,
+  showsPanel: false,
   message: null,
 });
 export const useImports = <S>(select: (status: ImportStatus) => S): S => useStore(imports, select);
+export const isPanelOpen = ({ showsPanel, choosingLightroom }: ImportStatus): boolean =>
+  showsPanel && !choosingLightroom;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Something that was just done. Problems need more than a moment. */

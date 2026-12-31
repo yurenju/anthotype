@@ -36,8 +36,10 @@ export function describeButton(status: ImportStatus, library: LibraryStatus): La
   if (lightroom && lightroom.state !== 'done') {
     const { state, trouble, photos, photosDone } = lightroom;
     if (state !== 'running') return { icon: 'pause', text: '已暫停' };
-    // So many that what is left says more than what is done.
-    const text = (photos - photosDone).toLocaleString('en-US');
+    // So many that what is left says more than what is done. After that, only marks
+    // are left.
+    const left = photos - photosDone;
+    const text = left > 0 ? left.toLocaleString('en-US') : '匯入中';
     return { icon: trouble ? 'alert' : 'upload', text };
   }
   // The list may be old, and other devices may have added photos since then.

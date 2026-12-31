@@ -19,7 +19,7 @@ import { describeCopied, UPLOADED } from './describe.ts';
 import { areEqual, localPhotosOf } from './local-photos.ts';
 import { isPaused, PAUSED, setPaused } from './pause.ts';
 import { queue, type QueuedFile, removeLeftovers } from './queue.ts';
-import { isFinished } from './rules.ts';
+import { ageOfList, isFinished } from './rules.ts';
 import { announce, imports, type Moving } from './status.ts';
 import { summarize } from './summary.ts';
 import { browser } from './surroundings.ts';
@@ -63,6 +63,8 @@ class Importer {
     // The folders are remembered on this device, and someone may want to go on for days.
     void navigator.storage.persist().catch(() => {});
     announce('正在從 Lightroom 匯入，可以繼續看照片');
+    // It says how far it is, and that this tab has to stay.
+    imports.set({ showsPanel: true });
     this.#ask('load-lightroom');
     return started;
   });
@@ -81,6 +83,8 @@ class Importer {
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
   /** How long that waits. */
   #refreshMs = 0;
+  /** What an import from Lightroom has done to it. */
+  #ageOfList: 'old' | 'a little old' | null = null;
   #wakeLock: WakeLockSentinel | null = null;
   #isAskingForLock = false;
   #wasBusy = false;
@@ -127,7 +131,7 @@ class Importer {
       if (this.#isLeader) void this.#obey(data as Command);
     });
     this.#news.addEventListener('message', ({ data }) => {
-      if (!this.#isLeader) imports.set({ lightroom: data as Moving | null });
+      if (!this.#isLeader) this.#showLightroom(data as Moving | null);
     });
     this.#commands.postMessage('say-lightroom' satisfies Command);
     // Not with every update, because it would then cause the next one.
@@ -289,8 +293,14 @@ class Importer {
     const news = JSON.stringify(lightroom);
     if (news === this.#lastNews) return;
     this.#lastNews = news;
-    imports.set({ lightroom });
+    this.#showLightroom(lightroom);
     this.#news.postMessage(lightroom);
+  }
+  #showLightroom(lightroom: Moving | null): void {
+    // Marks, and photos that were taken back, are not in the queue.
+    this.#ageOfList = ageOfList(imports.get().lightroom, lightroom) ?? this.#ageOfList;
+    imports.set({ lightroom });
+    this.#update();
   }
 
   #photos: LocalPhoto[] = [];
@@ -304,6 +314,11 @@ class Importer {
     if (this.#uploader.hasNews && !this.#refreshTimer) {
       this.#uploader.hasNews = false;
       this.#refreshSoon(mayWait && !files.some(isOwn) ? REFRESH_SLOWLY_MS : REFRESH_MS);
+    }
+    // The same here, but one that has not started yet may have to be sooner.
+    if (this.#ageOfList && (!this.#refreshTimer || this.#refreshMs > 0)) {
+      this.#refreshSoon(this.#ageOfList === 'old' ? REFRESH_MS : REFRESH_SLOWLY_MS);
+      this.#ageOfList = null;
     }
     const next = localPhotosOf(files, queue.images, this.#settled);
     if (areEqual(next, this.#photos)) return;

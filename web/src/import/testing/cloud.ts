@@ -23,6 +23,8 @@ import type {
   CheckedLightroom,
   CheckLightroom,
   LightroomState,
+  WithdrawFile,
+  WithdrawnFile,
 } from '../../../../shared/lightroom.ts';
 import { findPhoto, nameOf, shotOf, startOfSecond } from '../../../../shared/photos.ts';
 
@@ -84,6 +86,8 @@ export class FakeCloud {
   readonly marks = new Map<string, { flag: Flag; stars: Stars }>();
   /** The hash of the file of each photo that Lightroom has said something about. */
   readonly brought = new Map<string, string>();
+  /** Which imports have announced a file of each photo. */
+  readonly imports = new Map<string, Set<string>>();
   /** Another one after an older copy of the database was put back. */
   libraryId = 'library';
   change = 0;
@@ -105,6 +109,17 @@ export class FakeCloud {
     const override = { pattern, answer, times };
     this.#overrides.unshift(override);
     return () => (override.times = 0);
+  }
+
+  readonly #held: { pattern: RegExp; until: Promise<void> }[] = [];
+  /** The answers only arrive when the returned function is called. The work is done before that. */
+  hold(pattern: RegExp): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#held.push({ pattern, until: promise });
+    return () => {
+      this.#held.splice(0);
+      resolve();
+    };
   }
 
   count = (pattern: RegExp): number =>
@@ -143,7 +158,12 @@ export class FakeCloud {
     });
     aborted.catch(() => {});
     try {
-      return await Promise.race([aborted, this.#answer(request, init)]);
+      const held = this.#held.find(({ pattern }) => pattern.test(request));
+      const answer = this.#answer(request, init).then(async (response) => {
+        await held?.until;
+        return response;
+      });
+      return await Promise.race([aborted, answer]);
     } finally {
       this.activity++;
     }
@@ -183,6 +203,7 @@ export class FakeCloud {
       return Response.json({ image: sha256(body).slice(0, 8) });
     }
     if (kind === 'lightroom' && id === 'check') return this.#checkLightroom(json());
+    if (kind === 'lightroom' && id === 'withdraw') return this.#withdraw(json());
     if (kind === 'lightroom') return this.#bringMarks(json());
     if (kind === 'files') return this.#store(id, body, searchParams.get('photo'));
     if (kind === 'trash') {
@@ -206,7 +227,7 @@ export class FakeCloud {
       const hash = before ?? asked ?? '';
       const file = this.files.get(hash);
       if (!file) return before || this.#erasedFiles.has(hash) ? 'removed' : 'new';
-      if (this.trashed.has(file.photoId)) return 'removed';
+      if (this.trashed.has(file.photoId)) return file.stored ? 'removed' : 'waiting-in-trash';
       return file.stored ? 'stored' : 'waiting';
     };
     const checked = photos.map(({ id, hash }) => ({
@@ -214,6 +235,20 @@ export class FakeCloud {
       isMarked: this.brought.has(id),
     }));
     return Response.json({ photos: checked } satisfies CheckedLightroom);
+  }
+
+  #withdraw({ hash, importId }: WithdrawFile): Response {
+    const answer = (state: WithdrawnFile['state']) => Response.json({ state });
+    const file = this.files.get(hash);
+    if (!file) return answer('withdrawn');
+    if (file.stored) return answer('stored');
+    const isMine = [...(this.imports.get(file.photoId) ?? [])].join() === importId;
+    if (!isMine || this.trashed.has(file.photoId)) return answer('kept');
+    this.files.delete(hash);
+    for (const [id, brought] of this.brought) if (brought === hash) this.brought.delete(id);
+    const isLast = ![...this.files.values()].some(({ photoId }) => photoId === file.photoId);
+    if (isLast) this.photos.delete(file.photoId);
+    return answer('withdrawn');
   }
 
   /** Simpler than the real one: the second file of a photo only fills in what is missing. */
@@ -373,6 +408,7 @@ export class FakeCloud {
     const before = this.files.get(hash);
     const photoId = before?.photoId ?? this.#partnerOf(file, importId) ?? file.photoId;
     const stored = before?.stored ?? false;
+    this.imports.set(photoId, (this.imports.get(photoId) ?? new Set()).add(importId));
     // Like the real one, which only takes over whether it can be drawn.
     const first = before ?? { name, size, kind, capturedAt };
     this.files.set(hash, { ...first, photoId, displayable, stored, importId });

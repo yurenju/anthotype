@@ -47,7 +47,9 @@ function tryReadPhotos<T>(
 const CHECK = `
   SELECT mine.id IS NOT NULL AS marked,
          CASE WHEN photos.id IS NOT NULL THEN
-                CASE WHEN trashed_at IS NOT NULL OR erase_at IS NOT NULL THEN 'removed'
+                CASE WHEN erase_at IS NOT NULL THEN 'removed'
+                     WHEN trashed_at IS NOT NULL
+                       THEN iif(stored_at IS NULL, 'waiting-in-trash', 'removed')
                      WHEN stored_at IS NOT NULL THEN 'stored' ELSE 'waiting' END
               WHEN mine.id IS NOT NULL OR erased_files.hash IS NOT NULL THEN 'removed'
               ELSE 'new' END AS state

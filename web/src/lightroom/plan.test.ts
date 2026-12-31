@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LightroomState } from '../../../shared/lightroom.ts';
-import { makePlan, sortNewestFirst, toCandidates } from './plan.ts';
+import { makePlan, toCandidates } from './plan.ts';
 import type { CatalogPhoto } from './read-catalog.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18, 30, 5);
@@ -11,22 +11,23 @@ const photo = (path: string, more: Partial<CatalogPhoto> = {}): CatalogPhoto => 
   ...{ takenAt: EVENING, isPreview: false },
   ...more,
 });
+type Known = CatalogPhoto & {
+  state?: LightroomState;
+  isMarked?: boolean;
+  isLost?: boolean;
+  refusal?: 'merged' | 'raw';
+};
 /** Every file is where the catalog says, unless it is `lost`. */
-function plan(
-  photos: readonly (CatalogPhoto & {
-    state?: LightroomState;
-    isMarked?: boolean;
-    isLost?: boolean;
-    isMerged?: boolean;
-  })[],
-) {
+function make(photos: readonly Known[]) {
   const checked = photos.map(({ state = 'new', isMarked = false }) => ({ state, isMarked }));
-  const candidates = toCandidates(photos, checked).map((candidate, i) => ({
-    ...candidate,
-    found: photos[i]?.isLost ? null : candidate.photo.path,
-    isMerged: photos[i]?.isMerged ?? false,
-  }));
-  const { uploads, marks, ...rest } = makePlan(candidates, { deleted: 2, unsynced: 1 });
+  const candidates = toCandidates(photos, checked).map((candidate) => {
+    const { isLost = false, refusal = null } = candidate.photo as Known;
+    return { ...candidate, found: isLost ? null : candidate.photo.path, refusal };
+  });
+  return makePlan(candidates, { deleted: 2, unsynced: 1 });
+}
+function plan(photos: readonly Known[]) {
+  const { uploads, marks, ...rest } = make(photos);
   const paths = (items: { path: string }[]) => items.map(({ path }) => path);
   return { uploads: paths(uploads), marks: paths(marks), ...rest };
 }
@@ -36,7 +37,8 @@ test('new photos come over, and the others are counted by their reason', () => {
     plan([
       photo('a.jpg'),
       photo('b.nef', { isPreview: true }),
-      { ...photo('c.dng'), isMerged: true },
+      { ...photo('c.dng'), refusal: 'merged' },
+      { ...photo('c2.dng'), refusal: 'raw' },
       photo('d.mp4'),
       photo('e.psd'),
       { ...photo('f.jpg'), isLost: true },
@@ -48,7 +50,7 @@ test('new photos come over, and the others are counted by their reason', () => {
       marks: [],
       here: 1,
       removed: 1,
-      leftOut: { preview: 1, merged: 1, format: 2, missing: 1 },
+      leftOut: { preview: 1, merged: 1, raw: 1, format: 2, missing: 1 },
       deleted: 2,
       unsynced: 1,
     },
@@ -82,6 +84,12 @@ test('the other file of a deleted photo does not bring it back', () => {
   assert.deepEqual(plan([deleted, partner, back]).uploads, ['y/IMG_1.CR3']);
 });
 
+test('neither does it when the deleted one waits for its original in the trash', () => {
+  const deleted = { ...photo('IMG_1.JPG'), state: 'waiting-in-trash' as const };
+  const { uploads, removed } = plan([deleted, photo('IMG_1.CR3')]);
+  assert.deepEqual([uploads, removed], [[], 2]);
+});
+
 test('the newest photo comes first, and the files of a photo stay together', () => {
   const photos = [
     photo('old.jpg', { takenAt: EVENING - 1000 }),
@@ -90,8 +98,47 @@ test('the newest photo comes first, and the files of a photo stay together', () 
     photo('no-time.jpg', { takenAt: null }),
     photo('IMG_2.JPG', { takenAt: EVENING + 9000 }),
   ];
+  assert.deepEqual(plan(photos).uploads, [
+    'IMG_2.JPG',
+    'IMG_2.CR3',
+    'other.jpg',
+    'old.jpg',
+    'no-time.jpg',
+  ]);
+});
+
+test('each file remembers the others of its photo, also those that are here already', () => {
+  const jpeg = { ...photo('IMG_1.JPG', { hash: 'a'.repeat(64) }), state: 'stored' as const };
+  const { uploads } = make([photo('IMG_1.CR3'), jpeg, photo('IMG_2.JPG')]);
   assert.deepEqual(
-    sortNewestFirst(photos).map(({ path }) => path),
-    ['IMG_2.JPG', 'IMG_2.CR3', 'other.jpg', 'old.jpg', 'no-time.jpg'],
+    uploads.map(({ path, partners }) => [path, partners]),
+    [
+      ['IMG_1.CR3', [{ id: 'IMG_1.JPG', hash: 'a'.repeat(64) }]],
+      ['IMG_2.JPG', []],
+    ],
   );
+});
+
+test('without a capture time, only files of one folder are one photo', () => {
+  const { uploads } = make(
+    ['a/IMG_1.JPG', 'b/IMG_1.CR3', 'b/IMG_1.JPG', 'b/IMG_2.JPG', 'c/IMG_1.CR3'].map((path) =>
+      photo(path, { takenAt: null }),
+    ),
+  );
+  const same = (key: 'group' | 'importId') =>
+    [...Map.groupBy(uploads, (item) => item[key]).values()].map((items) =>
+      items.map(({ path }) => path),
+    );
+  assert.deepEqual(same('group'), [
+    ['a/IMG_1.JPG'],
+    ['b/IMG_1.JPG', 'b/IMG_1.CR3'],
+    ['b/IMG_2.JPG'],
+    ['c/IMG_1.CR3'],
+  ]);
+  // One of the announcement for each folder.
+  assert.deepEqual(same('importId'), [
+    ['a/IMG_1.JPG'],
+    ['b/IMG_1.JPG', 'b/IMG_1.CR3', 'b/IMG_2.JPG'],
+    ['c/IMG_1.CR3'],
+  ]);
 });

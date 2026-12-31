@@ -7,6 +7,8 @@ export interface LogOutSurroundings {
   kept: Pick<KeptOriginals, 'tryPlanLeaving' | 'forget'>;
   /** Resolves when nothing more is going to be written that `kept` should know. */
   stop: () => Promise<void>;
+  /** What is left of an import from Lightroom, with the folders that may be read. */
+  tryForgetLightroom: () => Promise<Result<null>>;
   tryLogOut: () => Promise<Result<null>>;
   /** The list of the library and its thumbnails. */
   clear: () => Promise<void>;
@@ -31,7 +33,7 @@ export interface Staying extends Omit<Leaving, 'ids'> {
  * second time, with `isTold`, it goes on anyway.
  */
 export async function tryLeave(
-  { kept, stop, tryLogOut, clear }: LogOutSurroundings,
+  { kept, stop, tryForgetLightroom, tryLogOut, clear }: LogOutSurroundings,
   waiting: Pick<Staying, 'unsent' | 'unmoved' | 'unsentMarks' | 'unsentAlbums'>,
   isTold: boolean,
 ): Promise<Result<Staying | null>> {
@@ -46,7 +48,11 @@ export async function tryLeave(
   const waits = waiting.unsent + waiting.unmoved + waiting.unsentMarks + waiting.unsentAlbums;
   const isAnything = left.unsynced + left.notStored + waits > 0 || staying.isUnsure;
   if (isAnything && !isTold) return ok(staying);
-  // First, because the page may be closed right after the logout.
+  // First, because whoever comes next must not get it. When it does not work,
+  // someone is still logged in and can try again.
+  const forgotten = await tryForgetLightroom();
+  if (!forgotten.ok) return forgotten;
+  // Before the logout, because the page may be closed right after it.
   await kept.forget(ids);
   const done = await tryLogOut();
   if (!done.ok) return done;

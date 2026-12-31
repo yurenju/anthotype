@@ -1,8 +1,8 @@
 import { CircleAlert, CircleCheck, CloudAlert, CloudUpload, ImageOff, Import } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { type Action, ACTION_NAMES, describePanel, type Section } from '../../import/describe.ts';
 import { restartImporter, withImporter } from '../../import/load.ts';
-import { useImports } from '../../import/status.ts';
+import { imports, isPanelOpen, useImports } from '../../import/status.ts';
 import { ICON } from '../icon.ts';
 import { Popup } from '../Popup.tsx';
 import { ProgressBar } from '../ProgressBar.tsx';
@@ -34,17 +34,15 @@ const RUN: Record<Action, () => unknown> = {
   'wake-lightroom': () => withImporter((importer) => importer.retry()),
 };
 
-/** Starts open, because it only loads when someone presses the button. */
 export function CloudPanel({ trigger }: { trigger: ReactNode }) {
-  const [open, setOpen] = useState(true);
   return (
     <Popup
       trigger={trigger}
       className={barStyles.button}
       title="備份"
       align="end"
-      open={open}
-      onOpenChange={setOpen}
+      open={useImports(isPanelOpen)}
+      onOpenChange={(open) => imports.set({ showsPanel: open })}
     >
       <Progress />
     </Popup>

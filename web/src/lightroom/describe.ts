@@ -14,7 +14,8 @@ export interface Row {
 
 const REASONS: Record<LeftOutReason, string> = {
   preview: '只有預覽，沒有原檔',
-  merged: '合併成 HDR 或全景的 DNG，還打不開',
+  merged: '合併成 HDR 的 DNG，還打不開',
+  raw: '還不支援的 RAW',
   format: '影片或還不支援的格式',
   missing: '不在選的資料夾裡',
   unreadable: '檔案讀不到或損壞',
@@ -76,6 +77,11 @@ export function describeInterrupted(moving: Moving): { text: string; note: strin
   return { text, note: '瀏覽器可能會再問一次能不能讀資料夾' };
 }
 
-export function describeEnd({ photos }: Moving): string {
-  return photos > 0 ? `${describeAmount(photos)}照片都在圖庫裡了。` : '旗標和星等都補上了。';
+/** Only what is known: everything may have been left out, or deleted here in the meantime. */
+export function describeEnd({ photos, marks }: Moving): { title: string; text: string } {
+  const title = 'Lightroom 的照片匯入好了';
+  const others = marks > 0 ? '原本就在圖庫的照片，旗標和星等也補好了。' : '';
+  if (photos > 0) return { title, text: `${describeAmount(photos)}照片都在圖庫裡了。${others}` };
+  if (marks > 0) return { title: 'Lightroom 的旗標和星等補好了', text: '沒有匯入新的照片。' };
+  return { title: '沒有匯入照片', text: '這次沒有照片從 Lightroom 匯入圖庫。' };
 }

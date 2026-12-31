@@ -10,7 +10,7 @@ import type { LeftOut, LeftOutReason, MoveItem } from './plan.ts';
 
 /** One import from Lightroom, from its beginning until someone has seen how it ended. */
 export interface Move {
-  /** A UUID. The files of a photo find each other by it, see `AddFiles`. */
+  /** A UUID. */
   id: string;
   roots: { id: number; folder: FolderHandle }[];
   isPaused: boolean;
@@ -21,6 +21,8 @@ export interface Move {
   bytes: number;
   bytesDone: number;
   leftOut: LeftOut;
+  /** Photos of the library that only get their flag and stars. */
+  marks: number;
 }
 export interface Items {
   uploads: MoveItem[];

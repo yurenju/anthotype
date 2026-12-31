@@ -1,18 +1,35 @@
 import { applyD1Migrations, reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeEach, expect, test } from 'vitest';
-import type { Flag, NewFile, PhotoUpdate, Stars } from '../../shared/library.ts';
+import {
+  type CheckedFiles,
+  type FirstBatch,
+  type Flag,
+  type NewFile,
+  PART_SIZE,
+  type PhotoUpdate,
+  type Stars,
+} from '../../shared/library.ts';
 import {
   type BroughtMarks,
   type CheckedLightroom,
   type LightroomMarks,
   MAX_LIGHTROOM_PHOTOS,
+  type WithdrawnFile,
 } from '../../shared/lightroom.ts';
 import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { INSERT_PHOTOS } from '../src/library/sql.ts';
 import { createLoggedIn } from './client.ts';
 import { createMeter } from './meter.ts';
-import { codeOf, createDevice, createFile, type Device, read } from './photos.ts';
+import {
+  codeOf,
+  createContent,
+  createDevice,
+  createFile,
+  type Device,
+  read,
+  sha256,
+} from './photos.ts';
 
 const ID = 'a'.repeat(32);
 const OTHER = 'b'.repeat(32);
@@ -200,6 +217,178 @@ test('an original that never arrived can still come, although its marks have', a
   const { hash } = await add();
   await bring({ id: ID, hash, flag: 1, stars: 1 });
   expect(await check(ID, hash)).toEqual({ state: 'waiting', isMarked: true });
+});
+
+test('a photo in the trash without its original can still be completed there', async () => {
+  const { hash, content, photo } = await add();
+  await change({ id: photo, trashed: true });
+  expect(await check(ID, hash)).toEqual({ state: 'waiting-in-trash', isMarked: false });
+  await device.upload(hash, content);
+  expect(await check(ID, hash)).toEqual({ state: 'removed', isMarked: false });
+  expect(await device.list()).toEqual([]);
+});
+
+// -- What cannot come after all --
+
+const IMPORT = '11111111-1111-4111-8111-111111111111';
+const THUMBNAIL = createContent(200, 7);
+async function announce(more: Partial<NewFile> = {}, importId = IMPORT) {
+  const made = await createFile(more);
+  const [added] = await device.add([made.file], importId);
+  return { ...made, hash: made.file.hash, photo: added?.photoId as string };
+}
+const withdraw = async (hash: string, photoId: string, importId = IMPORT) =>
+  (
+    await read<WithdrawnFile>(
+      await device.post('/api/lightroom/withdraw', { hash, photoId, importId }),
+    )
+  ).state;
+const months = async () => (await read<FirstBatch>(await device.request('/api/photos'))).months;
+const sendThumbnail = async (photo: string) =>
+  read(
+    await device.send(
+      'PUT',
+      `/api/photos/${photo}/thumbnail?hash=${await sha256(THUMBNAIL)}&ratio=1.5&color=1`,
+      THUMBNAIL,
+      'image/webp',
+    ),
+  );
+const keysOf = async () => (await env.FILES.list()).objects.map(({ key }) => key);
+
+test('a photo that cannot come leaves the library, and may come another time', async () => {
+  const { file, hash, content, photo } = await announce();
+  await sendThumbnail(photo);
+  await bring({ id: ID, hash, flag: 1, stars: 3 });
+  const before = await device.first();
+  expect(await withdraw(hash, photo)).toBe('withdrawn');
+  expect(await device.list()).toEqual([]);
+  expect(await months()).toEqual([]);
+  expect(await keysOf()).toEqual([]);
+  // Other devices hear of it.
+  expect((await device.changes(before.change)).photos).toEqual([[photo]]);
+  // An answer that never came, and nothing more happens.
+  const { change } = await device.first();
+  expect(await withdraw(hash, photo)).toBe('withdrawn');
+  expect((await device.first()).change).toBe(change);
+  // It is not one of those that someone has deleted.
+  expect(await check(ID, hash)).toEqual({ state: 'new', isMarked: false });
+  const checked = await read<CheckedFiles>(
+    await device.post('/api/files/check', { files: [{ hash }] }),
+  );
+  expect(checked.erased).toEqual([]);
+  // Another device has heard of the photo and would like to send it.
+  const [again] = await device.add([
+    { ...file, photoId: crypto.randomUUID(), belongsTo: photo, orNew: true },
+  ]);
+  expect(again?.erased).toBeUndefined();
+  await device.upload(hash, content);
+  await bring({ id: ID, hash, flag: 1, stars: 3 });
+  expect(await marksOf(again?.photoId as string)).toEqual([1, 3]);
+  expect((await device.list()).length).toBe(1);
+});
+
+test('pictures that did not leave go when it is asked again', async () => {
+  const { hash, photo } = await announce();
+  await withdraw(hash, photo);
+  await env.FILES.put(`thumbnails/${photo}/12345678`, 'late');
+  expect(await withdraw(hash, photo)).toBe('withdrawn');
+  expect(await keysOf()).toEqual([]);
+  // But never those of a photo that is there.
+  const other = await announce({ name: 'IMG_2.JPG' });
+  await sendThumbnail(other.photo);
+  await withdraw(hash, other.photo);
+  expect((await keysOf()).length).toBe(1);
+});
+
+test('of a photo with two files, only the one that cannot come goes', async () => {
+  const jpeg = await announce({ name: 'IMG_7.JPG' });
+  const raw = await announce({ name: 'IMG_7.CR3', kind: 'raw' });
+  expect(raw.photo).toBe(jpeg.photo);
+  await device.upload(raw.hash, raw.content);
+  await sendThumbnail(jpeg.photo);
+  const before = await device.first();
+  expect(before.photos[0]?.[5]).toBe(1);
+  expect(await withdraw(jpeg.hash, jpeg.photo)).toBe('withdrawn');
+  const after = await device.first();
+  // Nothing waits anymore, and the picture is still there.
+  expect(after.photos.map((row) => [row[0], row[5]])).toEqual([[raw.photo, 0]]);
+  expect(after.photos[0]?.[4]).toBeTruthy();
+  expect(after.change).toBeGreaterThan(before.change);
+  expect(after.months).toEqual(before.months);
+  const { files } = await device.photo(raw.photo);
+  expect(files.map((file) => file.name)).toEqual(['IMG_7.CR3']);
+  expect((await keysOf()).length).toBe(2);
+});
+
+test('nothing goes that another device or a person may still need', async () => {
+  // Another device has announced the same file, and waits with its copy.
+  const shared = await announce({ name: 'IMG_1.JPG' });
+  const other = crypto.randomUUID();
+  await device.add([{ ...shared.file, photoId: crypto.randomUUID() }], other);
+  // Its original is safe already.
+  const stored = await announce({ name: 'IMG_2.JPG' });
+  await device.upload(stored.hash, stored.content);
+  // It is in the trash, and would come back with the next import.
+  const trashed = await announce({ name: 'IMG_3.JPG' });
+  await change({ id: trashed.photo, trashed: true });
+  // Nobody knows anymore who has announced it.
+  const old = await announce({ name: 'IMG_4.JPG' });
+  await env.DB.prepare('DELETE FROM imports WHERE photo_id = ?').bind(old.photo).run();
+  // Someone has edited it.
+  const edited = await announce({ name: 'IMG_5.JPG' });
+  await env.DB.prepare(
+    `INSERT INTO edits (file, photo_id, revision, steps, current, edited_at)
+     VALUES (?, ?, 1, 1, 0, 0)`,
+  )
+    .bind(edited.hash, edited.photo)
+    .run();
+  const { change: before } = await device.first();
+  for (const { hash, photo } of [shared, trashed, old, edited]) {
+    expect(await withdraw(hash, photo)).toBe('kept');
+  }
+  expect(await withdraw(shared.hash, shared.photo, other)).toBe('kept');
+  expect(await withdraw(stored.hash, stored.photo)).toBe('stored');
+  expect((await device.first()).change).toBe(before);
+  expect((await device.list()).length).toBe(4);
+});
+
+test('an upload that is still running does not bring it back', async () => {
+  const content = createContent(PART_SIZE + 10, 3);
+  const { file } = await createFile({}, content);
+  const [added] = await device.add([file], IMPORT);
+  const upload = crypto.randomUUID();
+  await read(await device.start(upload, file.hash));
+  await read(await device.sendPart(upload, 1, content));
+  expect(await withdraw(file.hash, added?.photoId as string)).toBe('withdrawn');
+  expect(await codeOf(await device.sendPart(upload, 2, content))).toBe('UPLOAD_GONE');
+  const left = await env.DB.prepare('SELECT count(*) AS n FROM uploads').first<{ n: number }>();
+  expect(left?.n).toBe(0);
+  // An original that arrives at this very moment is looked for later.
+  const stray = await env.DB.prepare('SELECT hash FROM strays').first<{ hash: string }>();
+  expect(stray?.hash).toBe(file.hash);
+});
+
+test('it also leaves the albums', async () => {
+  const { hash, photo } = await announce();
+  const album = crypto.randomUUID();
+  await device.request('/api/albums', {
+    method: 'PATCH',
+    body: JSON.stringify({ albums: [{ id: album, name: 'One' }], photos: [[album, photo, 1]] }),
+  });
+  await withdraw(hash, photo);
+  const left = await env.DB.prepare('SELECT count(*) AS n FROM album_photos').first<{
+    n: number;
+  }>();
+  expect(left?.n).toBe(0);
+});
+
+test('a request to take something back has to be complete', async () => {
+  const fine = { hash: 'f'.repeat(64), importId: IMPORT, photoId: IMPORT };
+  for (const wrong of [{ hash: 'F' }, { importId: '1' }, { photoId: null }]) {
+    const response = await device.post('/api/lightroom/withdraw', { ...fine, ...wrong });
+    expect(response.status).toBe(400);
+  }
+  expect((await device.post('/api/lightroom/withdraw', null)).status).toBe(400);
 });
 
 test('what is not complete is refused', async () => {

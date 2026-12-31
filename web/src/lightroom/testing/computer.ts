@@ -49,6 +49,9 @@ export class Computer {
   /** The most files that were in the queue at the same time and not safe. */
   mostQueued = 0;
   hashed = 0;
+  /** What the file itself says. */
+  capturedAt: (name: string) => number | null = () => EVENING;
+  readonly #importId = crypto.randomUUID();
 
   constructor(device = new Device()) {
     this.device = device;
@@ -62,7 +65,7 @@ export class Computer {
     return {
       ...{ id: path.replace(/\W/g, '-').padEnd(32, '0'), root: 1, path },
       ...{ hash: sha256(bytes), size: bytes.length, flag: 0, stars: 0, group: path },
-      isMarked: false,
+      ...{ isMarked: false, partners: [], importId: this.#importId },
       ...item,
     };
   }
@@ -74,6 +77,7 @@ export class Computer {
         ...{ id: crypto.randomUUID(), roots: [{ id: 1, folder: this.folder }] },
         ...{ isPaused: false, hasEnded: false, photos: uploads.length, photosDone: 0 },
         ...{ bytes: uploads.reduce((sum, { size }) => sum + size, 0), bytesDone: 0, leftOut: {} },
+        marks: marks.length,
       },
       { uploads, marks },
     );
@@ -88,7 +92,7 @@ export class Computer {
       store: this.store,
       queue: {
         files: device.files,
-        tryChange: async (changes: Parameters<Device['change']>[0]) => device.change(changes),
+        tryChange: (changes: Parameters<Device['change']>[0]) => device.tryChange(changes),
       },
       tryApi,
       tryHash: async (file: File): Promise<Result<string>> => {
@@ -102,7 +106,10 @@ export class Computer {
           return failed(new AppError({ code: 'FILE_UNREADABLE', stage: 'test', message }));
         }
       },
-      readMetadata: async () => ({ ...UNKNOWN, capturedAt: EVENING }),
+      readMetadata: async ({ name }: File) => ({
+        ...UNKNOWN,
+        capturedAt: this.capturedAt(name),
+      }),
       clock: device.clock,
       begin: device.begin,
     };

@@ -43,6 +43,8 @@ test('photos come over from Lightroom with their marks, also after a reload', as
   await page.route('**/api/files/*?photo=*', (route) => route.abort());
   await choice.getByRole('button', { name: '開始匯入' }).click();
   await expect(choice).toBeHidden();
+  // It says at once how far it is.
+  await expect(page.getByRole('dialog', { name: '備份' })).toContainText('從 Lightroom 匯入');
   await expect(page.locator('main button[data-photo]')).toHaveCount(2);
   await page.unroute('**/api/files/*?photo=*');
   await page.reload();

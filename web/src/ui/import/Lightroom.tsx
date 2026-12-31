@@ -3,7 +3,12 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { ERROR_TEXTS } from '../../errors.ts';
 import { importer } from '../../import/importer.ts';
 import { describeAmount } from '../../library/dates.ts';
-import { type Choosing, type RootChoice, useChoosing } from '../../lightroom/chooser.ts';
+import {
+  type Choosing,
+  lookAtRoots,
+  type RootChoice,
+  useChoosing,
+} from '../../lightroom/chooser.ts';
 import { describePlan } from '../../lightroom/describe.ts';
 import { isNothingNew, type Plan } from '../../lightroom/plan.ts';
 import { ICON } from '../icon.ts';
@@ -51,10 +56,9 @@ const INTRO =
   '把 Lightroom 的照片搬進圖庫，旗標和星等也會一起過來。相簿和轉過的方向還不會搬過來，調整也不會。Lightroom 裡的東西不會改變。';
 
 function Folders({ state }: { state: Choosing }) {
-  const { catalog, catalogs, photos, here, roots, busy, problem, canRetry } = state;
+  const { catalog, catalogs, photos, roots, busy, problem, canRetry } = state;
   const isLooking = busy?.with === 'folder';
-  const missing = roots.reduce((sum, { photos, found }) => sum + photos - (found ?? photos), 0);
-  const found = roots.reduce((sum, { found }) => sum + (found ?? 0), 0);
+  const { found, missing, notChosen, canFinish } = lookAtRoots(state);
   const next = roots.find(({ found }) => found === null);
   const isKnown = catalog !== null && busy?.with !== 'library' && !problem;
   return (
@@ -119,10 +123,18 @@ function Folders({ state }: { state: Choosing }) {
         </div>
         <div role="status">{busy && <Busy busy={busy} />}</div>
       </main>
-      {missing > 0 && found + here > 0 && !next && !busy && (
+      {canFinish && (
         <footer className={styles.foot}>
-          <p />
-          <button type="button" className={libraryStyles.primary} onClick={lightroom.finish}>
+          <p>
+            {notChosen > 0 &&
+              `還有 ${describeAmount(notChosen)}在沒選的資料夾。硬碟現在沒接上的話，可以先略過，之後再匯入一次補上。`}
+          </p>
+          {/* The next folder comes first when there is one. */}
+          <button
+            type="button"
+            className={next ? undefined : libraryStyles.primary}
+            onClick={lightroom.finish}
+          >
             {found > 0 ? '先匯入找到的' : '先略過這些照片'}
           </button>
         </footer>

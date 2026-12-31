@@ -147,7 +147,7 @@ export class Device {
       queue: {
         files: this.files,
         images: this.images,
-        tryChange: whileOpen(async (changes) => this.change(changes)),
+        tryChange: whileOpen((changes) => this.tryChange(changes)),
       },
       tryOpenCopy: whileOpen(async (id) => {
         const { lightroom } = this.files.get(id) ?? {};
@@ -190,6 +190,11 @@ export class Device {
     return { uploader, close, crash };
   }
 
+  /** Like IndexedDB, it takes a moment, and nobody hears of the change before that. */
+  async tryChange(changes: Changes): Promise<Result<null>> {
+    await new Promise(setImmediate);
+    return this.change(changes);
+  }
   /** What the queue does, without a tab. */
   change(changes: Changes): Result<null> {
     if (this.queueProblem) return problem(this.queueProblem);

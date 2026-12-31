@@ -1,7 +1,7 @@
 import { Cloud, CloudAlert, CloudCheck, CloudUpload, Pause } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { describeButton } from '../../import/label.ts';
-import { useImports } from '../../import/status.ts';
+import { imports, isPanelOpen, useImports } from '../../import/status.ts';
 import { useLibrary } from '../../library/library.ts';
 import { ICON } from '../icon.ts';
 import { laterPart } from '../later-part.ts';
@@ -44,6 +44,8 @@ export function CloudButton() {
     ({ confirming, choosingLightroom }) => confirming || choosingLightroom,
   );
   const isNeededSoon = isActive || isConfirming;
+  // It stays after the panel has closed, so that the button keeps the focus.
+  if (useImports(isPanelOpen) && !wanted) setWanted(true);
   useEffect(() => {
     // It explains what happens without a network, and then it is too late to load it.
     if (isNeededSoon) void CloudPanel.load();
@@ -54,7 +56,7 @@ export function CloudButton() {
       type="button"
       className={barStyles.button}
       aria-haspopup="dialog"
-      onClick={() => setWanted(true)}
+      onClick={() => imports.set({ showsPanel: true })}
     >
       <Label />
     </button>
@@ -65,7 +67,10 @@ export function CloudButton() {
       part={CloudPanel}
       props={{ trigger: <Label /> }}
       fallback={button}
-      onClose={() => setWanted(false)}
+      onClose={() => {
+        imports.set({ showsPanel: false });
+        setWanted(false);
+      }}
     />
   );
 }

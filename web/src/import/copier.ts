@@ -2,14 +2,13 @@
 // Until a file has its record in the queue, the only copy is the one on the
 // card, so this never counts it earlier than that.
 import { type AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
-import { isTime } from '../../../shared/library.ts';
 import { shotOf, startOfSecond } from '../../../shared/photos.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
 import { type ChosenFile, type ChosenPhoto, filesToImport, placeOf, ratioOf } from './chosen.ts';
 import { NotImportedList, type Tabs } from './not-imported.ts';
 import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
-import { knownPhotos } from './rules.ts';
+import { knownPhotos, modifiedAtOf } from './rules.ts';
 import { Saver, type SaveWorker } from './saver.ts';
 import { type Copying, imports } from './status.ts';
 
@@ -357,9 +356,7 @@ export function recordOf({
   metadata,
 }: Pick<ChosenFile, 'file' | 'name' | 'kind' | 'displayable' | 'metadata'>): Known {
   const { width, height } = metadata?.details ?? {};
-  // Some phones say 0, and others have parts of milliseconds.
-  const modified = Math.max(0, Math.trunc(file.lastModified) || 0);
-  const modifiedAt = isTime(modified) ? modified : 0;
+  const modifiedAt = modifiedAtOf(file);
   return {
     photoId: null,
     checked: false,

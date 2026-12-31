@@ -47,7 +47,7 @@ interface FileRow {
   modified_at: number;
   stored_at: number | null;
 }
-interface UploadRow {
+export interface UploadRow {
   id: string;
   hash: string;
   r2_id: string;
@@ -171,7 +171,10 @@ export async function tryStoreFile(
 }
 
 /** Removes everything that an upload has left in R2, and then its row. */
-async function tryRemove(env: Env, upload: Pick<UploadRow, 'id' | 'r2_id'>): Promise<Result<null>> {
+export async function tryRemove(
+  env: Env,
+  upload: Pick<UploadRow, 'id' | 'r2_id'>,
+): Promise<Result<null>> {
   const key = uploadKey(upload.id);
   const aborted = await tryStorage(() =>
     env.FILES.resumeMultipartUpload(key, upload.r2_id).abort(),

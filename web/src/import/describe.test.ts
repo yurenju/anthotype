@@ -8,7 +8,7 @@ import type { ImportStatus, Moving, Uploading } from './status.ts';
 const NOTHING: ImportStatus = {
   ...{ uploading: null, problem: null, copying: null, missed: [], canRetry: false },
   ...{ paused: false, confirming: false, message: null },
-  ...{ lightroom: null, choosingLightroom: false },
+  ...{ lightroom: null, choosingLightroom: false, showsPanel: false },
 };
 const DONE: Uploading = {
   ...{ busy: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 },
@@ -141,6 +141,7 @@ test('what is in the trash is not part of the library, and stays there', () => {
 const MOVING: Moving = {
   ...{ id: 'a', state: 'running', photos: 3000, photosDone: 1000, bytes: 30e9, bytesDone: 10e9 },
   ...{ leftOut: {}, minutesLeft: 300, trouble: null, isInterrupted: false },
+  ...{ marks: 0, isWaiting: false, news: 0 },
 };
 
 test('an import from Lightroom says how far it is, and that the tab has to stay', () => {
@@ -171,6 +172,24 @@ test('when an import from Lightroom stands still, it says why and what helps', (
   for (const state of ['paused', 'permission', 'folder', 'running'] as const) {
     assert.doesNotMatch(text({ state }), /記憶卡|這台裝置/);
   }
+});
+
+test('when only marks are left to send, the button does not show a zero', () => {
+  const lightroom = { ...MOVING, photos: 0, photosDone: 0, marks: 40 };
+  assert.equal(label({ uploading: DONE, lightroom }), '匯入中');
+});
+
+test('photos that wait in the usual import are not said to be on their way', () => {
+  const lightroom = { ...MOVING, isWaiting: true };
+  const waiting = read({ uploading: BUSY, paused: true, lightroom });
+  assert.match(waiting, /剩下的照片也在上面的上傳裡，等那邊傳完/);
+  assert.doesNotMatch(waiting, /從最新的照片開始/);
+});
+
+test('an original that is not in the cloud may also still be in Lightroom', () => {
+  const text = read({ uploading: DONE }, { waitingElsewhere: 3 });
+  assert.match(text, /可能在另一台裝置上/);
+  assert.match(text, /從 Lightroom 匯入到一半的，再匯入一次就會補上/);
 });
 
 test('the usual import comes first on the button', () => {

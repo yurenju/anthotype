@@ -202,7 +202,7 @@ const describeBoth = (done: number, all: number): string =>
 
 /** From the folder of Lightroom to the cloud. Nothing is kept on this device. */
 function describeMove(moving: Moving): Section {
-  const { state, photos, photosDone, bytes, bytesDone, minutesLeft, trouble } = moving;
+  const { state, photos, photosDone, bytes, bytesDone, minutesLeft, trouble, isWaiting } = moving;
   const amount = `${photosDone.toLocaleString('en-US')} / ${photos.toLocaleString('en-US')} 張，${describeBoth(bytesDone, bytes)}`;
   const section: Section = {
     ...{ id: 'lightroom', icon: 'import', title: '從 Lightroom 匯入' },
@@ -245,6 +245,7 @@ function describeMove(moving: Moving): Section {
     const status = `${ERROR_TEXTS[trouble].title}，之後會自動再試。`;
     return { ...section, icon: 'cloud-problem', status, actions: ['wake-lightroom'] };
   }
+  if (isWaiting) return { ...section, status: '剩下的照片也在上面的上傳裡，等那邊傳完。' };
   const isKnown = minutesLeft !== null && photos > 0;
   const status = isKnown ? `大約還要 ${describeMinutes(minutesLeft)}，從最新的照片開始` : '';
   return { ...section, status: status || (photos > 0 ? '從最新的照片開始' : '正在補上旗標和星等') };
@@ -272,7 +273,11 @@ function describeDone({ photos, confirmed, error, waitingElsewhere }: LibrarySta
       id: 'done',
       icon: 'upload',
       title: `${waitingElsewhere} 張照片還沒備份`,
-      lines: ['它們的原檔在另一台裝置上。在那台裝置打開圖庫，就會接著傳。'],
+      // Nobody can say which of the two it is.
+      lines: [
+        '原檔可能在另一台裝置上，在那台裝置打開圖庫就會接著傳。',
+        '從 Lightroom 匯入到一半的，再匯入一次就會補上。',
+      ],
       actions: [],
     };
   }

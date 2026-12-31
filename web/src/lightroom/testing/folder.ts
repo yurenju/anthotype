@@ -32,10 +32,10 @@ export class FakeFolder implements FolderHandle {
     return this.#above ? this.#above.#top : this;
   }
 
-  put(path: string, content: Content): void {
+  put(path: string, content: Content, modifiedAt = Date.UTC(2026, 11, 24)): void {
     const [first = '', ...rest] = path.split('/');
     if (rest.length === 0) {
-      const file = new File([content], first, { lastModified: Date.UTC(2026, 11, 24) });
+      const file = new File([content], first, { lastModified: modifiedAt });
       const getFile = async () => {
         this.#check();
         return file;
@@ -46,7 +46,7 @@ export class FakeFolder implements FolderHandle {
     const inside = this.#inside.get(first);
     const folder = inside instanceof FakeFolder ? inside : new FakeFolder(first, {}, this);
     this.#inside.set(first, folder);
-    folder.put(rest.join('/'), content);
+    folder.put(rest.join('/'), content, modifiedAt);
   }
   remove(path: string): void {
     const [first = '', ...rest] = path.split('/');

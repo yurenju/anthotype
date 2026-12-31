@@ -7,6 +7,7 @@ import { failed } from '../../../shared/result.ts';
 import { cloud as login } from '../cloud/api.ts';
 import { refusal, sha256 } from '../import/testing/cloud.ts';
 import { drawn, MINUTE } from '../import/testing/device.ts';
+import type { MoveItem } from './plan.ts';
 import { Computer } from './testing/computer.ts';
 
 let computer: Computer;
@@ -92,7 +93,8 @@ test('after the page was closed it goes on where it was', async () => {
   await computer.untilDone();
   assert.ok(before < 40);
   assert.equal(cloudOf().stored.length, 40);
-  assert.equal(cloudOf().count(/PUT \/api\/files/), 40);
+  // Only what was on its way right then is sent twice, and that is three at most.
+  assert.ok(cloudOf().count(/PUT \/api\/files/) <= 43);
   assert.equal(cloudOf().brought.size, 40);
   assert.equal(computer.mover?.status?.photosDone, 40);
 });
@@ -343,6 +345,288 @@ test('two entries with the same content are one file', async () => {
   assert.equal(cloudOf().count(/PUT \/api\/files/), 1);
   assert.equal(computer.mover?.status?.photosDone, 2);
   assert.equal(cloudOf().brought.size, 2);
+});
+
+test('nor does a file that belongs to the same photo and only comes later', async () => {
+  const photos = many(60);
+  const jpeg = computer.photo('IMG_1.JPG');
+  const raw = computer.photo('IMG_1.CR3', {
+    partners: [{ id: jpeg.id, hash: jpeg.hash }],
+  });
+  // The JPEG was here before.
+  const file = { photoId: 'photo', name: 'IMG_1.JPG', size: 1, kind: 'jpeg' as const };
+  cloudOf().files.set(jpeg.hash ?? '', {
+    ...{ ...file, capturedAt: null, displayable: true, importId: 'before', stored: true },
+  });
+  await computer.open();
+  await computer.start([...photos, raw]);
+  await computer.whenStored(({ length }) => length >= 5);
+  cloudOf().erase('photo');
+  await computer.untilDone();
+  assert.equal(cloudOf().stored.length, 60);
+  assert.deepEqual(computer.mover?.status?.leftOut, {});
+});
+
+test('files with the same name and no time are one photo in one folder only, also after a reload', async () => {
+  computer.capturedAt = () => null;
+  const [one, two] = [crypto.randomUUID(), crypto.randomUUID()];
+  await computer.open();
+  const hold = cloudOf().override(/POST \/api\/files$/, () => refusal('DATABASE_BUSY', 503));
+  await computer.start([
+    computer.photo('a/IMG_1.JPG', { importId: one }),
+    computer.photo('b/IMG_1.CR3', { importId: two }),
+    computer.photo('b/IMG_1.JPG', { importId: two }),
+  ]);
+  await computer.device.pass(1000);
+  computer.close();
+  hold();
+  await computer.open();
+  await computer.untilDone();
+  const photoOf = (path: string) =>
+    cloudOf().files.get(sha256(new TextEncoder().encode(`content of ${path}`)))?.photoId;
+  assert.equal(cloudOf().photos.size, 2);
+  assert.equal(photoOf('b/IMG_1.CR3'), photoOf('b/IMG_1.JPG'));
+  assert.notEqual(photoOf('a/IMG_1.JPG'), photoOf('b/IMG_1.JPG'));
+});
+
+// -- During a pause --
+
+/** Photos that are in the library while their originals do not get through. */
+async function announceOnly(photos: MoveItem[]): Promise<() => void> {
+  const repair = cloudOf().override(/PUT \/api\/files/, () => refusal('STORAGE_FAILED', 503));
+  await computer.start(photos);
+  await computer.device.until(() => cloudOf().files.size === photos.length);
+  return repair;
+}
+
+test('photos that are in the library get their marks, also when someone pauses right then', async () => {
+  const mover = await computer.open();
+  await announceOnly(many(3));
+  assert.equal(cloudOf().brought.size, 0);
+  await mover.pause();
+  await computer.device.settle();
+  assert.equal(cloudOf().brought.size, 3);
+  assert.equal(cloudOf().stored.length, 0);
+});
+
+test('marks that do not get through during a pause are sent again, also after a reload', async () => {
+  const repair = cloudOf().override(/lightroom\/marks/, () => refusal('DATABASE_BUSY', 503));
+  const mover = await computer.open();
+  await announceOnly(many(3));
+  await mover.pause();
+  await computer.device.pass(MINUTE);
+  assert.equal(cloudOf().brought.size, 0);
+  computer.close();
+  await computer.open();
+  await computer.device.pass(1000);
+  repair();
+  await computer.device.pass(MINUTE);
+  assert.equal(cloudOf().brought.size, 3);
+  assert.equal(computer.mover?.status?.state, 'paused');
+});
+
+test('a photo whose announcement is on its way when someone pauses gets its marks', async () => {
+  const mover = await computer.open();
+  const release = cloudOf().hold(/POST \/api\/files$/);
+  await computer.start(many(1));
+  await computer.device.until(() => cloudOf().files.size === 1);
+  await mover.pause();
+  await computer.device.settle();
+  release();
+  await computer.device.settle();
+  assert.equal(cloudOf().brought.size, 1);
+  assert.equal(cloudOf().stored.length, 0);
+});
+
+// -- Files that change or go away after the library has heard of them --
+
+test('a file that has changed in the meantime comes over as it is now', async () => {
+  await computer.open();
+  const photo = computer.photo('a.jpg', { stars: 3 });
+  const repair = await announceOnly([photo]);
+  computer.folder.put('a.jpg', 'something else');
+  repair();
+  await computer.untilDone();
+  assert.deepEqual(
+    [...cloudOf().files.keys()],
+    [sha256(new TextEncoder().encode('something else'))],
+  );
+  assert.deepEqual(cloudOf().lightroomMarks('a.jpg'), [0, 3]);
+  assert.deepEqual(computer.mover?.status?.leftOut, {});
+});
+
+test('a file that was only touched is sent all the same', async () => {
+  await computer.open();
+  const photo = computer.photo('a.jpg');
+  const repair = await announceOnly([photo]);
+  const before = [...cloudOf().files.values()][0]?.photoId;
+  computer.folder.put('a.jpg', 'content of a.jpg', Date.UTC(2026, 11, 25));
+  repair();
+  await computer.untilDone();
+  assert.equal(cloudOf().files.get(photo.hash ?? '')?.photoId, before);
+  assert.deepEqual([cloudOf().stored, cloudOf().count(/withdraw/)], [['a.jpg'], 0]);
+});
+
+test('a file that is gone after its announcement leaves the library again', async () => {
+  await computer.open();
+  const repair = await announceOnly(many(3));
+  computer.folder.remove('2026/1.jpg');
+  const connect = cloudOf().override(/withdraw/, () => refusal('DATABASE_BUSY', 503), 2);
+  repair();
+  await computer.untilDone();
+  connect();
+  assert.deepEqual(cloudOf().stored.toSorted(), ['0.jpg', '2.jpg']);
+  assert.equal(cloudOf().files.size, 2);
+  assert.deepEqual(computer.mover?.status?.leftOut, { unreadable: 1 });
+  // It is back, and comes with the next import.
+  const again = many(3);
+  await computer.start(again);
+  await computer.untilDone();
+  assert.equal(cloudOf().stored.length, 3);
+});
+
+test('a photo that another device waits with stays in the library', async () => {
+  await computer.open();
+  const [photo] = many(1);
+  assert.ok(photo);
+  const repair = await announceOnly([photo]);
+  cloudOf().imports.values().next().value?.add('another device');
+  computer.folder.remove(photo.path);
+  repair();
+  await computer.untilDone();
+  assert.equal(cloudOf().files.size, 1);
+  assert.deepEqual(computer.mover?.status?.leftOut, { unreadable: 1 });
+});
+
+test('a disk that goes away while a picture is made costs no photo', async () => {
+  let isBroken = true;
+  computer.device.draw = async () => {
+    if (!isBroken) return drawn();
+    computer.folder.isGone = true;
+    return cannot('IMAGE_UNREADABLE')();
+  };
+  const mover = await computer.open();
+  await computer.start(many(1));
+  await computer.device.until(() => mover.status?.state === 'folder');
+  assert.deepEqual(mover.status?.leftOut, {});
+  isBroken = false;
+  computer.folder.isGone = false;
+  await mover.resume();
+  await computer.untilDone();
+  assert.equal(cloudOf().stored.length, 1);
+});
+
+test('a format that the decoder does not know is not said to be damaged', async () => {
+  const codes: ErrorCode[] = [
+    ...(['RAW_UNSUPPORTED', 'RAW_SENSOR_UNSUPPORTED', 'RAW_CORRUPT'] as const),
+    ...(['IMAGE_UNSUPPORTED', 'IMAGE_COLORS_UNSUPPORTED'] as const),
+  ];
+  computer.device.draw = async ({ file }) =>
+    cannot(codes[Number.parseInt((file as File).name, 10)] as ErrorCode)();
+  await computer.open();
+  await computer.start(many(5));
+  await computer.untilDone();
+  assert.deepEqual(computer.mover?.status?.leftOut, { raw: 2, unreadable: 1, format: 2 });
+});
+
+// -- In the trash --
+
+for (const isForgotten of [false, true]) {
+  const where = isForgotten ? 'only in the list' : 'in the queue';
+  test(`a photo in the trash still gets its original after a reload (${where})`, async () => {
+    await computer.open();
+    const jpeg = computer.photo('IMG_1.JPG', { group: 'one' });
+    const raw = computer.photo('IMG_1.CR3', {
+      group: 'one',
+      partners: [{ id: jpeg.id, hash: jpeg.hash }],
+    });
+    const repair = await announceOnly([jpeg]);
+    const [photoId = ''] = cloudOf().photos.keys();
+    cloudOf().trashed.add(photoId);
+    computer.close();
+    repair();
+    if (isForgotten) computer.device.files.clear();
+    computer.store.items.uploads.push(raw);
+    await computer.open();
+    await computer.untilDone();
+    assert.deepEqual(cloudOf().stored, ['IMG_1.JPG']);
+    assert.deepEqual(
+      [[...cloudOf().trashed], [...cloudOf().photos.keys()]],
+      [[photoId], [photoId]],
+    );
+  });
+}
+
+// -- Together with the usual import --
+
+test('files that wait in a paused import do not take the places of the others', async () => {
+  const photos = many(20);
+  const mover = await computer.open();
+  computer.device.pause(true);
+  for (const { path } of photos.slice(0, 15)) computer.device.add(path, `content of ${path}`);
+  await computer.start(photos);
+  await computer.whenStored(({ length }) => length === 5);
+  await computer.device.pass(MINUTE);
+  assert.deepEqual([mover.status?.state, mover.status?.isWaiting], ['running', true]);
+  computer.device.pause(false);
+  await computer.untilDone();
+  assert.equal(cloudOf().stored.length, 20);
+  assert.equal(cloudOf().brought.size, 20);
+});
+
+test('a file that the usual import has given up comes from the folder instead', async () => {
+  const [photo] = many(1);
+  assert.ok(photo);
+  await computer.open();
+  computer.device.add('0.jpg', 'content of 2026/0.jpg', { failure: 'STORAGE_FAILED' });
+  await computer.start([photo]);
+  await computer.untilDone();
+  assert.deepEqual([cloudOf().stored, computer.mover?.status?.leftOut], [['0.jpg'], {}]);
+});
+
+test('it only ends when the previews are there as well, also after a reload', async () => {
+  const repair = cloudOf().override(/PUT \/api\/photos\/.*\/preview/, () =>
+    refusal('CLOUD_UNAVAILABLE', 503),
+  );
+  await computer.open();
+  await computer.start(many(2));
+  await computer.whenStored(({ length }) => length === 2);
+  await computer.device.settle();
+  computer.close();
+  await computer.open();
+  await computer.device.pass(1000);
+  assert.equal(computer.store.move?.hasEnded, false);
+  repair();
+  await computer.untilDone();
+  assert.equal(await cloudOf().photoOf('0.jpg')?.preview?.text(), 'preview');
+  assert.equal(await cloudOf().photoOf('1.jpg')?.preview?.text(), 'preview');
+});
+
+test('two files of one moment with the same content are sent once, with the marks of both', async () => {
+  await computer.open();
+  await computer.start([
+    computer.photo('a.jpg', { content: 'same', group: 'one' }),
+    computer.photo('copy/a.jpg', { content: 'same', group: 'one', stars: 2 }),
+  ]);
+  await computer.untilDone();
+  assert.equal(cloudOf().count(/PUT \/api\/files/), 1);
+  assert.equal(cloudOf().brought.size, 2);
+  assert.equal(computer.mover?.status?.photosDone, 2);
+});
+
+test('when only marks have come, the list of the library is asked for again', async () => {
+  const marks = many(2);
+  for (const { hash, path } of marks) {
+    const file = { photoId: path, name: path, size: 1, kind: 'jpeg', capturedAt: null } as const;
+    cloudOf().files.set(hash ?? '', {
+      ...{ ...file, displayable: true, importId: 'import', stored: true },
+    });
+  }
+  const mover = await computer.open();
+  await computer.start([], marks);
+  const { news = 0 } = mover.status ?? {};
+  await computer.untilDone();
+  assert.ok((mover.status?.news ?? 0) > news);
 });
 
 test('marks that did not get through are sent again before the import is over', async () => {

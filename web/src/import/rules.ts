@@ -1,7 +1,8 @@
 // Decisions about the files of the queue, without doing anything.
 import type { ErrorCode } from '../../../shared/errors.ts';
-import { MAX_FILES_PER_REQUEST } from '../../../shared/library.ts';
+import { isTime, MAX_FILES_PER_REQUEST } from '../../../shared/library.ts';
 import type { Changes, QueuedFile } from './queue.ts';
+import type { Moving } from './status.ts';
 
 /** Then a file is left for later, and someone has to look at it. */
 export const MAX_ATTEMPTS = 4;
@@ -176,4 +177,29 @@ export function sortDuplicates(
   const names = (isWaiting: boolean) =>
     duplicates.filter(({ hash }) => waiting.has(hash) === isWaiting).map(({ name }) => name);
   return { inLibrary: names(false), waiting: names(true) };
+}
+
+/** Some phones say 0, and others have parts of milliseconds. */
+export function modifiedAtOf({ lastModified }: Pick<File, 'lastModified'>): number {
+  const modified = Math.max(0, Math.trunc(lastModified) || 0);
+  return isTime(modified) ? modified : 0;
+}
+/** Whether a file that is read where someone keeps it looks like it did when it was chosen. */
+export const isTouched = (
+  { size, modifiedAt }: Pick<QueuedFile, 'size' | 'modifiedAt'>,
+  file: File,
+): boolean => file.size !== size || modifiedAtOf(file) !== modifiedAt;
+
+/**
+ * How much the list of the library differs from what an import from Lightroom has
+ * done, which takes hours. Null: not more than before.
+ */
+export function ageOfList(
+  before: Pick<Moving, 'state' | 'news'> | null,
+  now: Pick<Moving, 'state' | 'news'> | null,
+): 'old' | 'a little old' | null {
+  if (!now) return null;
+  const isNew = now.news !== (before?.news ?? 0);
+  if (now.state === 'running') return isNew ? 'a little old' : null;
+  return isNew || before?.state === 'running' ? 'old' : null;
 }

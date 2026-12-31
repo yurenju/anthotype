@@ -7,7 +7,7 @@ import { failed, ok, type Result } from '../../../shared/result.ts';
 import { cloud as login, tryApi } from '../cloud/api.ts';
 import { imports } from '../import/status.ts';
 import { Device, EVENING } from '../import/testing/device.ts';
-import { choosing, LightroomChooser } from './chooser.ts';
+import { choosing, LightroomChooser, lookAtRoots } from './chooser.ts';
 import type { FolderHandle } from './folders.ts';
 import type { Items, Move } from './move-store.ts';
 import type { Catalog, CatalogPhoto } from './read-catalog.ts';
@@ -176,6 +176,50 @@ test('photos in several places are chosen one after the other', async () => {
   assert.equal(state().plan, null);
   await choosePhotos(new FakeFolder('Old', { 'b.jpg': '' }), 2);
   assert.equal(state().plan?.uploads.length, 2);
+});
+
+test('when a disk is not there, the photos of the others can come first', async () => {
+  const roots = [
+    { id: 1, path: 'D:/Pictures/' },
+    { id: 2, path: 'E:/Old/' },
+  ];
+  const photos = [
+    photo('a.jpg'),
+    photo('b.jpg', { root: 2 }),
+    photo('c.jpg', { root: 2, takenAt: EVENING - 60_000 }),
+  ];
+  has(catalogOf(photos, { roots }));
+  await chooseCatalog();
+  // Nothing is chosen yet.
+  assert.equal(lookAtRoots(state()).canFinish, false);
+  await choosePhotos(pictures('a.jpg'));
+  assert.deepEqual(lookAtRoots(state()), { found: 1, missing: 0, notChosen: 2, canFinish: true });
+  chooser.finish();
+  assert.deepEqual([state().plan?.uploads.length, state().plan?.leftOut], [1, { missing: 2 }]);
+  await chooser.start();
+  assert.deepEqual(
+    started[0]?.move.roots.map(({ id }) => id),
+    [1],
+  );
+  // Until the page has closed.
+  await device.settle();
+});
+
+test('photos come in the order of their time, and not in that of the catalog', async () => {
+  has(
+    catalogOf([
+      photo('old.jpg', { takenAt: EVENING - 60_000 }),
+      photo('IMG_1.CR3'),
+      photo('new.jpg', { takenAt: EVENING + 60_000 }),
+      photo('IMG_1.JPG'),
+    ]),
+  );
+  await chooseCatalog();
+  await choosePhotos(pictures('old.jpg', 'IMG_1.CR3', 'new.jpg', 'IMG_1.JPG'));
+  assert.deepEqual(
+    state().plan?.uploads.map(({ path }) => path),
+    ['new.jpg', 'IMG_1.JPG', 'IMG_1.CR3', 'old.jpg'],
+  );
 });
 
 test('when the library has everything, no folder is needed', async () => {

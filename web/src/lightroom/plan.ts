@@ -1,7 +1,7 @@
 // Which photos of a catalog come over. Decisions only, without doing anything.
 import type { Flag, Stars } from '../../../shared/library.ts';
-import type { CheckedLightroom } from '../../../shared/lightroom.ts';
-import { nameOf, shotOf, startOfSecond } from '../../../shared/photos.ts';
+import type { CheckedLightroom, LightroomPhoto } from '../../../shared/lightroom.ts';
+import { findPhoto, nameOf, type PhotoOfShot, shotOf } from '../../../shared/photos.ts';
 import { sortFile } from '../import/format.ts';
 import type { Catalog, CatalogPhoto } from './read-catalog.ts';
 
@@ -9,8 +9,10 @@ import type { Catalog, CatalogPhoto } from './read-catalog.ts';
 export type LeftOutReason =
   /** Lightroom has only a small picture of it. */
   | 'preview'
-  /** A DNG that Lightroom has put together. Our decoder cannot open it. */
+  /** A DNG that was put together from several photos. Our decoder cannot open it. */
   | 'merged'
+  /** Another RAW file that our decoder cannot open. */
+  | 'raw'
   /** A video, or a format that this app cannot draw. */
   | 'format'
   /** Not in the folder that someone has chosen. */
@@ -32,8 +34,18 @@ export interface MoveItem {
   size: number;
   flag: Flag;
   stars: Stars;
-  /** Files with the same one are probably one photo. */
+  /** Files with the same one are probably one photo, see `groupPhotos`. */
   group: string;
+  /**
+   * The other files of its photo, also those that are here already. When someone
+   * deletes the photo in the meantime, this file must not bring it back.
+   */
+  partners: LightroomPhoto[];
+  /**
+   * Of the announcement. One for each folder: without a capture time in the file,
+   * only the same import says that two files are one photo, see `findPhoto`.
+   */
+  importId: string;
   /** Its marks have come before. */
   isMarked: boolean;
 }
@@ -58,16 +70,49 @@ export const bytesOf = (items: readonly { size: number }[]): number =>
 export const isSaying = ({ flag, stars }: Pick<MoveItem, 'flag' | 'stars'>): boolean =>
   flag !== 0 || stars !== 0;
 
-/** Like `findPhoto`, as far as the catalog knows. */
-export const groupOf = ({ path, takenAt, id }: CatalogPhoto): string =>
-  takenAt === null ? id : `${shotOf(path)} ${startOfSecond(takenAt)}`;
+const folderOf = ({ root, path }: Pick<CatalogPhoto, 'root' | 'path'>): string =>
+  `${root} ${path.slice(0, path.length - nameOf(path).length)}`;
 
-export function sortNewestFirst(photos: readonly CatalogPhoto[]): CatalogPhoto[] {
-  const groups = [...Map.groupBy(photos, groupOf).values()];
-  const time = ([first]: CatalogPhoto[]) => first?.takenAt ?? 0;
+/** Which files are one photo, by the rules of the library and as far as the catalog knows. */
+export function groupPhotos(photos: readonly CatalogPhoto[]): Map<CatalogPhoto, string> {
+  interface Draft extends PhotoOfShot {
+    group: string;
+    names: string[];
+    folders: Set<string>;
+  }
+  const byShot = new Map<string, Draft[]>();
+  const groups = new Map<CatalogPhoto, string>();
+  // Like the Worker: those with a capture time first, so that the order does not matter.
+  const sorted = photos.toSorted((a, b) => Number(a.takenAt === null) - Number(b.takenAt === null));
+  for (const photo of sorted) {
+    const name = nameOf(photo.path);
+    const folder = folderOf(photo);
+    const drafts = byShot.get(shotOf(name)) ?? [];
+    byShot.set(shotOf(name), drafts);
+    const known = findPhoto(
+      { name, capturedAt: photo.takenAt },
+      // The import of a file is its folder.
+      drafts.map((draft) => ({ ...draft, draft, sameImport: draft.folders.has(folder) })),
+    )?.draft;
+    if (known) {
+      known.names.push(name);
+      known.folders.add(folder);
+      groups.set(photo, known.group);
+      continue;
+    }
+    const draft = { group: photo.id, names: [name], folders: new Set([folder]), sameImport: true };
+    drafts.push({ ...draft, capturedAt: photo.takenAt });
+    groups.set(photo, photo.id);
+  }
+  return groups;
+}
+
+function sortNewestFirst(candidates: readonly Candidate[]): Candidate[] {
+  const groups = [...Map.groupBy(candidates, ({ group }) => group).values()];
+  const time = (group: Candidate[]) => Math.max(...group.map(({ photo }) => photo.takenAt ?? 0));
   // The JPEG first: then the RAW needs no picture of its own.
-  const isRaw = ({ path }: CatalogPhoto) => {
-    const sorted = sortFile(nameOf(path));
+  const isRaw = ({ photo }: Candidate) => {
+    const sorted = sortFile(nameOf(photo.path));
     return Number(sorted.is === 'photo' && sorted.kind === 'raw');
   };
   return groups
@@ -98,7 +143,7 @@ export function withPartners<P extends { group: string }>(
     const others = (states.get(photo.group) ?? []).map(({ checked }) => checked.state);
     const isGone =
       photo.checked.state === 'new' &&
-      others.includes('removed') &&
+      others.some((state) => state === 'removed' || state === 'waiting-in-trash') &&
       !others.some((state) => state === 'stored' || state === 'waiting');
     return isGone ? { ...photo, checked: { ...photo.checked, state: 'removed' } } : photo;
   });
@@ -111,23 +156,25 @@ export interface Candidate {
   checked: Checked;
   /** The path as it really is. Null: it is not there, or nobody has looked. */
   found: string | null;
-  isMerged: boolean;
+  /** Why the decoder is going to refuse it, when its start says so. */
+  refusal: 'merged' | 'raw' | null;
 }
 
+/** In the order in which they come over. */
 export function toCandidates(
   photos: readonly CatalogPhoto[],
   checked: readonly Checked[],
 ): Candidate[] {
   const unknown: Checked = { state: 'new', isMarked: false };
-  return withPartners(
-    photos.map((photo, i) => ({
-      photo,
-      group: groupOf(photo),
-      checked: checked[i] ?? unknown,
-      found: null,
-      isMerged: false,
-    })),
-  );
+  const groups = groupPhotos(photos);
+  const candidates = photos.map((photo, i) => ({
+    photo,
+    group: groups.get(photo) ?? photo.id,
+    checked: checked[i] ?? unknown,
+    found: null,
+    refusal: null,
+  }));
+  return sortNewestFirst(withPartners(candidates));
 }
 
 const isToSend = ({ checked }: Candidate): boolean =>
@@ -144,21 +191,34 @@ export function makePlan(
   const plan: Plan = {
     ...{ uploads: [], marks: [], here: 0, removed: 0, leftOut, deleted, unsynced },
   };
+  const groups = Map.groupBy(candidates, ({ group }) => group);
+  const imports = new Map<string, string>();
+  /** The first file decides, so that all files of a photo have the same one. */
+  const importOf = (candidate: Candidate): string => {
+    const [first = candidate] = groups.get(candidate.group) ?? [];
+    const folder = folderOf(first.photo);
+    const id = imports.get(folder) ?? crypto.randomUUID();
+    imports.set(folder, id);
+    return id;
+  };
   for (const candidate of candidates) {
-    const { photo, group, checked, found, isMerged } = candidate;
+    const { photo, group, checked, found, refusal } = candidate;
     const { state, isMarked } = checked;
     const { id, root, path, hash, size, flag, stars } = photo;
     const item: MoveItem = {
       ...{ id, root, path: found ?? path, hash, size: size ?? 0, flag, stars, group, isMarked },
+      partners: (groups.get(group) ?? [])
+        .filter((other) => other !== candidate)
+        .map((other) => ({ id: other.photo.id, hash: other.photo.hash })),
+      importId: importOf(candidate),
     };
-    if (state === 'removed') {
+    if (state === 'removed' || state === 'waiting-in-trash') {
       plan.removed++;
       continue;
     }
     if (state === 'stored') plan.here++;
     else {
-      const reason =
-        reasonAgainst(photo) ?? (found === null ? 'missing' : isMerged ? 'merged' : null);
+      const reason = reasonAgainst(photo) ?? (found === null ? 'missing' : refusal);
       if (reason === null) {
         plan.uploads.push(item);
         continue;

@@ -601,16 +601,21 @@ const LINEAR_RAW = 34892;
 const FLOATING_POINT = 3;
 
 /**
- * Whether our decoder is going to refuse this DNG with RAW_SENSOR_UNSUPPORTED, by
- * the same rules as crates/raw. False when it does not say: then only decoding
- * it can tell. Lightroom writes such files when it puts several photos together.
+ * Why our decoder is going to refuse this DNG with RAW_SENSOR_UNSUPPORTED, by the
+ * same rules as crates/raw. Null when its start does not say so: then only
+ * decoding it can tell.
+ *
+ * Every DNG with all colors at every place is refused. Many programs and phones
+ * write such files, and only floating point numbers say that several photos were
+ * put together: no camera needs them, but the result of HDR does. A panorama
+ * looks like any other of these files, so it is not called one.
  */
-export async function isUnsupportedDng(file: Blob): Promise<boolean> {
+export async function refusalOfDng(file: Blob): Promise<'merged' | 'raw' | null> {
   // Of a file on the disk of a computer, a few small pieces are faster.
   const reader = new Reader(file, 0);
   try {
     const start = await reader.read(0, 8);
-    if (!start || !TIFF_START.test(text(start, 0, 4))) return false;
+    if (!start || !TIFF_START.test(text(start, 0, 4))) return null;
     const little = start.getUint8(0) === 0x49;
     const tiff = new Tiff(reader, 0, little);
     const waiting = [start.getUint32(4, little)];
@@ -624,14 +629,16 @@ export async function isUnsupportedDng(file: Blob): Promise<boolean> {
       waiting.push(...(await tiff.numbers(entries.get(TAG.children))), next);
       // All others are smaller pictures, or belong to this one.
       if (((await tiff.number(entries.get(TAG.subfile))) ?? 0) !== 0) continue;
-      if ((await tiff.number(entries.get(TAG.photometric))) === LINEAR_RAW) return true;
-      if ((await tiff.number(entries.get(TAG.sampleFormat))) === FLOATING_POINT) return true;
+      const isLinear = (await tiff.number(entries.get(TAG.photometric))) === LINEAR_RAW;
+      const [format] = await tiff.numbers(entries.get(TAG.sampleFormat));
+      const isFloating = format === FLOATING_POINT;
+      if (isLinear || isFloating) return isLinear && isFloating ? 'merged' : 'raw';
       const mosaic = await tiff.numbers(entries.get(TAG.mosaicSize));
-      if (mosaic.some((side) => side !== 2)) return true;
+      if (mosaic.some((side) => side !== 2)) return 'raw';
     }
-    return false;
+    return null;
   } catch (thrown) {
-    if (thrown instanceof RangeError) return false;
+    if (thrown instanceof RangeError) return null;
     throw thrown;
   } finally {
     reader.close();

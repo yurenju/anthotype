@@ -53,6 +53,7 @@ import {
   filesGoneWith,
   hasToSend,
   isInLibrary,
+  isTouched,
   knownPhotos,
   MAX_ATTEMPTS,
   needsCopy,
@@ -129,6 +130,8 @@ export class Uploader {
   #active = false;
   readonly #paused: Record<Lane, boolean> = { own: false, lightroom: true };
   readonly #stop = { own: new AbortController(), lightroom: new AbortController() };
+  /** Not during a pause, only when nothing may be sent at all. */
+  #end = new AbortController();
   /** Files that something is being done with. Only one thing at a time may change a record. */
   readonly #busy = new Set<string>();
   #sending = 0;
@@ -185,6 +188,10 @@ export class Uploader {
     );
     if (changed.length === 0) return;
     this.#active = active;
+    if (!active) {
+      this.#end.abort();
+      this.#end = new AbortController();
+    }
     this.#sent.length = 0;
     for (const lane of changed) {
       this.#paused[lane] = next[lane];
@@ -448,7 +455,11 @@ export class Uploader {
         return null;
       }
       const copy = await this.#around.tryOpenCopy(file.id);
-      return copy.ok ? this.#around.tryMakeImages({ kind: file.kind, file: copy.value }) : copy;
+      if (!copy.ok) return copy;
+      const made = await this.#around.tryMakeImages({ kind: file.kind, file: copy.value });
+      // The disk may have gone in the middle, and then the error can be anything.
+      if (made.ok || file.lightroom === undefined) return made;
+      return (await tryRead(copy.value)) ?? made;
     });
     if (made) finish(operation, made);
     // Without the count, a file that crashes the page would do it forever.
@@ -531,7 +542,9 @@ export class Uploader {
     const attempt = (this.#troubles.get(first.id)?.attempts ?? 0) + 1;
     const operation = this.#around.begin('upload-add', { files: files.length, attempt });
     try {
-      const { signal } = this.#stop[laneOf(first)];
+      // The library may know those from Lightroom by the time that someone pauses,
+      // and then their marks have to follow. So the answer is waited for.
+      const { signal } = laneOf(first) === 'own' ? this.#stop.own : this.#end;
       const all = [...this.#around.queue.files.values()];
       const knownOf = knownPhotos(all);
       const acceptedOf = acceptedPhotos(all);
@@ -738,6 +751,10 @@ export class Uploader {
     if (!file || file.stored) return ok(null);
     operation.step('original');
     const copy = await this.#around.tryOpenCopy(id);
+    if (copy.ok && file.lightroom !== undefined && isTouched(file, copy.value)) {
+      const message = 'the file has changed';
+      return failed(new AppError({ code: 'UPLOAD_CORRUPT', stage: 'upload', message }));
+    }
     let uploaded: Result<null> = copy.ok
       ? file.size <= PART_SIZE
         ? await this.#trySendWhole(file, copy.value, signal, operation)
@@ -848,13 +865,7 @@ export class Uploader {
   /** Browsers say the same when the network is gone and when they cannot read the file. */
   async #tryExplain(error: AppError, copy: File, signal: AbortSignal): Promise<Result<null>> {
     if (error.code !== 'OFFLINE' || signal.aborted) return failed(error);
-    try {
-      await copy.slice(-1).arrayBuffer();
-    } catch (thrown) {
-      const message = String(thrown);
-      return failed(new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'upload', message }));
-    }
-    return failed(error);
+    return (await tryRead(copy)) ?? failed(error);
   }
 
   // -- What went well or not --
@@ -900,11 +911,24 @@ export class Uploader {
     }
     const isHopeless =
       code === 'DEVICE_FILE_MISSING' ||
+      // Nobody keeps that file still. The mover looks at what it is now.
+      (code === 'UPLOAD_CORRUPT' && file?.lightroom !== undefined) ||
       trouble.attempts >= MAX_ATTEMPTS ||
       (file?.refusals ?? 0) >= MAX_ATTEMPTS;
     if (isHopeless) {
       report(await this.#tryUpdate(id, { failure: code }));
     }
+  }
+}
+
+/** Null when the file can still be read. */
+async function tryRead(file: File): Promise<Result<never> | null> {
+  try {
+    await file.slice(-1).arrayBuffer();
+    return null;
+  } catch (thrown) {
+    const message = String(thrown);
+    return failed(new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'upload', message }));
   }
 }
 

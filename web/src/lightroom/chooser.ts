@@ -9,7 +9,7 @@ import {
 import type { Result } from '../../../shared/result.ts';
 import { json, withOperation } from '../cloud/api.ts';
 import type { Begin, Operation } from '../diagnostics/operation.ts';
-import { isUnsupportedDng } from '../import/exif.ts';
+import { refusalOfDng } from '../import/exif.ts';
 import { imports } from '../import/status.ts';
 import { Store, useStore } from '../store.ts';
 import {
@@ -58,6 +58,26 @@ export interface Choosing {
   canRetry: boolean;
   /** Everything is known. */
   plan: Plan | null;
+}
+
+export interface Folders {
+  /** Photos that are in the chosen folders, and those that are not. */
+  found: number;
+  missing: number;
+  /** Photos in folders that nobody has chosen, perhaps because their disk is not there. */
+  notChosen: number;
+  /** It can go on without the others. */
+  canFinish: boolean;
+}
+export function lookAtRoots({ roots, here, busy }: Choosing): Folders {
+  const chosen = roots.filter(({ found }) => found !== null);
+  const sum = (roots: RootChoice[], amount: (root: RootChoice) => number) =>
+    roots.reduce((sum, root) => sum + amount(root), 0);
+  const found = sum(chosen, ({ found }) => found ?? 0);
+  const missing = sum(chosen, ({ photos }) => photos) - found;
+  const notChosen = sum(roots, ({ photos, found }) => (found === null ? photos : 0));
+  const isPart = chosen.length > 0 && missing + notChosen > 0;
+  return { found, missing, notChosen, canFinish: isPart && found + here > 0 && !busy };
 }
 const NOTHING: Choosing = {
   ...{ catalog: null, catalogs: [], photos: 0, here: 0, roots: [], busy: null },
@@ -293,21 +313,19 @@ export class LightroomChooser {
   async #look(candidate: Candidate, files: PhotoFolder): Promise<void> {
     const { photo } = candidate;
     candidate.found = await files.find(photo.path);
-    candidate.isMerged = false;
+    candidate.refusal = null;
     if (candidate.found === null || (!isDng(photo) && photo.size !== null)) return;
     const file = await files.tryOpen(candidate.found);
     // It is told apart when it is its turn.
     if (!file.ok) return;
     photo.size ??= file.value.size;
-    if (isDng(photo)) candidate.isMerged = await isUnsupportedDng(file.value).catch(() => false);
+    if (isDng(photo)) candidate.refusal = await refusalOfDng(file.value).catch(() => null);
   }
 
   /** Shows what would come over. Also without the photos that are not there. */
   finish = (): void => {
     if (this.#catalog) this.#change({ plan: makePlan(this.#candidates, this.#catalog) });
   };
-  /** To the folders again. */
-  goBack = (): void => this.#change({ plan: null });
 
   // -- 4. The beginning --
 
@@ -321,6 +339,7 @@ export class LightroomChooser {
         roots: [...this.#folders].map(([id, folder]) => ({ id, folder })),
         ...{ isPaused: false, hasEnded: false, leftOut },
         ...{ photos: uploads.length, photosDone: 0, bytes: bytesOf(uploads), bytesDone: 0 },
+        marks: marks.length,
       },
       { uploads, marks },
     ).catch((thrown: unknown): Result<null> => ({ ok: false, error: toAppError(thrown, 'start') }));

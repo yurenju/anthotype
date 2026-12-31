@@ -13,9 +13,11 @@ export function LightroomNews() {
   /** What someone has put off. The panel of the backup still has it. */
   const [later, setLater] = useState<string | null>(null);
   if (!moving) return null;
-  if (moving.state === 'done') return <End moving={moving} />;
   const reason = `${moving.id} ${moving.state}`;
-  if (!moving.isInterrupted || later === reason) return null;
+  if (later === reason) return null;
+  // It closes also when the disk is full and the list cannot be cleared.
+  if (moving.state === 'done') return <End moving={moving} onClose={() => setLater(reason)} />;
+  if (!moving.isInterrupted) return null;
   const { text, note } = describeInterrupted(moving);
   return (
     <div className={noteStyles.note} role="status">
@@ -36,16 +38,20 @@ export function LightroomNews() {
   );
 }
 
-function End({ moving }: { moving: Moving }) {
-  const close = () => void withImporter((importer) => importer.tryForgetLightroom());
+function End({ moving, onClose }: { moving: Moving; onClose: () => void }) {
+  const close = () => {
+    onClose();
+    void withImporter((importer) => importer.tryForgetLightroom());
+  };
+  const { title, text } = describeEnd(moving);
   const left = describeLeftOut('沒有匯入', moving.leftOut);
   return (
     <Dialog.Root open onOpenChange={(next) => !next && close()}>
       <Dialog.Portal>
         <Dialog.Backdrop className={noteStyles.backdrop} />
         <Dialog.Popup className={`${noteStyles.dialog} ${styles.end}`}>
-          <Dialog.Title className={noteStyles.title}>Lightroom 的照片匯入好了</Dialog.Title>
-          <Dialog.Description className={noteStyles.text}>{describeEnd(moving)}</Dialog.Description>
+          <Dialog.Title className={noteStyles.title}>{title}</Dialog.Title>
+          <Dialog.Description className={noteStyles.text}>{text}</Dialog.Description>
           {left && <Rows rows={[left]} />}
           <button type="button" onClick={close}>
             知道了

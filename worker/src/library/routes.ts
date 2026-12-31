@@ -27,6 +27,7 @@ import {
   tryStorePart,
 } from './uploads.ts';
 import { isId, tryReadFilesToCheck, tryReadNewFiles } from './validate.ts';
+import { tryWithdraw } from './withdraw.ts';
 
 /** The types and the rules of these routes are in library.ts, albums.ts and lightroom.ts of shared. */
 export const library = new Hono<AppBindings>();
@@ -140,6 +141,9 @@ library.post('/api/lightroom/check', limited, async (c) =>
 );
 library.post('/api/lightroom/marks', limited, async (c) =>
   answer(c, await tryBringMarks(c.env.DB, await readJson(c))),
+);
+library.post('/api/lightroom/withdraw', limited, async (c) =>
+  answer(c, await tryWithdraw(c.env, await readJson(c))),
 );
 
 library.get('/api/trash', async (c) =>
