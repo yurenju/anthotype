@@ -10,11 +10,20 @@ import {
   type CheckFiles,
   type FileKind,
   type FileState,
+  type Flag,
   type NewFile,
   partCount,
   partSize,
   type StartUpload,
+  type Stars,
 } from '../../../../shared/library.ts';
+import type {
+  BringMarks,
+  BroughtMarks,
+  CheckedLightroom,
+  CheckLightroom,
+  LightroomState,
+} from '../../../../shared/lightroom.ts';
 import { findPhoto, nameOf, shotOf, startOfSecond } from '../../../../shared/photos.ts';
 
 interface CloudFile {
@@ -71,6 +80,10 @@ export class FakeCloud {
   readonly #erased = new Set<string>();
   /** The hashes of their files. */
   readonly #erasedFiles = new Set<string>();
+  /** What is said about each photo. */
+  readonly marks = new Map<string, { flag: Flag; stars: Stars }>();
+  /** The hash of the file of each photo that Lightroom has said something about. */
+  readonly brought = new Map<string, string>();
   /** Another one after an older copy of the database was put back. */
   libraryId = 'library';
   change = 0;
@@ -169,6 +182,8 @@ export class FakeCloud {
       if (!this.filePreviews.has(id)) this.filePreviews.set(id, new Blob([body]));
       return Response.json({ image: sha256(body).slice(0, 8) });
     }
+    if (kind === 'lightroom' && id === 'check') return this.#checkLightroom(json());
+    if (kind === 'lightroom') return this.#bringMarks(json());
     if (kind === 'files') return this.#store(id, body, searchParams.get('photo'));
     if (kind === 'trash') {
       const change = Number(searchParams.get('after') ?? this.change);
@@ -183,6 +198,43 @@ export class FakeCloud {
     if (kind === 'uploads' && !action) return this.#start(id, json<StartUpload>());
     if (kind === 'uploads') return this.#continue(id, Number(number), body);
     return refusal('NOT_FOUND', 404);
+  }
+
+  #checkLightroom({ photos }: CheckLightroom): Response {
+    const stateOf = (id: string, asked: string | null): LightroomState => {
+      const before = this.brought.get(id);
+      const hash = before ?? asked ?? '';
+      const file = this.files.get(hash);
+      if (!file) return before || this.#erasedFiles.has(hash) ? 'removed' : 'new';
+      if (this.trashed.has(file.photoId)) return 'removed';
+      return file.stored ? 'stored' : 'waiting';
+    };
+    const checked = photos.map(({ id, hash }) => ({
+      state: stateOf(id, hash),
+      isMarked: this.brought.has(id),
+    }));
+    return Response.json({ photos: checked } satisfies CheckedLightroom);
+  }
+
+  /** Simpler than the real one: the second file of a photo only fills in what is missing. */
+  #bringMarks({ photos }: BringMarks): Response {
+    const unknown: string[] = [];
+    for (const { id, hash, flag, stars } of photos) {
+      const photoId = this.files.get(hash)?.photoId;
+      if (this.brought.has(id)) continue;
+      if (photoId === undefined) unknown.push(id);
+      else {
+        this.brought.set(id, hash);
+        const now = this.marks.get(photoId) ?? { flag: 0, stars: 0 };
+        this.marks.set(photoId, { flag: now.flag || flag, stars: now.stars || stars });
+      }
+    }
+    return Response.json({ unknown } satisfies BroughtMarks);
+  }
+  lightroomMarks(name: string): [Flag, Stars] | null {
+    const file = [...this.files.values()].find((file) => file.name === name);
+    const marks = file && this.marks.get(file.photoId);
+    return marks ? [marks.flag, marks.stars] : null;
   }
 
   #check({ files }: CheckFiles): Response {

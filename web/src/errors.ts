@@ -123,6 +123,22 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '裝置上的檔案不見了',
     text: '瀏覽器的資料可能被清掉了。請從原本的地方再匯入一次。',
   },
+  CATALOG_MISSING: {
+    title: '這個資料夾裡沒有 Lightroom 的目錄檔',
+    text: '目錄檔的副檔名是 .lrcat，通常在「圖片」裡的 Lightroom 資料夾。',
+  },
+  CATALOG_OPEN: {
+    title: 'Lightroom Classic 還開著',
+    text: '關掉它，再選一次。開著的時候，最近的改變可能還沒寫進目錄檔。',
+  },
+  CATALOG_UNSUPPORTED: {
+    title: '還不能匯入這個圖庫',
+    text: '目前只支援和雲端版 Lightroom 同步的圖庫，這個目錄檔裡沒有同步的照片。',
+  },
+  CATALOG_UNREADABLE: {
+    title: '讀不出這個目錄檔',
+    text: '檔案可能損壞或正在被使用。用 Lightroom Classic 打開它一次，關掉後再選一次。',
+  },
   EDITED_ELSEWHERE: {
     title: '這張照片正在另一個分頁修',
     text: '在這裡修的話，另一個分頁會停下來。調整會從最後存好的那一步接著。',

@@ -37,7 +37,8 @@ function tryReadPhotos<T>(
     return invalid(`Send up to ${MAX_LIGHTROOM_PHOTOS} photos.`);
   }
   const areFine = photos.every(
-    (photo: unknown) => isObject(photo) && isLightroomId((photo as { id?: unknown }).id) && isFine(photo),
+    (photo: unknown) =>
+      isObject(photo) && isLightroomId((photo as { id?: unknown }).id) && isFine(photo),
   );
   return areFine ? ok(photos as T[]) : invalid('A photo is not complete.');
 }

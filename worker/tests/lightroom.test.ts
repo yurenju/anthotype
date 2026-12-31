@@ -2,13 +2,13 @@ import { applyD1Migrations, reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeEach, expect, test } from 'vitest';
 import type { Flag, NewFile, PhotoUpdate, Stars } from '../../shared/library.ts';
-import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import {
   type BroughtMarks,
   type CheckedLightroom,
   type LightroomMarks,
   MAX_LIGHTROOM_PHOTOS,
 } from '../../shared/lightroom.ts';
+import { createFakeLibrary } from '../../shared/testing/fake-library.ts';
 import { INSERT_PHOTOS } from '../src/library/sql.ts';
 import { createLoggedIn } from './client.ts';
 import { createMeter } from './meter.ts';
@@ -65,7 +65,9 @@ test('answers come in the order of the questions', async () => {
     id: `${ID}-${i}`,
     hash: i === 17 ? hash : null,
   }));
-  const answer = await read<CheckedLightroom>(await device.post('/api/lightroom/check', { photos }));
+  const answer = await read<CheckedLightroom>(
+    await device.post('/api/lightroom/check', { photos }),
+  );
   expect(answer.photos.map(({ state }) => state)).toEqual(
     photos.map((_, i) => (i === 17 ? 'waiting' : 'new')),
   );

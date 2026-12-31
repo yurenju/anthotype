@@ -19,6 +19,10 @@
 // device as well, with what was chosen together with them. All others stay and
 // become a new photo, see `acceptedPhotos`.
 //
+// Files from Lightroom are not copied to this device, see lightroom/mover.ts. They
+// have a pause of their own and come after all others. One that cannot be drawn
+// is given up before the library hears of it, and not backed up like the others.
+//
 // Everything that is done is written down, so it goes on there after a reload.
 // See shared/library.ts for what the Worker expects.
 import { AppError, type ErrorCode, toAppError } from '../../../shared/errors.ts';
@@ -45,6 +49,7 @@ import type { Changes, QueuedFile, QueuedImages } from './queue.ts';
 import {
   acceptedPhotos,
   afterRefusal,
+  CLOUD_TROUBLE,
   filesGoneWith,
   hasToSend,
   isInLibrary,
@@ -66,15 +71,6 @@ const MINUTE = 60_000;
 const CHECK_PAUSE = 2000;
 const LONGEST_WAIT = 30 * MINUTE;
 
-/** These say something about the cloud, not about one file. */
-const CLOUD_TROUBLE = new Set<ErrorCode>([
-  'OFFLINE',
-  'CLOUD_UNAVAILABLE',
-  'DATABASE_FAILED',
-  'DATABASE_BUSY',
-  'STORAGE_FAILED',
-  'TOO_MANY_TRIES',
-]);
 /** Nothing gets through at all. */
 const NO_ANSWER = new Set<ErrorCode>(['OFFLINE', 'CLOUD_UNAVAILABLE']);
 /** The image would be refused again. The photo then has none, but it is safe. */
@@ -90,6 +86,7 @@ export interface UploaderSurroundings {
     readonly images: ReadonlyMap<string, QueuedImages>;
     tryChange(changes: Changes): Promise<Result<null>>;
   };
+  /** One from Lightroom is opened where it is. */
   tryOpenCopy(id: string): Promise<Result<File>>;
   removeCopy(id: string): Promise<void>;
   tryMakeImages(request: ImagesRequest): Promise<Result<Images>>;
@@ -117,11 +114,19 @@ interface Trouble {
   successes: number;
 }
 
+/** Two kinds of files that can be paused on their own. */
+type Lane = 'own' | 'lightroom';
+const laneOf = ({ lightroom }: QueuedFile): Lane => (lightroom === undefined ? 'own' : 'lightroom');
+
+/** Says that a file is not worth a place in the library, and not only that it did not work now. */
+const isUnusable = (code: ErrorCode): boolean =>
+  code === 'DEVICE_FILE_MISSING' || (/^(RAW|IMAGE)_/.test(code) && code !== 'IMAGE_TOO_LARGE');
+
 export class Uploader {
   /** Someone is logged in, and this tab is the one that uploads. */
   #active = false;
-  #paused = false;
-  #stop = new AbortController();
+  readonly #paused: Record<Lane, boolean> = { own: false, lightroom: true };
+  readonly #stop = { own: new AbortController(), lightroom: new AbortController() };
   /** Files that something is being done with. Only one thing at a time may change a record. */
   readonly #busy = new Set<string>();
   #sending = 0;
@@ -162,17 +167,39 @@ export class Uploader {
     this.#onChange = onChange;
   }
 
-  set({ active = this.#active, paused = this.#paused }: { active?: boolean; paused?: boolean }) {
-    if (active === this.#active && paused === this.#paused) return;
+  /** `lightroom`: whether the files from there wait. */
+  set({
+    active = this.#active,
+    paused = this.#paused.own,
+    lightroom = this.#paused.lightroom,
+  }: {
+    active?: boolean;
+    paused?: boolean;
+    lightroom?: boolean;
+  }) {
+    const next = { own: paused, lightroom };
+    const changed = (['own', 'lightroom'] as const).filter(
+      (lane) => active !== this.#active || next[lane] !== this.#paused[lane],
+    );
+    if (changed.length === 0) return;
     this.#active = active;
-    this.#paused = paused;
     this.#sent.length = 0;
-    if (!active || paused) {
+    for (const lane of changed) {
+      this.#paused[lane] = next[lane];
+      if (active && !next[lane]) continue;
       // Parts that have arrived stay. The others come again.
-      this.#stop.abort();
-      this.#stop = new AbortController();
+      this.#stop[lane].abort();
+      this.#stop[lane] = new AbortController();
     }
     this.wake();
+  }
+
+  /** Those that someone has just imported come first. */
+  get #files(): QueuedFile[] {
+    const files = [...this.#around.queue.files.values()];
+    const theirs = files.filter((file) => laneOf(file) === 'lightroom');
+    if (theirs.length === 0) return files;
+    return [...files.filter((file) => laneOf(file) === 'own'), ...theirs];
   }
 
   /** Someone wants it now, or the network is back. */
@@ -249,10 +276,10 @@ export class Uploader {
     if (this.#waitUntil > now) return this.#waitUntil;
     if (!this.#isAnnouncing) void this.#announceNext();
     let next = Number.POSITIVE_INFINITY;
-    for (const file of this.#around.queue.files.values()) {
+    for (const file of this.#files) {
       const { photoId } = file;
       if (file.failure || this.#busy.has(file.id) || (photoId && !hasToSend(file))) continue;
-      if (this.#paused && (photoId || !isInLibrary(file))) continue;
+      if (this.#paused[laneOf(file)] && (photoId || !isInLibrary(file))) continue;
       const from = this.#troubles.get(file.id)?.from ?? 0;
       if (from > now) next = Math.min(next, from);
       // The others are announced above.
@@ -285,7 +312,7 @@ export class Uploader {
   /** Like `#sendNext`. */
   #checkNext(now: number): number {
     if (this.#isChecking) return Number.POSITIVE_INFINITY;
-    const files = [...this.#around.queue.files.values()]
+    const files = this.#files
       .filter(({ checked, photoId, stored }) => !checked && !photoId && !stored)
       .slice(0, MAX_FILES_PER_CHECK);
     if (files.length === 0) return Number.POSITIVE_INFINITY;
@@ -299,7 +326,7 @@ export class Uploader {
     const attempt = this.#failedChecks + 1;
     const operation = this.#around.begin('upload-check', { files: files.length, attempt });
     try {
-      const { signal } = this.#stop;
+      const { signal } = this.#stop.own;
       const request: CheckFiles = {
         files: files.map(({ hash, name, capturedAt }) => ({ hash, name, capturedAt })),
       };
@@ -349,16 +376,21 @@ export class Uploader {
 
   /** Like `#sendNext`. */
   #startMaking(now: number): number {
-    const files = [...this.#around.queue.files.values()].filter(
-      ({ id, needsImages }) => needsImages && !this.#busy.has(id),
+    const files = this.#files.filter(
+      (file) => file.needsImages && !this.#busy.has(file.id) && !this.#isHeld(file),
     );
     const from = ({ id }: QueuedFile) => this.#decoderFrom.get(id) ?? 0;
     const ready = files.filter((file) => from(file) <= now);
-    const file = ready.find(({ kind }) => kind !== 'raw') ?? ready[0];
+    const lane = ready[0] && laneOf(ready[0]);
+    const file = ready.find((file) => file.kind !== 'raw' && laneOf(file) === lane) ?? ready[0];
     if (!file) return Math.min(...files.map(from));
     void this.#makeOne(file);
     return Number.POSITIVE_INFINITY;
   }
+
+  /** Nobody may read it now, or it is on its way out. */
+  #isHeld = (file: QueuedFile): boolean =>
+    laneOf(file) === 'lightroom' && (this.#paused.lightroom || file.failure !== null);
 
   async #makeOne(file: QueuedFile): Promise<void> {
     this.#isMaking = true;
@@ -436,6 +468,9 @@ export class Uploader {
         await this.#wait(IMAGE_PAUSE);
         return ok(null);
       }
+      if (file.lightroom !== undefined && isUnusable(code)) {
+        return this.#tryUpdate(file.id, { imageTries: file.imageTries, failure: code });
+      }
       const canDraw = code === 'IMAGE_TOO_LARGE' || code.startsWith('DEVICE_');
       const photoId = this.#around.queue.files.get(file.id)?.photoId;
       return this.#tryUpdate(file.id, {
@@ -471,14 +506,18 @@ export class Uploader {
 
   // -- 2. The announcement --
 
+  /** Or it is not worth waiting for that. */
+  #isDrawn = (file: QueuedFile): boolean =>
+    !file.needsImages || (this.cannotDraw && laneOf(file) === 'own');
+
   async #announceNext(): Promise<void> {
     const now = this.#around.clock.now();
     const files = nextAnnouncement(
-      [...this.#around.queue.files.values()],
+      this.#files,
       // What is stored already sends nothing, and the answer says whether the
       // library needs its images.
       (file) =>
-        (isInLibrary(file) || (!this.#paused && (!file.needsImages || this.cannotDraw))) &&
+        (isInLibrary(file) || (!this.#paused[laneOf(file)] && this.#isDrawn(file))) &&
         !this.#busy.has(file.id) &&
         (this.#troubles.get(file.id)?.from ?? 0) <= now,
       this.#alone,
@@ -490,7 +529,7 @@ export class Uploader {
     const attempt = (this.#troubles.get(first.id)?.attempts ?? 0) + 1;
     const operation = this.#around.begin('upload-add', { files: files.length, attempt });
     try {
-      const { signal } = this.#stop;
+      const { signal } = this.#stop[laneOf(first)];
       const all = [...this.#around.queue.files.values()];
       const knownOf = knownPhotos(all);
       const acceptedOf = acceptedPhotos(all);
@@ -599,8 +638,9 @@ export class Uploader {
   async #send(id: string): Promise<void> {
     this.#busy.add(id);
     this.#sending++;
-    const { signal } = this.#stop;
-    const { hash, size, photoId } = this.#around.queue.files.get(id) ?? {};
+    const file = this.#around.queue.files.get(id);
+    const { signal } = this.#stop[file ? laneOf(file) : 'own'];
+    const { hash, size, photoId } = file ?? {};
     const operation = this.#around.begin('upload', {
       ...(hash && { hash }),
       ...(size !== undefined && { bytes: size }),

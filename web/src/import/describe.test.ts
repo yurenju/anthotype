@@ -8,6 +8,7 @@ import type { ImportStatus, Uploading } from './status.ts';
 const NOTHING: ImportStatus = {
   ...{ uploading: null, problem: null, copying: null, missed: [], canRetry: false },
   ...{ paused: false, confirming: false, message: null },
+  ...{ lightroom: null, choosingLightroom: false },
 };
 const DONE: Uploading = {
   ...{ busy: false, photos: 0, photosDone: 0, bytes: 0, bytesDone: 0 },

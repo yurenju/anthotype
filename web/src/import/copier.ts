@@ -329,7 +329,7 @@ export class Copier {
    */
   #recordOf(file: ChosenFile, same: QueuedFile | undefined): Known {
     if (!same || isStartedOver(same)) return recordOf(file);
-    const { acceptedInto: _, ...rest } = same;
+    const { acceptedInto: _, lightroom: __, ...rest } = same;
     return { ...rest, photoId: null, checked: false, duplicate: false };
   }
 }
@@ -347,9 +347,15 @@ const describe = (name: string, { size, lastModified }: File) => ({
   modifiedAt: lastModified,
 });
 
-type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
+export type Known = Omit<QueuedFile, 'id' | 'importId' | 'hash' | 'photo' | 'joins'>;
 
-function recordOf({ file, name, kind, displayable, metadata }: ChosenFile): Known {
+export function recordOf({
+  file,
+  name,
+  kind,
+  displayable,
+  metadata,
+}: Pick<ChosenFile, 'file' | 'name' | 'kind' | 'displayable' | 'metadata'>): Known {
   const { width, height } = metadata?.details ?? {};
   // Some phones say 0, and others have parts of milliseconds.
   const modified = Math.max(0, Math.trunc(file.lastModified) || 0);

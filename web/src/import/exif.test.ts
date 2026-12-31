@@ -8,7 +8,7 @@ import {
   makeTiff,
   tiffWithExif,
 } from '../../../shared/testing/photo-files.ts';
-import { readMetadata } from './exif.ts';
+import { isUnsupportedDng, readMetadata } from './exif.ts';
 
 /** 40 x 30 pixels, as far as its header says. There is no picture inside. */
 const JPEG = new Uint8Array([
@@ -220,4 +220,24 @@ test('a camera without a clock, and damaged files, have no capture time', async 
       await time(heic);
     }
   }
+});
+
+test('a DNG that the decoder is going to refuse is known by its start', async () => {
+  const isRefused = (content: Uint8Array<ArrayBuffer>) => isUnsupportedDng(new Blob([content]));
+  // What the decoder says about these is tested in crates/cli/tests/cli.rs.
+  assert.equal(await isRefused(sample('x-trans.dng')), true);
+  for (const name of ['neutral.dng', 'gain-map.dng', 'look.dng', 'white-xy.dng', 'damaged.dng']) {
+    assert.equal(await isRefused(sample(name)), false, name);
+  }
+  // Photos that Lightroom has put together have every color at every place.
+  const merged = sample('neutral.dng');
+  const view = new DataView(merged.buffer);
+  const first = view.getUint32(4, true);
+  const entries = Array.from({ length: view.getUint16(first, true) }, (_, i) => first + 2 + i * 12);
+  const photometric = entries.find((at) => view.getUint16(at, true) === 0x106) as number;
+  assert.equal(view.getUint16(photometric + 8, true), 32803);
+  view.setUint16(photometric + 8, 34892, true);
+  assert.equal(await isRefused(merged), true);
+  assert.equal(await isRefused(JPEG), false);
+  assert.equal(await isRefused(new Uint8Array()), false);
 });

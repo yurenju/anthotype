@@ -46,6 +46,10 @@ export class Device {
   readonly #removed = new Set<string>();
   /** The originals on the device. */
   readonly copies = new Map<string, File>();
+  /** Opens a file from Lightroom where it is. */
+  openLightroom: (id: string) => Promise<Result<File>> = async () => problem('DEVICE_FILE_MISSING');
+  /** The queue has changed. */
+  onChange: () => void = () => {};
   /** `localStorage`. */
   readonly storage = new Map<string, string>();
   /** The browser says that the network is back. */
@@ -146,6 +150,8 @@ export class Device {
         tryChange: whileOpen(async (changes) => this.change(changes)),
       },
       tryOpenCopy: whileOpen(async (id) => {
+        const { lightroom } = this.files.get(id) ?? {};
+        if (lightroom !== undefined) return this.openLightroom(lightroom);
         const copy = this.copies.get(id);
         return copy ? ok(copy) : problem('DEVICE_FILE_MISSING');
       }),
@@ -198,6 +204,7 @@ export class Device {
       this.files.delete(id);
       this.images.delete(id);
     }
+    this.onChange();
     return ok(null);
   }
 

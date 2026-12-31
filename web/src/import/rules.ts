@@ -68,7 +68,8 @@ export const isFinished = ({ stored, photoId, needsImages, imagesToSend }: Queue
 export const hasToSend = ({ stored, imagesToSend }: QueuedFile): boolean =>
   !stored || imagesToSend.length > 0;
 /** The copy on this device must stay. */
-export const needsCopy = ({ stored, needsImages }: QueuedFile): boolean => !stored || needsImages;
+export const needsCopy = ({ stored, needsImages, lightroom }: QueuedFile): boolean =>
+  lightroom === undefined && (!stored || needsImages);
 
 /** The library has said that it has this content, so announcing it sends nothing new. */
 export const isInLibrary = ({ stored, duplicate }: QueuedFile): boolean => stored || duplicate;
@@ -87,6 +88,16 @@ export const mayDecideLook = ({
 
 /** Everything that was sent has to be sent again. */
 const REFUSED = new Set<ErrorCode>(['UPLOAD_GONE', 'UPLOAD_CORRUPT', 'UPLOAD_INCOMPLETE']);
+
+/** These say something about the cloud, not about one file. */
+export const CLOUD_TROUBLE = new Set<ErrorCode>([
+  'OFFLINE',
+  'CLOUD_UNAVAILABLE',
+  'DATABASE_FAILED',
+  'DATABASE_BUSY',
+  'STORAGE_FAILED',
+  'TOO_MANY_TRIES',
+]);
 
 /** What a failed upload changes in the record. */
 export function afterRefusal(
