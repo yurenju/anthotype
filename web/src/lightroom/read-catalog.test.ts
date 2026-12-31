@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import initSqlite from '@sqlite.org/sqlite-wasm';
 import { type Catalog, readCaptureTime, tryReadCatalog } from './read-catalog.ts';
 import { openCatalog, type Source, withBlocks } from './sqlite.ts';
-import { assetOf, makeCatalog, type MadeCatalog, ROOT } from './testing/catalog.ts';
+import { albumOf, assetOf, makeCatalog, type MadeCatalog, ROOT } from './testing/catalog.ts';
 
 const sqlite3 = await initSqlite();
 const sourceOf = (bytes: Uint8Array): Source => ({
@@ -44,7 +44,7 @@ test('a photo comes with its file, its marks and its time', () => {
   assert.deepEqual(photos, [
     {
       ...{ id: assetOf(1), root: roots[0]?.id, path: '2026/2026-12-24/DSC_1.NEF' },
-      ...{ hash: HASH, size: 25_000_000, flag: 1, stars: 4, isPreview: false },
+      ...{ hash: HASH, size: 25_000_000, flag: 1, stars: 4, isPreview: false, orientation: 1 },
       takenAt: Date.UTC(2026, 11, 24, 18, 30, 5, 250),
     },
   ]);
@@ -161,6 +161,96 @@ test('other catalogs are not supported, and other files cannot be read', () => {
     photos: Array.from({ length: 2000 }, (_, i) => ({ path: `${i}.jpg` })),
   });
   assert.equal(codeOf({ catalog: catalog.subarray(0, 40_000), wal: null }), 'CATALOG_UNREADABLE');
+});
+
+test('the direction is told like in EXIF, and none when it is mirrored', () => {
+  const { photos } = readFine({
+    photos: ['AB', 'BC', 'CD', 'DA', 'BA', null].map((orientation, i) => ({
+      ...{ path: `${i}.jpg`, orientation },
+    })),
+  });
+  assert.deepEqual(
+    photos.map(({ orientation }) => orientation),
+    [1, 6, 3, 8, null, null],
+  );
+});
+
+test('albums come with their photos and their cover', () => {
+  const { albums } = readFine({
+    photos: [{ path: 'a.jpg' }, { path: 'b.jpg' }, { path: 'c.jpg' }],
+    albums: [
+      { name: 'Trip', photos: [0, 2], cover: 2 },
+      { name: 'Walk', photos: [2, 1] },
+      // A photo can be written down there as well.
+      { name: 'Home', photos: [1, 0], cover: 0, isCoverPhoto: true },
+    ],
+  });
+  assert.deepEqual(albums, [
+    { id: albumOf(1), name: 'Trip', photos: [assetOf(1), assetOf(3)], cover: assetOf(3) },
+    { id: albumOf(2), name: 'Walk', photos: [assetOf(2), assetOf(3)], cover: null },
+    { id: albumOf(3), name: 'Home', photos: [assetOf(1), assetOf(2)], cover: assetOf(1) },
+  ]);
+});
+
+test('albums without synced photos, lists of Lightroom itself and searches stay there', () => {
+  const { albums } = readFine({
+    photos: [{ path: 'a.jpg' }, { path: 'b.jpg', asset: null }],
+    albums: [
+      { name: 'Empty', photos: [] },
+      { name: 'Not synced', photos: [1] },
+      { name: 'Quick', photos: [0], systemOnly: 1 },
+      { name: 'Search', photos: [0], kind: 'com.adobe.ag.library.smart_collection' },
+      { name: 'Folder', photos: [], kind: 'com.adobe.ag.library.group' },
+      { name: ' ', photos: [0] },
+      { name: null, photos: [0] },
+      { name: ` ${'long '.repeat(50)}`, photos: [0], systemOnly: 0.0 },
+    ],
+  });
+  assert.deepEqual(
+    albums.map(({ name }) => name),
+    ['未命名的相簿', '未命名的相簿', 'long '.repeat(40).trim()],
+  );
+});
+
+test('a virtual copy in an album stands for its photo', () => {
+  const { albums } = readFine({
+    photos: [{ path: 'a.jpg' }, { path: 'a.jpg', root: 'E:/', copyOf: 0, asset: null }],
+    albums: [
+      { name: 'Both', photos: [0, 1], cover: 1 },
+      { name: 'Copy', photos: [1] },
+    ],
+  });
+  assert.deepEqual(
+    albums.map(({ photos, cover }) => [photos, cover]),
+    [
+      [[assetOf(1)], assetOf(1)],
+      [[assetOf(1)], null],
+    ],
+  );
+});
+
+test('an album that the cloud of Lightroom does not know has an id all the same', () => {
+  const made = makeCatalog({
+    photos: [{ path: 'a.jpg' }],
+    albums: [
+      { name: 'One', photos: [0], id: 'pending' },
+      { name: 'Two', photos: [0], id: null },
+    ],
+  });
+  const ids = [read(made), read(made)].map((result) =>
+    result.ok ? result.value.albums.map(({ id }) => id) : [],
+  );
+  assert.deepEqual(ids[0], ids[1]);
+  assert.equal(new Set(ids[0]).size, 2);
+  for (const id of ids[0] ?? []) assert.match(id, /^[\w-]{8,64}$/);
+});
+
+test('without the tables of the albums, only the photos come', () => {
+  for (const without of [['AgLibraryCollection'], ['AgLibraryCollectionCoverImage']]) {
+    const made: MadeCatalog = { photos: [{ path: 'a.jpg' }], without };
+    const { photos, albums } = readFine(made);
+    assert.deepEqual([photos.length, albums], [1, []]);
+  }
 });
 
 test('strange capture times are no time', () => {

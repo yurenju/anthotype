@@ -1,9 +1,10 @@
 // Which photos of a catalog come over. Decisions only, without doing anything.
 import type { Flag, Stars } from '../../../shared/library.ts';
-import type { CheckedLightroom, LightroomPhoto } from '../../../shared/lightroom.ts';
+import type { CheckedPhoto, LightroomAlbum, LightroomPhoto } from '../../../shared/lightroom.ts';
 import { findPhoto, nameOf, type PhotoOfShot, shotOf } from '../../../shared/photos.ts';
 import { sortFile } from '../import/format.ts';
-import type { Catalog, CatalogPhoto } from './read-catalog.ts';
+import type { Catalog, CatalogPhoto, Upright } from './read-catalog.ts';
+import type { Turns } from './turn.ts';
 
 /** Why a photo stays in Lightroom. */
 export type LeftOutReason =
@@ -29,7 +30,7 @@ export interface MoveItem {
   id: string;
   root: number;
   path: string;
-  /** What the catalog says. The file itself is right. */
+  /** What the library or the catalog says. The file itself is right. */
   hash: string | null;
   size: number;
   flag: Flag;
@@ -48,14 +49,34 @@ export interface MoveItem {
   importId: string;
   /** Its marks have come before. */
   isMarked: boolean;
+  // The rest is missing when there is nothing to do, and in a list that a version
+  // without albums and directions has written. That says nothing about them, so
+  // the next import does.
+  /** What Lightroom calls the albums that it is still to be put into. */
+  albums?: string[];
+  /** How Lightroom shows it, when nobody has compared that with the file yet. */
+  orientation?: Upright;
+  /** What came out of that. 0: only the cloud has to hear of it. */
+  turns?: Turns;
+  /** The id of its photo in the library, when it was there from the beginning. */
+  photo?: string;
 }
 
 /** Everything that was found out, for whoever decides whether to begin. */
 export interface Plan {
   /** The newest comes first, and the files of a photo one after the other. */
   uploads: MoveItem[];
-  /** The library has them, but not what Lightroom says about them. */
+  /** The library has them, but not everything that Lightroom says about them. */
   marks: MoveItem[];
+  /**
+   * The library has everything, but does not know that they stand the way they do in
+   * Lightroom. Nobody has to hear of that. It only saves looking again.
+   */
+  settled: MoveItem[];
+  /** Those that a photo of this plan is in. */
+  albums: LightroomAlbum[];
+  /** Photos of the library whose file was not there, so nobody knows whether to turn them. */
+  notCompared: number;
   /** Photos of the catalog that are in the library already. */
   here: number;
   /** Photos that someone has deleted here. */
@@ -129,7 +150,7 @@ export function reasonAgainst({ path, isPreview }: CatalogPhoto): LeftOutReason 
 
 export const isDng = ({ path }: { path: string }): boolean => /\.dng$/i.test(path);
 
-export type Checked = CheckedLightroom['photos'][0];
+export type Checked = CheckedPhoto;
 
 /**
  * What the library says, but a file whose other half was deleted here is deleted
@@ -158,13 +179,29 @@ export interface Candidate {
   found: string | null;
   /** Why the decoder is going to refuse it, when its start says so. */
   refusal: 'merged' | 'raw' | null;
+  /** What Lightroom calls the albums that it is still to be put into. */
+  albums: string[];
+  /** To the way that Lightroom shows it. Null: nobody has compared it. */
+  turns: Turns | null;
 }
 
 /** In the order in which they come over. */
 export function toCandidates(
   photos: readonly CatalogPhoto[],
   checked: readonly Checked[],
+  albums: Pick<Catalog, 'albums'>['albums'] = [],
+  /** Someone has deleted these here. */
+  deletedAlbums: ReadonlySet<string> = new Set(),
 ): Candidate[] {
+  const albumsOf = new Map<string, string[]>();
+  for (const { id, photos } of albums) {
+    if (deletedAlbums.has(id)) continue;
+    for (const photo of photos) {
+      const own = albumsOf.get(photo) ?? [];
+      own.push(id);
+      albumsOf.set(photo, own);
+    }
+  }
   const unknown: Checked = { state: 'new', isMarked: false };
   const groups = groupPhotos(photos);
   const candidates = photos.map((photo, i) => ({
@@ -173,6 +210,9 @@ export function toCandidates(
     checked: checked[i] ?? unknown,
     found: null,
     refusal: null,
+    // Without an answer about it, the cloud is from before there were albums here.
+    albums: checked[i]?.hasAlbums === false ? (albumsOf.get(photo.id) ?? []) : [],
+    turns: null,
   }));
   return sortNewestFirst(withPartners(candidates));
 }
@@ -183,13 +223,18 @@ const isToSend = ({ checked }: Candidate): boolean =>
 export const needsFile = (candidate: Candidate): boolean =>
   isToSend(candidate) && reasonAgainst(candidate.photo) === null;
 
+/** The library has it, and its file can say whether it has to be turned. */
+export const isToCompare = ({ checked, photo }: Candidate): boolean =>
+  checked.state === 'stored' && checked.isTurned === false && photo.orientation !== null;
+
 export function makePlan(
   candidates: readonly Candidate[],
-  { deleted, unsynced }: Pick<Catalog, 'deleted' | 'unsynced'>,
+  { deleted, unsynced, albums }: Pick<Catalog, 'deleted' | 'unsynced' | 'albums'>,
 ): Plan {
   const leftOut: Partial<Record<LeftOutReason, number>> = {};
   const plan: Plan = {
-    ...{ uploads: [], marks: [], here: 0, removed: 0, leftOut, deleted, unsynced },
+    ...{ uploads: [], marks: [], settled: [], albums: [], notCompared: 0 },
+    ...{ here: 0, removed: 0, leftOut, deleted, unsynced },
   };
   const groups = Map.groupBy(candidates, ({ group }) => group);
   const imports = new Map<string, string>();
@@ -220,16 +265,41 @@ export function makePlan(
     else {
       const reason = reasonAgainst(photo) ?? (found === null ? 'missing' : refusal);
       if (reason === null) {
-        plan.uploads.push(item);
+        const { orientation } = photo;
+        plan.uploads.push({
+          ...withAlbums(item, candidate),
+          ...(checked.isTurned === false && orientation !== null && { orientation }),
+        });
         continue;
       }
       leftOut[reason] = (leftOut[reason] ?? 0) + 1;
     }
-    // Another device may still be sending the original.
-    if (state !== 'new' && !isMarked && isSaying(item)) plan.marks.push(item);
+    if (state === 'new') continue;
+    // What the library has is right, whatever the catalog says.
+    if (checked.file) {
+      const { hash, size, photo } = checked.file;
+      Object.assign(item, { hash, size, photo });
+    }
+    const { turns } = candidate;
+    // Another device may still be sending the original. Until it is safe, the photo
+    // may go away again, so everything but its marks waits for another import.
+    const here = state === 'stored' ? withAlbums(item, candidate) : item;
+    if (state === 'stored' && turns !== null) here.turns = turns;
+    if (turns === null && isToCompare(candidate)) plan.notCompared++;
+    if ((!isMarked && isSaying(item)) || here.albums || here.turns) plan.marks.push(here);
+    else if (here.turns === 0) plan.settled.push(here);
   }
+  const used = new Set([...plan.uploads, ...plan.marks].flatMap(({ albums = [] }) => albums));
+  plan.albums = albums
+    .filter(({ id }) => used.has(id))
+    .map(({ id, name, cover }) => ({ id, name, cover, album: crypto.randomUUID() }));
   return plan;
 }
+const withAlbums = (item: MoveItem, { albums }: Candidate): MoveItem =>
+  albums.length > 0 ? { ...item, albums } : item;
+/** Lightroom may have several with one name. Here they become one. */
+export const countAlbums = (albums: readonly { name: string }[]): number =>
+  new Set(albums.map(({ name }) => name)).size;
 
 /** Nothing more to do than to say so. */
 export const isNothingNew = ({ uploads, marks }: Plan): boolean =>

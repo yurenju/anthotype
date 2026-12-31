@@ -50,7 +50,7 @@ export function Sources({ trigger, className, onFiles, onFolder }: Props) {
       {row('選檔案', '可以一次選很多個', onFiles)}
       {onFolder && row('選資料夾', '例如記憶卡，裡面的資料夾也會看', onFolder)}
       {canReadLightroom() ? (
-        row('從 Lightroom', '連同旗標和星等', () => void withImporter(openLightroom))
+        row('從 Lightroom', '連同旗標、星等和相簿', () => void withImporter(openLightroom))
       ) : (
         <button type="button" className={`${menuStyles.row} ${styles.unavailable}`} disabled>
           <span>從 Lightroom</span>

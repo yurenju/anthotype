@@ -39,7 +39,7 @@ export interface FilePicture {
 }
 
 /** An older answer does not say how the photo was before its edits. */
-const originalPreviewOf = ({ preview, originalPreview, edits }: Photo): string | null =>
+export const originalPreviewOf = ({ preview, originalPreview, edits }: Photo): string | null =>
   originalPreview ?? (edits?.isShown ? null : preview);
 
 /**
@@ -48,7 +48,7 @@ const originalPreviewOf = ({ preview, originalPreview, edits }: Photo): string |
  * preview followed the original. Without exactly one JPEG, nobody can tell: it
  * depends on which file was imported first. Then it is null.
  */
-function fileOfPreview(photo: Photo): string | null {
+export function fileOfPreview(photo: Photo): string | null {
   const name = originalPreviewOf(photo);
   const said = name && photo.files.find(({ preview }) => preview === name)?.hash;
   if (said) return said;

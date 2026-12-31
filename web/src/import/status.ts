@@ -58,8 +58,15 @@ export interface Moving {
   bytesDone: number;
   /** Photos that did not come over, by the reason. */
   leftOut: LeftOut;
-  /** Photos that were in the library before and only get their flag and stars. */
+  /** Photos that were in the library before and only get what Lightroom says about them. */
   marks: number;
+  marksLeft: number;
+  /** Albums that have got photos. */
+  albums: number;
+  /** Photos that should have been turned as well. The next import tries it again. */
+  notTurned: number;
+  /** An older version has begun it, so albums and directions need another import. */
+  withoutAlbums: boolean;
   minutesLeft: number | null;
   trouble: ErrorCode | null;
   /** It only goes on when someone says so, and they may not know that. */

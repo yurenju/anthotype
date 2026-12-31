@@ -177,11 +177,19 @@ const box = (type: string, ...content: Uint8Array[]): Uint8Array<ArrayBuffer> =>
   return join(new Uint8Array(size.buffer), new TextEncoder().encode(type), inside);
 };
 
+/** How a HEIC says how it stands: quarter turns to the left, and mirrored along an axis. */
+export type HeicTurn = { irot: 0 | 1 | 2 | 3 } | { imir: 0 | 1 };
+
 /**
  * The boxes of a HEIC around its EXIF data. There is no picture inside, but it
- * can say that there are `tiles`, which come before the EXIF data.
+ * can say that there are `tiles`, which come before the EXIF data, and how the
+ * picture stands.
  */
-export function makeHeic(exif: Exif, tiles = 0): Uint8Array<ArrayBuffer> {
+export function makeHeic(
+  exif: Exif,
+  tiles = 0,
+  turns: readonly HeicTurn[] = [],
+): Uint8Array<ArrayBuffer> {
   const big = (bits: 16 | 32, ...values: number[]) => {
     const swapped = (bits === 16 ? short : long)(values);
     for (let at = 0; at < swapped.length; at += bits / 8)
@@ -216,6 +224,26 @@ export function makeHeic(exif: Exif, tiles = 0): Uint8Array<ArrayBuffer> {
         big(16, tiles + 1),
         ...numbered.map((id) => place(id, 0, 1)),
         place(7, at, content.length),
+      ),
+      // The picture is number 5. Number 6 is another one, with other properties.
+      box('pitm', bytes(0, 0, 0, 0), big(16, 5)),
+      box(
+        'iprp',
+        box(
+          'ipco',
+          box('irot', bytes(2)),
+          box('ispe', bytes(0, 0, 0, 0), big(32, 40, 30)),
+          ...turns.map((turn) =>
+            'irot' in turn ? box('irot', bytes(turn.irot)) : box('imir', bytes(turn.imir)),
+          ),
+        ),
+        box(
+          'ipma',
+          bytes(0, 0, 0, 0),
+          big(32, 2),
+          ...[big(16, 6), bytes(1, 0x81), big(16, 5), bytes(turns.length + 1, 2)],
+          bytes(...turns.map((_, index) => 0x80 + index + 3)),
+        ),
       ),
     );
   const at = start.length + meta(0).length + 8;

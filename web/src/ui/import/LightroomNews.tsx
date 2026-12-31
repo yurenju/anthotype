@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { useState } from 'react';
 import { withImporter } from '../../import/load.ts';
 import { type Moving, useImports } from '../../import/status.ts';
-import { describeEnd, describeInterrupted, describeLeftOut } from '../../lightroom/describe.ts';
+import { describeEnd, describeInterrupted } from '../../lightroom/describe.ts';
 import { Rows } from './LightroomRows.tsx';
 import noteStyles from '../DeviceNotes.module.css';
 import styles from './lightroom.module.css';
@@ -43,8 +43,7 @@ function End({ moving, onClose }: { moving: Moving; onClose: () => void }) {
     onClose();
     void withImporter((importer) => importer.tryForgetLightroom());
   };
-  const { title, text } = describeEnd(moving);
-  const left = describeLeftOut('沒有匯入', moving.leftOut);
+  const { title, text, rows } = describeEnd(moving);
   return (
     <Dialog.Root open onOpenChange={(next) => !next && close()}>
       <Dialog.Portal>
@@ -52,7 +51,7 @@ function End({ moving, onClose }: { moving: Moving; onClose: () => void }) {
         <Dialog.Popup className={`${noteStyles.dialog} ${styles.end}`}>
           <Dialog.Title className={noteStyles.title}>{title}</Dialog.Title>
           <Dialog.Description className={noteStyles.text}>{text}</Dialog.Description>
-          {left && <Rows rows={[left]} />}
+          {rows.length > 0 && <Rows rows={rows} />}
           <button type="button" onClick={close}>
             知道了
           </button>

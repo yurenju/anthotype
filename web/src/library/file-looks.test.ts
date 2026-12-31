@@ -81,6 +81,40 @@ test('what another device has done later counts more', async () => {
   assert.equal(shown, null);
 });
 
+/** When an import says that it has turned a file. */
+const IMPORTED = Date.UTC(2000, 0, 1);
+const USED = Date.UTC(2026, 11, 24);
+
+test('what an import has turned does not come before a file that someone has reset', async () => {
+  photo = photoWith({
+    jpg: inCloud(IMPORTED + 1000, stored('j')),
+    raw: inCloud(IMPORTED, stored('r')),
+  });
+  await looks.show('a', 'jpg', picture(0, USED, true));
+  assert.equal(nameOfShown(), nameOfPicture(0));
+  waiting.set('jpg', picture(0, USED, true));
+  // Someone only looks at the RAW, and this device makes its picture.
+  await looks.show('a', 'raw', picture(2, IMPORTED));
+  assert.equal(nameOfShown(), nameOfPicture(0));
+  // The cloud has the reset by now.
+  waiting.clear();
+  photo = photoWith({ jpg: inCloud(USED, null), raw: inCloud(IMPORTED, stored('r')) });
+  await looks.show('a', 'raw', picture(2, IMPORTED));
+  assert.equal(shown, null);
+  // What someone does with the RAW counts again.
+  await looks.show('a', 'raw', picture(3, USED - 1));
+  assert.equal(nameOfShown(), nameOfPicture(3));
+});
+
+test('when the cloud says that the other file was reset, the turned one goes away', async () => {
+  const raw = inCloud(IMPORTED, stored(nameOfPicture(2)));
+  photo = { ...photoWith({ jpg: null, raw: inCloud(IMPORTED, null) }), id: 'a' };
+  await looks.show('a', 'raw', picture(2, IMPORTED));
+  assert.equal(nameOfShown(), nameOfPicture(2));
+  await looks.hear({ ...photoWith({ jpg: inCloud(USED, null), raw }), id: 'a' });
+  assert.equal(shown, null);
+});
+
 test('a file that nobody has gone on with elsewhere keeps its picture', async () => {
   waiting.set('jpg', picture(1, 100));
   await looks.show('a', 'raw', null);

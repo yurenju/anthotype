@@ -92,6 +92,26 @@ test('with edits, it shows the file that was edited last', () => {
   );
 });
 
+test('what an import has turned only counts while nobody has done anything', () => {
+  const turned = Date.UTC(2000, 0, 1);
+  const used = Date.UTC(2026, 11, 24);
+  const shown = (jpg: FileEdits | null, raw: FileEdits | null, mine?: ReturnType<typeof own>) =>
+    shownFileOf(
+      seen({
+        photo: photo({}, { edits: jpg }, { edits: raw }),
+        own: new Map(mine ? [[JPG, mine]] : []),
+      }),
+    );
+  const reset: FileEdits = { ...edits(used), current: 0, look: null };
+  assert.equal(shown(null, edits(turned)), RAW);
+  assert.equal(shown(edits(turned + 1000), edits(turned)), JPG);
+  assert.equal(shown(reset, edits(turned)), JPG);
+  assert.equal(shown(edits(turned + 1000), edits(turned), own(used, true)), JPG);
+  assert.equal(shown(edits(turned + 1000), edits(used)), RAW);
+  // Someone has edited both, and reset one.
+  assert.equal(shown(reset, edits(used - 1)), RAW);
+});
+
 test('a file with edits is shown with them, from here or from the cloud', () => {
   const both = photo({}, {}, { edits: edits(200) });
   assert.deepEqual(pictureOfFile(seen({ photo: both }), RAW), {

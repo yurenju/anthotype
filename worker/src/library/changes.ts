@@ -27,6 +27,7 @@
 // requests. A photo that moves or is added in the meantime can be missing, but
 // then its number is higher than the one that came with the first request, and
 // the changes since then contain it.
+import { FIRST_EDITED_AT } from '../../../shared/edits.ts';
 import type { Changes, FirstBatch, PhotoBatch } from '../../../shared/library.ts';
 import { ok, type Result } from '../../../shared/result.ts';
 import { failure, invalid } from './failure.ts';
@@ -58,11 +59,13 @@ export const IS_EDITED = '(ifnull(current, 0) > 0 AND edited_thumbnail IS NOT NU
 /**
  * Everything that is needed to know how photos look now. Of the files with
  * steps, only the one that the library shows: the last one that looks edited.
- * When none does, it is the one that was edited last.
+ * When none does, it is the one that was edited last. Files that only an import
+ * has turned come after all that someone has edited, also after a reset. The same
+ * as `lastEdited` in web/src/library/file-looks.ts.
  */
 export const PHOTOS_WITH_EDITS = `photos LEFT JOIN edits ON edits.file =
   (SELECT file FROM edits WHERE edits.photo_id = photos.id
-   ORDER BY ${IS_EDITED} DESC, edited_at DESC, file LIMIT 1)`;
+   ORDER BY edited_at >= ${FIRST_EDITED_AT} DESC, ${IS_EDITED} DESC, edited_at DESC, file LIMIT 1)`;
 
 // SQLite writes the JSON. In the Worker, thousands of rows would take too much
 // of the 10 ms.

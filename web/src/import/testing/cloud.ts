@@ -1,7 +1,7 @@
 // The Worker in memory, for unit tests of the page. It follows
 // shared/library.ts. What the real one does is tested in worker/tests.
 import { createHash } from 'node:crypto';
-import type { EditsBatch, SendEdits, SendSteps } from '../../../../shared/edits.ts';
+import type { EditsBatch, FileEdits, SendEdits, SendSteps } from '../../../../shared/edits.ts';
 import type { ErrorCode } from '../../../../shared/errors.ts';
 import {
   type AddedFile,
@@ -14,11 +14,14 @@ import {
   type NewFile,
   partCount,
   partSize,
+  type Photo,
   type StartUpload,
   type Stars,
 } from '../../../../shared/library.ts';
 import type {
+  BringAlbums,
   BringMarks,
+  BroughtAlbums,
   BroughtMarks,
   CheckedLightroom,
   CheckLightroom,
@@ -64,6 +67,13 @@ interface CloudEdits extends Omit<EditsBatch, 'steps' | 'more' | 'library'> {
   /** What the library shows of it, or null for the original. */
   look: { thumbnail: string; preview: string; ratio: number } | null;
 }
+interface FakeAlbum {
+  name: string;
+  deleted: boolean;
+  cover: string | null;
+  /** False: someone has taken it out. */
+  photos: Map<string, boolean>;
+}
 /** In one answer. */
 const BATCH = 3;
 
@@ -86,6 +96,15 @@ export class FakeCloud {
   readonly marks = new Map<string, { flag: Flag; stars: Stars }>();
   /** The hash of the file of each photo that Lightroom has said something about. */
   readonly brought = new Map<string, string>();
+  /** Of these, the albums or the direction had their turn. */
+  readonly broughtAlbums = new Set<string>();
+  readonly turned = new Set<string>();
+  /** Only what came from there. */
+  readonly lightroomAlbums = new Map<string, FakeAlbum>();
+  /** Which album one of Lightroom has become. */
+  readonly #becameAlbum = new Map<string, string>();
+  /** It is from before there were albums and directions. */
+  isOld = false;
   /** Which imports have announced a file of each photo. */
   readonly imports = new Map<string, Set<string>>();
   /** Another one after an older copy of the database was put back. */
@@ -204,6 +223,7 @@ export class FakeCloud {
     }
     if (kind === 'lightroom' && id === 'check') return this.#checkLightroom(json());
     if (kind === 'lightroom' && id === 'withdraw') return this.#withdraw(json());
+    if (kind === 'lightroom' && id === 'albums') return this.#bringAlbums(json());
     if (kind === 'lightroom') return this.#bringMarks(json());
     if (kind === 'files') return this.#store(id, body, searchParams.get('photo'));
     if (kind === 'trash') {
@@ -215,13 +235,14 @@ export class FakeCloud {
       };
       return Response.json(nothing);
     }
+    if (kind === 'photos' && request.startsWith('GET')) return this.#readPhoto(id, number);
     if (kind === 'photos') return this.#setImage(id, action ?? '', searchParams, init, body);
     if (kind === 'uploads' && !action) return this.#start(id, json<StartUpload>());
     if (kind === 'uploads') return this.#continue(id, Number(number), body);
     return refusal('NOT_FOUND', 404);
   }
 
-  #checkLightroom({ photos }: CheckLightroom): Response {
+  #checkLightroom({ photos, albums = [] }: CheckLightroom): Response {
     const stateOf = (id: string, asked: string | null): LightroomState => {
       const before = this.brought.get(id);
       const hash = before ?? asked ?? '';
@@ -230,11 +251,92 @@ export class FakeCloud {
       if (this.trashed.has(file.photoId)) return file.stored ? 'removed' : 'waiting-in-trash';
       return file.stored ? 'stored' : 'waiting';
     };
-    const checked = photos.map(({ id, hash }) => ({
-      state: stateOf(id, hash),
-      isMarked: this.brought.has(id),
-    }));
-    return Response.json({ photos: checked } satisfies CheckedLightroom);
+    const checked = photos.map(({ id, hash: asked }) => {
+      const base = { state: stateOf(id, asked), isMarked: this.brought.has(id) };
+      if (this.isOld) return base;
+      const hash = this.brought.get(id) ?? asked ?? '';
+      const file = this.files.get(hash);
+      return {
+        ...base,
+        ...{ hasAlbums: this.broughtAlbums.has(id), isTurned: this.turned.has(id) },
+        file: file ? { hash, size: file.size, photo: file.photoId } : null,
+      };
+    });
+    if (this.isOld) return Response.json({ photos: checked } satisfies CheckedLightroom);
+    const deletedAlbums = albums.filter(
+      (id) => this.lightroomAlbums.get(this.#becameAlbum.get(id) ?? '')?.deleted,
+    );
+    return Response.json({ photos: checked, deletedAlbums } satisfies CheckedLightroom);
+  }
+
+  #bringAlbums({ albums, photos }: BringAlbums): Response {
+    const unknown: string[] = [];
+    for (const { id, albums: own } of photos) {
+      const photo = this.files.get(this.brought.get(id) ?? '')?.photoId;
+      if (this.broughtAlbums.has(id)) continue;
+      if (photo === undefined) {
+        unknown.push(id);
+        continue;
+      }
+      this.broughtAlbums.add(id);
+      for (const { id: mine, name, album } of albums.filter(({ id }) => own.includes(id))) {
+        const same = [...this.lightroomAlbums].find(
+          ([, other]) => other.name === name && !other.deleted,
+        );
+        const known = this.#becameAlbum.get(mine) ?? same?.[0] ?? album;
+        this.#becameAlbum.set(mine, known);
+        const made = this.lightroomAlbums.get(known) ?? {
+          ...{ name, deleted: false, cover: null, photos: new Map() },
+        };
+        this.lightroomAlbums.set(known, made);
+        if (!made.deleted && !made.photos.has(photo)) made.photos.set(photo, true);
+      }
+    }
+    const filled = albums.flatMap(({ id, cover }) => {
+      const known = this.#becameAlbum.get(id) ?? '';
+      const album = this.lightroomAlbums.get(known);
+      if (!album || album.deleted) return [];
+      const photo = this.files.get(this.brought.get(cover ?? '') ?? '')?.photoId ?? '';
+      if (album.photos.get(photo)) album.cover ??= photo;
+      return [known];
+    });
+    return Response.json({ unknown, albums: [...new Set(filled)] } satisfies BroughtAlbums);
+  }
+  /** The names of the files in each album, without those that are deleted. */
+  albumsByName(): Record<string, string[]> {
+    const nameOf = (photo: string) =>
+      [...this.files.values()].find(({ photoId }) => photoId === photo)?.name ?? '';
+    return Object.fromEntries(
+      [...this.lightroomAlbums.values()]
+        .filter(({ deleted }) => !deleted)
+        .map(({ name, photos }) => [
+          name,
+          [...photos].flatMap(([photo, isIn]) => (isIn ? [nameOf(photo)] : [])).toSorted(),
+        ]),
+    );
+  }
+
+  /** The photo, or its preview of this name. */
+  #readPhoto(id: string, name: string | undefined): Response {
+    const photo = this.photos.get(id);
+    if (this.#erased.has(id)) return refusal('PHOTO_ERASED', 410);
+    if (!photo) return refusal('NOT_FOUND', 404);
+    if (name) return photo.preview ? new Response(photo.preview) : refusal('NOT_FOUND', 404);
+    const files = [...this.files].filter(([, { photoId }]) => photoId === id);
+    const own = photo.preview && [...this.filePreviews].find(([, blob]) => blob === photo.preview);
+    const answer = {
+      id,
+      originalPreview: photo.preview ? 'original' : null,
+      files: files.map(([hash, { name, kind, stored, displayable }]) => {
+        const { revision = 0, current = 0, editedAt = 0, look } = this.edits.get(hash) ?? {};
+        const edits: FileEdits | null = revision
+          ? { revision, current, editedAt, look: look ? { ...look, color: 0 } : null }
+          : null;
+        const preview = own?.[0] === hash ? 'original' : null;
+        return { hash, name, kind, stored, displayable, preview, edits };
+      }),
+    };
+    return Response.json(answer as Partial<Photo>);
   }
 
   #withdraw({ hash, importId }: WithdrawFile): Response {
@@ -245,7 +347,11 @@ export class FakeCloud {
     const isMine = [...(this.imports.get(file.photoId) ?? [])].join() === importId;
     if (!isMine || this.trashed.has(file.photoId)) return answer('kept');
     this.files.delete(hash);
-    for (const [id, brought] of this.brought) if (brought === hash) this.brought.delete(id);
+    for (const [id, brought] of this.brought) {
+      if (brought !== hash) continue;
+      this.brought.delete(id);
+      this.turned.delete(id);
+    }
     const isLast = ![...this.files.values()].some(({ photoId }) => photoId === file.photoId);
     if (isLast) this.photos.delete(file.photoId);
     return answer('withdrawn');
@@ -254,8 +360,9 @@ export class FakeCloud {
   /** Simpler than the real one: the second file of a photo only fills in what is missing. */
   #bringMarks({ photos }: BringMarks): Response {
     const unknown: string[] = [];
-    for (const { id, hash, flag, stars } of photos) {
+    for (const { id, hash, flag, stars, turned } of photos) {
       const photoId = this.files.get(hash)?.photoId;
+      if (turned && (this.brought.has(id) || photoId !== undefined)) this.turned.add(id);
       if (this.brought.has(id)) continue;
       if (photoId === undefined) unknown.push(id);
       else {

@@ -22,9 +22,25 @@ export interface MadePhoto {
   format?: string;
   /** It is a virtual copy of the photo with this number. */
   copyOf?: number;
+  /** Which corners are at the top, such as `AB`. */
+  orientation?: string | null;
+}
+export interface MadeAlbum {
+  name: string | null;
+  /** The numbers of its photos. */
+  photos: number[];
+  /** What the cloud calls it. Null: Lightroom has not told its cloud about it. */
+  id?: string | null;
+  kind?: string;
+  systemOnly?: number;
+  /** The number of a photo. */
+  cover?: number;
+  /** Whether the cover is written down as a photo, and not as its place in the album. */
+  isCoverPhoto?: boolean;
 }
 export interface MadeCatalog {
   photos: MadePhoto[];
+  albums?: MadeAlbum[];
   /** Ids of photos that were deleted in the cloud. */
   deleted?: string[];
   without?: string[];
@@ -35,6 +51,10 @@ export interface MadeCatalog {
 export const ROOT = 'D:/Example/Pictures/';
 /** The id of a photo in the cloud, for a number. */
 export const assetOf = (number: number): string => number.toString(16).padStart(32, '0');
+
+export const albumOf = (number: number): string => number.toString(16).padStart(32, 'a');
+/** What Lightroom calls the cloud of this catalog. */
+export const CATALOG_ID = '0C5B0A1E-0000-4000-8000-00000000CAFE';
 
 const TABLES: Record<string, string> = {
   Adobe_images: `id_local INTEGER PRIMARY KEY, id_global UNIQUE NOT NULL, captureTime,
@@ -51,6 +71,16 @@ const TABLES: Record<string, string> = {
   AgLibraryImageOzAssetIds: `id_local NOT NULL DEFAULT 0, image NOT NULL, ozCatalogId NOT NULL,
     ozAssetId DEFAULT 'pending', ownedByCatalog DEFAULT 'Y'`,
   AgDeletedOzAssetIds: 'id_local NOT NULL DEFAULT 0, ozCatalogId NOT NULL, ozAssetId NOT NULL',
+  AgLibraryCollection: `id_local INTEGER PRIMARY KEY, creationId NOT NULL DEFAULT '',
+    genealogy NOT NULL DEFAULT '', imageCount, name, parent INTEGER, systemOnly NOT NULL DEFAULT ''`,
+  AgLibraryCollectionImage: `id_local INTEGER PRIMARY KEY, collection INTEGER NOT NULL DEFAULT 0,
+    image INTEGER NOT NULL DEFAULT 0, pick NOT NULL DEFAULT 0, positionInCollection`,
+  AgLibraryCollectionOzAlbumIds: `id_local NOT NULL DEFAULT 0, collection NOT NULL,
+    ozCatalogId NOT NULL, ozAlbumId DEFAULT 'pending'`,
+  AgLibraryCollectionCoverImage: `id_local NOT NULL DEFAULT 0, collection PRIMARY KEY,
+    collectionImage NOT NULL`,
+  Adobe_variablesTable: `id_local INTEGER PRIMARY KEY, id_global UNIQUE NOT NULL, name, type,
+    value NOT NULL DEFAULT ''`,
 };
 const INDEXES = `
   CREATE UNIQUE INDEX synced ON AgLibraryImageOzAssetIds (image, ozCatalogId);
@@ -58,7 +88,7 @@ const INDEXES = `
 
 const ACCOUNT = 'account';
 
-function fill(database: DatabaseSync, { photos, deleted = [] }: MadeCatalog): void {
+function fill(database: DatabaseSync, { photos, albums = [], deleted = [] }: MadeCatalog): void {
   const insert = (table: string, columns: string) =>
     database.prepare(
       `INSERT INTO ${table} (${columns}) VALUES (${columns.replace(/[^,]+/g, '?')})`,
@@ -69,7 +99,7 @@ function fill(database: DatabaseSync, { photos, deleted = [] }: MadeCatalog): vo
   const addKnown = insert('AgLibraryFileAssetMetadata', 'id_local, fileId, fileSize, sha256');
   const addImage = insert(
     'Adobe_images',
-    'id_local, id_global, captureTime, fileFormat, masterImage, pick, rating, rootFile',
+    'id_local, id_global, captureTime, fileFormat, masterImage, orientation, pick, rating, rootFile',
   );
   const addSynced = insert('AgLibraryImageOzAssetIds', 'id_local, image, ozCatalogId, ozAssetId');
   const roots = new Map<string, number>();
@@ -106,10 +136,36 @@ function fill(database: DatabaseSync, { photos, deleted = [] }: MadeCatalog): vo
     images.push(image);
     const format = photo.format ?? extension.slice(1).toUpperCase();
     const master = copyOf === undefined ? null : (images[copyOf] ?? null);
-    addImage.run(image, randomUUID().toUpperCase(), time, format, master, pick, rating, fileId);
+    const { orientation = 'AB' } = photo;
+    addImage.run(
+      ...[image, randomUUID().toUpperCase(), time, format, master, orientation, pick, rating],
+      fileId,
+    );
     // The real ones have a number with a fraction here.
     if (asset !== null) addSynced.run(++id, image, ACCOUNT, asset);
   }
+  const addAlbum = insert('AgLibraryCollection', 'id_local, creationId, name, systemOnly');
+  const addEntry = insert('AgLibraryCollectionImage', 'id_local, collection, image');
+  const addAlbumId = insert(
+    'AgLibraryCollectionOzAlbumIds',
+    'id_local, collection, ozCatalogId, ozAlbumId',
+  );
+  const addCover = insert('AgLibraryCollectionCoverImage', 'id_local, collection, collectionImage');
+  for (const [index, made] of albums.entries()) {
+    const { name, id: album = albumOf(index + 1), cover, isCoverPhoto = false } = made;
+    const { kind = 'com.adobe.ag.library.collection', systemOnly = 0 } = made;
+    const collection = ++id;
+    addAlbum.run(collection, kind, name, systemOnly);
+    if (album !== null) addAlbumId.run(++id, collection, ACCOUNT, album);
+    for (const number of made.photos) {
+      const image = images[number] as number;
+      addEntry.run(++id, collection, image);
+      if (cover === number) addCover.run(id + 0.5, collection, isCoverPhoto ? image : id);
+    }
+  }
+  insert('Adobe_variablesTable', 'id_local, id_global, name, value').run(
+    ...[++id, randomUUID(), 'Adobe_storeProviderID', CATALOG_ID],
+  );
   const addDeleted = insert('AgDeletedOzAssetIds', 'ozCatalogId, ozAssetId');
   for (const asset of deleted) addDeleted.run(ACCOUNT, asset);
 }
@@ -122,15 +178,14 @@ export function makeCatalog(made: MadeCatalog): { catalog: Uint8Array; wal: Uint
   try {
     if (isInWal) database.exec('PRAGMA journal_mode = wal; PRAGMA wal_autocheckpoint = 0');
     for (const [name, columns] of Object.entries(TABLES)) {
-      if (!without.includes(name)) database.exec(`CREATE TABLE ${name} (${columns})`);
+      database.exec(`CREATE TABLE ${name} (${columns})`);
     }
-    if (without.length === 0) {
-      database.exec(INDEXES);
-      if (isInWal) database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      database.exec('BEGIN');
-      fill(database, made);
-      database.exec('COMMIT');
-    }
+    database.exec(INDEXES);
+    if (isInWal) database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    database.exec('BEGIN');
+    fill(database, made);
+    for (const name of without) database.exec(`DROP TABLE ${name}`);
+    database.exec('COMMIT');
     return { catalog: readFileSync(file), wal: isInWal ? readFileSync(`${file}-wal`) : null };
   } finally {
     database.close();

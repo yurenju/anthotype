@@ -28,7 +28,9 @@
 // the library shows the last one.
 //
 // When several files of a photo look edited, the library shows the one that was
-// edited last, by `editedAt`.
+// edited last, by `editedAt`. What an import has done by itself only counts while
+// nobody has done anything with any file of the photo: someone who undoes their
+// edits of one file must not get another one instead. See `isByImport`.
 //
 // The Worker does not know what is in a step. A newer version of the page may
 // put more into it, and gets that back as it was.
@@ -42,6 +44,16 @@ export const isStepId = (value: unknown): value is string =>
 /** Bytes of steps in one request. Another half is left for the list of ids. */
 export const MAX_STEPS_SIZE = 512 * 1024;
 export const MAX_STEPS = 10_000;
+
+/**
+ * The steps that an import adds by itself say that they were made then. So
+ * whatever someone does, on any device, is later and stays.
+ */
+export const IMPORT_EDITED_AT = Date.UTC(2000, 0, 1);
+/** `editedAt` of what someone has done is never before this. */
+export const FIRST_EDITED_AT = Date.UTC(2001, 0, 1);
+export const isByImport = ({ editedAt }: { editedAt: number }): boolean =>
+  editedAt < FIRST_EDITED_AT;
 
 export const editsPath = (hash: string): string => `/api/files/${hash}/edits`;
 

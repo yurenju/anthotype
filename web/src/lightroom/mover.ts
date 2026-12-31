@@ -17,7 +17,12 @@
 //    someone pauses right then. They count once for each photo, and the cloud
 //    remembers that, see worker/src/library/lightroom.ts. So everything here may
 //    happen twice.
-// 5. When the original is safe, it is crossed off the list on this device.
+// 5. When the original is safe, it goes into its albums, and it is turned the way
+//    Lightroom shows it (turn.ts). Both count once, like the flag and the stars.
+// 6. Then it is crossed off the list on this device.
+//
+// Photos that the library had before only need 4 and 5. Most of them are turned from
+// their preview in the cloud. A RAW next to a JPEG has none, and needs its file.
 //
 // When a file cannot be read, that may be the file, the disk or the permission.
 // Only in the first case it is left out, and in the others everything waits. If
@@ -28,11 +33,16 @@
 // original, or it would come back without one.
 import { AppError, type ErrorCode } from '../../../shared/errors.ts';
 import {
+  type BringAlbums,
   type BringMarks,
+  type BroughtAlbums,
   type BroughtMarks,
   type CheckedLightroom,
   type CheckLightroom,
+  type LightroomMarks,
   type LightroomPhoto,
+  MAX_LIGHTROOM_ALBUMS,
+  MAX_LIGHTROOM_ENTRIES,
   MAX_LIGHTROOM_PHOTOS,
   type WithdrawFile,
   type WithdrawnFile,
@@ -44,13 +54,21 @@ import { type Begin, finish } from '../diagnostics/operation.ts';
 import { recordOf } from '../import/copier.ts';
 import { type Metadata, UNKNOWN } from '../import/exif.ts';
 import { sortFile } from '../import/format.ts';
-import type { Changes, QueuedFile } from '../import/queue.ts';
+import type { Changes, QueuedFile, QueuedImages } from '../import/queue.ts';
 import { CLOUD_TROUBLE, isFinished, isTouched, modifiedAtOf, retried } from '../import/rules.ts';
 import type { Moving } from '../import/status.ts';
 import type { Clock } from '../page.ts';
 import { isThere, mayRead, PhotoFolder } from './folders.ts';
 import { type Move, type MoveStore, withLeftOut } from './move-store.ts';
 import { bytesOf, type Checked, type LeftOutReason, type MoveItem, withPartners } from './plan.ts';
+import {
+  isHopeless,
+  type Turns,
+  turnsBetween,
+  type TurnSurroundings,
+  type ToTurn,
+  tryTurn,
+} from './turn.ts';
 
 /** Files in the queue. Enough that the network never waits for the next one. */
 const FILES_AT_ONCE = 12;
@@ -66,12 +84,16 @@ export interface MoverSurroundings {
   store: MoveStore;
   queue: {
     readonly files: ReadonlyMap<string, QueuedFile>;
+    readonly images: ReadonlyMap<string, QueuedImages>;
     tryChange(changes: Changes): Promise<Result<null>>;
   };
   tryApi<T>(path: string, init?: RequestInit): Promise<Result<T>>;
   /** SHA-256 in hex. The file may have hundreds of megabytes. */
   tryHash(file: File): Promise<Result<string>>;
   readMetadata(file: File): Promise<Metadata>;
+  /** How the file stands, 1 to 8 like in EXIF. */
+  readOrientation(file: File): Promise<number | null>;
+  turning: TurnSurroundings;
   clock: Clock;
   begin: Begin;
 }
@@ -88,6 +110,8 @@ interface Active {
   /** Of the file, or what the catalog says of one that is in the library already. */
   hash: string;
   isStored: boolean;
+  /** Of a file that was in the library before. */
+  known?: { photo: string; size: number } | null;
 }
 
 /** Why a photo stays in Lightroom when this went wrong. */
@@ -107,8 +131,18 @@ export class Mover {
   readonly #active = new Map<string, Active>();
   /** Photos whose marks the cloud has. */
   readonly #marked = new Set<string>();
+  /** Photos that are in their albums by now. */
+  readonly #filled = new Set<string>();
+  /** How far each one has to be turned, when that is known. */
+  readonly #turns = new Map<string, Turns>();
+  /** Photos that stand right by now, but the cloud has not heard of it. */
+  readonly #upright = new Set<string>();
+  /** The cloud knows it, or it did not work. */
+  readonly #turned = new Set<string>();
   /** What the library has said about the next ones. */
   readonly #asked = new Map<string, MoveItem & { checked: CheckedLightroom['photos'][0] }>();
+  /** Photos of the library that nobody can turn without their file. */
+  readonly #needsFile = new Set<string>();
   /** How often a file has failed, but may work the next time. */
   readonly #tries = new Map<string, number>();
   /** Files that had changed and have begun again. */
@@ -182,9 +216,13 @@ export class Mover {
   #begin(move: Move | null, { uploads, marks }: { uploads: MoveItem[]; marks: MoveItem[] }): void {
     this.#uploads = new Map(uploads.map((item) => [item.id, item]));
     this.#marks = new Map(marks.map((item) => [item.id, item]));
-    for (const known of [this.#active, this.#marked, this.#asked, this.#tries, this.#renewed]) {
+    for (const known of [
+      ...[this.#active, this.#marked, this.#asked, this.#tries, this.#renewed],
+      ...[this.#filled, this.#turns, this.#upright, this.#turned, this.#needsFile],
+    ]) {
       known.clear();
     }
+    for (const { id, turns } of marks) if (turns !== undefined) this.#turns.set(id, turns);
     this.#folders = new Map(move?.roots.map(({ id, folder }) => [id, new PhotoFolder(folder)]));
     this.#blocked = null;
     this.#isInterrupted = false;
@@ -216,8 +254,11 @@ export class Mover {
   /** Whether everything can be read. Asks nobody. */
   async #lookAtFolders(): Promise<boolean> {
     let blocked: 'permission' | 'folder' | null = null;
-    // Only marks may be left, and they need no file.
-    const needed = new Set([...this.#uploads.values()].map(({ root }) => root));
+    // Of those that only get marks, most need no file.
+    const marks = [...this.#marks.values()].filter(
+      (item) => this.#needsFile.has(item.id) && this.#needsTurn(item),
+    );
+    const needed = new Set([...this.#uploads.values(), ...marks].map(({ root }) => root));
     for (const { id, folder } of this.#move?.roots ?? []) {
       if (!needed.has(id)) continue;
       if (!(await mayRead(folder))) blocked = 'permission';
@@ -259,9 +300,9 @@ export class Mover {
     if (put.length) report(await this.#around.queue.tryChange({ put }));
   }
 
-  /** For the uploader. */
+  /** For the uploader, and to turn a photo. */
   async tryOpen(id: string): Promise<Result<File>> {
-    const item = this.#uploads.get(id);
+    const item = this.#uploads.get(id) ?? this.#marks.get(id);
     const folder = item && this.#folders.get(item.root);
     if (folder) return folder.tryOpen(item.path);
     const message = 'not in the list anymore';
@@ -327,7 +368,13 @@ export class Mover {
         // Someone has paused, or the folder is gone. Marks need neither.
         if (!this.isMoving) while (this.#mayWork() && (await this.#bring()));
         // One after the other, because each of them may stop everything.
-        while (this.#mayGoOn() && ((await this.#bring()) || (await this.#feed())));
+        while (
+          this.#mayGoOn() &&
+          ((await this.#bring()) ||
+            (await this.#feed()) ||
+            (await this.#fillAlbums()) ||
+            (await this.#turnNext()))
+        );
       } while (this.#isAgain && this.#mayWork());
       const isEmpty = this.#uploads.size + this.#marks.size === 0;
       if (isEmpty && this.#mayGoOn()) await this.#note((move) => ({ ...move, hasEnded: true }));
@@ -389,13 +436,14 @@ export class Mover {
         this.#active.delete(item.id);
         continue;
       }
-      const isSafe = isStored || (record?.stored && (isFinished(record) || record.failure));
-      if (isSafe) {
-        if (this.#hasMarks(item)) done.push(item);
+      if (isSafe(active, record)) {
+        if (this.#hasAll(item)) done.push(item);
       } else if (record?.failure && this.isMoving)
         await this.#lookAtFailure(active, record, record.failure);
     }
-    if (done.length === 0) return;
+    // Older lists may have one without a hash. The cloud cannot know which file it is.
+    const others = [...this.#marks.values()].filter((item) => !item.hash || this.#hasAll(item));
+    if (done.length + others.length === 0) return;
     const bytes = bytesOf(done);
     await this.#note(
       (move) => ({
@@ -403,11 +451,17 @@ export class Mover {
         photosDone: move.photosDone + done.length,
         bytesDone: move.bytesDone + bytes,
       }),
-      done.map(({ id }) => id),
+      [...done, ...others].map(({ id }) => id),
     );
   }
 
   #hasMarks = ({ id, isMarked }: MoveItem): boolean => isMarked || this.#marked.has(id);
+  #needsAlbums = ({ id, albums = [] }: MoveItem): boolean =>
+    albums.length > 0 && !this.#filled.has(id);
+  #needsTurn = ({ id, orientation, turns }: MoveItem): boolean =>
+    (orientation !== undefined || turns !== undefined) && !this.#turned.has(id);
+  #hasAll = (item: MoveItem): boolean =>
+    this.#hasMarks(item) && !this.#needsAlbums(item) && !this.#needsTurn(item);
 
   async #lookAtFailure(active: Active, record: QueuedFile, code: ErrorCode): Promise<void> {
     const { item } = active;
@@ -517,19 +571,11 @@ export class Mover {
       0,
       MAX_LIGHTROOM_PHOTOS,
     );
-    // Several at once, because each request counts. The last ones do not wait.
-    const recordOf = this.#records();
-    const isOnItsWay = (active: Active) => {
-      const { lightroom, stored } = recordOf(active) ?? {};
-      return lightroom === active.item.id && !stored;
-    };
-    const mayWait =
-      this.isMoving && some.length < MARKED_AT_ONCE && [...this.#active.values()].some(isOnItsWay);
-    if (some.length === 0 || mayWait) return false;
+    if (some.length === 0 || (this.isMoving && this.#mayWait(some.length))) return false;
     const attempt = this.#failures + 1;
     const operation = this.#around.begin('lightroom-marks', { photos: some.length, attempt });
     const request: BringMarks = {
-      photos: some.map(({ item: { id, flag, stars }, hash }) => ({ id, hash, flag, stars })),
+      photos: some.map((active) => this.#marksOf(active)),
     };
     operation.step('request');
     const brought = await this.#around.tryApi<BroughtMarks>('/api/lightroom/marks', json(request));
@@ -541,9 +587,179 @@ export class Mover {
     this.#succeeded();
     this.#news++;
     // Someone has deleted the others in the meantime. There is nothing to mark.
-    for (const { item } of some) this.#marked.add(item.id);
-    const done = some.map(({ item }) => item.id).filter((id) => this.#marks.has(id));
-    if (done.length) await this.#note((move) => move, done);
+    for (const [i, { item }] of some.entries()) {
+      this.#marked.add(item.id);
+      if (request.photos[i]?.turned) this.#turned.add(item.id);
+    }
+    await this.#settle();
+    return true;
+  }
+  #marksOf({ item: { id, flag, stars }, hash }: Pick<Active, 'item' | 'hash'>): LightroomMarks {
+    const isUpright = this.#upright.has(id) || this.#turns.get(id) === 0;
+    return { id, hash, flag, stars, ...(isUpright && { turned: true }) };
+  }
+
+  /** Several at once, because each request counts. The last ones do not wait. */
+  #mayWait(amount: number): boolean {
+    const recordOf = this.#records();
+    const isOnItsWay = (active: Active) => {
+      const { lightroom, stored } = recordOf(active) ?? {};
+      return lightroom === active.item.id && !stored;
+    };
+    return amount < MARKED_AT_ONCE && [...this.#active.values()].some(isOnItsWay);
+  }
+
+  // -- Albums and directions --
+
+  /** Photos whose original is safe, and whose marks the cloud has. */
+  #safe(): Active[] {
+    const recordOf = this.#records();
+    const others = [...this.#marks.values()].map((item) => ({
+      ...{ item, hash: item.hash ?? '', isStored: true },
+      known: item.photo ? { photo: item.photo, size: item.size } : null,
+    }));
+    return [...this.#active.values(), ...others].filter(
+      (active) => this.#hasMarks(active.item) && isSafe(active, recordOf(active)),
+    );
+  }
+
+  /** Whether it has put some photos into their albums. */
+  async #fillAlbums(): Promise<boolean> {
+    const known = new Map(this.#move?.albums?.map((album) => [album.id, album]));
+    const waiting = this.#safe().filter(({ item }) => this.#needsAlbums(item));
+    if (waiting.length === 0 || this.#mayWait(waiting.length)) return false;
+    const photos: BringAlbums['photos'] = [];
+    const used = new Set<string>();
+    let entries = 0;
+    for (const { item } of waiting.slice(0, MAX_LIGHTROOM_PHOTOS)) {
+      const albums = (item.albums ?? [])
+        .filter((id) => known.has(id))
+        .slice(0, MAX_LIGHTROOM_ALBUMS);
+      const added = albums.filter((id) => !used.has(id)).length;
+      entries += albums.length;
+      // The first one always fits.
+      if (entries > MAX_LIGHTROOM_ENTRIES || used.size + added > MAX_LIGHTROOM_ALBUMS) break;
+      for (const id of albums) used.add(id);
+      photos.push({ id: item.id, albums });
+    }
+    const request: BringAlbums = {
+      albums: [...used].flatMap((id) => known.get(id) ?? []),
+      photos,
+    };
+    const attempt = this.#failures + 1;
+    const operation = this.#around.begin('lightroom-albums', { photos: photos.length, attempt });
+    operation.step('request');
+    const brought = await this.#around.tryApi<BroughtAlbums>(
+      '/api/lightroom/albums',
+      json(request),
+    );
+    finish(operation, brought);
+    if (!brought.ok) {
+      this.#failed(brought.error);
+      return false;
+    }
+    this.#succeeded();
+    this.#news++;
+    // Those that the library does not have anymore need no album.
+    for (const { id } of photos) this.#filled.add(id);
+    const { albums } = brought.value;
+    await this.#note((move) => ({
+      ...move,
+      albumsDone: [...new Set([...(move.albumsDone ?? []), ...albums])],
+    }));
+    await this.#settle();
+    return true;
+  }
+
+  /** Whether it has turned a photo, or told the cloud about some. */
+  async #turnNext(): Promise<boolean> {
+    const waiting = this.#safe().filter(({ item }) => this.#needsTurn(item));
+    const isUpright = ({ item: { id } }: Active) =>
+      this.#upright.has(id) || this.#turns.get(id) === 0;
+    const upright = waiting.filter(isUpright);
+    const next = waiting.find((active) => !isUpright(active));
+    if (next && upright.length < MARKED_AT_ONCE) return this.#turn(next);
+    if (upright.length === 0 || this.#mayWait(upright.length)) return false;
+    const some = upright.slice(0, MAX_LIGHTROOM_PHOTOS);
+    const told = await this.#around.tryApi<BroughtMarks>(
+      '/api/lightroom/marks',
+      json({ photos: some.map((active) => this.#marksOf(active)) } satisfies BringMarks),
+    );
+    if (!told.ok) {
+      this.#failed(told.error);
+      return false;
+    }
+    this.#succeeded();
+    for (const { item } of some) this.#turned.add(item.id);
+    await this.#settle();
+    return true;
+  }
+
+  async #turn(active: Active): Promise<boolean> {
+    const { item, hash } = active;
+    const record = this.#records()(active);
+    const turns = this.#turns.get(item.id) ?? (await this.#tryCompare(active));
+    if (typeof turns !== 'number') return this.#cannotTurn(item, turns);
+    this.#turns.set(item.id, turns);
+    // It is one of those that the cloud has to hear of.
+    if (turns === 0) return true;
+    const sorted = sortFile(nameOf(item.path));
+    const file: ToTurn = {
+      ...{ hash, turns, photo: record?.photoId ?? active.known?.photo ?? '' },
+      kind: sorted.is === 'photo' ? sorted.kind : 'other',
+      preview: (record && this.#around.queue.images.get(record.id)?.preview) ?? null,
+      tryOpenFile: () => this.#tryOpenKnown(active),
+    };
+    const attempt = (this.#tries.get(item.id) ?? 0) + 1;
+    const operation = this.#around.begin('lightroom-turn', { hash, attempt });
+    operation.step('request');
+    const turned = await tryTurn(this.#around.turning, file);
+    finish(operation, turned);
+    if (!turned.ok) return this.#cannotTurn(item, turned.error);
+    this.#succeeded();
+    this.#upright.add(item.id);
+    if (turned.value === 'turned') this.#news++;
+    return true;
+  }
+
+  /** The file must be the one that the library has. */
+  async #tryOpenKnown({ item, known }: Active): Promise<Result<File>> {
+    this.#needsFile.add(item.id);
+    const opened = await this.tryOpen(item.id);
+    if (!opened.ok || !known || known.size === opened.value.size) return opened;
+    const message = 'it is another file by now';
+    return failed(new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'lightroom', message }));
+  }
+
+  /** Reads the file again, for example after a reload. */
+  async #tryCompare(active: Active): Promise<Turns | AppError> {
+    const { item } = active;
+    const opened = await this.#tryOpenKnown(active);
+    if (!opened.ok) return opened.error;
+    try {
+      const orientation = await this.#around.readOrientation(opened.value);
+      return item.orientation ? turnsBetween(orientation, item.orientation) : 0;
+    } catch (thrown) {
+      const message = String(thrown);
+      return new AppError({ code: 'DEVICE_FILE_MISSING', stage: 'lightroom', message });
+    }
+  }
+
+  /** Whether to go on with the others. */
+  async #cannotTurn({ id }: MoveItem, error: AppError): Promise<boolean> {
+    // Whatever the error says, it may only be the disk.
+    if (isAboutFile(error.code) && !(await this.#lookAtFolders())) return false;
+    const tries = (this.#tries.get(id) ?? 0) + 1;
+    this.#tries.set(id, tries);
+    const mayWork = CLOUD_TROUBLE.has(error.code) || WAITING.has(error.code) || tries < MAX_TRIES;
+    if (!isHopeless(error) && mayWork) {
+      this.#failed(error);
+      return false;
+    }
+    console.warn(error);
+    // The cloud does not hear of it, so the next import tries it again.
+    this.#turned.add(id);
+    await this.#note((move) => ({ ...move, notTurned: (move.notTurned ?? 0) + 1 }));
     await this.#settle();
     return true;
   }
@@ -567,12 +783,16 @@ export class Mover {
     const put: QueuedFile[] = [];
     for (const item of group) {
       if (this.#active.has(item.id)) continue;
-      const { state, isMarked } = item.checked;
+      const { state, isMarked, hasAlbums, isTurned, file } = item.checked;
       if (isMarked) this.#marked.add(item.id);
+      // Without an answer, the cloud is from before there were these.
+      if (hasAlbums !== false) this.#filled.add(item.id);
+      if (isTurned !== false) this.#turned.add(item.id);
       if (state === 'removed') {
         await this.#skip(item);
       } else if (state === 'stored') {
-        this.#active.set(item.id, { item, hash: item.hash ?? '', isStored: true });
+        const hash = file?.hash ?? item.hash ?? '';
+        this.#active.set(item.id, { item, hash, isStored: true, known: file ?? null });
       } else {
         const others = [...this.#active.values()].filter(
           (other) => other.item.group === item.group,
@@ -660,13 +880,13 @@ export class Mover {
         this.#failed(checked.error);
         return null;
       }
-      const state = checked.value[0]?.state;
+      const { state, file = null } = checked.value[0] ?? {};
       if (state === 'removed') {
         await this.#skip(item);
         return null;
       }
       if (state === 'stored') {
-        this.#active.set(item.id, { item, hash, isStored: true });
+        this.#active.set(item.id, { item, hash, isStored: true, known: file });
         return null;
       }
     }
@@ -678,6 +898,13 @@ export class Mover {
     const name = nameOf(item.path);
     const sorted = sortFile(name);
     const metadata = await this.#around.readMetadata(file).catch(() => UNKNOWN);
+    if (item.orientation && !this.#turned.has(item.id)) {
+      // When this fails, it is read again when it is its turn.
+      const orientation = await this.#around.readOrientation(file).catch(() => undefined);
+      if (orientation !== undefined) {
+        this.#turns.set(item.id, turnsBetween(orientation, item.orientation));
+      }
+    }
     const id = crypto.randomUUID();
     const photo = partner?.photo ?? id;
     return {
@@ -719,7 +946,9 @@ export class Mover {
     return {
       ...{ id: move.id, state, photos: move.photos, photosDone },
       ...{ bytes: move.bytes, bytesDone, leftOut: move.leftOut },
-      ...{ marks: move.marks, isWaiting, news: this.#news },
+      ...{ marks: move.marks, marksLeft: this.#marks.size, isWaiting, news: this.#news },
+      ...{ albums: move.albumsDone?.length ?? 0, withoutAlbums: move.albums === undefined },
+      notTurned: move.notTurned ?? 0,
       minutesLeft:
         state === 'running' && speed
           ? Math.max(1, Math.ceil((move.bytes - bytesDone) / speed / 60))
@@ -729,6 +958,13 @@ export class Mover {
     };
   }
 }
+
+/** They say nothing about the photo, and go away by themselves. */
+const WAITING = new Set<ErrorCode>(['OFFLINE', 'LOGIN_REQUIRED', 'PROGRAM_NOT_LOADED']);
+
+/** Its original is in the cloud, and its pictures are there or never will be. */
+const isSafe = ({ isStored }: Active, record: QueuedFile | undefined): boolean =>
+  isStored || (record !== undefined && record.stored && (isFinished(record) || !!record.failure));
 
 /** Its original is not in the cloud, and nobody tries it anymore. */
 const hasFailed = ({ stored, failure }: QueuedFile): boolean => failure !== null && !stored;

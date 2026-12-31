@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LightroomState } from '../../../shared/lightroom.ts';
 import { makePlan, toCandidates } from './plan.ts';
-import type { CatalogPhoto } from './read-catalog.ts';
+import type { CatalogAlbum, CatalogPhoto } from './read-catalog.ts';
+import type { Turns } from './turn.ts';
 
 const EVENING = Date.UTC(2026, 11, 24, 18, 30, 5);
 
 const photo = (path: string, more: Partial<CatalogPhoto> = {}): CatalogPhoto => ({
   ...{ id: path, root: 1, path, hash: null, size: 10, flag: 0, stars: 0 },
-  ...{ takenAt: EVENING, isPreview: false },
+  ...{ takenAt: EVENING, isPreview: false, orientation: 1 },
   ...more,
 });
 type Known = CatalogPhoto & {
@@ -16,18 +17,26 @@ type Known = CatalogPhoto & {
   isMarked?: boolean;
   isLost?: boolean;
   refusal?: 'merged' | 'raw';
+  /** What the library says about the rest. */
+  more?: { hasAlbums?: boolean; isTurned?: boolean };
+  turns?: Turns;
 };
 /** Every file is where the catalog says, unless it is `lost`. */
-function make(photos: readonly Known[]) {
-  const checked = photos.map(({ state = 'new', isMarked = false }) => ({ state, isMarked }));
-  const candidates = toCandidates(photos, checked).map((candidate) => {
-    const { isLost = false, refusal = null } = candidate.photo as Known;
-    return { ...candidate, found: isLost ? null : candidate.photo.path, refusal };
-  });
-  return makePlan(candidates, { deleted: 2, unsynced: 1 });
+function make(photos: readonly Known[], albums: CatalogAlbum[] = [], deletedAlbums: string[] = []) {
+  const checked = photos.map(({ state = 'new', isMarked = false, more = {} }) => ({
+    ...{ state, isMarked, ...more },
+    file: state === 'new' ? null : { hash: 'f'.repeat(64), size: 11, photo: 'photo' },
+  }));
+  const candidates = toCandidates(photos, checked, albums, new Set(deletedAlbums)).map(
+    (candidate) => {
+      const { isLost = false, refusal = null, turns = null } = candidate.photo as Known;
+      return { ...candidate, found: isLost ? null : candidate.photo.path, refusal, turns };
+    },
+  );
+  return makePlan(candidates, { deleted: 2, unsynced: 1, albums });
 }
 function plan(photos: readonly Known[]) {
-  const { uploads, marks, ...rest } = make(photos);
+  const { uploads, marks, settled: _, albums: __, notCompared: ___, ...rest } = make(photos);
   const paths = (items: { path: string }[]) => items.map(({ path }) => path);
   return { uploads: paths(uploads), marks: paths(marks), ...rest };
 }
@@ -141,4 +150,86 @@ test('without a capture time, only files of one folder are one photo', () => {
     ['b/IMG_1.JPG', 'b/IMG_1.CR3', 'b/IMG_2.JPG'],
     ['c/IMG_1.CR3'],
   ]);
+});
+
+const NOTHING_YET = { hasAlbums: false, isTurned: false };
+const album = (id: string, photos: string[], more: Partial<CatalogAlbum> = {}): CatalogAlbum => ({
+  ...{ id, name: id, photos, cover: null },
+  ...more,
+});
+
+test('a new photo brings its albums, and how Lightroom shows it', () => {
+  const { uploads, albums } = make(
+    [
+      { ...photo('a.jpg', { orientation: 6 }), more: NOTHING_YET },
+      { ...photo('b.jpg', { orientation: null }), more: NOTHING_YET },
+      { ...photo('c.mp4'), more: NOTHING_YET },
+    ],
+    [
+      album('Trip', ['a.jpg', 'c.mp4'], { cover: 'c.mp4' }),
+      album('Walk', ['a.jpg', 'b.jpg']),
+      // Nothing of it can come.
+      album('Videos', ['c.mp4']),
+      album('Deleted here', ['b.jpg']),
+    ],
+    ['Deleted here'],
+  );
+  assert.deepEqual(
+    uploads.map(({ path, albums, orientation }) => [path, albums, orientation]),
+    [
+      ['a.jpg', ['Trip', 'Walk'], 6],
+      ['b.jpg', ['Walk'], undefined],
+    ],
+  );
+  assert.deepEqual(
+    albums.map(({ id, cover }) => [id, cover]),
+    [
+      ['Trip', 'c.mp4'],
+      ['Walk', null],
+    ],
+  );
+});
+
+test('a photo in the library gets what it does not have yet, whichever that is', () => {
+  const here = { state: 'stored', isMarked: true } as const;
+  const { marks, settled, notCompared } = make(
+    [
+      { ...photo('albums.jpg'), ...here, more: NOTHING_YET, turns: 0 },
+      { ...photo('turned.jpg'), ...here, more: NOTHING_YET, turns: 3 },
+      { ...photo('same.jpg'), ...here, more: NOTHING_YET, turns: 0 },
+      { ...photo('lost.jpg'), ...here, more: NOTHING_YET, isLost: true },
+      { ...photo('all.jpg'), ...here, more: { hasAlbums: true, isTurned: true } },
+      { ...photo('marks.jpg', { stars: 1 }), ...here, isMarked: false, more: NOTHING_YET },
+      // Its original may never come, and then the album would be empty.
+      { ...photo('waits.jpg'), state: 'waiting', isMarked: true, isLost: true, more: NOTHING_YET },
+    ],
+    [album('Trip', ['albums.jpg', 'all.jpg', 'waits.jpg'])],
+  );
+  assert.deepEqual(
+    marks.map(({ path, albums, turns, hash, size }) => [path, albums, turns, hash?.[0], size]),
+    [
+      ['albums.jpg', ['Trip'], 0, 'f', 11],
+      ['turned.jpg', undefined, 3, 'f', 11],
+      ['marks.jpg', undefined, undefined, 'f', 11],
+    ],
+  );
+  assert.deepEqual(
+    settled.map(({ path }) => path),
+    ['same.jpg'],
+  );
+  assert.equal(notCompared, 2);
+});
+
+test('a cloud that knows nothing of albums and directions gets neither', () => {
+  const { uploads, marks } = make(
+    [photo('a.jpg'), { ...photo('b.jpg', { stars: 2 }), state: 'stored' }],
+    [album('Trip', ['a.jpg', 'b.jpg'])],
+  );
+  for (const item of [...uploads, ...marks]) {
+    assert.deepEqual(
+      [item.albums, item.orientation, item.turns],
+      [undefined, undefined, undefined],
+    );
+  }
+  assert.equal(marks.length, 1);
 });
