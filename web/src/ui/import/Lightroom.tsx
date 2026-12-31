@@ -47,8 +47,11 @@ export function Lightroom() {
   );
 }
 
+const INTRO =
+  '把 Lightroom 的照片搬進圖庫，旗標和星等也會一起過來。相簿和轉過的方向還不會搬過來，調整也不會。Lightroom 裡的東西不會改變。';
+
 function Folders({ state }: { state: Choosing }) {
-  const { catalog, catalogs, photos, roots, busy, problem, canRetry } = state;
+  const { catalog, catalogs, photos, here, roots, busy, problem, canRetry } = state;
   const isLooking = busy?.with === 'folder';
   const missing = roots.reduce((sum, { photos, found }) => sum + photos - (found ?? photos), 0);
   const found = roots.reduce((sum, { found }) => sum + (found ?? 0), 0);
@@ -57,11 +60,7 @@ function Folders({ state }: { state: Choosing }) {
   return (
     <>
       <main className={styles.main}>
-        <p>
-          把 Lightroom
-          的照片搬進圖庫，旗標和星等也會一起過來。相簿和轉過的方向還不會搬過來，調整也不會。
-          Lightroom 裡的東西不會改變。
-        </p>
+        <p>{INTRO}</p>
         {problem && (
           <Alert title={ERROR_TEXTS[problem].title} text={ERROR_TEXTS[problem].text}>
             {canRetry && (
@@ -120,11 +119,11 @@ function Folders({ state }: { state: Choosing }) {
         </div>
         <div role="status">{busy && <Busy busy={busy} />}</div>
       </main>
-      {missing > 0 && found > 0 && !next && !busy && (
+      {missing > 0 && found + here > 0 && !next && !busy && (
         <footer className={styles.foot}>
           <p />
           <button type="button" className={libraryStyles.primary} onClick={lightroom.finish}>
-            先匯入找到的
+            {found > 0 ? '先匯入找到的' : '先略過這些照片'}
           </button>
         </footer>
       )}

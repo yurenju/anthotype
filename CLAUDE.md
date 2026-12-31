@@ -31,6 +31,7 @@
 | `pnpm dev:fill`                         | 把兩萬兩千張假照片、縮圖、預覽圖和 150 本相簿放進 `pnpm dev:cloud` 的圖庫，沒有原檔可以下載，只會改這台電腦上的檔案。`--photos <張數>` 和 `--albums <幾本>` 改數量，已經有照片時要加 `--replace` |
 | `pnpm test:browser <檔名>`              | 只跑某個瀏覽器測試，可加 `--project webgl2`、`phone`、`desktop`。同時只能跑一個，後面的會等前面的跑完。要連跑好幾次時用 `--repeat-each <次數>` |
 | `pnpm measure:scrolling` | 印出兩萬兩千張照片時捲動有多順，和換過濾條件要多久，不是測試，不會自動跑 |
+| `pnpm measure:lightroom` | 印出讀一萬張照片的假目錄檔要多久，不是測試。`--photos <張數>` 改數量 |
 | `pnpm diagnostics` | 查線上的網站記下了什麼，`--from 2h --device phone` 這樣指定時間和裝置。只讀不寫，要先設定 token，見 `docs/agents/diagnostics.md` |
 | `pnpm flaky` | 列出開著的 `flaky` issue，和最近 14 天在 CI 發生幾次 |
 | `cargo test -p anthotype-engine <名稱>` | 只跑某個 Rust 測試                                     |
@@ -51,6 +52,7 @@
 - `worker`：Cloudflare Worker，API 在 `src`，資料表的變更在 `migrations`，設定在 `wrangler.jsonc`。部署步驟見 `docs/deploy.md`，由 `scripts/deploy.ts` 執行。`scripts/setup-cloudflare.sh` 帶使用者做完第一次的設定，要能在 macOS 的 bash 3.2 執行。
 - `shared`：網頁和 Worker 共用的錯誤代碼、`Result`、API 型別和合併照片的規則。`testing` 產生大量的假資料，以及帶 EXIF 的 JPEG、TIFF、HEIC。
 - `web/src/device`：存在裝置上的照片和步驟，圖庫和修圖頁共用，`kept.ts` 決定哪些原檔可以清掉，做法見 `docs/tech-stack.md` 的「修圖」。`web/src/copies.ts` 是 OPFS 裡放原檔的目錄，匯入也用它。
+- `web/src/lightroom`：從 Lightroom Classic 匯入，讀目錄檔、決定哪些要傳、從使用者的資料夾一次放幾個進匯入的佇列，做法見 `docs/tech-stack.md` 的「從 Lightroom 匯入」。格式在 `shared/lightroom.ts`，畫面在 `web/src/ui/import/Lightroom*.tsx`。
 - `web/src/sync`：把步驟送到雲端、接別台的步驟，做法見 `docs/tech-stack.md` 的「步驟的同步」。API 的格式和合併規則在 `shared/edits.ts`。
 - `web/src/outbox`：把旗標、星等、刪除和救回送到雲端，還沒送到之前蓋在清單上，做法見 `docs/tech-stack.md` 的「標記的同步」。
 - `web/src/albums`：相簿的清單、封面和張數、搜尋，還有建立、改名稱、刪除、放進和移出，用 `web/src/outbox` 送到雲端，做法見 `docs/tech-stack.md` 的「相簿」。格式在 `shared/albums.ts`。

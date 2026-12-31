@@ -2,6 +2,7 @@
 // erase a card because of it, so it never claims more than what is known.
 import type { ErrorCode } from '../../../shared/errors.ts';
 import { describeError, ERROR_TEXTS } from '../errors.ts';
+import { describeBytes } from '../library/details.ts';
 import type { LibraryStatus } from './label.ts';
 import type { Copying, ImportStatus, Moving, Problem, Uploading } from './status.ts';
 
@@ -196,7 +197,7 @@ function describeUpload(uploading: Uploading, isCopying: boolean, paused: boolea
 /** In the same unit, so that they can be compared. */
 const describeBoth = (done: number, all: number): string =>
   all < 1e9
-    ? `${(done / 1e6).toFixed(0)} / ${(all / 1e6).toFixed(0)} MB`
+    ? `${done > 0 ? describeBytes(done) : 0} / ${describeBytes(all)}`
     : `${(done / 1e9).toFixed(1)} / ${(all / 1e9).toFixed(1)} GB`;
 
 /** From the folder of Lightroom to the cloud. Nothing is kept on this device. */
@@ -233,6 +234,12 @@ function describeMove(moving: Moving): Section {
       status: '已經匯入的照片都在。到 Cloudflare 確認 R2 的狀況後再繼續。',
       actions: ['wake-lightroom'],
     };
+  }
+  if (trouble === 'DATABASE_FAILED') {
+    // Some thousands of photos are more than what is free on one day.
+    const status = '可能是今天的免費用量用完了。讓這個分頁開著，可以用的時候會自己繼續。';
+    const { title } = ERROR_TEXTS[trouble];
+    return { ...section, icon: 'cloud-problem', title, status, actions: ['wake-lightroom'] };
   }
   if (trouble) {
     const status = `${ERROR_TEXTS[trouble].title}，之後會自動再試。`;

@@ -44,6 +44,8 @@ test('only a few files are in the queue, however many there are', async () => {
   await computer.untilDone();
   assert.equal(cloudOf().stored.length, 100);
   assert.ok(computer.mostQueued <= 12, `${computer.mostQueued}`);
+  // The free plan counts them.
+  assert.ok(cloudOf().count(/lightroom\/marks/) <= 100 / 5);
 });
 
 test('what the library has is not read, and only gets its marks', async () => {
@@ -165,6 +167,14 @@ test('a file that is gone or damaged is left out, and the others go on', async (
     [...computer.device.files.values()].filter(({ stored }) => !stored),
     [],
   );
+});
+
+test('a computer that is too slow for a photo still brings it over', async () => {
+  computer.device.draw = cannot('IMAGE_TOO_SLOW');
+  await computer.open();
+  await computer.start(many(1));
+  await computer.untilDone();
+  assert.deepEqual([cloudOf().stored, computer.mover?.status?.leftOut], [['0.jpg'], {}]);
 });
 
 test('a decoder that did not load is no reason to leave a photo out', async () => {

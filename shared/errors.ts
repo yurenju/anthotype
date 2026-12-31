@@ -95,6 +95,7 @@ export const ERROR_CODES = [
   'DECODER_NOT_LOADED',
   /** The browser cannot draw it. */
   'IMAGE_UNREADABLE',
+  'IMAGE_TOO_SLOW',
   // Bringing photos over from Lightroom.
   /** The chosen folder has no catalog. */
   'CATALOG_MISSING',

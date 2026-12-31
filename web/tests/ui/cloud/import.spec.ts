@@ -331,20 +331,19 @@ test(
     await expect(page.getByRole('heading', { name: '還沒有照片' })).toBeVisible();
     await expect(page.getByRole('slider')).toHaveCount(0);
     const start = page.getByRole('button', { name: '選擇照片' });
-    if (isMobile) {
-      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), start.click()]);
-      expect(chooser.isMultiple()).toBe(true);
-      // Android hides RAW files behind it.
-      expect(await chooser.element().getAttribute('accept')).toBeNull();
-      await expect(page.getByRole('button', { name: '選資料夾' })).toHaveCount(0);
-      return;
-    }
     await start.click();
+    // A phone also says what needs a computer.
+    const lightroom = page.getByRole('button', { name: '從 Lightroom' });
+    await expect(lightroom).toBeEnabled({ enabled: !isMobile });
+    await expect(page.getByRole('button', { name: '選資料夾' })).toHaveCount(isMobile ? 0 : 1);
     const [many] = await Promise.all([
       page.waitForEvent('filechooser'),
       page.getByRole('button', { name: '選檔案' }).click(),
     ]);
     expect(many.isMultiple()).toBe(true);
+    // Android hides RAW files behind it.
+    expect(await many.element().getAttribute('accept')).toBeNull();
+    if (isMobile) return;
     await many.setFiles([]);
 
     const card = writeFiles(info, {

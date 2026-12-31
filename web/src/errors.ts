@@ -167,6 +167,7 @@ export const ERROR_TEXTS: Record<ErrorCode, { title: string; text: string }> = {
     title: '還不能打開 HEIC',
     text: '第一次打開 HEIC 時，要連上網路下載需要的程式，之後離線也能用。請檢查網路，再試一次。還是不行的話，請重新整理頁面。',
   },
+  IMAGE_TOO_SLOW: { title: '畫這張照片花太久了', text: '原檔照樣會備份。' },
   IMAGE_UNREADABLE: { title: '畫不出這張照片', text: '原檔照樣會備份。' },
   OFFLINE: { title: '連不到伺服器', text: '請檢查網路，再試一次。' },
   PASSKEY_CANCELLED: {

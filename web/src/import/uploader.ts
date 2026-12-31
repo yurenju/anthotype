@@ -120,7 +120,9 @@ const laneOf = ({ lightroom }: QueuedFile): Lane => (lightroom === undefined ? '
 
 /** Says that a file is not worth a place in the library, and not only that it did not work now. */
 const isUnusable = (code: ErrorCode): boolean =>
-  code === 'DEVICE_FILE_MISSING' || (/^(RAW|IMAGE)_/.test(code) && code !== 'IMAGE_TOO_LARGE');
+  code === 'DEVICE_FILE_MISSING' ||
+  // These two depend on this computer.
+  (/^(RAW|IMAGE)_/.test(code) && code !== 'IMAGE_TOO_LARGE' && code !== 'IMAGE_TOO_SLOW');
 
 export class Uploader {
   /** Someone is logged in, and this tab is the one that uploads. */

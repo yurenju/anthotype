@@ -145,6 +145,20 @@ test('files that are missing are counted, and the others can come first', async 
   );
 });
 
+test('files that nobody finds do not hide what is in the library', async () => {
+  const [known, lost] = [photo('a.jpg', { stars: 3 }), photo('b.jpg')];
+  has(catalogOf([known, lost]));
+  device.cloud.files.set(known.hash ?? '', {
+    ...{ photoId: 'photo', name: 'a.jpg', size: 1, kind: 'jpeg', capturedAt: null },
+    ...{ displayable: true, importId: 'import', stored: true },
+  });
+  await chooseCatalog();
+  await choosePhotos(pictures());
+  assert.deepEqual([state().here, state().roots[0]?.found, state().plan], [1, 0, null]);
+  chooser.finish();
+  assert.equal(state().plan?.marks.length, 1);
+});
+
 test('photos in several places are chosen one after the other', async () => {
   const roots = [
     { id: 1, path: 'D:/Pictures/' },

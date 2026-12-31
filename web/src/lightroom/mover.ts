@@ -45,6 +45,8 @@ import { bytesOf, type LeftOutReason, type MoveItem, withPartners } from './plan
 
 /** Files in the queue. Enough that the network never waits for the next one. */
 const FILES_AT_ONCE = 12;
+/** Less than `FILES_AT_ONCE`, because photos wait in the queue for it. */
+const MARKED_AT_ONCE = 6;
 /** Asked about at once. What the library says about them gets old. */
 const ASKED_AT_ONCE = 50;
 const MAX_TRIES = 3;
@@ -408,7 +410,10 @@ export class Mover {
       item.hash && !this.#marked.has(item.id) ? [{ item, hash: item.hash }] : [],
     );
     const some = [...announced, ...others].slice(0, MAX_LIGHTROOM_PHOTOS);
-    if (some.length === 0) return false;
+    // Several at once, because each request counts. The last ones do not wait.
+    const isOnItsWay = (active: Active) => !active.isStored && !this.#recordOf(active)?.stored;
+    const mayWait = some.length < MARKED_AT_ONCE && [...this.#active.values()].some(isOnItsWay);
+    if (some.length === 0 || mayWait) return false;
     const attempt = this.#failures + 1;
     const operation = this.#around.begin('lightroom-marks', { photos: some.length, attempt });
     const request: BringMarks = {
@@ -558,17 +563,19 @@ export class Mover {
   get status(): Moving | null {
     const move = this.#move;
     if (!move) return null;
-    let bytes = move.bytesDone;
+    let { photosDone, bytesDone: bytes } = move;
     for (const active of this.#active.values()) {
       const record = this.#recordOf(active);
       if (!record) continue;
+      // It is only crossed off together with some others.
+      if (record.stored) photosDone++;
       bytes += record.stored ? active.item.size : this.#progress.bytesSentOf(record.id);
     }
     const bytesDone = Math.min(move.bytes, bytes);
     const { bytesPerSecond: speed } = this.#progress;
     const state = move.hasEnded ? 'done' : move.isPaused ? 'paused' : (this.#blocked ?? 'running');
     return {
-      ...{ id: move.id, state, photos: move.photos, photosDone: move.photosDone },
+      ...{ id: move.id, state, photos: move.photos, photosDone },
       ...{ bytes: move.bytes, bytesDone, leftOut: move.leftOut },
       minutesLeft:
         state === 'running' && speed

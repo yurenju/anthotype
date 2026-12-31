@@ -65,9 +65,10 @@ const PHOTOS = `
   LEFT JOIN AgLibraryFileAssetMetadata AS known ON known.fileId = files.id_local
   WHERE images.masterImage IS NULL
   GROUP BY images.id_local`;
+/** With `EXISTS`, the missing types make the index useless, and it takes a minute. */
 const NOT_SYNCED = `
-  SELECT count(*) FROM Adobe_images AS images WHERE masterImage IS NULL
-    AND NOT EXISTS (SELECT 1 FROM AgLibraryImageOzAssetIds WHERE image = images.id_local)`;
+  SELECT count(*) FROM Adobe_images WHERE masterImage IS NULL
+    AND id_local NOT IN (SELECT image FROM AgLibraryImageOzAssetIds)`;
 
 type Value = string | number | null;
 type Row = { [column in 'own' | 'id' | 'flag' | 'stars' | 'time' | 'format' | 'root']: Value } & {

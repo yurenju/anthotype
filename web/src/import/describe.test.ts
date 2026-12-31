@@ -166,6 +166,7 @@ test('when an import from Lightroom stands still, it says why and what helps', (
   assert.match(text({ state: 'folder' }), /讀不到照片的資料夾.*\[resume-lightroom\]$/);
   assert.match(text({ trouble: 'OFFLINE' }), /沒有網路，先停在這裡.*連上網路就會自己繼續/);
   assert.match(text({ trouble: 'STORAGE_FAILED' }), /雲端放不下了.*都在.*\[wake-lightroom\]/);
+  assert.match(text({ trouble: 'DATABASE_FAILED' }), /免費用量用完.*\[wake-lightroom\]/);
   // Only the folder of Lightroom has the originals, and nobody may think otherwise.
   for (const state of ['paused', 'permission', 'folder', 'running'] as const) {
     assert.doesNotMatch(text({ state }), /記憶卡|這台裝置/);

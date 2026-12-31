@@ -48,6 +48,8 @@ export interface Choosing {
   catalogs: string[];
   /** Photos in it that are synced. */
   photos: number;
+  /** Photos that are in the library already, so there is something to say without a folder. */
+  here: number;
   roots: RootChoice[];
   /** It is busy with something, and how far that is when that is known. */
   busy: { with: 'catalog' | 'library' | 'folder'; done: number; all: number } | null;
@@ -58,7 +60,7 @@ export interface Choosing {
   plan: Plan | null;
 }
 const NOTHING: Choosing = {
-  ...{ catalog: null, catalogs: [], photos: 0, roots: [], busy: null },
+  ...{ catalog: null, catalogs: [], photos: 0, here: 0, roots: [], busy: null },
   ...{ problem: null, canRetry: false, plan: null },
 };
 export const choosing = new Store<{ value: Choosing }>({ value: NOTHING });
@@ -244,7 +246,8 @@ export class LightroomChooser {
       const photos = this.#neededFrom(id).length;
       return photos > 0 ? [{ id, path, photos, found: null }] : [];
     });
-    this.#change({ roots, busy: null });
+    const here = this.#candidates.filter(({ checked }) => checked.state === 'stored').length;
+    this.#change({ roots, here, busy: null });
     // Everything is in the library already.
     if (roots.length === 0) this.finish();
   }
