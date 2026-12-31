@@ -1,10 +1,12 @@
 // Which file of a photo the library shows, before the cloud says so. Every file
 // has edits of its own, and the library shows the one that was edited last, like
 // PHOTOS_WITH_EDITS in the Worker. Someone who undoes the edits of one file sees
-// the other edited file again, and not the original for a moment.
+// the other edited file again, and not the original for a moment. But not one that
+// only an import has turned: that would look as if undoing did not work.
 //
 // What is known about a file comes from two places: the pictures that this
 // device has made, and what the cloud has said last. The later one counts.
+import { isByImport } from '../../../shared/edits.ts';
 import type { Photo } from '../../../shared/library.ts';
 import type { Result } from '../../../shared/result.ts';
 import { Store } from '../store.ts';
@@ -71,19 +73,39 @@ interface Chosen {
   isOwn: boolean;
 }
 
-/** The file whose edits the library shows. Null when none has any. */
+/**
+ * The file whose edits the library shows. Null when it shows the original: none
+ * has any, or nothing is left of what someone has done.
+ */
 export function lastEdited(
   files: readonly string[],
   photo: Photo | null,
   own: ReadonlyMap<string, EditedPicture>,
 ): Chosen | null {
+  const known = files.flatMap((hash) => {
+    const file = lookOfFile(photo, hash, own.get(hash));
+    return file ? [{ hash, ...file }] : [];
+  });
+  const byHand = known.filter((file) => !isByImport(file));
   let last: Chosen | null = null;
-  for (const hash of files) {
-    const { look = null, editedAt = 0 } = lookOfFile(photo, hash, own.get(hash)) ?? {};
+  for (const { hash, look, editedAt } of byHand.length > 0 ? byHand : known) {
     if (!look || (last && editedAt <= last.editedAt)) continue;
     last = { hash, look, editedAt, isOwn: look === own.get(hash) };
   }
   return last;
+}
+
+/** What this device knows about how the photo looks. Null: the cloud says it. */
+function shownLook(
+  files: readonly string[],
+  photo: Photo | null,
+  own: ReadonlyMap<string, EditedPicture>,
+): OwnLook | null {
+  const reset = files.flatMap((hash) => {
+    const mine = own.get(hash);
+    return mine?.isOriginal && isNewer(photo, hash, mine) ? [mine] : [];
+  });
+  return lastEdited(files, photo, own)?.look ?? reset[0] ?? null;
 }
 
 export class FileLooks {
@@ -133,8 +155,8 @@ export class FileLooks {
       // The answer may be from before the cloud got the picture, and comes late.
       if (!shown || !photo.files.some(({ edits }) => edits?.look?.thumbnail === shown)) return;
       const { hashes } = await this.#find(id);
-      const last = lastEdited(hashes, photo, await this.#readOwn(id, hashes));
-      if (last && nameOf(last.look.thumbnail) !== shown) this.#showLook(id, last.look);
+      const look = shownLook(hashes, photo, await this.#readOwn(id, hashes));
+      if (!look || nameOf(look.thumbnail) !== shown) this.#showLook(id, look);
     });
 
   async #find(id: string) {
@@ -162,10 +184,9 @@ export class FileLooks {
       // Someone may have edited it again since this one was read.
       else if (!before || timeOf(before) <= timeOf(picture)) own.set(hash, picture);
       if (this.store.get().photo === id) this.store.set({ own });
-      const last = lastEdited(files, photo, own);
       // Without a picture from here, the cloud already says what is right.
-      const isKnown = !picture && !last?.isOwn;
-      this.#showLook(id, isKnown ? null : (last?.look ?? picture));
+      const isKnown = !picture && !lastEdited(files, photo, own)?.isOwn;
+      this.#showLook(id, isKnown ? null : shownLook(files, photo, own));
     });
 
   /** What this device has made of these files, and the cloud may not have. */

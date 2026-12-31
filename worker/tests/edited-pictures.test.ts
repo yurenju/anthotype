@@ -285,6 +285,33 @@ test('of several edited files, the library shows the one that was edited last', 
   expect(await shown(change)).toBe(await nameOf(5000, 2));
 });
 
+test('what an import has turned does not come before what someone has done', async () => {
+  const turned = Date.UTC(2000, 0, 1);
+  await store('oa', 1, turned);
+  await read(await show('a', 2));
+  expect((await inList())?.[4]).toBe(await nameOf(5000, 2));
+  const other = await addJpeg();
+  // Its first steps have arrived, but nobody has done anything with it yet.
+  await device.request(`${editsPath(hash)}/steps`, {
+    method: 'POST',
+    body: JSON.stringify({ steps: [{ id: 'o' }] }),
+  });
+  expect((await inList())?.[4]).toBe(await nameOf(5000, 2));
+  await store('ob', 1, turned + 1000);
+  await read(await show('b', 3));
+  expect((await inList())?.[4]).toBe(await nameOf(5000, 3));
+  // Someone undoes it, and does not get the other one instead.
+  await store('ob', 0, EVENING);
+  expect(await inList()).toEqual([...originalRow().slice(0, 5), 1]);
+  const jpeg = hash;
+  expect((await device.photo(photo)).edits).toMatchObject({ file: jpeg, isShown: false });
+  // The other one counts again once someone has edited it.
+  other();
+  await store('oac', 2, EVENING - 1);
+  await read(await show('c', 4));
+  expect((await inList())?.[4]).toBe(await nameOf(5000, 4));
+});
+
 test('a preview that another file still shows stays', async () => {
   await store('oa');
   await read(await show('a', 2));

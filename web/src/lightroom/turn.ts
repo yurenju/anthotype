@@ -7,7 +7,7 @@
 //   and this device says whether it has steps that the cloud has not seen.
 // - Then the pictures. When this stops in between, it is done once more: the ids
 //   come from the file, so it is the same step, and nothing happens twice.
-import type { EditsBatch } from '../../../shared/edits.ts';
+import { type EditsBatch, IMPORT_EDITED_AT } from '../../../shared/edits.ts';
 import type { AppError, ErrorCode } from '../../../shared/errors.ts';
 import { type FileKind, type Photo, previewPath } from '../../../shared/library.ts';
 import { failed, ok, type Result } from '../../../shared/result.ts';
@@ -57,12 +57,6 @@ async function idFor(around: TurnSurroundings, text: string): Promise<string> {
     .map((end, i) => hex.slice(at[i], end))
     .join('-');
 }
-
-/**
- * Long ago, so that whatever someone does on another device at the same time is
- * later, and stays. Of a JPEG and a RAW, the library shows the JPEG.
- */
-const LONG_AGO = Date.UTC(2000, 0, 1);
 
 export interface TurnSurroundings {
   tryApi: typeof trySend;
@@ -122,9 +116,11 @@ export async function tryTurn(around: TurnSurroundings, file: ToTurn): Promise<R
   const steps = history.steps.map((each, i) =>
     i === history.current ? { ...each, id: step } : each,
   );
+  // Of a JPEG and a RAW, the library shows the one that is later: the JPEG.
+  const editedAt = IMPORT_EDITED_AT + (kind === 'raw' ? 0 : 1000);
   const stored = await trySendEdits(around.tryApi, hash, {
     ...{ write, after: null, keep: 0, steps, ids: steps.map(({ id }) => id) },
-    ...{ current: history.current, editedAt: LONG_AGO + (kind === 'raw' ? 0 : 1000) },
+    ...{ current: history.current, editedAt },
   });
   if (!stored.ok) return endWith(stored.error);
   if (stored.value.pictured === step) return ok('turned');
